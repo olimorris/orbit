@@ -349,7 +349,7 @@ export function logoRows(word: string, font: "tiny" | "block"): Cell[][] {
  * green, cyan, blue and magenta, with no shadow. A cell is about twice as tall as wide, so a row counts double.
  * It goes once the conversation starts.
  */
-function Welcome(props: { width: number }) {
+function Welcome(props: { width: number; setupHint?: boolean }) {
   const rows = () => logoRows("orbit", props.width >= 66 ? "block" : "tiny");
   const reach = () => Math.max(1, Math.max(...rows().map((r) => r.length)) + 2 * rows().length);
   return (
@@ -366,6 +366,7 @@ function Welcome(props: { width: number }) {
         </For>
       </box>
       <text fg={colour.dim} marginTop={1}>Plan with the orchestrator. Orbit builds, reviews and opens the PRs.</text>
+      <Show when={props.setupHint}><text fg={colour.dim}>/setup plans this repo's config with you.</text></Show>
     </box>
   );
 }
@@ -1552,7 +1553,7 @@ export function App(props: AppProps) {
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
-    const fits = Math.max(6, Math.min(12, dims().height - 14));
+    const fits = Math.max(6, Math.min(13, dims().height - 14));
     const from = Math.max(0, highlighted() - fits + 1);
     const shown = all.slice(from, from + fits);
     // Names line up in one column, which takes at most half the chat.
@@ -2439,7 +2440,7 @@ export function App(props: AppProps) {
             </Show>
           </Show>
             <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
-              <Show when={s.items.length === 0}><Welcome width={chatWidth()} /></Show>
+              <Show when={s.items.length === 0}><Welcome width={chatWidth()} setupHint={s.setupHint} /></Show>
               <box flexShrink={0} height={rowsAbove()} />
               <For each={mountedIndexes()}>
                 {(i) => {

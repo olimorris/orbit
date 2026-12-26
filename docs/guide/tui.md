@@ -206,6 +206,7 @@ Type `/` for Orbit's commands, followed by the orchestrator's own, such as Claud
 | `/resume` | Go back to a [past conversation](#past-conversations) |
 | `/model` | Pick the orchestrator's [model and effort](#orchestrator-model) |
 | `/agents` | Pick the orchestrator's [agent](#orchestrator-model) |
+| `/setup` | [Plan this repo's config](getting-started.md#plan-the-config) with the orchestrator, in the conversation you're in. It takes no arguments. The empty chat points to it until the repo is set up: you've run it, or a config file isn't just what `orbit init` writes. Refused in the demo |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
 | `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |

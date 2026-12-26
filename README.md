@@ -52,11 +52,14 @@ orbit init      # write .orbit/workflow.yaml and .orbit/config.json
 orbit           # open the terminal UI
 ```
 
-1. Plan with the orchestrator. It splits the plan into tasks.
-2. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it.
-3. Walk away. Orbit builds and reviews each approved task, then opens a PR.
-4. Answer what's under **Needs you**. When a PR waits for you, press `w` in its thread to walk through the change, then `a` to merge it.
-5. Run `orbit summary` in the morning. It lists the PRs in review order, what's blocked, and the tokens spent.
+1. Type `/setup` to [plan this repo's config](docs/guide/getting-started.md#plan-the-config) with the orchestrator. It reads the repo, asks what it can't work out, and suggests a config with its reasons. Orbit writes each file only when you pick yes.
+2. Plan with the orchestrator. It splits the plan into tasks.
+3. Press `tab` for the Tasks tab. Approve each spec with `a`, or reply to change it.
+4. Walk away. Orbit builds and reviews each approved task, then opens a PR.
+5. Answer what's under **Needs you**. When a PR waits for you, press `w` in its thread to walk through the change, then `a` to merge it.
+6. Run `orbit summary` in the morning. It lists the PRs in review order, what's blocked, and the tokens spent.
+
+The empty chat points to `/setup` until the repo is set up: you've run it, or the repo has a config file that isn't just what `orbit init` writes.
 
 Press `?` for the keys on any screen. To look around first, with demo tasks and nothing running, use `orbit --demo`.
 

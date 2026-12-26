@@ -1,9 +1,10 @@
 import { createModel, recordDecision, recordReply, agentCommand, namesOption, type SavedChat } from "./tui/model.ts";
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
-import { findCommand, keepsAgentMcp, killAgents, probeAgent, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
+import { findCommand, keepsAgentMcp, killAgents, probeAgent, skillFolders, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
 import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, PickSeat, Pick as ModelPick } from "./tui/picker.ts";
+import { isSetUp, markSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settlePending } from "./config/files.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
@@ -25,7 +26,7 @@ import type { Message, Task } from "./tui/model.ts";
 import { movesText } from "./tasks/moves.ts";
 import { TaskStore, buildStageAt, counted, reviewerKey, reviewerSeats, workerKey } from "./tasks/store.ts";
 import { isQuestion, type Choice } from "./tasks/thread.ts";
-import { stopChecks } from "./tasks/git.ts";
+import { ignoreOrbitFiles, stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
@@ -323,8 +324,8 @@ export async function startRuntime(opts: {
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
-  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec, helperPrompt] = await Promise.all([
-    loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"), prompt("helper"),
+  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec, helperPrompt, setupPrompt] = await Promise.all([
+    loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"), prompt("helper"), prompt("setup"),
   ]);
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
   // A reload keeps what /model picked. Any other start goes back to workflow.yaml's settings.
@@ -334,6 +335,11 @@ export async function startRuntime(opts: {
     else try { rmSync(pickFile(opts.cwd), { force: true }); } catch (e) { logError("engine", "remove_orchestrator_pick", e); }
     if (picked) model.setAgent(agentName(settings.orchestrator));
   }
+  /** The empty chat points to /setup until the repo is set up. Read again for each new conversation. */
+  const showSetupHint = () => {
+    try { model.setSetupHint(!opts.demo && !isSetUp(opts.cwd, home)); } catch (e) { logError("engine", "read_setup", e); }
+  };
+  showSetupHint();
   let stopStalls = () => {};
   const onCrash = [
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
@@ -905,15 +911,29 @@ export async function startRuntime(opts: {
     return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
   };
 
+  /** What the orchestrator gets for /setup: prompts/setup.md, with the folders skills load from. */
+  const setupText = () => setupPrompt.replace("{{skill-folders}}", () => skillFolders(opts.cwd).map((f) => `\`${f}\``).join(" and "));
+  /** /setup's own work, beside its turn. config.json stays out of git before a yes can write it, as after init. It counts as run only once there's an orchestrator to run it. */
+  const startSetup = async () => {
+    try {
+      await ignoreOrbitFiles(opts.cwd);
+      await ready;
+      if (orchestrator) markSetUp(opts.cwd);
+    } catch (e) { logError("engine", "setup", e); }
+  };
+
   /**
    * A message in the chat: the orchestrator answers it there. picked: it came from the plan question's picker.
+   * /setup is Orbit's own: the chat shows it, and the orchestrator gets the setup guidance in its place.
    * Resolves to what the orchestrator said, when its turn ends.
    */
   const say = (text: string, images?: Image[], picked?: boolean) => {
+    const setup = !picked && text.trim() === "/setup";
+    if (setup && opts.demo) { note("The demo can't plan a config.", "bad"); return Promise.resolve(""); }
     const command = !!agentCommand(text, model.state.commands);
     const open = model.state.plan;
     // The picker's words answer the open plan question whatever they say. A typed message answers it only when it names an option.
-    if (open && (picked || (!command && namesOption(text, open.text)))) return answerPlan(text, images);
+    if (open && (picked || (!command && !setup && namesOption(text, open.text)))) return answerPlan(text, images);
     // With a supervisor the message is saved, and the next runtime sends it.
     if (reloading && !supervisor) { note("Orbit is reloading, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     if (restarting) { note("Orbit is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
@@ -926,7 +946,8 @@ export async function startRuntime(opts: {
     if (command) return turn(text, undefined, images, true);
     // Any other message leaves the plan question open, and the orchestrator hears that it is.
     const still = open ? `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${open.text}` : "";
-    return turn(model.withShell(text) + still, undefined, images);
+    const said = turn(model.withShell(setup ? setupText() : text) + still, undefined, images);
+    return setup ? startSetup().then(() => said) : said;
   };
 
   /** The autonomy level now, from the config files, so a change takes effect on the next reply. */
@@ -997,6 +1018,7 @@ export async function startRuntime(opts: {
     if (reloading) return refuse(`Orbit is reloading. Run /${name} once it's back.`);
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
+    showSetupHint();
     leaveChat();
     model.resetImages();
     restartOrchestrator();

@@ -162,6 +162,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (name === "model") return rt.modelCommand();
     if (name === "agents") return rt.agentsCommand();
     if (name === "resume") return rt.resumeCommand();
+    if (name === "setup") return void rt.say("/setup");
     if (name === "reload") return reload();
     if (name === "restart") return restart(args === "cancel");
     if (name === "quit") return quit();
