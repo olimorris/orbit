@@ -50,6 +50,8 @@ type Setup = {
   main?: () => "pass" | "fail";
   view?: (pr: string) => Partial<PrView>;
   unconflict?: (task: Task) => Promise<string | undefined>;
+  /** Whether origin's branch has nothing the task's lacks. Unset, it hasn't. */
+  originKept?: () => Promise<boolean>;
   /** The engine's update and cleanup after a merge. Unset, it works. */
   tidy?: () => Promise<void>;
   /** What marking the PR ready for review does. Unset, it works. */
@@ -109,7 +111,7 @@ async function setup(o: Setup = {}) {
     checks: async () => {},
     update: async (t, b) => { asked.push(`unconflict ${t.id} ${b}`); return o.unconflict?.(t); },
     unchecked: async () => [],
-    originKept: async () => true,
+    originKept: async () => o.originKept?.() ?? true,
   };
   const work: MergeWork = {
     sendBack: async (t, checks, output) => {
@@ -746,6 +748,143 @@ test("an approval that lands while a held-PR check finishes a merged PR doesn't 
   expect(h.notices.filter((n) => n.includes("merged outside Orbit"))).toHaveLength(1);
   expect(await h.load()).toMatchObject({ status: "done" });
 });
+
+const MERGING = "Merging T1's PR as you asked.";
+const WAITS = "Orbit is rebasing T1's PR. It merges once that's done, as you asked.";
+
+/**
+ * T1 held with a PR that conflicts until it's rebased. The check of its branch and the rebase each wait to be let on.
+ * The gate would hold it, so only an approval merges it.
+ */
+async function conflictingHeld(o: { kept?: boolean; rebase?: () => string | undefined } = {}) {
+  const gate = () => ({ reached: Promise.withResolvers<void>(), go: Promise.withResolvers<void>() });
+  const kept = gate(), rebase = gate();
+  let clean = false;
+  const h = await setup({
+    merge: { maxRisk: "none" },
+    view: () => (clean ? { sha: "def456", mergeable: "MERGEABLE" } : { mergeable: "CONFLICTING" }),
+    originKept: async () => { kept.reached.resolve(); await kept.go.promise; return o.kept ?? true; },
+    unconflict: async () => {
+      rebase.reached.resolve();
+      await rebase.go.promise;
+      const head = o.rebase ? o.rebase() : "def456";
+      clean = !!head;
+      return head;
+    },
+  });
+  await h.store.save({ ...h.task, status: "needs-you" });
+  const held = await h.load();
+  const check = (h.stage as unknown as Held).rebaseHeld({ moved: new Map([["main", "abc"]]) });
+  const approve = () => h.stage.run({ ...held }, { why: "approved" });
+  const rebases = () => h.asked.filter((a) => a.startsWith("unconflict")).length;
+  return { ...h, kept, rebase, check, approve, rebases };
+}
+
+test("an approval that lands while a check has the conflicting PR merges it once, after the rebase", async () => {
+  const h = await conflictingHeld();
+  await h.kept.reached.promise;
+  await h.approve();
+  expect(h.notices).toEqual([WAITS]);
+  h.kept.go.resolve();
+  await h.rebase.reached.promise;
+  expect(h.calls.merged).toEqual([]);
+  // Saved, so a reload during the rebase keeps it.
+  expect(await h.load()).toMatchObject({ status: "working", approved: true });
+  expect(h.notices).not.toContain(MERGING);
+  h.rebase.go.resolve();
+  await h.check;
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.rebases()).toBe(1);
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
+  expect(h.notices.filter((n) => n === MERGING)).toHaveLength(1);
+});
+
+test("an approval that lands during the rebase waits for it, and a second one changes nothing", async () => {
+  const h = await conflictingHeld();
+  h.kept.go.resolve();
+  await h.rebase.reached.promise;
+  await h.approve();
+  await h.approve();
+  expect(await h.load()).toMatchObject({ status: "working", approved: true });
+  expect(h.calls.merged).toEqual([]);
+  expect(h.notices.filter((n) => n === WAITS)).toHaveLength(1);
+  expect(h.notices).not.toContain(MERGING);
+  h.rebase.go.resolve();
+  await h.check;
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.rebases()).toBe(1);
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
+});
+
+test("a state check that began before the rebase leaves it alone, so an approval still waits", async () => {
+  const h = await conflictingHeld();
+  await h.kept.reached.promise;
+  // The state check lists T1 while it's held, and GitHub answers once the rebase is under way.
+  const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  h.forge.states = async () => { asked.resolve(); await answer.promise; return new Map([[PR, { state: "MERGED" }]]); };
+  const states = (h.stage as unknown as { finishMerged(): Promise<unknown> }).finishMerged();
+  await asked.promise;
+  h.kept.go.resolve();
+  await h.rebase.reached.promise;
+  answer.resolve();
+  await states;
+  h.forge.states = undefined;
+  await h.approve();
+  expect(h.notices).toContain(WAITS);
+  expect(h.notices).not.toContain(MERGING);
+  expect(h.calls.merged).toEqual([]);
+  h.rebase.go.resolve();
+  await h.check;
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.rebases()).toBe(1);
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
+});
+
+test("an approval is tried when the check ends without rebasing the PR", async () => {
+  const h = await conflictingHeld({ kept: false });
+  await h.kept.reached.promise;
+  await h.approve();
+  h.kept.go.resolve();
+  h.rebase.go.resolve();
+  await h.check;
+  // As with any approval of a PR that conflicts, the merge rebases it.
+  await settle(async () => (await h.load()).status === "done");
+  expect(h.notices.indexOf(MERGING)).toBeGreaterThan(h.notices.indexOf(WAITS));
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.rebases()).toBe(1);
+});
+
+test("an approval of a PR that Orbit couldn't rebase is tried once, and the card says why it didn't merge", async () => {
+  const h = await conflictingHeld({ rebase: () => undefined });
+  h.kept.go.resolve();
+  await h.rebase.reached.promise;
+  await h.approve();
+  h.rebase.go.resolve();
+  await h.check;
+  expect(h.rebases()).toBe(1);
+  expect(h.calls.merged).toEqual([]);
+  expect(await h.load()).toMatchObject({ status: "blocked" });
+  expect(h.cards.at(-1)!.summary).toContain("The PR conflicts with main");
+});
+
+for (const when of ["while a check has the PR", "during the rebase"]) {
+  test(`a failed rebase spends an approval that landed ${when}, and the card says why`, async () => {
+    const h = await conflictingHeld({ rebase: () => { throw new Error("conflict markers in a.txt"); } });
+    if (when === "during the rebase") h.kept.go.resolve();
+    await (when === "during the rebase" ? h.rebase : h.kept).reached.promise;
+    await h.approve();
+    h.kept.go.resolve();
+    h.rebase.go.resolve();
+    await h.check;
+    const t = await h.load();
+    expect(t).toMatchObject({ stage: "merge", status: "blocked" });
+    expect(t.approved).toBeUndefined();
+    expect(h.cards).toHaveLength(1);
+    expect(h.cards[0]!.summary).toContain("conflict markers in a.txt");
+    expect(h.calls.merged).toEqual([]);
+    expect(h.notices).not.toContain(MERGING);
+  });
+}
 
 test("a held PR keeps its walkthrough through a clean rebase, and loses it when the change differs", async () => {
   let head = "";

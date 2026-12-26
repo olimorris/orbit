@@ -693,7 +693,8 @@ export class Engine {
     } else if (kind === "merge") {
       // A stale card, say from a PR Orbit is rebasing now, must not act on a task that isn't held.
       if (task.stage !== "merge" || task.status !== "needs-you") return;
-      if (choice === "approve") { this.on.notice(`Merging ${task.id}'s PR as you asked.`); void this.mergeStage.run(task, { why: "approved" }); }
+      // The merge stage says whether it merges now or waits for a rebase.
+      if (choice === "approve") void this.mergeStage.run(task, { why: "approved" });
       else {
         await this.moves.done(task, `PR left open for you to merge: ${task.pr}`, { notice: `Left ${task.id}'s PR open for you.`, news: `The user left ${task.id}'s PR open to merge by hand: ${task.pr}` });
         this.taskDone(task);

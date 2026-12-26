@@ -30,6 +30,16 @@ export type MergeWhy =
 /** A worker's turn in this merge's rebase that outlived a reload, with how the merge got there. */
 export type Joined = RebaseRejoin & { merge: MergeFlow };
 
+/** A held PR that Orbit is checking or rebasing now, and your approval if it lands meanwhile. */
+type HeldCheck = {
+  /** finishing: it's merged on GitHub. rebasing: it conflicts. gate: its rebase ended and it's back at the gate. */
+  at: "finishing" | "rebasing" | "gate";
+  /** The copy the rebase works on, from when the task shows as working. An approval is saved on it. */
+  task?: Task;
+  /** You approved it before there was a copy to save that on. */
+  approved?: boolean;
+};
+
 /** What the merge stage asks of the engine: the task's moves outside the merge. */
 export type MergeWork = {
   /** Orbit's own send-back for a required check that still fails after its reruns. */
@@ -107,6 +117,8 @@ export class MergeStage {
   private bases = new Map<string, string>();
   /** Waiting tasks a check or your approval has in hand, so two can't take the same one. */
   private claimed = new Set<string>();
+  /** Held PRs being checked or rebased. Each stays until the gate after its rebase ends, so an approval waits its turn. */
+  private heldChecks = new Map<string, HeldCheck>();
   /** Tasks whose merged PR has been finished, so it's done once. */
   private finished = new Set<string>();
   /** How often finishing a task's merged PR has failed. */
@@ -186,8 +198,8 @@ export class MergeStage {
     }
     let first: Task | undefined;
     for (const { id, pr } of waiting) {
-      if (states?.get(pr!)?.state !== "MERGED" || reload.draining || reload.closing || this.claimed.has(id)) continue;
-      this.claimed.add(id);
+      if (states?.get(pr!)?.state !== "MERGED" || reload.draining || reload.closing || this.taken(id)) continue;
+      const check = this.startCheck(id, "finishing");
       this.batched.add(id);
       try {
         const task = await store.load(id);
@@ -197,8 +209,8 @@ export class MergeStage {
         await reload.around("tidy", id, () => this.guard(task, "merged_outside", (m) => "Couldn't finish the merged PR. " + m, () => this.gate(task, "")));
         if (this.finished.has(id)) first ??= task;
       } finally {
-        this.claimed.delete(id);
         this.batched.delete(id);
+        this.endCheck(id, check);
       }
     }
     return first;
@@ -426,8 +438,12 @@ export class MergeStage {
   }
 
   private async approved(task: Task) {
-    // A held-PR check is already running the gate for this task, or has finished it, so this approval doesn't run it twice.
-    if (this.claimed.has(task.id) || this.finished.has(task.id)) return;
+    if (this.finished.has(task.id)) return;
+    const check = this.heldChecks.get(task.id);
+    if (check) return this.approvedDuring(task.id, check);
+    // An earlier approval is merging it already.
+    if (this.claimed.has(task.id)) return;
+    this.sayMerging(task);
     this.claimed.add(task.id);
     try {
       await this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
@@ -436,6 +452,55 @@ export class MergeStage {
         await this.gate(task, "", true);
       });
     } finally { this.claimed.delete(task.id); }
+  }
+
+  private sayMerging(task: Task) {
+    this.d.on.notice(`Merging ${task.id}'s PR as you asked.`);
+  }
+
+  /** You approved a held PR that Orbit is checking or rebasing. The approval waits for that to end, and the chat says so. */
+  private async approvedDuring(id: string, check: HeldCheck) {
+    if (check.approved || check.task?.approved) return;
+    log("engine", "approval_waits", { at: check.at }, id);
+    // The gate is already deciding without it, and a held PR needs a new approval.
+    if (check.at === "gate") return this.d.on.notice(`${id}'s PR was rebased and is at the merge gate again. If the gate holds it, approve it again.`);
+    this.d.on.notice(check.at === "finishing" ? `${id}'s PR is already merged on GitHub. Orbit is finishing the task.` : `Orbit is rebasing ${id}'s PR. It merges once that's done, as you asked.`);
+    if (check.task) await this.keepApproval(check.task);
+    else check.approved = true;
+  }
+
+  /** Saves your approval on the rebase's own copy, so a reload keeps it. Set at once, as the rebase may end during the save. */
+  private async keepApproval(task: Task) {
+    task.approved = true;
+    try { await this.d.moves.update(task); } catch (e) { logError("engine", "approval_unsaved", e, task.id); }
+  }
+
+  /** Takes a waiting task for a check of its PR. */
+  private startCheck(id: string, at: HeldCheck["at"]): HeldCheck {
+    const check: HeldCheck = { at };
+    this.claimed.add(id);
+    this.heldChecks.set(id, check);
+    return check;
+  }
+
+  /** The check is over. An approval it didn't use is tried now, if the PR is still held. */
+  private endCheck(id: string, check: HeldCheck) {
+    this.claimed.delete(id);
+    this.heldChecks.delete(id);
+    if (!check.approved) return;
+    // Not waited for: a merge finishes other merged PRs too, and this may be one of those.
+    void this.d.store.load(id).then((t) => (t?.stage === "merge" && t.status === "needs-you" ? this.approved(t) : undefined))
+      .catch((e) => logError("engine", "merge_held", e, id));
+  }
+
+  /** Whether a check, a rebase or your approval has the task. A rebase gives up its claim early, but not its check. */
+  private taken(id: string): boolean {
+    return this.claimed.has(id) || this.heldChecks.has(id);
+  }
+
+  /** Whether a check can take the task: it's held for you, and nothing else has it. */
+  private free(task: Task): boolean {
+    return task.stage === "merge" && task.status === "needs-you" && !this.taken(task.id);
   }
 
   /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit. Any other error blocks it. */
@@ -834,30 +899,45 @@ export class MergeStage {
         if (!view && tip) this.bases.set(on, "");
         if (view?.state === "MERGED") {
           const t = (await store.load(held.id)) ?? held;
-          if (t.stage !== "merge" || t.status !== "needs-you" || this.claimed.has(t.id)) continue;
-          this.claimed.add(t.id);
-          try { await this.gate(t, "", false); } finally { this.claimed.delete(t.id); }
+          if (!this.free(t)) continue;
+          const check = this.startCheck(t.id, "finishing");
+          try { await this.gate(t, "", false); } finally { this.endCheck(t.id, check); }
           continue;
         }
         if (!view || view.state !== "OPEN" || view.mergeable !== "CONFLICTING" || this.d.reload.draining) continue;
         const task = (await store.load(held.id)) ?? held;
         // Someone may have acted on it during the wait.
-        if (task.stage !== "merge" || task.status !== "needs-you" || this.claimed.has(task.id)) continue;
+        if (!this.free(task)) continue;
         const after = tip ? `origin/${on} moved` : "another merge";
-        this.claimed.add(task.id);
+        const check = this.startCheck(task.id, "rebasing");
         try {
           if (!(await this.d.rebase.originKept(task))) continue;
           this.toGate(task.id);
-          await moves.update(task, { status: "working" });
-        } finally { this.claimed.delete(task.id); }
-        this.d.on.answered?.(task.id, `Orbit is rebasing the PR after ${after}.`, "orbit");
-        const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
-        if (!r) continue;
-        if (!r.head) { await moves.update(task, { status: "needs-you" }); continue; }
-        const why = tip ? `origin/${on} moved to ${tip}, so this PR conflicted with its base.` : `${merged!.id}'s merge made this PR conflict with its base.`;
-        this.line(task, `${why} Orbit rebased it and pushed it.`);
-        await moves.update(task, { gate: undefined });
-        await this.gate(task, "", task.approved, r.head, true);
+          if (!(await moves.update(task, { status: "working" }))) continue;
+          this.claimed.delete(task.id);
+          // From here an approval goes on the task. One saved while it was still needs-you would be cleared.
+          check.task = task;
+          if (check.approved) {
+            check.approved = false;
+            await this.keepApproval(task);
+          }
+          this.d.on.answered?.(task.id, `Orbit is rebasing the PR after ${after}.`, "orbit");
+          const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
+          if (!r) continue;
+          if (r.head) {
+            const why = tip ? `origin/${on} moved to ${tip}, so this PR conflicted with its base.` : `${merged!.id}'s merge made this PR conflict with its base.`;
+            this.line(task, `${why} Orbit rebased it and pushed it.`);
+            await moves.update(task, { gate: undefined });
+          } else if (!task.approved) {
+            // Nothing was rebased. The task is held again, so an approval from here is tried when the check ends.
+            check.task = undefined;
+            await moves.update(task, { status: "needs-you" });
+            continue;
+          }
+          check.at = "gate";
+          if (task.approved) this.sayMerging(task);
+          await this.gate(task, "", task.approved, r.head, true);
+        } finally { this.endCheck(task.id, check); }
       } catch (e) {
         if (this.d.reload.paused(e)) { log("engine", "paused_for_reload", { stage: "merge" }, held.id); continue; }
         logError("engine", "rebase_held", e, held.id);
