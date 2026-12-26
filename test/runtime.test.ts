@@ -1190,6 +1190,8 @@ test("a task that needs a decision wakes the orchestrator at once, and the queue
   const { dir, r, a } = await started("balanced");
   await new TaskStore(dir).save({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"] });
   await r.engine.decide("T1-blocked-x0", "reject");
+  // The drop is judged while T2 still works, so it isn't news of an idle run. Judged after T2 stops, it would go out on its own.
+  await until(() => pendingIdle(dir).length === 0);
   expect(a.prompts).toEqual([]);
   const t2 = (await new TaskStore(dir).load("T2"))!;
   await r.engine.moves.block(t2, "needs a call");

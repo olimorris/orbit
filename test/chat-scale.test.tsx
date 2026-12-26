@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { App, chatEntries, chatSections, reuseSections } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
+import { renderUntil } from "./poll.ts";
 
 // A long chat must not make each new line cost the length of the chat (T155).
 const open: { renderer: { destroy(): void } }[] = [];
@@ -39,21 +40,29 @@ test("reuseSections hands back the old list when nothing changed", () => {
   expect(reuseSections(a, chatSections(chatEntries([...model.state.items], false)))).toBe(a);
 });
 
+/** The model with every read of a chat item counted, so a test can measure the work a change makes. */
+function countReads(model: ReturnType<typeof createModel>) {
+  let reads = 0;
+  const items = new Proxy(model.state.items, { get: (on, key) => { if (typeof key === "string" && /^\d+$/.test(key)) reads++; return Reflect.get(on, key); } });
+  const state = new Proxy(model.state, { get: (on, key) => (key === "items" ? items : Reflect.get(on, key)) });
+  return { model: { ...model, state }, during: (change: () => void) => { reads = 0; change(); return reads; } };
+}
+
 test("a new notice in a long chat is not slow, and the folded tool lines still show", async () => {
-  const model = longChat(400);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />, { width: 120, height: 30 });
+  const { model, during } = countReads(longChat(400));
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />, { width: 120, height: 60 });
   open.push(t);
-  await t.renderOnce();
-  const worst: number[] = [];
+  await renderUntil(t, (f) => f.includes("T399 passed review"));
+  const perItem: number[] = [];
   for (let i = 0; i < 5; i++) {
-    const at = performance.now();
-    model.notice("Update number " + i);
-    worst.push(performance.now() - at);
+    perItem.push(during(() => model.notice("Update number " + i)) / model.state.items.length);
     await t.renderOnce();
   }
-  // Before the fix this took about 0.5s with 1200 items, as every folded line scanned the whole chat. Now it's ms.
-  expect(Math.max(...worst)).toBeLessThan(150);
-  expect(t.captureCharFrame()).toContain("Update number 4");
+  // Each notice reads the whole chat about 6 times. When every folded line scanned the chat for its turn's tool calls, it
+  // was about 42 here and took 0.5s, so this counts reads. A busy machine changes the time a read takes, not the count.
+  expect(Math.max(...perItem)).toBeLessThan(15);
+  await renderUntil(t, (f) => f.includes("Update number 4"));
+  expect(t.captureCharFrame()).toContain("2 tool calls");
 });
 
 // The chat mounts only the sections near the viewport (T160).
@@ -67,7 +76,8 @@ const app = async (model: ReturnType<typeof createModel>, height = 30) => {
   await t.renderOnce();
   return t;
 };
-const settle = async (t: Mounted, n = 6) => { for (let i = 0; i < n; i++) { await t.renderOnce(); await Bun.sleep(5); } };
+// The render is last: after a sleep the renderer may be writing a frame of its own, when the screen can't be read (OutputBusy).
+const settle = async (t: Mounted, n = 6) => { for (let i = 0; i < n; i++) { await Bun.sleep(5); await t.renderOnce(); } };
 const scroller = (t: Mounted) => {
   const find = (n: Node): Node | undefined => (n.constructor.name.startsWith("ScrollBoxRenderable") ? n : n.getChildren().map(find).find(Boolean));
   return find(t.renderer.root as unknown as Node) as unknown as { scrollTop: number; scrollHeight: number; height: number; scrollTo(n: number): void };
@@ -79,7 +89,8 @@ test("a chat of 2000+ items mounts a small part of it and shows the last lines a
   const small = longChat(5);
   const t = await app(model);
   const base = await app(small);
-  await settle(t);
+  await renderUntil(base, (f) => f.includes("T4 passed review"));
+  await renderUntil(t, (f) => f.includes("T499 passed review"));
   const all = countNodes(t.renderer.root as unknown as Node);
   const few = countNodes(base.renderer.root as unknown as Node);
   // Without windowing each item is several renderables: 2000 items would be ~10000. Now it is a screen or three of them.

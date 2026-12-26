@@ -11,6 +11,7 @@ import { UsageLimitError } from "../src/acp/limits.ts";
 import { decidePermission, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { pollUntil } from "./poll.ts";
 
 // Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
 setDefaultTimeout(30_000);
@@ -1107,10 +1108,12 @@ test("antigravity: the session starts once its hook has refused a write, and the
   await session.prompt("review this");
   expect(text()).toBe("echo:RULES\n\nreview this");
   session.close();
-  for (let i = 0; i < 100 && (await Bun.file(join(hooks, ".agents/hooks.json")).exists()); i++) await Bun.sleep(50);
-  expect(await Bun.file(join(hooks, ".agents/hooks.json")).exists()).toBe(false);
+  await pollUntil(async () => !(await Bun.file(join(hooks, ".agents/hooks.json")).exists()));
   flushLog(); stopLog();
-  const proof = (await events_of(join(dir, "log.jsonl"))).find((l) => l.task === "T-proof" && l.event === "guard_proof");
+  // The log may still be writing this line in the background, which flushLog doesn't wait for.
+  const logged = async () => (await events_of(join(dir, "log.jsonl"))).find((l) => l.task === "T-proof" && l.event === "guard_proof");
+  await pollUntil(async () => !!(await logged()));
+  const proof = await logged();
   expect(proof).toMatchObject({ resumed: false, evidence: { tool: "write_file", decision: "deny" } });
 });
 

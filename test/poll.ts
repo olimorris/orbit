@@ -9,10 +9,16 @@ export async function pollUntil(done: () => boolean | Promise<boolean>, ms = 10_
 
 type Rendered = { renderOnce(): Promise<void>; captureCharFrame(): string };
 
-/** For TUI tests: renders until the predicate holds, then expects it true. It gets the current frame. */
+/**
+ * For TUI tests: renders until the predicate holds, then expects it true. It gets the current frame. The screen can't be
+ * read while the renderer writes a frame of its own (OutputBusy), such as just after a click, so then it's read again.
+ */
 export async function renderUntil(t: Rendered, done: (frame: string) => boolean, ms = 10_000, every = 5): Promise<void> {
   const end = Date.now() + ms;
-  const ok = () => done(t.captureCharFrame());
-  while (!ok() && Date.now() < end) { await Bun.sleep(every); await t.renderOnce(); }
-  expect(ok()).toBe(true);
+  const ok = () => {
+    try { return done(t.captureCharFrame()); } catch (e) { if (String(e).includes("OutputBusy")) return false; throw e; }
+  };
+  let held = ok();
+  while (!held && Date.now() < end) { await Bun.sleep(every); await t.renderOnce(); held = ok(); }
+  expect(held).toBe(true);
 }
