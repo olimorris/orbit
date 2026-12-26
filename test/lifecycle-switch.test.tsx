@@ -17,6 +17,7 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { App, type AppProps } from "../src/tui/app.tsx";
 import { createModel, type Model } from "../src/tui/model.ts";
 import { ladder } from "../src/tui/thread.tsx";
+import { colour } from "../src/tui/theme.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
@@ -254,7 +255,7 @@ test("the spec approval's dock names the lifecycle, and the key row has the key 
   const f = await t.frame();
   expect(f).toMatch(/┃ lifecycle +feature · s to switch/);
   expect(f).toContain("s switch lifecycle");
-  expect(f).toMatch(/feature  ✓?.*spec ── ○ build ── ○ review ── ○ merge/);
+  expect(f).toMatch(/◆ spec ── ○ build ── ○ review ── ○ merge {2,}feature/);
   expect(await t.press("?")).toMatch(/s\s+switch lifecycle/);
 });
 
@@ -284,7 +285,7 @@ test("past spec the name stays on the ladder at every stage, and s does nothing"
     const t = await render(thread({ stage, status }, { ask: false }));
     await t.frame();
     const f = await t.press("s");
-    expect(f).toMatch(/feature  . spec/);
+    expect(f).toMatch(/. spec ──.* {2,}feature/);
     expect(f).not.toContain("switch lifecycle");
   }
 });
@@ -314,20 +315,39 @@ test("a switch's line shows in a quiet thread with the new spec's ask open", asy
   expect(await t.frame()).toContain("· Switched to chore");
 });
 
-test("a short ladder line cuts the lifecycle name after the stages shrink, and never drops a glyph", () => {
+test("the lifecycle name is at the ladder's right end, before the agent", () => {
   const task: Task = { id: "T1", title: "Add a", stage: "build", status: "working", owned: [] };
+  const full = "✓ spec ── ▸ build ── ○ review ── ○ merge";
+  const line = (agent?: string) => ladder(task, agent, 100, "medium").map((r) => r.text).join("");
+  expect(line()).toBe(full + " ".repeat(100 - full.length - "medium".length) + "medium");
+  const both = "medium · claude (opus-5.6)";
+  expect(line("claude (opus-5.6)")).toBe(full + " ".repeat(100 - full.length - both.length) + both);
+  for (const agent of [undefined, "claude (opus-5.6)"]) expect(ladder(task, agent, 100, "medium").at(-1)!.fg).toBe(colour.dim);
+});
+
+test("a short ladder line drops the agent, then the lifecycle name, then shrinks the stages", () => {
+  const task: Task = { id: "T1", title: "Add a", stage: "build", status: "working", owned: [] };
+  const full = "✓ spec ── ▸ build ── ○ review ── ○ merge";
   const line = (width: number, agent?: string) => ladder(task, agent, width, "dependencies").map((r) => r.text).join("");
-  expect(line(100, "claude")).toMatch(/^dependencies {2}✓ spec ── ▸ build ── ○ review ── ○ merge +claude$/);
-  // The agent goes first.
-  expect(line(55, "claude (opus)")).toBe("dependencies  ✓ spec ── ▸ build ── ○ review ── ○ merge");
-  expect(line(45)).toBe("dependencies  ✓ ── ▸ build ── ○ ── ○");
-  expect(line(30)).toBe("dependencies  ✓─▸ build─○─○");
-  expect(line(22)).toBe("depend…  ✓─▸ build─○─○");
-  expect(line(18)).toBe("de…  ✓─▸ build─○─○");
+  const at = (room: number, agent?: string) => line(full.length + 2 + room, agent);
+  // The agent is cut, then dropped.
+  expect(at(25, "claude (opus)")).toBe(full + "  dependencies · claude (o…");
+  expect(at(18, "claude (opus)")).toBe(full + "  dependencies · cl…");
+  expect(at(17, "claude (opus)")).toBe(full + "       dependencies");
+  // Then the name.
+  expect(at(12, "claude (opus)")).toBe(full + "  dependencies");
+  expect(at(11)).toBe(full + "  dependenci…");
+  expect(at(3)).toBe(full + "  de…");
+  expect(at(2)).toBe(full);
+  expect(at(0)).toBe(full);
+  // Then the ladder, with nothing at the right.
+  expect(line(39, "claude")).toBe("✓ ── ▸ build ── ○ ── ○");
   expect(line(17)).toBe("✓─▸ build─○─○");
   expect(line(11)).toBe("✓─▸ bu…─○─○");
   for (let width = 11; width < 100; width++) {
-    expect(Bun.stringWidth(line(width))).toBeLessThanOrEqual(width);
-    expect(line(width).match(/[✓▸○]/g)).toHaveLength(4);
+    for (const agent of [undefined, "claude (opus)"]) {
+      expect(Bun.stringWidth(line(width, agent))).toBeLessThanOrEqual(width);
+      expect(line(width, agent).match(/[✓▸○]/g)).toHaveLength(4);
+    }
   }
 });

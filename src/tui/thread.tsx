@@ -502,10 +502,10 @@ export function threadHeader(task: Task, width: number, position?: string): Head
 export type Run = { text: string; fg?: string };
 
 /**
- * The header's second line, the ladder: every stage with its glyph, joined by ` ── `, and the agent right-aligned. In a
- * repo with lifecycles: the task's lifecycle name leads it. It never wraps. A short line cuts the agent with `…`, then
- * drops it. Then the ladder shrinks: the other stages lose their names, the joiners lose their spaces, the lifecycle
- * name is cut and then dropped, and last the current stage's name is cut. Every glyph stays.
+ * The header's second line, the ladder: every stage with its glyph, joined by ` ── `. At the right end, dim, the task's
+ * lifecycle name in a repo with lifecycles:, then the agent: `bugfix · claude`. It never wraps. A short line cuts the
+ * agent with `…` and drops it, then does the same to the name. Then the ladder shrinks: the other stages lose their
+ * names, the joiners lose their spaces, and last the current stage's name is cut. Every glyph stays.
  */
 export function ladder(task: Task, agent: string | undefined, width: number, lifecycle?: string): Run[] {
   const stages = stagesOf(task);
@@ -527,23 +527,16 @@ export function ladder(task: Task, agent: string | undefined, width: number, lif
     return runs;
   };
   const size = (runs: Run[]) => runs.reduce((n, r) => n + Bun.stringWidth(r.text), 0);
-  /** The ladder after the lifecycle's name, which gets `room` columns. */
-  const named = (runs: Run[], room = Infinity): Run[] => (lifecycle ? [{ text: clip(lifecycle, room), fg: colour.dim }, { text: "  ", fg: colour.dim }, ...runs] : runs);
-  const full = named(build("all", " ── "));
-  if (agent) {
-    const room = width - size(full) - 2;
-    const label = room >= Bun.stringWidth(agent) ? agent : room >= 3 ? clip(agent, room) : "";
-    if (label) return [...full, { text: " ".repeat(Math.max(2, width - size(full) - Bun.stringWidth(label))), fg: colour.dim }, { text: label, fg: colour.dim }];
-  }
+  const full = build("all", " ── ");
+  const room = width - size(full) - 2;
+  /** `text` in `cols` columns: whole, or at least two letters and the `…`, or nothing. */
+  const fit = (text: string, cols: number) => (cols >= Bun.stringWidth(text) ? text : cols >= 3 ? clip(text, cols) : "");
+  const lead = lifecycle ? `${lifecycle} · ` : "";
+  const shownAgent = agent ? fit(agent, room - Bun.stringWidth(lead)) : "";
+  const label = shownAgent ? lead + shownAgent : lifecycle ? fit(lifecycle, room) : "";
+  if (label) return [...full, { text: " ".repeat(width - size(full) - Bun.stringWidth(label)), fg: colour.dim }, { text: label, fg: colour.dim }];
   if (size(full) <= width) return full;
-  for (const runs of [named(build("current", " ── ")), named(build("current", "─"))]) if (size(runs) <= width) return runs;
-  const tight = build("current", "─");
-  if (lifecycle) {
-    // At least two letters and the `…`, or the name goes.
-    const room = width - size(tight) - 2;
-    if (room >= 3) return named(tight, room);
-    if (size(tight) <= width) return tight;
-  }
+  for (const runs of [build("current", " ── "), build("current", "─")]) if (size(runs) <= width) return runs;
   // The glyphs and joiners without the current name, then the name in what room is left.
   const bare = size(build("current", "─", 0));
   const cut = build("current", "─", Math.max(1, width - bare));
