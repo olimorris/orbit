@@ -16,7 +16,27 @@ orbit           # open the TUI
 
 `orbit init` writes:
 
-- `.orbit/workflow.yaml`. If `~/.config/orbit/workflow.yaml` exists, it is a copy of that file, and a run never reads it. Else it is the built-in template: `done.checks` holds the `test`, `typecheck` and `lint` scripts it finds in `package.json`. You approve each spec. The worker is Claude Sonnet, and two reviewers run, Claude Opus and Claude Sonnet. The merge policy is commented out, so you merge every PR.
+- `.orbit/workflow.yaml`. If `~/.config/orbit/workflow.yaml` exists, it is a copy of that file, and a run never reads it. Else it is the built-in template: `done.checks` holds the `test`, `typecheck` and `lint` scripts it finds in `package.json`. It sets no `advance`, so your [autonomy](configuration.md#autonomy) level decides who approves specs: you do, by default. The worker is Claude Sonnet, and two reviewers run, Claude Opus and Claude Sonnet. The merge policy is commented out, so you merge every PR.
 - `.orbit/config.json`. The orchestrator is Claude Opus, 3 workers run at once and the token budgets are 2,000,000 per task and 20,000,000 per run.
 
+Commit only `workflow.yaml`. `orbit init` adds `.orbit/config.json` and `.orbit/memory.md` to `.git/info/exclude`, so they stay your own.
+
 To look around with sample tasks and nothing running, use `orbit --demo`. `orbit --demo heavy` shows the worst case: 32 tasks, long titles and full threads. `orbit --demo halted` (or `spent`, `reloading`, `outdated`) opens with the header in that state.
+
+## Agents and logins
+
+Orbit never signs you in. It uses the login each agent already has:
+
+| Agent | Runs | Login |
+| --- | --- | --- |
+| Claude Code | Any role | Run `claude` and log in, or set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` |
+| Codex | Any role | Run `codex login`, or set `CODEX_API_KEY` |
+| Antigravity (`agy`) | Reviewer only | Run `agy` and log in |
+
+`orbit doctor` says whether each agent you use is logged in. For Antigravity it also says whether `agy` is on your PATH, and its version.
+
+**Adapters.** Orbit runs the Claude and Codex adapters from your PATH when they're there, so a global upgrade (a new model, say) needs no new Orbit. Otherwise it runs the copy it bundles. `orbit doctor` says which copy each agent runs and its version. A PATH copy that isn't the version Orbit pins gets a warning that it's untested, never a failure. With no PATH copy, doctor fails when the bundled one isn't the pinned version.
+
+**Antigravity** can read files and hand in its verdict, with no edits and no shell. Before each review Orbit makes it prove that its guard blocks a write, which takes one short prompt. The review doesn't start without that proof. A usage limit during the proof sends the review to the review stage's `fallback`, when one is set. Name it in any other role and `orbit doctor` fails the role and Orbit won't start it.
+
+**Gemini CLI** is known to Orbit but can run no role yet. No guard for it has been checked live, so `orbit doctor` fails any role that names it. [Findings](../findings.md) has the details, and [Adding an agent](adding-an-agent.md) says what a guard needs.

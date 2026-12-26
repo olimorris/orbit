@@ -52,6 +52,8 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 
 **cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
 
+<a id="a-tasks-commands"></a>
+
 ## A task's commands
 
 In a task's thread, press `/`. The reply input opens with a list of what you can do to that task. Typing `/` at the start of an empty reply shows it too.
@@ -74,6 +76,8 @@ The list works like the chat's: type to filter, `↑`/`↓` to move, `tab` to co
 - Approve and reject are keys only, so a slip in the list can't decide anything.
 - A reply you haven't sent stays in the input when you press `/`. Clear it with `ctrl+c` to see the list.
 
+<a id="changing-a-tasks-model"></a>
+
 ## Changing a task's model
 
 Say a worker is stuck on a model that's too small for the job. Open its task, type `/model` and press `enter`.
@@ -90,6 +94,10 @@ It works while the orchestrator is busy, and while the worker is mid-turn.
 One line in the thread says which happened. The thread's header shows the model that's really running, so it stays on the old one while a pick waits.
 
 The pick is for this task only and no config file changes. It survives a reload and a restart. A stage that hasn't started runs your pick from its first session. Switching the task's lifecycle clears its picks.
+
+The branch, worktree, spec and verdicts stay, and so do the other reviewers. A reviewer keeps the name it started with. A worker is listed until the task reaches a later build stage or merge, and a reviewer until the task moves past its stage.
+
+A worker you picked isn't replaced by `escalate` in its stage. A reviewer that hits its usage limit still goes to the review stage's `fallback`.
 
 An agent that can't take the role shows why and can't be opened. Antigravity can review but never build, for example. When nothing on the task has work left, `/model` says so on the line above the input.
 
@@ -108,7 +116,7 @@ Tasks opens on the task you were last on, so you can look at Chat or Orbit and c
 - `c` and `o` open the selected task's cost view or review, in Tasks.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
-On Chat, the cursor starts in the input, and is back there each time you come to the tab. A click on the rail, the history or a link never takes it away: only `esc` [leaves the input](#leaving-the-chats-input). Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Once a task has a PR, its number follows the task's ID in the rail, in its thread's header and in Orbit's chat lines about it: `T259 (#441)`. Click `#441` to open the PR in your browser. A chat line about several tasks shows only their IDs.
+On Chat, the cursor starts in the input, and is back there each time you come to the tab. A click on the rail, the history or a link never takes it away: only `esc` [leaves the input](#leaving-the-chats-input). Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Once a task has a PR, its number follows the task's ID in the rail, in its thread's header and in Orbit's chat lines about it: `T259 (#441)`. Click `#441` to open the PR in your browser. A chat line about several tasks shows only their IDs. Any other GitHub PR link in those lines shows as `↗ #113`, and a click on the number opens it.
 
 At merge, the task's last line in the rail ends in how the PR's GitHub checks are going. It updates by itself, whether Orbit is merging the PR or it waits for you:
 
@@ -118,6 +126,8 @@ At merge, the task's last line in the rail ends in how the PR's GitHub checks ar
 - `merge` alone: GitHub lists no checks, or Orbit couldn't read them. They also go when Orbit pushes a new commit, until GitHub has checks for it.
 
 `up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.orbit/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `orbit reset` leaves the file alone.
+
+<a id="leaving-the-chats-input"></a>
 
 ## Leaving the chat's input
 
@@ -133,7 +143,7 @@ On Chat, `esc` leaves the input, so you can read back with `j` and `k`. Your dra
 
 On Chat and Tasks, from 96 to 125 columns, the header's right end starts with `◧`: click it to show or hide the task list. The header's right end shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), `◧` where it applies and `? keys` always show. The Orbit tab has no `◧`, and neither does any tab at other widths.
 
-Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501).
+Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501). Rex shows it in its tab, for example.
 
 ### Notifications
 
@@ -195,6 +205,9 @@ Type `/` for Orbit's commands, followed by the orchestrator's own, such as Claud
 | `/restart` | Start Orbit again in full, once every running agent turn has ended. `/restart cancel` stops the wait. See [Reload](#reload) |
 | `/reload` | Start Orbit again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
 | `/new` or `/clear` | Empty the chat, which brings back the ORBIT logo, and start a fresh orchestrator conversation. `/resume` opens the one you left. Refused while the orchestrator is busy, Orbit is reloading or in the demo |
+| `/resume` | Go back to a [past conversation](#past-conversations) |
+| `/model` | Pick the orchestrator's [model and effort](#orchestrator-model) |
+| `/agents` | Pick the orchestrator's [agent](#orchestrator-model) |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
 | `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |
@@ -209,9 +222,30 @@ The agent's own MCP servers are the ones you set up in the agent itself: for Cla
 
 Picking one of the orchestrator's sends `/name args` to it as your message. Orbit's commands win a name clash.
 
+The `/` list also opens on a `/word` anywhere in the line, such as `please use /wor`. Mid-line it offers only the orchestrator's own commands and skills. `tab` or `enter` completes just that word, and `enter` then sends the line as a message. Orbit's commands run only when the whole line is the command.
+
 Start a line with `!` to run it as a shell command in the repo root. The orchestrator sees the output with your next message.
 
-Paste an image into the chat or a thread reply and it shows as `[Image N]`. Clipboard images need macOS. A pasted path to an image file works too. The agent you're writing to must accept images. Paste more than 10 lines of text and the input shows `[Pasted Text #N]`. The agent gets the whole text when you send. To read or edit the text first, paste it again straight after: the full text replaces the placeholder.
+Paste an image into the chat or a thread reply and it shows as `[Image N]`. N counts every image pasted this session, so it tells you roughly how much context you're sending. It carries on after `/reload` and starts again at 1 with `/new` or `/clear`. Clipboard images need macOS. A pasted path to an image file works too. The agent you're writing to must accept images. Paste more than 10 lines of text and the input shows `[Pasted Text #N]`. The agent gets the whole text when you send. To read or edit the text first, paste it again straight after: the full text replaces the placeholder.
+
+### Past conversations
+
+`/new` and `/clear` keep the chat you leave. `/resume` opens a window of this repo's past orchestrator conversations, newest first, each with when it was last used and your first message. It lists only those with the agent the orchestrator runs now, and leaves out the one you're in.
+
+`↑`/`↓` move, `enter` switches to the one you're on and `esc` closes. Its chat comes back and the orchestrator picks up its context. Tasks aren't affected. It's refused while the orchestrator is busy. A restart resumes the conversation you used last.
+
+### Orchestrator model
+
+`/model` and `/agents` open one picker for the orchestrator's agent, model and effort, with two views.
+
+- **Agents** (`/agents`) has a numbered row per agent. It says `checking…` while an agent's list is read, or why the agent can't be opened, such as not being logged in.
+- **Models** (`/model`) opens on the running agent's models, with the cursor on the running one and a `✓` after it. It lists the agent's first five models, and a `More models` row unfolds the rest in place.
+
+`↑`/`↓` move and `1`-`9` jump to a row. `→` or `enter` on an agent opens its models, and `←` goes back to the agents. `tab` cycles the effort shown under the list, `enter` on a model applies it and `esc` closes the picker with no change. A long list scrolls inside the panel, and the heading, effort line and keys stay in view.
+
+Changing only the model or effort sets it on the live session, so the chat and its context stay. Changing the agent starts a fresh conversation, like `/new`, and so does an agent that can't switch in its session.
+
+The pick writes no config. It survives `/reload` and `/new`, and `/restart` or quitting goes back to your config. It's refused while the orchestrator is busy or Orbit is reloading. Both are Orbit's own commands, so they take the place of an agent's own `/model` in the `/` list. After an update that adds the in-session switch, `/restart` loads it. Until then `/model` starts a fresh conversation.
 
 ## Reload
 
@@ -250,3 +284,15 @@ The line above the input shows the orchestrator's tokens and how full its contex
 Set `budget.task` and `budget.run` in `config.json`. There's no limit by default. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens, its helpers' and every [`orbit run`](named-workflows.md)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Orbit says so once per agent per run.
 
 The run budget counts from the last `orbit budget reset`. The baseline is kept in `.orbit/state/budget.json`. Token history and task budgets stay as they were.
+
+### What Orbit costs
+
+Orbit adds little to each session. Your lifecycle sets how many sessions a task runs. These figures were measured with Claude in December 2026, on one machine:
+
+- **Per session.** Orbit's own tools and prompts add about 1.7k to 2.3k tokens to a worker's, reviewer's or spec agent's session, and about 8k to the orchestrator's. On a small task that was 13% of the start-up tokens, about $0.06.
+- **Most of the start-up isn't Orbit's.** About 27k tokens of a plain Claude Code session is its own setup: its system prompt, built-in tools and your skills. Orbit gives each Claude role a trimmed tool set (read, search, `Bash` and web, plus edit tools for workers), which cuts about 7k from each stage session's start-up. Stage agents start with none of your [skills](configuration.md#settings), which saves about 10k more.
+- **Your repo's `AGENTS.md` or `CLAUDE.md`** is paid by every session too. Orbit's own cost 2.7k.
+- **Each stage runs its own session.** A spec agent, a worker and each reviewer get one each, so a task's cost grows with the stages you choose. Orbit's own fixed cost is the orchestrator's session. Against a single plain Claude Code run, a small task with an orchestrator, a worker and one reviewer cost 3.2x and a medium one 2.4x. That was before Orbit trimmed the tools and skills, and it hasn't been measured again.
+- **The process is what costs.** Plain Claude Code told to follow the same steps cost about the same as Orbit: $0.51 against $0.53 on a medium task. What Orbit adds is that the steps can't be skipped.
+
+The details are in [findings](../findings.md): "Session start-up tokens by source", "Orbit against plain Claude Code, 5 runs each" and "Plain Claude Code following Orbit's process".
