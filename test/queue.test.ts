@@ -802,7 +802,8 @@ test("a reload waits for the running turn, starts nothing new, and the next Orbi
   const held = gate();
   const h = harness(repo, { hold: { T1: held.p } }, { workers: 1 });
   await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
-  await until(() => h.seen.some((s) => s.task === "T1" && s.role === "worker"));
+  // Its turn runs once it has a prompt. A drain between the session and the prompt would stop T1 before its turn.
+  await until(() => h.seen.some((s) => s.task === "T1" && s.role === "worker" && s.prompts.length === 1));
   await h.engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt"] });
   await until(() => h.status("T2") === "queued");
   let drained = false;

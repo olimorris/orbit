@@ -4915,7 +4915,7 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
     ]);
     ask(45, "merge held by a rule far too long for the rail");
     ask(46, "blocked");
-    await settle(t);
+    await renderUntil(t, () => textOf(41) === "merge · ✓" && textOf(49) === "stopped by the halt");
     expect([41, 42, 43, 44, 46, 47].map(textOf)).toEqual(["merge · ✓", "merge · ✗", "merge · 3/5", "merge", "blocked · ✗", "build"]);
     expect(textOf(45)).toMatch(/^merge held[^\n]*… · ✓$/);
     expect(textOf(49)).toBe("stopped by the halt");
@@ -4929,8 +4929,10 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
     const at = t.captureCharFrame().split("\n")[line(43)]!;
     await t.mockMouse.click(at.indexOf("#43") + 2, line(43));
     expect(urls).toEqual([pr(43)]);
+    // The click has the renderer draw by itself, and the screen can't be read until it's done.
+    await renderUntil(t, () => textOf(43) === "merge · 3/5");
     await t.mockMouse.click(t.captureCharFrame().split("\n")[line(43) + 2]!.indexOf("3/5"), line(43) + 2);
-    await settle(t);
+    await renderUntil(t, () => model.state.thread === "T43");
     expect(urls).toEqual([pr(43)]);
     expect(model.state.thread).toBe("T43");
 
@@ -4938,14 +4940,14 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
     model.toggleDone();
     model.upsertTask(mk(41, "done", passed));
     model.upsertTask(mk(42, "dropped", failed));
-    await settle(t);
+    await renderUntil(t, (f) => f.includes("Done  2"));
     expect(line(41)).toBeGreaterThan(-1);
     for (const n of [41, 42]) expect(t.captureCharFrame().split("\n").slice(line(n), line(n) + 2).join("\n")).not.toMatch(/ · [✓✗]/);
     model.toggleDone();
 
     setIcons({ done: "OK", dropped: "NO", link: "->" });
     model.setTasks([mk(45, "needs-you", passed), mk(43, "working", failed)]);
-    await settle(t);
+    await renderUntil(t, () => textOf(43) === "merge · NO");
     expect(textOf(45)).toMatch(/^merge held[^\n]*… · OK$/);
     expect(textOf(43)).toBe("merge · NO");
     expect(Bun.stringWidth(t.captureCharFrame().split("\n")[line(45) + 2]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
@@ -5420,12 +5422,13 @@ test("a chat scrolled up with a plan question open stays put when you visit the 
 test("a held PR offers w, which opens its walkthrough in the thread's place until w or esc", async () => {
   const t = await setup(130, 40);
   t.model.openThread("T9");
-  await settle(t);
+  await renderUntil(t, (f) => f.includes("w walkthrough"));
   const thread = t.captureCharFrame();
   expect(thread).toContain("w walkthrough");
   expect(thread).not.toContain("Keep shared docs out of the overlap check");
   t.mockInput.pressKey("w");
-  await settle(t);
+  // The walkthrough's last line, with the dock gone.
+  await renderUntil(t, (f) => f.includes("src/tui/spinner.tsx") && !f.includes("┃"));
   const open = t.captureCharFrame();
   const at = ["1. Say why a task waits", "A queued task sat in the list", "src/engine/queue.ts", "return tasks.find", "for (const t of tasks) {", "2. Keep shared docs out of the overlap check", "3. Show the reason in the task list", "src/tui/spinner.tsx"].map((x) => open.indexOf(x));
   expect(at.every((x) => x >= 0)).toBe(true);
@@ -5434,13 +5437,13 @@ test("a held PR offers w, which opens its walkthrough in the thread's place unti
   expect(open).not.toContain("┃");
   expect(open).not.toMatch(BRIEF);
   t.mockInput.pressKey("w");
-  await settle(t);
+  await renderUntil(t, (f) => !t.model.state.walkOpen && !f.includes("Keep shared docs out"));
   expect(t.model.state.walkOpen).toBe(false);
   t.mockInput.pressKey("w");
-  await settle(t);
+  await renderUntil(t, (f) => f.includes("Keep shared docs out"));
+  // A lone esc counts only once the terminal has had time to send the rest of a longer key.
   t.mockInput.pressEscape();
-  await Bun.sleep(50);
-  await settle(t);
+  await renderUntil(t, (f) => !t.model.state.walkOpen && !f.includes("Keep shared docs out"));
   expect(t.model.state.walkOpen).toBe(false);
   expect(t.captureCharFrame()).not.toContain("Keep shared docs out");
 });
@@ -5611,7 +5614,8 @@ test("an open diff gains its syntax colours when its parser is ready, with no ke
   const t = await setup(130, 40);
   await openWalkthrough(t, [{ path: "arrives.py", lines: ["+return first"], numbers: [1] }, { path: "too.py", lines: ["+return second"], numbers: [1] }]);
   const text = String(RGBA.fromHex(colour.text!).toInts()), keyword = String(RGBA.fromHex(syntaxColour.keyword!).toInts());
-  expect(t.captureCharFrame()).toContain("+return first");
+  // Both files are asked for only after some file work of the parsers' own.
+  await renderUntil(t, (f) => f.includes("+return first") && net.urls.length === 2);
   expect(inkOf(t, "return first")).toBe(text);
   expect(net.urls).toHaveLength(2);
   net.answer();

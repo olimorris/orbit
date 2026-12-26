@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { chmod, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { getPriority, platform, tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { initLog, stopLog } from "../src/log.ts";
 import { deleteTrackingRef, reason } from "../src/tasks/git.ts";
 import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
+import { pollUntil } from "./poll.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 
 // Every test works in a repo made under the temp dir, never in Orbit's own.
@@ -201,15 +202,27 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 
 test("a check that runs past its time is stopped with all it started, and fails saying so", async () => {
   const dir = await repo();
-  // 3 seconds: the shell needs time to start and spawn its child on a busy machine, at a check's low priority.
-  const r = await runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.05);
+  // The time runs out when the test says so, once the shell has started its child, however long that takes.
+  const real = setTimeout;
+  let runOut: (() => void) | undefined;
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((f: () => void, ms?: number) => {
+    if (ms !== 0.05 * 60_000) return real(f, ms);
+    runOut = f;
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  let r: Awaited<ReturnType<typeof runCheck>>;
+  try {
+    const run = runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.05);
+    await pollUntil(async () => (await Bun.file(join(dir, "child")).text().catch(() => "")).endsWith("\n"));
+    runOut!();
+    r = await run;
+  } finally { timers.mockRestore(); }
   expect(r.ok).toBe(false);
   expect(r.output).toContain("started");
   expect(r.output).toContain("Timed out after 0.05 minutes, so Orbit stopped it.");
   const child = Number(await Bun.file(join(dir, "child")).text());
-  await Bun.sleep(50);
-  expect(alive(child)).toBe(false);
-}, 20_000);
+  await pollUntil(() => !alive(child));
+});
 
 test("a check runs in a session of its own, and a passing one leaves nothing running", async () => {
   const dir = await repo();
