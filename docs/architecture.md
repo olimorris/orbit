@@ -283,7 +283,7 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Orbit updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. News that a task ended (done, merged or dropped) is one of these: it has no move left, so it is queued, saved with the rest of the queue across a `/reload`, and read under "[Orbit updates]" at the top of the next prompt, whether a message, a reply or a Wake-up. The orchestrator can also call `list_tasks`.
 
-When the run goes idle, the orchestrator gets one Wake-up, at every autonomy level (ADR 0054). It says what ended, that nothing is running, and to start agreed work or ask what's next.
+When the run goes idle, the orchestrator gets one Wake-up, at every autonomy level (ADR 0055). It says what ended, that nothing is running, and to start agreed work or ask what's next.
 
 1. **Record.** `Moves` adds each task that ends, or stops with news that wakes the orchestrator, to `.orbit/state/idle-wake.json`.
 2. **Judge.** `Engine.pump` judges it once the queue has settled (`judgeIdle`, with `runIsIdle` in `src/tasks/moves.ts`). A blocked task or one that needs you isn't busy, and nor is one queued or held behind it. If anything is busy, the record is discarded. If the run is idle, the engine tells the runtime, which queues a turn.
