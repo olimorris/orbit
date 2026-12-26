@@ -186,7 +186,6 @@ const parent = process.env.ORBIT_SUPERVISOR_PID;
 const socket = parent && Number(parent) !== process.ppid ? undefined : process.env.ORBIT_SUPERVISOR;
 delete process.env.ORBIT_SUPERVISOR;
 delete process.env.ORBIT_SUPERVISOR_PID;
-delete process.env.ORBIT_RESTARTS;
 
 if ((cmd === undefined || cmd === "serve") && !socket) {
   if (cmd === "serve") {
@@ -205,6 +204,8 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
   for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
   process.exit(await supervise({ repo: process.cwd(), args: Bun.argv.slice(2) }));
 }
+// The supervisor reads this and deletes it itself. Nothing else here gets it.
+delete process.env.ORBIT_RESTARTS;
 
 /** Connects to the supervisor. Exits when the two can't talk, so Orbit starts again in full. */
 async function joinSupervisor(path: string) {

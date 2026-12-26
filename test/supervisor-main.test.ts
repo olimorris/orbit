@@ -241,6 +241,21 @@ test("a child that exits 76 stops the supervisor with 76, and its socket folder 
   expect(existsSync(join(path, ".."))).toBe(false);
 });
 
+test("only an orbit that nothing will restart says to start it again, and its child isn't told", async () => {
+  const dir = await tempRepo();
+  // Loaded by both processes. In the child, it notes what it was given and asks for a full restart.
+  const preload = join(dir, "restart.ts");
+  writeFileSync(preload, 'if (process.env.ORBIT_SUPERVISOR) { await Bun.write("given", process.env.ORBIT_RESTARTS ?? "unset"); process.exit(76); }\n');
+  for (const [restarts, said] of [["1", ""], [undefined, "Start Orbit again to carry on.\n"]] as const) {
+    const env = { ...process.env, HOME: dir, BUN_OPTIONS: `--preload ${preload}`, ORBIT_RESTARTS: restarts, ORBIT_SUPERVISOR: undefined, ORBIT_SUPERVISOR_PID: undefined };
+    const orbit = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env, stderr: "pipe" });
+    expect(await orbit.exited).toBe(76);
+    expect(await new Response(orbit.stderr).text()).toBe(said);
+    expect(readFileSync(join(dir, "given"), "utf8")).toBe("unset");
+    rmSync(join(dir, "given"));
+  }
+});
+
 test("a supervisor with another protocol makes the reloadable part say why and exit 76", async () => {
   const dir = await tempRepo();
   const path = `/tmp/rsm-${process.pid}`;
