@@ -11,7 +11,8 @@ import { UsageLimitError } from "../src/acp/limits.ts";
 import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
-import { TaskStore } from "../src/tasks/store.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { halt, lift } from "../src/halt/state.ts";
 import { savePendingChange } from "../src/config/change.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
@@ -1173,7 +1174,9 @@ test("the orchestrator picks relevant skills only with useRelevantSkills on, and
 });
 
 test("news of a dropped task wakes nobody, and rides in the next prompt after a message", async () => {
-  const { r, a } = await replying("balanced");
+  const { dir, r, a } = await started("balanced");
+  // Another task still runs, so the run isn't idle.
+  await new TaskStore(dir).save({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"] });
   await r.engine.decide("T1-blocked-x0", "reject");
   await Bun.sleep(50);
   expect(a.prompts).toEqual([]);
@@ -1184,7 +1187,7 @@ test("news of a dropped task wakes nobody, and rides in the next prompt after a 
 });
 
 test("a task that needs a decision wakes the orchestrator at once, and the queued drop news rides in that wake-up", async () => {
-  const { dir, r, a } = await replying("balanced");
+  const { dir, r, a } = await started("balanced");
   await new TaskStore(dir).save({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"] });
   await r.engine.decide("T1-blocked-x0", "reject");
   expect(a.prompts).toEqual([]);
@@ -1602,3 +1605,272 @@ test("update_memory shows a line in the chat, asks nothing, and no stage session
   expect(stages.join("\n")).not.toContain("#wk:work");
   expect(stages.join("\n")).not.toContain("[Orbit memory]");
 });
+
+// The idle wake-up: the run went idle, so the orchestrator is woken once.
+
+const IDLE = "The run is idle: nothing is running";
+/** T1 held at merge. It has no PR, or Orbit would ask GitHub about it. */
+const held = { stage: "merge", step: undefined, status: "needs-you" } as const;
+const other = (o: Partial<Task>): Task => ({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"], ...o });
+/** replying, once Orbit's start has restored the tasks, so it carries on none that a test saves as working. */
+async function started(level: string, task: Partial<Task> = {}) {
+  const h = await replying(level, { ...task, ...(task.status === "working" ? { status: "blocked" as const } : {}) });
+  await until(() => h.r.engine["resumed"]);
+  await h.r.engine.pump();
+  if (task.status === "working") await new TaskStore(h.dir).save({ ...(await new TaskStore(h.dir).load("T1"))!, status: "working" });
+  return h;
+}
+/** Ends T1 as you do when you leave its held PR open. */
+const leave = (r: Runtime) => r.engine.decide("T1-merge-x0", "reject");
+const pendingIdle = (dir: string) => new TaskStore(dir).idleWake().map((w) => w.id);
+/** Lets the queue settle and any wake-up it caused go out. */
+const settle = async (r: Runtime) => { await r.engine.pump(); await Bun.sleep(50); };
+
+for (const level of ["hands-on", "balanced", "hands-off"]) {
+  test(`at ${level}, the only task ending wakes the orchestrator once, with what ended and that nothing is running`, async () => {
+    const { dir, r, a } = await started(level, held);
+    await leave(r);
+    await until(() => a.prompts.length === 1);
+    expect(a.prompts[0]).toStartWith("[Orbit updates]\n");
+    expect(a.prompts[0]).toContain("- The user left T1's PR open");
+    expect(a.prompts[0]).toContain(`${IDLE}, and nothing queued can start. T1 (x) is done.`);
+    expect(a.prompts[0]).toContain("Start any agreed work that's left and doesn't need a task that's waiting. Its usual approvals");
+    expect(a.prompts[0]).toContain("Leave out roadmap items they haven't agreed, such as backlog notes. If you aren't sure about one, ask.");
+    expect(a.prompts[0]).toContain("ask what's next, with `ask_user` and no `id`");
+    a.end();
+    await r.idle();
+    // It started nothing, so it isn't told again.
+    await settle(r);
+    expect(a.prompts).toHaveLength(1);
+    expect(pendingIdle(dir)).toEqual([]);
+  });
+}
+
+test("a task that ends while other work runs or can start wakes nobody", async () => {
+  for (const next of [other({}), other({ status: "queued", after: ["T1"] })]) {
+    const { dir, r, a } = await started("balanced", held);
+    // Its build never starts, so it stays as it is.
+    r.engine["build"] = async () => {};
+    await new TaskStore(dir).save(next);
+    await leave(r);
+    await settle(r);
+    expect(a.prompts).toEqual([]);
+    expect(pendingIdle(dir)).toEqual([]);
+    void r.say("hi");
+    await until(() => a.prompts.length === 1);
+    expect(a.prompts[0]).toContain("left T1's PR open");
+    expect(a.prompts[0]).not.toContain(IDLE);
+    a.end();
+  }
+});
+
+test("tasks waiting on the user, blocked, or queued behind one don't keep the run from being idle", async () => {
+  const { dir, r, a } = await started("balanced", held);
+  const store = new TaskStore(dir);
+  await store.save(other({ status: "blocked", note: "n" }));
+  await store.save(other({ id: "T3", status: "needs-you" }));
+  await store.save(other({ id: "T4", status: "queued", after: ["T3"] }));
+  await leave(r);
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain(IDLE);
+  a.end();
+});
+
+test("the last running task's stop says the run is idle in its own wake-up, and an earlier stop doesn't", async () => {
+  const { dir, r, a } = await started("balanced", { status: "working" });
+  const store = new TaskStore(dir);
+  await store.save(other({}));
+  await r.engine.moves.block((await store.load("T1"))!, "No disk");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain("T1 is blocked at build: No disk");
+  expect(a.prompts[0]).not.toContain(IDLE);
+  a.end();
+  await r.idle();
+  await r.engine.moves.block((await store.load("T2"))!, "No net");
+  await settle(r);
+  expect(a.prompts).toHaveLength(2);
+  expect(a.prompts[1]).toContain("T2 is blocked at build: No net");
+  expect(a.prompts[1]).toContain(`${IDLE}, and nothing queued can start. T2 (y) is blocked.`);
+  expect(a.prompts[1]).not.toContain("held PR");
+  a.end();
+  await r.idle();
+  await settle(r);
+  expect(a.prompts).toHaveLength(2);
+});
+
+test("a held PR's idle wake-up keeps to one line about the PR, and still lets agreed work start", async () => {
+  const { dir, r, a } = await started("hands-off", { status: "working", stage: "merge" });
+  const t = (await new TaskStore(dir).load("T1"))!;
+  await r.engine.moves.hold(t, { note: "big", gate: { checks: [], reasons: [] }, text: "", news: "T1's PR is held. Say one line only about this PR." });
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain("Say one line only about this PR.");
+  expect(a.prompts[0]).toContain(IDLE);
+  expect(a.prompts[0]).toContain("One line is all to say about the held PR. That doesn't stop you from starting other agreed work.");
+  a.end();
+});
+
+test("with a plan question open, the idle wake-up says so and doesn't ask for another", async () => {
+  const { r, a } = await started("balanced", held);
+  r.engine.askPlan("Which one first?", ["a", "b"]);
+  await leave(r);
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain("Your plan question is still open for the user, so don't ask another.");
+  expect(a.prompts[0]).toContain("Start any agreed work that's left");
+  expect(a.prompts[0]).not.toContain("with `ask_user` and no `id`");
+  a.end();
+});
+
+test("a message that carries the idle news leaves no wake-up to follow", async () => {
+  const { dir, r, a } = await started("balanced", held);
+  void r.say("one");
+  await until(() => a.prompts.length === 1);
+  void r.say("two");
+  await leave(r);
+  await settle(r);
+  a.end();
+  await until(() => a.prompts.length === 2);
+  expect(a.prompts[1]).toContain(IDLE);
+  expect(a.prompts[1]).toEndWith("two");
+  a.end();
+  await r.idle();
+  await settle(r);
+  expect(a.prompts).toHaveLength(2);
+  expect(pendingIdle(dir)).toEqual([]);
+});
+
+test("work started in the turn before it discards a queued idle wake-up", async () => {
+  const { dir, r, a } = await started("balanced", held);
+  void r.say("drop it, then do b");
+  await until(() => a.prompts.length === 1);
+  await r.engine.dropTask("T1", "not wanted");
+  await new TaskStore(dir).save(other({}));
+  a.end();
+  await r.idle();
+  await settle(r);
+  expect(a.prompts).toHaveLength(1);
+  expect(pendingIdle(dir)).toEqual([]);
+});
+
+test("a task the orchestrator dropped itself still makes an idle wake-up that names it", async () => {
+  const { r, a } = await started("balanced");
+  await r.engine.dropTask("T1", "not wanted");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain(IDLE);
+  expect(a.prompts[0]).toContain("T1 (x) was dropped.");
+  a.end();
+});
+
+test("a halt holds the idle wake-up back, and lifting it sends it", async () => {
+  const { dir, r, a } = await started("balanced", held);
+  halt(dir);
+  await leave(r);
+  await settle(r);
+  expect(a.prompts).toEqual([]);
+  // Another prompt doesn't say it either.
+  void r.say("hi");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toContain("left T1's PR open");
+  expect(a.prompts[0]).not.toContain(IDLE);
+  a.end();
+  await r.idle();
+  expect(pendingIdle(dir)).toEqual(["T1"]);
+  lift(dir);
+  await until2(() => a.prompts.length === 2);
+  expect(a.prompts[1]).toContain(IDLE);
+  expect(a.prompts[1]).toContain("T1 (x) is done.");
+  a.end();
+});
+
+test("work that starts once a halt is lifted discards the idle wake-up", async () => {
+  const { dir, r, a } = await started("balanced", held);
+  halt(dir);
+  await leave(r);
+  await settle(r);
+  expect(pendingIdle(dir)).toEqual(["T1"]);
+  await new TaskStore(dir).save(other({}));
+  lift(dir);
+  await until2(() => pendingIdle(dir).length === 0);
+  await settle(r);
+  expect(a.prompts).toEqual([]);
+});
+
+for (const how of ["raised", "reset"]) {
+  test(`a spent budget.run holds the idle wake-up back until it's ${how}`, async () => {
+    const { dir, r, a } = await started("balanced", held);
+    const store = new TaskStore(dir);
+    const budget = (run: number) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ budget: { run } }));
+    store.addOrchestratorTokens({ input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 });
+    await budget(500);
+    await leave(r);
+    await settle(r);
+    await Bun.sleep(2100);
+    expect(a.prompts).toEqual([]);
+    expect(pendingIdle(dir)).toEqual(["T1"]);
+    if (how === "raised") await budget(5000);
+    else store.saveBaseline(await store.lifetimeTokens());
+    await until2(() => a.prompts.length === 1);
+    expect(a.prompts[0]).toContain(IDLE);
+    a.end();
+  });
+}
+
+test("an idle wake-up not yet sent survives a quit and a reload, is sent once, and isn't sent by the Orbit after", async () => {
+  for (const reload of [false, true]) {
+    const dir = await repo();
+    const store = new TaskStore(dir);
+    await store.save(other({ id: "T1", title: "x", ...held }));
+    const first = supervisor([orchestratorSession]);
+    const one = await start(dir, first);
+    void one.say("hi");
+    await until(() => first.prompts.length === 1);
+    // The turn is still running, so the wake-up is queued behind it.
+    await leave(one);
+    await settle(one);
+    if (reload) await one.reload();
+    one.stop();
+    running.splice(0);
+    expect(pendingIdle(dir)).toEqual(["T1"]);
+
+    const second = supervisor([orchestratorSession]);
+    const two = await start(dir, second);
+    await two.engine.resume();
+    await until(() => second.prompts.length === 1);
+    expect(second.prompts[0]).toContain(`${IDLE}, and nothing queued can start. T1 (x) is done.`);
+    second.end();
+    await two.idle();
+    await settle(two);
+    expect(second.prompts).toHaveLength(1);
+    two.stop();
+    running.splice(0);
+
+    const third = supervisor([orchestratorSession]);
+    const three = await start(dir, third);
+    await three.engine.resume();
+    await settle(three);
+    expect(third.prompts).toEqual([]);
+    three.stop();
+    running.splice(0);
+  }
+});
+
+test("a task that ends while Orbit drains for a restart is told by the next Orbit", async () => {
+  const { dir, r, a } = await started("balanced", held);
+  const wait = r.restart();
+  await leave(r);
+  await settle(r);
+  if ("done" in wait) await wait.done;
+  expect(a.prompts).toEqual([]);
+  r.stop();
+  running.splice(0);
+  const next = agent();
+  await start(dir, undefined, async () => next.session);
+  await until(() => next.prompts.length === 1);
+  expect(next.prompts[0]).toContain("T1 (x) is done.");
+  next.end();
+});
+
+/** The halt and budget watcher looks every 2 seconds, so these wait longer than until. */
+async function until2(check: () => unknown) {
+  for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(25);
+  expect(check()).toBeTruthy();
+}

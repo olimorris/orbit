@@ -81,6 +81,30 @@ export function movesText(task: Task): string {
  */
 export const DECIDES = `This one comes to you first, and you decide it for the user. It's routine when a move you have answers it, the answer stays inside the approved spec and brief, and it can be undone before merge. Then make the move. If it isn't routine, call ask_user. If you do neither, it goes to the user.`;
 
+/**
+ * Whether nothing is working or able to start. A task that's blocked or waiting on the user isn't busy, and nor is one
+ * that waits for it, queued or held behind a main fix. A halted task is busy: it carries on when the halt is lifted.
+ */
+export function runIsIdle(all: Task[]): boolean {
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const open = (id: string) => { const t = byId.get(id); return t && t.status !== "done" && t.status !== "dropped" ? [t] : []; };
+  const busy = (t: Task, behind: string[] = []): boolean => {
+    // Tasks that wait on each other never start.
+    if (behind.includes(t.id)) return false;
+    const waitsFor = t.status === "queued" ? (t.after ?? []) : t.status === "working" && t.heldBy ? [t.heldBy] : [];
+    if (t.status === "queued" || t.status === "working") return waitsFor.flatMap(open).every((d) => busy(d, [...behind, t.id]));
+    return t.status === "blocked" && !!t.halted;
+  };
+  return !all.some((t) => busy(t));
+}
+
+/** How a task ended or stopped, for the idle wake-up. */
+function ending(task: Task): string {
+  const name = `${task.id} (${task.title})`;
+  if (task.status === "needs-you") return task.stage === "merge" ? `${name} has its PR held for the user` : `${name} is waiting on the user`;
+  return `${name} ${task.status === "dropped" ? "was dropped" : task.status === "blocked" ? "is blocked" : "is done"}`;
+}
+
 type Deps = {
   repo: string;
   store: TaskStore;
@@ -169,7 +193,7 @@ export class Moves {
 
   /** Drop: the task ends without merging. Orbit frees what it holds, closes its open PR and deletes its remote branch. */
   async drop(task: Task, note: string, said: Said) {
-    await this.update(task, { status: "dropped", note, question: undefined });
+    if (await this.update(task, { status: "dropped", note, question: undefined })) this.ended(task);
     this.tell(task, said);
     await this.d.cleanUp(task);
     await this.closePr(task);
@@ -177,8 +201,22 @@ export class Moves {
 
   /** Done: the task ends with its work merged or left for you. extra is saved with it. */
   async done(task: Task, note: string, said: Said, extra: Partial<Task> = {}) {
-    await this.update(task, { ...extra, status: "done", note });
+    if (await this.update(task, { ...extra, status: "done", note })) this.ended(task);
     this.tell(task, said);
+  }
+
+  /**
+   * A task ended or stopped, so the run may be idle. The engine judges that once the queue has settled. Call it just
+   * before the news goes out, with no await between, so a prompt that says the run is idle carries the news too.
+   */
+  private ended(task: Task) {
+    this.d.store.addIdleWake({ id: task.id, what: ending(task), ...(task.stage === "merge" && task.status === "needs-you" ? { held: true } : {}) });
+  }
+
+  /** News of a stopped task that wakes the orchestrator. */
+  private wake(task: Task, news: string, stopped?: string) {
+    this.ended(task);
+    this.d.on.update?.(news, true, task.id, undefined, stopped);
   }
 
   /**
@@ -208,14 +246,16 @@ export class Moves {
   private stopped(task: Task, post: () => void, news: string, wake: boolean, final = false) {
     if (this.level() !== "hands-off" || final || !allows(task, "send_back")) {
       post();
-      this.d.on.update?.(news, wake, task.id);
+      if (wake) this.wake(task, news);
+      else this.d.on.update?.(news, false, task.id);
       return;
     }
     const token = `${Date.now().toString(36)}${(handing++).toString(36)}`;
     this.handed.set(task.id, { token, stage: task.stage, status: task.status, post });
     log("engine", "handed_to_orchestrator", { stage: task.stage, status: task.status }, task.id);
     this.d.on.delegated?.(task.id, true);
-    this.d.on.update?.(`${news}\n\n${DECIDES}`, wake, task.id, undefined, token);
+    if (wake) this.wake(task, `${news}\n\n${DECIDES}`, token);
+    else this.d.on.update?.(`${news}\n\n${DECIDES}`, false, task.id, undefined, token);
   }
 
   private level = (): Autonomy => this.d.level?.() ?? "balanced";
@@ -247,7 +287,7 @@ export class Moves {
   async awaitApproval(task: Task, approval: Approval) {
     if (!(await this.update(task, { stage: "build", step: approval.stage, status: "needs-you", note: `Approve the ${approval.stage} stage` }))) return;
     this.stageCard(task, approval);
-    this.d.on.update?.(`${task.id} needs the user: approve its ${approval.stage} stage.`, true, task.id);
+    this.wake(task, `${task.id} needs the user: approve its ${approval.stage} stage.`);
   }
 
   /** The approval the task is waiting for, if it's waiting for one. */
@@ -271,7 +311,7 @@ export class Moves {
   async hold(task: Task, h: { note: string; gate: GateEvidence; text: string; news: string }) {
     await this.update(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate });
     this.heldCard(task, h.text);
-    this.d.on.update?.(h.news, true, task.id);
+    this.wake(task, h.news);
   }
 
   /** The orchestrator's question about a stopped task: saved on it, and posted in place of what it was waiting with. */
@@ -360,7 +400,7 @@ export class Moves {
   private tell(task: Task, said: Said) {
     if (said.answered) this.d.on.answered?.(task.id, said.answered);
     this.d.on.notice(said.notice, said.tone);
-    // News of a task that ended is queued for the orchestrator's next prompt. No move is left, so it doesn't wake it.
+    // News of a task that ended is queued for the orchestrator's next prompt. No move is left, so it doesn't wake it. If the run is idle, the engine does.
     if (said.news) this.d.on.update?.(said.news, false, task.id);
   }
 

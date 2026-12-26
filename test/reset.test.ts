@@ -18,7 +18,7 @@ async function usedRepo() {
   const state = join(repo, ".orbit/state");
   mkdirSync(join(state, "tasks/T1"), { recursive: true });
   mkdirSync(join(state, "knowledge"), { recursive: true });
-  for (const f of ["tasks/T1/task.json", "orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "knowledge/note.md"]) writeFileSync(join(state, f), "{}");
+  for (const f of ["tasks/T1/task.json", "orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "idle-wake.json", "knowledge/note.md"]) writeFileSync(join(state, f), "{}");
   writeFileSync(join(repo, "ROADMAP.md"), "# plan");
   return repo;
 }
@@ -30,7 +30,7 @@ test("reset lists what it removes, removes it, and keeps knowledge and the roadm
   expect(plan.branches.sort()).toEqual(["orbit/t1-add-a", "orbit/t2-old"]);
   expect(plan.branches).not.toContain("orbit/tweaks");
   expect(plan.branches).not.toContain("keep-me");
-  expect(plan.files).toEqual([".orbit/state/tasks", ".orbit/state/worktrees", ".orbit/state/orchestrator.json", ".orbit/state/log.jsonl", ".orbit/state/merges.jsonl", ".orbit/state/budget.json"]);
+  expect(plan.files).toEqual([".orbit/state/tasks", ".orbit/state/worktrees", ".orbit/state/orchestrator.json", ".orbit/state/log.jsonl", ".orbit/state/merges.jsonl", ".orbit/state/budget.json", ".orbit/state/idle-wake.json"]);
   expect(describe(repo, plan).join("\n")).toContain(".orbit/state/budget.json");
   expect(describe(repo, plan).join("\n")).toContain("local branch orbit/t2-old");
   await reset(repo, plan);

@@ -3,13 +3,15 @@ date: 2026-12-06
 topics: ["orchestrator"]
 paths: ["src/runtime.ts", "src/mcp/server.ts", "prompts/orchestrator.md"]
 supersedes: [4]
-amended_by: [16, 19, 39]
+amended_by: [16, 19, 39, 54]
 ---
 # Wake the orchestrator from Orbit
 
 ## Status
 
 Where a wake-up is answered is superseded by [0016](0016-answer-wake-ups-in-the-chat.md): in the chat, not the task's thread.
+
+When a task wakes the orchestrator is changed by [0054](0054-wake-the-orchestrator-when-the-run-goes-idle.md): a task that ends wakes it only when the run goes idle.
 
 ## Context
 

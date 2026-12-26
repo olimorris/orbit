@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type Listener } from "../src/tasks/engine.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import { MAX_ROUNDS, Moves, allowedMoves, cardId, cardKind, movesText, parseCardId, type Move } from "../src/tasks/moves.ts";
+import { MAX_ROUNDS, Moves, allowedMoves, runIsIdle, cardId, cardKind, movesText, parseCardId, type Move } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { addWaiver } from "../src/tasks/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
@@ -305,4 +305,47 @@ test("the engine refuses a move exactly when allowedMoves leaves it out", async 
             if (said.includes(through) !== allowedMoves(t).moves.includes(move)) wrong.push(`${move} ${stage} ${status} ${sentBack} ${!!question}: ${said}`);
           }
   expect(wrong).toEqual([]);
+});
+
+test("the run is idle only when nothing is working or able to start", () => {
+  const t = (id: string, status: Task["status"], o: Partial<Task> = {}) => task({ id, status, ...o });
+  const idle: Task[][] = [
+    [],
+    [t("T1", "done"), t("T2", "dropped")],
+    [t("T1", "needs-you"), t("T2", "blocked")],
+    // Queued behind one that waits, however far down.
+    [t("T1", "needs-you"), t("T2", "queued", { after: ["T1"] }), t("T3", "queued", { after: ["T2"] })],
+    [t("T1", "blocked"), t("T2", "done"), t("T3", "queued", { after: ["T2", "T1"] })],
+    // A merge held behind a fix that waits.
+    [t("T1", "working", { stage: "merge", heldBy: "T2" }), t("T2", "blocked", { mainFix: true })],
+  ];
+  const busy: Task[][] = [
+    [t("T1", "working"), t("T2", "blocked")],
+    [t("T1", "queued")],
+    [t("T1", "done"), t("T2", "queued", { after: ["T1"] })],
+    // The queue is about to block it, and that tells the orchestrator.
+    [t("T1", "dropped"), t("T2", "queued", { after: ["T1"] })],
+    [t("T1", "blocked", { halted: true })],
+    [t("T1", "working", { stage: "merge", heldBy: "T2" }), t("T2", "working", { mainFix: true })],
+    [t("T1", "working", { stage: "merge", heldBy: "T2" }), t("T2", "done", { mainFix: true })],
+  ];
+  expect(idle.map(runIsIdle)).toEqual(idle.map(() => true));
+  expect(busy.map(runIsIdle)).toEqual(busy.map(() => false));
+});
+
+test("a task that ends or stops is recorded for the idle wake-up, and a quiet block or a refused save isn't", async () => {
+  const h = await setup();
+  const said = { notice: "n", news: "x" };
+  await h.moves.done(task(), "", said);
+  await h.moves.drop(task({ id: "T2" }), "", said);
+  await h.moves.block(task({ id: "T3" }), "No disk");
+  await h.moves.hold(task({ id: "T4" }), { note: "big", gate: { checks: [], reasons: [] }, text: "", news: "held" });
+  await h.moves.block(task({ id: "T5" }), "No net", { quiet: true });
+  await h.moves.done(task({ id: "T2" }), "", said);
+  expect(h.store.idleWake().map(({ id, what, held }) => ({ id, what, held }))).toEqual([
+    { id: "T1", what: "T1 (Add a) is done", held: undefined },
+    { id: "T2", what: "T2 (Add a) was dropped", held: undefined },
+    { id: "T3", what: "T3 (Add a) is blocked", held: undefined },
+    { id: "T4", what: "T4 (Add a) has its PR held for the user", held: true },
+  ]);
 });

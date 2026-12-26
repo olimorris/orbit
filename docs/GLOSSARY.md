@@ -108,8 +108,12 @@ One unit of work that moves through the **Lifecycle**, with its own **Spec**, br
 _Avoid_: job, ticket, issue, MCP task
 
 **Wake-up**:
-A turn Orbit starts on the **Orchestrator** when a **Task** stops (done, dropped, blocked or waiting on the **User**), with the news in "[Orbit updates]". Its answer goes in that task's **Thread**.
+A turn Orbit starts on the **Orchestrator** when a **Task** is blocked or needs a decision from the **User**, or when the run goes **Idle**, with the news in "[Orbit updates]". A task that ends while others run causes none. Its answer goes in the **Chat**.
 _Avoid_: notification, MCP task
+
+**Idle**:
+The run is idle when a **Task** has ended or stopped, nothing is working and nothing queued can start. A task that's blocked or waiting on the **User** isn't work, and nor is one queued behind it. The **Orchestrator** gets one **Wake-up** for it.
+_Avoid_: finished, stalled
 
 **Brief**:
 The short description of a **Task** the **Orchestrator** hands the **Spec agent**.

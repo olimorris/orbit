@@ -374,6 +374,8 @@ The orchestrator can recreate a task that needs a fresh start (`recreate_task`).
 
 At every level, merging stays with code. The orchestrator never merges a held PR.
 
+At every level, Orbit also wakes the orchestrator once when the run goes idle: a task has ended or stopped, nothing is running and nothing queued can start. The orchestrator starts the work you've agreed that's left, with the level's usual approvals. If there's none, it tells you the run is finished and asks what's next. It doesn't start roadmap items you haven't agreed. While the run is halted or `budget.run` is spent, the wake-up waits until you lift the halt, or raise or reset the budget. A task that ends while others run wakes nobody.
+
 `autonomy` says how involved you are. It fills every switch below that you left unset:
 
 | Switch | `hands-on` | `balanced` (default) | `hands-off` |

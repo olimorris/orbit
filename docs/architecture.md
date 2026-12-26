@@ -61,6 +61,7 @@ A worker's pick beats `escalate` in its stage. A reviewer that hits its usage li
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
 | The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json` |
+| What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
 | Tasks and Threads | `.orbit/state/tasks/` |
@@ -281,6 +282,14 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 ### News for the orchestrator
 
 The engine reports what happens to tasks as updates. An update that needs the orchestrator, such as a task that stops, starts a Wake-up: a turn whose prompt starts with "[Orbit updates]" (ADR 0012). Its answer goes in the Chat (ADR 0016). Other updates wait for the next turn. News that a task ended (done, merged or dropped) is one of these: it has no move left, so it is queued, saved with the rest of the queue across a `/reload`, and read under "[Orbit updates]" at the top of the next prompt, whether a message, a reply or a Wake-up. The orchestrator can also call `list_tasks`.
+
+When the run goes idle, the orchestrator gets one Wake-up, at every autonomy level (ADR 0054). It says what ended, that nothing is running, and to start agreed work or ask what's next.
+
+1. **Record.** `Moves` adds each task that ends, or stops with news that wakes the orchestrator, to `.orbit/state/idle-wake.json`.
+2. **Judge.** `Engine.pump` judges it once the queue has settled (`judgeIdle`, with `runIsIdle` in `src/tasks/moves.ts`). A blocked task or one that needs you isn't busy, and nor is one queued or held behind it. If anything is busy, the record is discarded. If the run is idle, the engine tells the runtime, which queues a turn.
+3. **Send.** The turn judges again just before its prompt goes (`Engine.idleNow`), then clears the record. So the first prompt to go carries the idle news, whether that's a stop's own Wake-up, your message or the queued turn. A turn that then finds nothing to say sends nothing.
+
+While the run is halted or `budget.run` is spent, the record is kept and no prompt says the run is idle. Lifting a halt pumps the queue. A raised or reset budget is seen by the runtime's 2-second watcher (`Engine.carryOnIfFree`), which pumps it too. A drain skips the pump, so the next Orbit judges the record when it resumes.
 
 At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, usage limit, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
 

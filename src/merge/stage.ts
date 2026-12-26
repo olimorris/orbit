@@ -772,7 +772,7 @@ export class MergeStage {
     await this.markReady(task);
     // Read first, so nothing waits between the task showing as held and its message.
     const text = await this.d.moves.heldMessage(task, gate);
-    const news = `${await this.outcome(task)} and its PR is open: ${task.pr}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`;
+    const news = `${await this.outcome(task)} and its PR is open: ${task.pr}. Orbit's merge gate held it for the user. The task's thread shows them why. Say one line only about this PR: merge, or don't and why.`;
     await this.d.moves.hold(task, { note: trim(why, 200), gate, text, news });
   }
 

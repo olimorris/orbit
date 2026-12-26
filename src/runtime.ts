@@ -24,7 +24,7 @@ import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { movesText } from "./tasks/moves.ts";
-import { TaskStore, buildStageAt, counted, reviewerKey, reviewerSeats, workerKey } from "./tasks/store.ts";
+import { TaskStore, buildStageAt, counted, reviewerKey, reviewerSeats, workerKey, type IdleWake } from "./tasks/store.ts";
 import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { ignoreOrbitFiles, stopChecks } from "./tasks/git.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
@@ -276,10 +276,24 @@ const toldNoCompactFor = (repo: string, session: string | undefined) => {
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
 /** What a wake-up asks for. A helper's news says for itself what to do with it, since the user hasn't seen that. */
-function wakeUp(news: News[]): string {
+function wakeUp(news: News[], idle: IdleWake[]): string {
   const helpers = news.filter((n) => n.helper).length;
   if (helpers && helpers === news.length) return "Answer in a few lines.";
+  if (idle.length) return `Then tell the user in a line or two what ${news.length ? "this means" : "ended"} and what you started, if anything. Orbit's own note about each task is already in front of them, so don't repeat it.`;
   return `Tell the user in a line or two what ${helpers ? "the other updates mean" : "this means"} and what happens next, if anything. Orbit's own ${helpers ? "notes about those are" : "note about it is"} already in front of them, so don't repeat ${helpers ? "them" : "it"}.`;
+}
+
+/** What the orchestrator is told when the run is idle. It judges what's agreed: Orbit never reads the roadmap for that. asking: a plan question is open, so it can't ask another. */
+function idleText(idle: IdleWake[], asking: boolean): string {
+  return [
+    `- The run is idle: nothing is running, and nothing queued can start. ${idle.map((w) => w.what).join(". ")}.`,
+    "  - Start any agreed work that's left and doesn't need a task that's waiting. Its usual approvals at this autonomy level still apply.",
+    `  - Agreed means the user has said yes to it. Leave out roadmap items they haven't agreed, such as backlog notes. If you aren't sure about one, ${asking ? "leave it out and say so" : "ask"}.`,
+    asking
+      ? "  - Your plan question is still open for the user, so don't ask another. If no agreed work is left, just tell them the run is finished."
+      : "  - If no agreed work is left, tell the user the run is finished and ask what's next, with `ask_user` and no `id`.",
+    ...(idle.some((w) => w.held) ? ["  - One line is all to say about the held PR. That doesn't stop you from starting other agreed work."] : []),
+  ].join("\n");
 }
 
 /** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
@@ -524,13 +538,12 @@ export async function startRuntime(opts: {
       try {
         if (reloading) return "";
         const news = command ? [] : updates.splice(0);
-        if (!userText && news.length === 0) { leave(); save(); return ""; }
+        if (!userText && news.length === 0 && !store.idleWake().length) { leave(); save(); return ""; }
         taken = news;
         await ready;
-        // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the news.
-        const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await movesOf(u.task) : "")));
-        // The next runtime sends it, since this one no longer waits for the turn to end.
-        if (supervisor && reloading) { updates.unshift(...taken.splice(0)); return ""; }
+        /** Whether a reload has begun. The next runtime sends the turn, since this one no longer waits for it to end. */
+        const handedOn = () => { if (!supervisor || !reloading) return false; updates.unshift(...taken.splice(0)); return true; };
+        if (handedOn()) return "";
         if (!orchestrator) {
           leave();
           save();
@@ -548,6 +561,20 @@ export async function startRuntime(opts: {
           await restarting.gate.promise;
           end = inFlight.begin("turn");
         }
+        // Judged as late as it can be, so work that has started since the wake-up was queued counts.
+        const idle = command ? [] : await engine.idleNow().catch((e) => { logError("engine", "judge_idle", e); return []; });
+        // The news of what just stopped goes with it, so its own wake-up finds none left.
+        if (idle.length) news.push(...updates.splice(0));
+        // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the news.
+        const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await movesOf(u.task) : "")));
+        if (handedOn()) return "";
+        // An idle wake-up another prompt has given already, or work has started since.
+        if (!userText && !lines.length && !idle.length) { leave(); save(); return ""; }
+        if (idle.length) {
+          lines.push(idleText(idle, !!store.planQuestion()));
+          store.dropIdleWake(idle);
+          log("engine", "idle_told", { tasks: idle.map((w) => w.id) });
+        }
         setBusy(true);
         inTurn = true;
         // A reply in a task's thread answers in that thread. Everything else, wake-ups included, answers in the chat (ADR 0016).
@@ -561,7 +588,7 @@ export async function startRuntime(opts: {
         running = { thread, ...(compact ? { compact } : {}) };
         save();
         for (const u of news) if (u.helper) helpers?.told(u.helper);
-        const header = news.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
+        const header = lines.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
         // Read now, so a change by another repo's orchestrator or by hand is picked up. A command goes exactly as typed.
         const memory = command ? undefined : readMemory(opts.cwd, home);
         const remind = memory === undefined || memory === memoryGiven ? "" : memoryUpdate(memory) + "\n\n";
@@ -569,7 +596,7 @@ export async function startRuntime(opts: {
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
         let ended = false;
-        await orchestrator.prompt(remind + header + (userText ?? where + wakeUp(news)), images, { command })
+        await orchestrator.prompt(remind + header + (userText ?? where + wakeUp(news, idle)), images, { command })
           // A slash command may run no model, so it has no tokens to report.
           .then(() => { ended = true; if (memory !== undefined) memoryGiven = memory; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
@@ -634,6 +661,8 @@ export async function startRuntime(opts: {
     reload: () => { reloadWanted = true; reloader?.(); },
     delegated: (id, on) => model.delegate(id, on),
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
+    // The turn takes what ended from the store as it's sent. One that finds nothing sends nothing.
+    idle: () => void turn(),
   }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   engine.autonomy = () => {
@@ -698,6 +727,8 @@ export async function startRuntime(opts: {
       log("engine", "budget_reset", { baseline });
       void engine.pump();
     }
+    // A raised budget.run is only seen by looking.
+    void engine.carryOnIfFree().catch((e) => logError("engine", "carry_on_if_free", e));
     const now = haltRefusal(opts.cwd) !== undefined;
     if (now === halted) return;
     halted = now;

@@ -17,14 +17,14 @@ import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
-import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
+import { Moves, runIsIdle, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
-import { buildStageAt, lifecycleOf, refName, reviewerKey, reviewerSeats, spent, workerKey, workerMessagesSection, type Running, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
+import { buildStageAt, lifecycleOf, refName, reviewerKey, reviewerSeats, spent, workerKey, workerMessagesSection, type IdleWake, type Running, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -100,12 +100,14 @@ export type Listener = {
   answered?(taskId: string, text: string, by?: "orbit", chat?: string | false): void;
   /**
    * Something the orchestrator should know. With wake, Orbit starts a turn so it hears now, like after a task
-   * stops: done, dropped, blocked or waiting on the user. Without, it hears at the start of its next turn. taskId is
+   * stops: blocked or waiting on the user. Without, it hears at the start of its next turn, like after one ends. taskId is
    * the task the news is about, so the orchestrator's answer can go in that task's thread. hold names the spec hold the
    * news hands over, so the turn that hears it hands back only that hold. stopped names a stopped task handed to the
    * orchestrator first, so the turn that hears it posts the card if the task is still stopped.
    */
   update?(text: string, wake?: boolean, taskId?: string, hold?: string, stopped?: string): void;
+  /** A task ended or stopped and the run is idle, so the orchestrator is told, if no prompt has said so yet. idleNow() has what to say. */
+  idle?(): void;
   /** At hands-off, the orchestrator has a stopped task first (on) until its turn ends (off). The task isn't in Needs you meanwhile. */
   delegated?(taskId: string, on: boolean): void;
 };
@@ -879,8 +881,49 @@ export class Engine {
         if (!note) start(task);
         else if (task.note !== note) await this.moves.update(task, { note });
       }
+      if (await this.judgeIdle()) this.on.idle?.();
     }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
     return this.pumping.then(() => started);
+  }
+
+  /** The run is idle with news to tell, but a halt or a spent budget holds it back. */
+  private idleHeld = false;
+
+  /**
+   * Whether the orchestrator should be told now that the run is idle. News of a task that ended or stopped while other
+   * work goes on is discarded. While the run is halted or its budget is spent, the news is kept.
+   */
+  private async judgeIdle(): Promise<boolean> {
+    this.idleHeld = false;
+    // Read before the tasks, so one that ends meanwhile isn't discarded.
+    const wake = this.store.idleWake();
+    if (!wake.length) return false;
+    const all = await this.store.list();
+    if (!runIsIdle(all)) {
+      this.store.dropIdleWake(wake);
+      return false;
+    }
+    this.idleHeld = await this.stoppedRun(all);
+    return !this.idleHeld;
+  }
+
+  /** Whether orbit halt or a spent budget.run stops new work. */
+  private async stoppedRun(all?: Task[]): Promise<boolean> {
+    if (haltRefusal(this.repo)) return true;
+    const { run } = await this.budget();
+    return run !== undefined && (await this.runTokens(all)) >= run;
+  }
+
+  /** What ended or stopped, when the run is idle now and the orchestrator hasn't been told. Otherwise nothing. */
+  async idleNow(): Promise<IdleWake[]> {
+    if (!this.store.idleWake().length) return [];
+    await this.pumping;
+    return (await this.judgeIdle()) ? this.store.idleWake() : [];
+  }
+
+  /** Carries on after a halt or a spent budget: starts what waited, or tells the orchestrator the run is idle. The runtime calls it on a timer, as raising a budget tells nobody. */
+  async carryOnIfFree(): Promise<void> {
+    if ((this.idleHeld || this.runStopped) && !(await this.stoppedRun())) await this.pump();
   }
 
   /** A task gives up its worker slot, so the next one in line can start. */
@@ -2713,7 +2756,8 @@ export class Engine {
   async lifted() {
     const stopped = (await this.store.list()).filter((t) => t.status === "blocked" && t.halted);
     for (const task of stopped) {
-      await this.moves.update(task, { halted: undefined, note: undefined });
+      // Working at once at spec and merge, so the run isn't taken for idle before they start. The queue saves the rest.
+      await this.moves.update(task, { halted: undefined, note: undefined, ...(task.stage === "spec" || task.stage === "merge" ? { status: "working" as const } : {}) });
       log("engine", "halt_carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
       else if (task.stage === "merge") void this.mergeStage.run(task);
