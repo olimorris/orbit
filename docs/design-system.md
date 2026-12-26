@@ -278,7 +278,7 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 - The stops are the brief, each spec version, build summary and report, and each review. Several reviewers are a stop each. Only what the current view shows is a stop. If the view stops showing the marked one, the mark goes to the newest shown.
 - `↑`/`↓` and `j`/`k` move between stops, stop at the ends and keep the mark on screen. With no mark they move between tasks.
-- `space` opens or closes the marked one. A left click on an item marks it and does the same. Dragging to select text does neither, and copies only the lines that show. An item with nothing folded can be marked, and `space` does nothing.
+- `space` opens or closes the marked one. A left click on an item marks it and does the same. A click while you're replying or picking a lifecycle closes that first, and keeps the reply's draft. Dragging to select text does neither, and copies only the lines that show. An item with nothing folded can be marked, and `space` does nothing.
 - Opening keeps the item's first line on screen, from the thread's end too. Closing leaves it in view.
 - `esc` clears the mark, and open items stay open. Leaving the thread, starting or sending a reply, and the lifecycle picker clear it too.
 - The key row is `↑/↓ move   space open or close   esc back` while the thread shows a mark.

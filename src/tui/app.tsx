@@ -1918,6 +1918,8 @@ export function App(props: AppProps) {
     if (moved || s.highlight !== landed.key || Date.now() > landed.until) landed = undefined;
     else land(landed.key);
   };
+  /** The mark takes the keys, so a reply or the lifecycle picker closes for it. The reply's draft waits. */
+  const giveKeysToMark = () => { m.setReplying(false); m.closePicker(); };
   /** Opens items of the thread, marks the first and puts it at the top. The thread goes to full when quiet hides one. */
   const landOn = (wanted: (x: Stop) => boolean) => {
     const id = openedTask()?.id;
@@ -1925,6 +1927,7 @@ export function App(props: AppProps) {
     const all = stopsOf(fullItemsOf(m, id)).filter(wanted);
     if (!all.length) return;
     m.closeViews();
+    giveKeysToMark();
     if (!all.every((x) => stops().some((y) => y.key === x.key))) m.setQuiet(false);
     for (const x of all) setOpen(m, id, x.item, true);
     const key = all[0]!.key;
@@ -1963,6 +1966,7 @@ export function App(props: AppProps) {
   /** A click on an item: marks it, and opens or folds it. Not while you're picking a line. */
   const pressItem = (key: string) => {
     if (s.comment) return;
+    giveKeysToMark();
     m.setHighlight(key);
     const on = stops().find((x) => x.key === key);
     if (on) toggleItem(on);
@@ -2410,7 +2414,7 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={(live(t()) && !viewing()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} onOpenUrl={props.onOpenUrl} />
-                      <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} onPress={pressItem} onReviews={(round) => { m.setReplying(false); toReviews(round); }} ref={(el) => { threadScroll = el; el.content.on("resize", landAgain); }} />
+                      <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} onPress={pressItem} onReviews={toReviews} ref={(el) => { threadScroll = el; el.content.on("resize", landAgain); }} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
                       <Show when={s.walkOpen}><WalkthroughView steps={walkSteps()} width={chatWidth()} at={s.comment?.at} ref={(el) => (walkScroll = el)} /></Show>

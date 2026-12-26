@@ -44,8 +44,8 @@ async function thread(write: (w: Thread) => void, { width = 100, height = 40, qu
   write(writer(model, "T1"));
   setup(model);
   model.openThread("T1");
-  const sent: string[] = [], copied: string[] = [];
-  const t = await render(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => sent.push(text)} onCopy={(text) => copied.push(text)} />, { width, height, kittyKeyboard: kitty });
+  const sent: string[] = [], copied: string[] = [], switched: string[] = [];
+  const t = await render(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => sent.push(text)} onCopy={(text) => copied.push(text)} onLifecycle={(_, to) => switched.push(to)} />, { width, height, kittyKeyboard: kitty });
   open.push(t);
   // The rows above and below the thread catch up on a 100ms timer.
   const settle = async () => { for (let i = 0; i < 8; i++) { await Bun.sleep(16); await t.renderOnce(); } };
@@ -67,21 +67,21 @@ async function thread(write: (w: Thread) => void, { width = 100, height = 40, qu
   const marked = () => rows().filter((l) => /^ › /.test(l)).map((l) => l.slice(3));
   const command = async (name: string) => { await press("/"); await t.mockInput.typeText(name); await press("enter"); };
   const click = async (text: string | RegExp) => { const y = at(text); expect(y, String(text)).toBeGreaterThan(-1); await t.mockMouse.click(8, y); await settle(); };
-  return { t, model, sent, copied, settle, press, rows, at, above, top, marked, command, click };
+  return { t, model, sent, copied, switched, settle, press, rows, at, above, top, marked, command, click };
 }
 
 // 1. How much shows.
 for (const quiet of [true, false]) test(`every long item shows three lines and a count of the rest (${quiet ? "quiet" : "full"})`, async () => {
   const { rows, at } = await thread(full, { height: 90, quiet });
   const from = (label: string | RegExp) => rows().slice(at(label) + 1);
-  if (!quiet || at("Brief") > -1) expect(from("   Brief").slice(0, 4)).toEqual(["   - brief 1", "   - brief 2", "   - brief 3", "   ▸ 6 more lines"]);
+  expect(from("   Brief").slice(0, 4)).toEqual(["   - brief 1", "   - brief 2", "   - brief 3", "   ▸ 6 more lines"]);
   expect(from("   Spec v2").slice(0, 4)).toEqual(["   What to build", "   new thing.", "   Acceptance criteria", expect.stringMatching(/^ {3}▸ \d+ more lines$/)]);
   expect(from("✓ codex/gpt").slice(0, 4)).toEqual(["       codex 1", "       codex 2", "       codex 3", "     ▸ 5 more lines"]);
   expect(from("✓ claude/opus").slice(3, 4)).toEqual(["     ▸ 5 more lines"]);
   if (!quiet) {
     expect(from("   Spec v1 ").slice(3, 4)).toEqual([expect.stringMatching(/^ {3}▸ \d+ more lines$/)]);
-    expect(at("- built 3")).toBeGreaterThan(-1);
-    expect(at("- built 4")).toBe(-1);
+    const built = at("- built 1");
+    expect(rows().slice(built, built + 4)).toEqual(["   - built 1", "   - built 2", "   - built 3", "   ▸ 4 more lines"]);
   }
   expect(at("▾ less")).toBe(-1);
 });
@@ -196,6 +196,44 @@ test("a click marks an item and opens it, and a second closes it", async () => {
   expect(at("- built 7")).toBe(-1);
   await click("▸ 4 more lines");
   expect(at("- built 7")).toBeGreaterThan(-1);
+});
+
+test("a click on an item closes a reply first, and the draft waits for the next one", async () => {
+  const { t, click, marked, at, press, model } = await thread((w) => { w.move("build"); w.build(lines("built", 7)); });
+  await press("i");
+  await t.mockInput.typeText("half a thou");
+  await click("- built 2");
+  expect(model.state.replying).toBe(false);
+  expect(marked()).toEqual(["- built 1"]);
+  expect(at("- built 7")).toBeGreaterThan(-1);
+  expect(at("space open or close")).toBeGreaterThan(-1);
+  // The keys on the row work: space closes it, and types nothing.
+  await press("space");
+  expect(at("- built 7")).toBe(-1);
+  await press("i");
+  expect(marked()).toEqual([]);
+  expect(at(/half a thou$/)).toBeGreaterThan(-1);
+});
+
+test("a click on an item closes the lifecycle picker, and its keys go back to the thread", async () => {
+  const { click, marked, at, press, model, switched } = await thread((w) => w.brief(lines("brief", 9)), {
+    // Only a task still at spec can switch.
+    setup: (m) => {
+      m.upsertTask({ ...m.state.tasks.find((t) => t.id === "T1")!, stage: "spec", lifecycleName: "default" });
+      m.setLifecycles([{ name: "default", when: "Most tasks" }, { name: "quick", when: "Small tasks" }]);
+    },
+  });
+  await press("s");
+  expect(model.state.picking).toBe("T1");
+  await click("- brief 2");
+  expect(model.state.picking).toBeNull();
+  expect(marked()).toEqual(["Brief"]);
+  expect(at("- brief 9")).toBeGreaterThan(-1);
+  expect(at("space open or close")).toBeGreaterThan(-1);
+  await press("1");
+  expect(switched).toEqual([]);
+  await press("space");
+  expect(at("- brief 9")).toBe(-1);
 });
 
 test("dragging to select text opens nothing, and copies only what shows", async () => {
@@ -318,6 +356,19 @@ test("a way in to something quiet hides goes to full first, and one it shows sta
   expect(v.top()).toMatch(/^ › Spec v2/);
 });
 
+test("o goes to full too when quiet hides the reviews", async () => {
+  // Back in build with an ask open: quiet leaves out the round before.
+  const ask = { id: "T1-build-1", taskId: "T1", stage: "build" as const, from: "Worker", title: "T1 is blocked", summary: "Which one?" };
+  const v = await thread((w) => { full(w); w.move("build"); w.build(lines("third", 7)); }, { height: 24, quiet: true, setup: (m) => { m.message(ask); m.selectTask("T1"); } });
+  expect(v.at("opus")).toBe(-1);
+  v.model.openOrbit();
+  await v.settle();
+  await v.press("o");
+  expect(v.model.state.quiet).toBe(false);
+  expect(v.top()).toBe(" › ✓ claude/opus · approve");
+  expect(v.at("opus 8")).toBeGreaterThan(-1);
+});
+
 test("o on the Orbit tab goes to the selected task's newest reviews, open", async () => {
   const { model, press, marked, settle, top } = await thread(full, { height: 24, setup: (m) => m.selectTask("T1") });
   model.openOrbit();
@@ -362,15 +413,22 @@ test("n comments on the open spec in view, the marked one first, and does nothin
   model.setOpen("T1/spec:1", true);
   await command("spec");
   await press("k");
-  await press("esc", "n");
+  await press("esc");
+  for (const label of [/^ {3}Spec v1/, /^ {3}Spec v2/]) expect(at(label)).toBeGreaterThan(-1);
+  await press("n");
   expect(model.state.comment).toMatchObject({ version: 1 });
   await press("esc");
   await command("spec");
   await press("n");
   expect(model.state.comment).toMatchObject({ version: 2 });
   // Out of view: nothing.
-  await press("esc", "esc", "END");
-  if (at("new end.") === -1) { await press("n"); expect(model.state.comment).toBeNull(); }
+  await press("esc", "esc");
+  model.addThread("T1", { kind: "say", from: "you", text: lines("said", 60) });
+  await press("END");
+  expect(at("said 60")).toBeGreaterThan(-1);
+  expect(at(/new|old/)).toBe(-1);
+  await press("n");
+  expect(model.state.comment).toBeNull();
 });
 
 test("a comment names a replaced spec as one, and esc steps from typing to picking to the thread", async () => {
