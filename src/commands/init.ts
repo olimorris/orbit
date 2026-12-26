@@ -1,3 +1,4 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -185,6 +186,37 @@ lifecycles:
 }
 
 export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { task: 2000000, run: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
+
+const setupFile = (repo: string) => join(repo, ".orbit/state/setup.json");
+
+/** Records that /setup has run in this repo. */
+export function markSetUp(repo: string) {
+  mkdirSync(join(repo, ".orbit/state"), { recursive: true });
+  writeFileSync(setupFile(repo), JSON.stringify({ at: Date.now() }));
+}
+
+/** A file's text, or undefined when there's none. */
+const textOf = (path: string) => {
+  try { return readFileSync(path, "utf8"); }
+  catch (e) { if ((e as { code?: string }).code === "ENOENT") return undefined; throw e; }
+};
+
+/** A workflow.yaml with done.checks taken out, whether they're listed under it or in [ ]. */
+const withoutChecks = (yaml: string) => yaml.replace(/^  checks:.*\n(?:(?: {3,}.*|  [-\]].*|[ \t]*)\n)*/m, "");
+
+/**
+ * Whether anyone has chosen this repo's config: /setup has run, or a config file exists that isn't what init writes.
+ * An exact copy of the personal workflow.yaml is what init writes. So is each template whatever its done.checks, since
+ * init finds those in package.json.
+ */
+export function isSetUp(repo: string, home = homedir()): boolean {
+  if (existsSync(setupFile(repo))) return true;
+  const config = textOf(join(repo, ".orbit/config.json"));
+  if (config !== undefined && config !== configJson) return true;
+  const workflow = textOf(join(repo, ".orbit/workflow.yaml"));
+  if (workflow === undefined || workflow === textOf(join(home, ".config/orbit/workflow.yaml"))) return false;
+  return ![workflowYaml, lifecycleYaml, lifecyclesYaml].some((template) => withoutChecks(template([])) === withoutChecks(workflow));
+}
 
 /** Writes .orbit/workflow.yaml and .orbit/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:, and lifecycles: writes two named lifecycles. With neither, <home>/.config/orbit/workflow.yaml is copied when it exists. Returns lines to print. */
 export async function init(repo: string, force = false, lifecycle = false, lifecycles = false, home = homedir()): Promise<{ ok: boolean; lines: string[] }> {

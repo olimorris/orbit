@@ -27,6 +27,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "model", desc: "pick the orchestrator's model and effort" },
   { name: "agents", desc: "pick the orchestrator's agent" },
   { name: "resume", desc: "pick a past orchestrator conversation to resume" },
+  { name: "setup", desc: "plan this repo's config with the orchestrator" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
   { name: "keys", desc: "the key list" },
@@ -110,6 +111,8 @@ export type State = {
   agent?: string;
   /** The open /model picker. Not saved. */
   modelPicker?: PickerState;
+  /** The repo isn't set up, so the empty chat points to /setup. Not saved. */
+  setupHint?: boolean;
   /** A short line about what you just did, on the input's rule for a moment. Not saved. */
   hint?: string;
   /** The open /resume picker: the past conversations and the cursor's row. Not saved. */
@@ -456,6 +459,7 @@ export function createModel(init: Partial<State> = {}) {
     /** Opens the /model and /agents picker, on its view. */
     openModelPicker(picker: PickerState) { set("modelPicker", picker); },
     closeModelPicker() { set("modelPicker", undefined); },
+    setSetupHint(on: boolean) { set("setupHint", on); },
     setHint(text: string | undefined) { set("hint", text); },
     /** Opens the /resume picker on its past conversations, newest first. */
     openResumePicker(chats: ResumeChat[]) { set("resumePicker", { chats, row: 0 }); },

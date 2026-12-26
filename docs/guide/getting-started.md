@@ -7,12 +7,13 @@ orbit init      # write .orbit/workflow.yaml and .orbit/config.json
 orbit           # open the TUI
 ```
 
-1. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks. Orbit adds each new task's line to it, and marks each task done or dropped there, with its PR.
-2. Press `tab` to open the Tasks tab.
-3. Review each task's spec in its thread. Reply to change it. Press `a` to approve it.
-4. Walk away. Orbit builds and reviews each approved task, then opens a PR.
-5. Answer what's under "Needs you".
-6. Read the morning summary with `orbit summary`: PRs in review order, what's blocked and tokens spent.
+1. Type `/setup` to [plan the config](#plan-the-config) with the orchestrator.
+2. Plan a roadmap with the orchestrator. It writes the roadmap to `docs/ROADMAP.md`, or the `roadmap` path in `config.json`, and splits each feature into tasks. Orbit adds each new task's line to it, and marks each task done or dropped there, with its PR.
+3. Press `tab` to open the Tasks tab.
+4. Review each task's spec in its thread. Reply to change it. Press `a` to approve it.
+5. Walk away. Orbit builds and reviews each approved task, then opens a PR.
+6. Answer what's under "Needs you".
+7. Read the morning summary with `orbit summary`: PRs in review order, what's blocked and tokens spent.
 
 `orbit init` writes:
 
@@ -20,6 +21,28 @@ orbit           # open the TUI
 - `.orbit/config.json`. The orchestrator is Claude Opus, 3 workers run at once and the token budgets are 2,000,000 per task and 20,000,000 per run.
 
 Commit only `workflow.yaml`. `orbit init` adds `.orbit/config.json` and `.orbit/memory.md` to `.git/info/exclude`, so they stay your own.
+
+## Plan the config
+
+`orbit init` writes the same starting files in every repo. `/setup` fits them to yours. It works without `orbit init` too.
+
+1. The orchestrator reads the repo: its language, tests, CI, contributor rules, any Orbit config and your skills.
+2. It asks what it couldn't work out, one question at a time, such as whether you work alone.
+3. It suggests a config in the chat, with a reason for each choice. Push back until you're happy with it.
+4. It proposes each file as a diff. Orbit writes the file only when you pick yes.
+5. It says what takes effect now and what needs `/reload`. Commit `workflow.yaml` yourself.
+
+Run `/setup` again whenever you want to rethink the config. It starts from the one you have, and suggests only what should change.
+
+The empty chat has a line pointing to `/setup` until the repo is set up. A repo is set up when any of these is true:
+
+- `.orbit/workflow.yaml` exists and isn't what `orbit init` writes. A template where only `done.checks` differs doesn't count, and nor does an exact copy of `~/.config/orbit/workflow.yaml`.
+- `.orbit/config.json` exists and isn't what `orbit init` writes.
+- You've run `/setup` in this repo, even if you stopped partway.
+
+So a clone with your team's own `workflow.yaml` is already set up.
+
+## Look around first
 
 To look around with sample tasks and nothing running, use `orbit --demo`. `orbit --demo heavy` shows the worst case: 32 tasks, long titles and full threads. `orbit --demo halted` (or `spent`, `reloading`, `outdated`) opens with the header in that state.
 

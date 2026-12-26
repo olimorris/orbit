@@ -1811,7 +1811,7 @@ test("clip never splits a grapheme such as a flag or a family emoji", async () =
 });
 
 test("/ lists the commands, and a one-word match runs the first; anything else is a message", async () => {
-  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "restart", "new", "clear", "model", "agents", "resume", "halt", "summary", "mcp", "keys", "quit"]);
+  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit"]);
   expect(slashMatches("/re").map((c) => c.name)).toEqual(["reload", "restart", "resume"]);
   expect(slashMatches("/reload now")).toEqual([]);
   expect(slashMatches("/src/app.tsx")).toEqual([]);
@@ -1861,6 +1861,26 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   t.mockInput.pressEnter();
   await settle(t);
   expect(sent).toEqual(["/nope is a message"]);
+});
+
+test("the empty chat points to /setup on one line, only while the hint is on, and it goes once the chat starts", async () => {
+  const hint = "/setup plans this repo's config with you.";
+  for (const width of [60, 80, 130]) {
+    const model = createModel();
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 30 });
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("Plan with the orchestrator.");
+    expect(t.captureCharFrame()).not.toContain("/setup");
+    model.setSetupHint(true);
+    await settle(t);
+    expect(t.captureCharFrame()).toContain(hint);
+    const span = t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(hint))!;
+    expect(span.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
+    model.say("hello");
+    await settle(t);
+    expect(t.captureCharFrame()).not.toContain(hint);
+    t.renderer.destroy();
+  }
 });
 
 test("/resume and /new show in the / menu, and Orbit's win over the agent's own", async () => {
@@ -2387,16 +2407,16 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
   const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
 
   await type("/");
-  expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents", "resume", "halt", "summary", "mcp", "keys", "quit"]);
+  expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit"]);
   // The list arrives while you're typing.
   model.setCommands([{ name: "review", desc: "review\na PR" }, { name: "halt", desc: "the agent's halt" }, { name: "re", desc: "short" }]);
   await settle(t);
   // Orbit's own fill the list, so the agent's are below it.
-  expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents", "resume", "halt", "summary", "mcp", "keys", "quit"]);
+  expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit"]);
   expect(t.captureCharFrame()).toContain("… 2 more");
   t.mockInput.pressArrow("up");
   await settle(t);
-  expect(rows()).toEqual(["restart", "new", "clear", "model", "agents", "resume", "halt", "summary", "mcp", "keys", "quit", "review", "›re"].slice(-12));
+  expect(rows()).toEqual(["restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit", "review", "›re"].slice(-13));
   expect(t.captureCharFrame()).toContain("review a PR");
   expect(t.captureCharFrame()).not.toContain("the agent's halt");
   t.mockInput.pressArrow("down");
@@ -2434,7 +2454,7 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
   await type("/");
   t.mockInput.pressArrow("up");
   await settle(t);
-  expect(rows()).toEqual(["restart", "new", "clear", "model", "agents", "resume", "halt", "summary", "mcp", "keys", "quit", "›compact"]);
+  expect(rows()).toEqual(["restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit", "›compact"]);
 });
 
 test("up and down move through the / list, which scrolls to the highlight", async () => {
@@ -2449,7 +2469,7 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
   const press = async (...keys: ("up" | "down")[]) => { for (const k of keys) t.mockInput.pressArrow(k); await settle(t); };
   const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
 
-  // 21 commands, 6 rows.
+  // 23 commands, 6 rows.
   await type("/");
   expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents"]);
   await press("down");
@@ -2459,12 +2479,12 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
   // Before the first wraps to the last, and past the last to the first.
   await press("up");
   expect(rows()).toEqual(["extra4", "extra5", "extra6", "extra7", "extra8", "›extra9"]);
-  expect(t.captureCharFrame()).toContain("… 16 more");
+  expect(t.captureCharFrame()).toContain("… 17 more");
   await press("down");
   expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents"]);
-  await press("down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down");
-  expect(rows()).toEqual(["resume", "halt", "summary", "mcp", "keys", "›quit"]);
-  expect(t.captureCharFrame()).toContain("… 16 more");
+  await press("down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down");
+  expect(rows()).toEqual(["setup", "halt", "summary", "mcp", "keys", "›quit"]);
+  expect(t.captureCharFrame()).toContain("… 17 more");
 
   // Typing puts the highlight back on the first row.
   await type("h");
@@ -2472,13 +2492,13 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
   t.mockInput.pressBackspace();
   await settle(t);
   expect(on()).toEqual(["›reload"]);
-  await press("down", "down", "down", "down", "down", "down", "down");
+  await press("down", "down", "down", "down", "down", "down", "down", "down");
   await enter();
   expect(commands).toEqual(["halt"]);
 
   // Tab completes the moved highlight.
   await type("/");
-  await press("down", "down", "down", "down", "down", "down", "down", "down");
+  await press("down", "down", "down", "down", "down", "down", "down", "down", "down");
   t.mockInput.pressTab();
   await settle(t);
   expect(model.state.screen).toBe("chat");
@@ -2498,7 +2518,7 @@ test("a long / list is capped and cut to fit", async () => {
   await t.mockInput.typeText("p");
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain("… 28 more, type to narrow");
+  expect(f).toContain("… 27 more, type to narrow");
   expect(f).toMatch(/\/plugin-name:a-very-long\S*… +long/);
 });
 
