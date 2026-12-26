@@ -310,6 +310,46 @@ test("a reviewer at its usage limit still goes to the fallback, and a newer pick
   expect(h.thread.filter((l) => l.includes("usage limit"))).toHaveLength(1);
 });
 
+for (const how of ["fails", "hits its usage limit"] as const) test(`a pick made during the fallback's turn reviews next, and when it ${how} the review ${how === "fails" ? "isn't handed over again" : "goes to the fallback, as for any limit"}`, async () => {
+  const boom = () => new Error("boom");
+  const a = agents(), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }], reviewFallback: { agent: "codex", model: "spare" } });
+  await make(h);
+  await a.build(await a.turn("worker"));
+  a.end(await a.turn("claude/opus"), boom());
+  a.end(await a.turn("claude/opus", 2), boom());
+  const spare = await a.turn("claude/opus", 3);
+  expect(spare.o.model).toBe("spare");
+  await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "sonnet" });
+  a.end(spare, boom());
+  const picked = await a.turn("claude/opus", 4);
+  expect(picked.o.model).toBe("sonnet");
+  a.end(picked, how === "fails" ? boom() : new UsageLimitError("claude", "You've hit your limit"));
+  const last = await a.turn("claude/opus", 5);
+  expect(a.of("claude/opus").map((s) => s.o.model)).toEqual(["opus", "opus", "spare", "sonnet", how === "fails" ? "sonnet" : "spare"]);
+  expect(h.thread.filter((l) => l.includes("handed to"))).toHaveLength(how === "fails" ? 1 : 2);
+  if (how !== "fails") return;
+  a.end(last, boom());
+  await until(() => h.tasks.get("T1")?.status === "blocked");
+  expect(h.tasks.get("T1")!.note).toStartWith("Reviewer claude/opus failed twice");
+});
+
+test("a pick made while a reviewer's second try ran goes before the fallback, and gets its own two tries", async () => {
+  const boom = () => new Error("boom");
+  const a = agents("none"), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }], reviewFallback: { agent: "codex", model: "spare" } });
+  await make(h);
+  await a.build(await a.turn("worker"));
+  a.end(await a.turn("claude/opus"), boom());
+  const second = await a.turn("claude/opus", 2);
+  await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "sonnet" });
+  a.end(second, boom());
+  a.end(await a.turn("claude/opus", 3), boom());
+  expect(h.thread.filter((l) => l.includes("handed to"))).toEqual([]);
+  a.end(await a.turn("claude/opus", 4), boom());
+  await a.turn("claude/opus", 5);
+  expect(a.of("claude/opus").map((s) => s.o.model)).toEqual(["opus", "opus", "sonnet", "sonnet", "spare"]);
+  expect(h.thread.filter((l) => l.includes("handed to"))).toHaveLength(1);
+});
+
 const stages: Stage[] = [
   { kind: "spec", name: "spec", ...base.spec },
   { kind: "build", name: "api", agent: "claude", model: "sonnet", checks: [], advance: "auto" }, { kind: "build", name: "ui", agent: "claude", model: "haiku", checks: [], advance: "auto" },

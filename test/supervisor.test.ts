@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { startAgent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { GuardError, startAgent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { GAP, sessionStore } from "../src/supervisor/sessions.ts";
 import { PROTOCOL, type ClientMessage, type SessionMeta, type SupervisorMessage } from "../src/supervisor/wire.ts";
 
@@ -206,6 +206,13 @@ test("a failed start and an unknown session get failed", async () => {
   expect(c.got).toContainEqual({ kind: "failed", req: 1, error: "no agent" });
   c.disconnect();
   expect(client(store).got[0]).toMatchObject({ sessions: [] });
+});
+
+test("a start refused by its guard check says so in a field, beside the text", async () => {
+  const c = client(sessionStore({ start: async () => { throw new GuardError("no proof"); } }));
+  c.send(startMessage());
+  await until(() => c.got.some((m) => m.kind === "failed"));
+  expect(c.got).toContainEqual({ kind: "failed", req: 1, error: "no proof", guard: true });
 });
 
 test("session.config sets the model or effort on the agent and answers with its options; one that can't fails", async () => {

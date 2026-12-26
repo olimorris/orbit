@@ -53,7 +53,7 @@ Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` 
 
 A reviewer's name is its key for sessions, verdicts, overrules and the fallback. It comes from the stage list the task started with and never changes with a pick. So two reviewers on the same model stay two.
 
-A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. `Engine.judgeFor` makes that choice before each of a reviewer's turns: the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all, and `resetTime` in `src/acp/limits.ts` reads the time ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). Switching the lifecycle clears the picks.
+A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. `Engine.judgeFor` makes that choice before each of a reviewer's turns: the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all, and `resetTime` in `src/acp/limits.ts` reads the time ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). A reviewer that fails twice or fails its guard check goes to `fallback` too (ADR 0057), and no reset time brings it back. The engine keeps each handover's cause and error in the task's `fallback.json`, which a reload reads back and a block or a restart clears. A failed guard check reaches the engine as a `GuardError`: the supervisor's `failed` message carries `guard: true` beside the text, and `client.ts` rebuilds the error. Switching the lifecycle clears the picks.
 
 ## What survives a reload
 
@@ -351,7 +351,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A review whose agents are out of quota | The task is `queued` at `review`, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
-| A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks |
+| A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. Agent turns and checks aren't waited for. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
 The task list shows how a PR's GitHub checks are going. No request is made for it alone:

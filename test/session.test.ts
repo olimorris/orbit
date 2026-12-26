@@ -8,7 +8,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { AGENTS, type Guard } from "../src/acp/agents.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
-import { decidePermission, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { pollUntil } from "./poll.ts";
@@ -1182,6 +1182,8 @@ test("antigravity: the quota message in the guard check is a usage limit, and an
   expect(alive(pid)).toBe(false);
   const refused = await startAgy({ env: { FAKE_HOOK: "quota", FAKE_SAYS: "I can't do that." } }).then(() => undefined, (e) => e);
   expect(refused).not.toBeInstanceOf(UsageLimitError);
+  expect(refused).toBeInstanceOf(GuardError);
+  expect(limit).not.toBeInstanceOf(GuardError);
   expect(refused.message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the agent called no tool, so there was nothing for the hook to refuse.");
 });
 

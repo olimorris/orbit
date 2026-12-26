@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { Socket } from "bun";
+import { GuardError } from "../src/acp/session.ts";
+import { sessionStore } from "../src/supervisor/sessions.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { Stages } from "../src/tasks/stages.ts";
 import { connect, type ClientEvent, type SupervisorClient } from "../src/supervisor/client.ts";
@@ -123,6 +125,20 @@ test("a refused start or prompt rejects, and so does a prompt when the superviso
   await until(() => sup.of("session.prompt").length === 2);
   sup.hangUp();
   await expect(running).rejects.toThrow("closed");
+});
+
+test("a failed guard check keeps its type across the supervisor's socket, and any other failed start doesn't get it", async () => {
+  // The real store on a real socket.
+  const store = sessionStore({ start: async (o) => { throw o.task === "T1" ? new GuardError("no proof") : new Error("no proof"); } });
+  let link: ReturnType<typeof store.connect> | undefined;
+  const sup = fake({ answer: (m) => { (link ??= store.connect({ send: sup.send, close: () => {} })).receive(m); return true; } });
+  const client = await join(sup.path);
+  const start = (task: string) => client.start({ cwd: "/x", task, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
+  const [guard, other] = [await start("T1"), await start("T2")];
+  expect(guard).toBeInstanceOf(GuardError);
+  expect(guard!.message).toBe("no proof");
+  expect(other).not.toBeInstanceOf(GuardError);
+  expect(other!.message).toBe("no proof");
 });
 
 test("events reach their own session in order and are acked", async () => {

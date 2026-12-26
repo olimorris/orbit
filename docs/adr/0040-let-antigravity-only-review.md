@@ -3,6 +3,7 @@ date: 2026-12-23
 topics: ["agents", "permissions"]
 paths: ["src/acp/agents.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/guard/antigravity.ts", "docs/guide/adding-an-agent.md"]
 amends: [5, 14, 22, 24]
+amended_by: [56]
 ---
 # Let Antigravity only review
 
