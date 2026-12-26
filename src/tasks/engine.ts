@@ -3865,8 +3865,14 @@ export class Engine {
       let got: Handoff | undefined;
       if (loop) { loop.nudge = undefined; loop.stop = undefined; loop.cancel = () => w.session.cancel(); }
       try {
-        await this.ask(w.grant, run);
-        got = w.grant.take();
+        try {
+          await this.ask(w.grant, run);
+          got = w.grant.take();
+        } catch (e) {
+          // An agent can run out just after it hands in. The hand-in counts, and its next turn meets the limit.
+          if (limitOf(e) !== undefined) got = w.grant.take();
+          if (got?.kind !== "submitted") throw e;
+        }
         tell();
         if (got?.kind === "submitted" && w.grant.role === "implement") {
           this.keepShots(task, got.value);

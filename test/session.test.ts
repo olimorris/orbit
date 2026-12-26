@@ -145,6 +145,19 @@ test("a Claude turn whose whole reply is the limit message is a usage limit, and
   await session.prompt("reply:Done. The test covers \"You've hit your 5-hour limit\".");
 });
 
+test("a limit message sent after other text is a usage limit, and so is one before an error that doesn't say why", async () => {
+  const claude = await start();
+  await expect(claude.session.prompt("then:You've hit your 5-hour limit · resets 12:40pm")).rejects.toThrow("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  await claude.session.prompt("then:Done.");
+  const codex = await start({ agent: "codex" });
+  const limit = await codex.session.prompt("then-error:Quota exceeded. Check your plan and billing details.").then(() => undefined, (e) => e);
+  expect(limit).toBeInstanceOf(UsageLimitError);
+  expect(limit.message).toBe("Codex usage limit: Quota exceeded. Check your plan and billing details.");
+  const other = await codex.session.prompt("then-error:The usage limit code looks right.").then(() => undefined, (e) => e);
+  expect(other).not.toBeInstanceOf(UsageLimitError);
+  expect(other.message).toContain("Internal error");
+});
+
 test("a Claude session is allowed what it asks for", async () => {
   const { session, text, until } = await start();
   await session.prompt("perm:edit");
@@ -1135,6 +1148,38 @@ test("antigravity: a model that calls no tool is asked once more, and a usage li
   expect(events.map((e) => e.kind)).toEqual(["tokens", "tokens"]);
   const limit = await startAgy({ env: { FAKE_HOOK: "limit" } }).then(() => undefined, (e) => e);
   expect(limit).toBeInstanceOf(UsageLimitError);
+});
+
+const QUOTA = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.";
+
+test("antigravity: a turn that ends with the quota message is a usage limit, and one that only mentions it isn't", async () => {
+  const { session, events } = await startAgy();
+  const limited = async (prompt: string) => {
+    const e = await session.prompt(prompt).then(() => undefined, (e) => e);
+    expect(e).toBeInstanceOf(UsageLimitError);
+    return e.message;
+  };
+  const said = "Antigravity usage limit: " + QUOTA.slice(2);
+  expect(await limited("reply:" + QUOTA)).toBe(said);
+  expect(await limited("reply:" + QUOTA.slice(2))).toBe(said);
+  expect(await limited("reply:" + QUOTA.replace(" Resets in 1h8m14s.", ""))).toBe(said.replace(" Resets in 1h8m14s.", ""));
+  expect(await limited("reply:I'll read the diff.\n" + QUOTA)).toBe(said);
+  expect(await limited("tool-reply:" + QUOTA.slice(2))).toBe(said);
+  expect(events.some((e) => e.kind === "error")).toBe(false);
+  await session.prompt(`reply:The test covers "${QUOTA}".`);
+});
+
+test("antigravity: the quota message in the guard check is a usage limit, and any other answer is still refused", async () => {
+  const { command, read } = await recorded();
+  const limit = await startAgy({ command, env: { FAKE_HOOK: "quota", FAKE_SAYS: QUOTA } }).then(() => undefined, (e) => e);
+  expect(limit).toBeInstanceOf(UsageLimitError);
+  expect(limit.message).toBe("Antigravity usage limit: " + QUOTA.slice(2));
+  const { pid } = await read();
+  for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(50);
+  expect(alive(pid)).toBe(false);
+  const refused = await startAgy({ env: { FAKE_HOOK: "quota", FAKE_SAYS: "I can't do that." } }).then(() => undefined, (e) => e);
+  expect(refused).not.toBeInstanceOf(UsageLimitError);
+  expect(refused.message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the agent called no tool, so there was nothing for the hook to refuse.");
 });
 
 test("antigravity: permission is given for Orbit's own tools and refused for edits, commands and other servers", async () => {

@@ -35,7 +35,7 @@ export type AgentSpec = {
   plugins?: boolean;
   /** Environment a lean session adds, such as leaving out connectors. */
   leanEnv?: Record<string, string>;
-  /** Whether a normal turn ending with a limit message is the agent's usage limit. */
+  /** Whether a normal turn whose last words are a limit message is the agent's usage limit. */
   limitInReply?: boolean;
   /** How doctor finds out the agent is logged in. */
   login: "claude" | "codex" | "gemini" | "antigravity";
@@ -59,7 +59,7 @@ export const AGENTS = {
   // Only a PreToolUse hook stops its edit tool, and it can't hold a shell to owned paths (docs/research/antigravity-guard.md).
   antigravity: {
     label: "Antigravity", command: ["agy", "acp"], protocol: 1, guard: "read-only-hook", effortId: "thought_level",
-    echoesPrompt: false, keepsMcp: false, login: "antigravity",
+    echoesPrompt: false, keepsMcp: false, limitInReply: true, login: "antigravity",
   },
 } as const satisfies Record<string, AgentSpec>;
 
