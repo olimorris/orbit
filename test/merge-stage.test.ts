@@ -816,6 +816,30 @@ test("an approval that lands during the rebase waits for it, and a second one ch
   expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
 });
 
+test("a state check that began before the rebase leaves it alone, so an approval still waits", async () => {
+  const h = await conflictingHeld();
+  await h.kept.reached.promise;
+  // The state check lists T1 while it's held, and GitHub answers once the rebase is under way.
+  const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  h.forge.states = async () => { asked.resolve(); await answer.promise; return new Map([[PR, { state: "MERGED" }]]); };
+  const states = (h.stage as unknown as { finishMerged(): Promise<unknown> }).finishMerged();
+  await asked.promise;
+  h.kept.go.resolve();
+  await h.rebase.reached.promise;
+  answer.resolve();
+  await states;
+  h.forge.states = undefined;
+  await h.approve();
+  expect(h.notices).toContain(WAITS);
+  expect(h.notices).not.toContain(MERGING);
+  expect(h.calls.merged).toEqual([]);
+  h.rebase.go.resolve();
+  await h.check;
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.rebases()).toBe(1);
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
+});
+
 test("an approval is tried when the check ends without rebasing the PR", async () => {
   const h = await conflictingHeld({ kept: false });
   await h.kept.reached.promise;

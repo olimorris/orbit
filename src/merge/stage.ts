@@ -198,7 +198,7 @@ export class MergeStage {
     }
     let first: Task | undefined;
     for (const { id, pr } of waiting) {
-      if (states?.get(pr!)?.state !== "MERGED" || reload.draining || reload.closing || this.claimed.has(id)) continue;
+      if (states?.get(pr!)?.state !== "MERGED" || reload.draining || reload.closing || this.taken(id)) continue;
       const check = this.startCheck(id, "finishing");
       this.batched.add(id);
       try {
@@ -493,9 +493,14 @@ export class MergeStage {
       .catch((e) => logError("engine", "merge_held", e, id));
   }
 
+  /** Whether a check, a rebase or your approval has the task. A rebase gives up its claim early, but not its check. */
+  private taken(id: string): boolean {
+    return this.claimed.has(id) || this.heldChecks.has(id);
+  }
+
   /** Whether a check can take the task: it's held for you, and nothing else has it. */
   private free(task: Task): boolean {
-    return task.stage === "merge" && task.status === "needs-you" && !this.claimed.has(task.id) && !this.heldChecks.has(task.id);
+    return task.stage === "merge" && task.status === "needs-you" && !this.taken(task.id);
   }
 
   /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit. Any other error blocks it. */
