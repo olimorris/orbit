@@ -349,7 +349,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.sharePaths). Unset is false. */ sharePaths?: boolean; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -792,7 +792,8 @@ export class Engine {
 
   /**
    * Starts every queued task that can run: its dependencies are done, a worker slot is free, and no running task
-   * owns the same paths. Runs one at a time, so two calls never start the same task. Returns whether `id` started.
+   * owns the same paths. With `sharePaths`, workers still free then take the tasks that share paths (ADR 0052).
+   * Runs one at a time, so two calls never start the same task. Returns whether `id` started.
    */
   pump(id?: string): Promise<boolean> {
     let started = false;
@@ -821,6 +822,15 @@ export class Engine {
         .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.id.localeCompare(b.id, undefined, { numeric: true }));
       /** Tasks put first that are waiting only for a worker or for paths. Later tasks don't take those paths before them. */
       const first: Task[] = [];
+      /** With sharePaths: ready tasks held back only by their paths. They get the workers left once the others have started. */
+      const sharing: Task[] = [];
+      const start = (task: Task) => {
+        this.active.add(task.id);
+        running.push(task);
+        if (task.id === id) started = true;
+        void this.build(task);
+      };
+      const noWorker = () => (running.length >= this.limits.workers ? `Waiting for a free worker. ${this.limits.workers} are busy.` : undefined);
       for (const task of queued) {
         if (halted) {
           const note = "Waiting: orbit halt is on. Run orbit halt --lift to carry on.";
@@ -838,20 +848,23 @@ export class Engine {
         const waiting = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
         const clash = running.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
         const ahead = first.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-        const note = runOver ? "Waiting: the run's token budget is spent." : waiting.length ? `Waiting for ${waiting.join(" and ")} to finish.`
-          : running.length >= this.limits.workers ? `Waiting for a free worker. ${this.limits.workers} are busy.`
+        const held = runOver ? "Waiting: the run's token budget is spent." : waiting.length ? `Waiting for ${waiting.join(" and ")} to finish.` : noWorker();
+        const note = held ? held
           : clash ? `Waiting for ${clash.id}, which owns some of the same paths.`
           : ahead ? `Waiting for ${ahead.id}, which is first in line for some of the same paths.`
           : undefined;
         if (note) {
           if (task.priority && !runOver && !waiting.length) first.push(task);
+          if (!held && this.limits.sharePaths) { sharing.push(task); continue; }
           if (task.note !== note) await this.moves.update(task, { note });
           continue;
         }
-        this.active.add(task.id);
-        running.push(task);
-        if (task.id === id) started = true;
-        void this.build(task);
+        start(task);
+      }
+      for (const task of sharing) {
+        const note = noWorker();
+        if (!note) start(task);
+        else if (task.note !== note) await this.moves.update(task, { note });
       }
     }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
     return this.pumping.then(() => started);
@@ -1219,7 +1232,8 @@ export class Engine {
 
   /**
    * The orchestrator's move: put a task first in line. Once queued, it starts before other ready tasks, within the
-   * dependency and path rules, and later tasks don't take its paths first. Saved on the task, so it survives a restart.
+   * dependency and path rules, and later tasks don't take its paths first. With `sharePaths`, it's also first of the
+   * tasks that share paths. Saved on the task, so it survives a restart.
    */
   async prioritise(id: string): Promise<Task> {
     // In turn with the pump: it saves notes on copies it read earlier, which would lose a priority saved meanwhile.

@@ -104,6 +104,7 @@ Every setting is optional. These are the ones to start with:
 | `autonomy` | `config.json` | `"balanced"` | How often the orchestrator comes to you |
 | `defaultAgent` | `config.json` | `"claude"` | The agent for every role that names none: `"claude"` or `"codex"` |
 | `workers.max` | `config.json` | `3` | How many tasks run at once |
+| `workers.sharePaths` | `config.json` | `true` | Whether an idle worker takes a task that shares files with a running one |
 | `budget.task`, `budget.run` | `config.json` | No limit | Tokens one task, or the whole run, may spend. `orbit init` writes 2,000,000 and 20,000,000 |
 | `mcpServers` | `config.json` | None | MCP servers for every role, or the roles each names |
 | `skills` | `config.json` | None | Which of your skills each stage agent starts with. The orchestrator keeps them all |

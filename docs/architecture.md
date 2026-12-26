@@ -148,6 +148,15 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 - When the merge gate holds a PR for you, `MergeStage.held` marks it ready for review through `Forge.ready`. A failure is only logged. A PR that waits for a main-fix task isn't marked.
 - A task's fix rounds are capped across all its stages.
 
+### How a queued task gets a worker
+
+`Engine.pump` runs each time a task is queued, is put first in line or gives up its worker. Runs go one at a time. Each fills the free workers, up to `workers.max`, from the ready tasks. A task is ready when its `after` tasks are done and neither halt nor a budget stops it. They go in order: tasks put first with `prioritise`, the latest first, then by ID.
+
+1. Tasks that share no owned paths with a running task, or with a task first in line that is waiting.
+2. With `workers.sharePaths` on, the tasks left over, whatever paths they share ([ADR 0052](adr/0052-let-tasks-that-share-paths-build-at-once.md)). With it off, they wait, and each one's note names the task it waits for.
+
+A task at `merge` has given up its worker and its paths. When two tasks changed the same lines, the one that lands later is rebased onto origin (`src/tasks/rebase.ts`). Its worker resolves the conflict and `done.checks` run again before its PR opens or updates.
+
 ### The review bot
 
 With `merge.reviewBot` set ([ADR 0037](adr/0037-wait-for-a-review-bot-before-merging.md)), `attemptMerge` settles the bot's check before any hold, `maxRisk: none` included. A PR you approved skips it. `src/merge/bot.ts` holds the rules.

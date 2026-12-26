@@ -146,7 +146,9 @@ A worker can only edit the paths its task owns. When it needs another file, the 
 
 ## Order, notes and waivers
 
-Ask the orchestrator to run a queued task first. It still waits for the tasks it builds on, a free worker and its paths.
+Queued tasks start in ID order, as workers come free. A task that shares owned paths with a running one lets the tasks that share none go first. It then starts if a worker would otherwise sit idle. With [`workers.sharePaths`](configuration.md#settings) off, it waits for its paths instead.
+
+Ask the orchestrator to run a queued task first, and it goes ahead of the others. It still waits for the tasks it builds on and a free worker. If it shares paths with a running task, tasks that share none still start before it. It then gets the next free worker ahead of any other task that shares paths, or waits for its paths with `workers.sharePaths` off.
 
 Agents share notes about the repo, such as findings and decisions, in `.orbit/state/knowledge/`. Orbit ships a skill that tells them what belongs there, what goes in the orchestrator's [memory](configuration.md#memory) and what not to save. There's nothing to install. A `research` stage's report is saved there too.
 

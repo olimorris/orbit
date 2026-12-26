@@ -57,6 +57,7 @@ These go in either `config.json`. Your personal file wins.
 | `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"` | The [autonomy](#autonomy) level's: `"roadmap"` at `balanced` |
 | `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"` | `"roadmap"` |
 | `workers.max` | How many tasks are worked on at once | `3` |
+| `workers.sharePaths` | `true` or `false` | `true` |
 | `budget.task` | Tokens: a number of 0 or more | No limit |
 | `budget.run` | Tokens: a number of 0 or more | No limit |
 | `roadmap` | A path from the repo root | `"docs/ROADMAP.md"` |
@@ -81,7 +82,7 @@ For example:
 {
   "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium", "foundIssues": "roadmap", "reviewNits": "roadmap" },
   "budget": { "task": 2000000, "run": 20000000 },
-  "workers": { "max": 3 },
+  "workers": { "max": 3, "sharePaths": true },
   "roadmap": "docs/ROADMAP.md",
   "adr": "docs/adr/",
   "checks": { "minutes": 15, "concurrency": 1 },
@@ -300,6 +301,8 @@ To use a skill for one task, you don't need the config. Tell the orchestrator, s
 - On Codex, a task's skill doesn't stop the session starting. Codex keeps all its skills, so Orbit only tells it which to use, and can't check the name.
 
 `orchestrator.agentMcpServers`, `true` or `false`, in either `config.json` sets whether the orchestrator also keeps the agent's own MCP servers. Unset, it's `false`. Your personal file wins. `/mcp agent on|off` sets it from the chat, and `orbit config --verbose` says which it is.
+
+`workers.sharePaths`, `true` or `false`, sets whether a worker that would sit idle takes a task that shares owned paths with a running one. It's on by default. Tasks that share no paths still start first. Each task has its own worktree, so the two don't touch each other's files. If they changed the same lines, the one that lands later is rebased and its worker resolves the conflict, which costs tokens. Set it to `false` and a task waits until no running task owns any of its paths. Your personal file wins, and a change takes effect after a restart or `/reload`.
 
 `checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Orbit runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`.
 

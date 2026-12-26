@@ -628,7 +628,7 @@ export async function startRuntime(opts: {
     reload: () => { reloadWanted = true; reloader?.(); },
     delegated: (id, on) => model.delegate(id, on),
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, mcpServers: settings.allServers }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   engine.autonomy = () => {
     try {

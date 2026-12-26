@@ -94,19 +94,21 @@ test("config sources autonomy switches from the level, and a written one from it
 
 test("a value in the personal file shows it as the source, even when the repo's file sets it too", async () => {
   const { at } = await groups({
-    team: { autonomy: "hands-off", keepAwake: false, workers: { max: 5 }, orchestrator: { foundIssues: "ask" } },
-    mine: { autonomy: "hands-on", keepAwake: true, workers: { max: 2 }, orchestrator: { foundIssues: "task" } },
+    team: { autonomy: "hands-off", keepAwake: false, workers: { max: 5, sharePaths: true }, orchestrator: { foundIssues: "ask" } },
+    mine: { autonomy: "hands-on", keepAwake: true, workers: { max: 2, sharePaths: false }, orchestrator: { foundIssues: "task" } },
   });
   expect(at("Autonomy", "level")).toBe("hands-on | ~/.config/orbit/config.json");
   expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | ~/.config/orbit/config.json");
   expect(at("Autonomy", "build advance")).toBe("approve | autonomy hands-on");
   expect(at("Other settings", "keep awake")).toBe("on | ~/.config/orbit/config.json");
   expect(at("Other settings", "workers.max")).toBe("2 | ~/.config/orbit/config.json");
+  expect(at("Other settings", "workers.sharePaths")).toBe("off | ~/.config/orbit/config.json");
 });
 
 test("a value set in neither file shows the default", async () => {
   const { at } = await groups({ team: { workers: { max: 5 } } });
   expect(at("Other settings", "workers.max")).toBe("5 | .orbit/config.json");
+  expect(at("Other settings", "workers.sharePaths")).toBe("on | the default");
   expect(at("Other settings", "keep awake")).toBe("on | the default");
   expect(at("Other settings", "checks.minutes")).toBe("15 | the default");
   expect(at("Other settings", "budget.run")).toBe("no limit | the default");
