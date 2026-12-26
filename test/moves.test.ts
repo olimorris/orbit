@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type Listener } from "../src/tasks/engine.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import { MAX_ROUNDS, Moves, allowedMoves, runIsIdle, cardId, cardKind, movesText, parseCardId, type Move } from "../src/tasks/moves.ts";
+import { MAX_ROUNDS, Moves, allowedMoves, limitedNote, runIsIdle, cardId, cardKind, movesText, parseCardId, type Move } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { addWaiver } from "../src/tasks/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
@@ -361,4 +361,25 @@ test("a stop from a stale copy of a dropped task tells nobody and leaves its idl
   expect(h.store.idleWake()).toEqual(before);
   expect(h.cards).toEqual([]);
   expect(h.news).toEqual(["T1: dropped"]);
+});
+
+test("a wait for a usage limit names the agent and the local time, and the day when it isn't today", () => {
+  const now = new Date(2026, 11, 26, 18, 46).getTime();
+  expect(limitedNote({ agent: "antigravity", until: new Date(2026, 11, 26, 19, 54).getTime() }, now)).toBe("Antigravity is out of quota until 19:54");
+  expect(limitedNote({ agent: "claude", until: new Date(2026, 11, 27, 0, 5).getTime() }, now)).toBe("Claude is out of quota until Sun 27 Dec 00:05");
+});
+
+test("a wait for a usage limit wakes nobody, survives an older copy's save, and closes its card when the task starts", async () => {
+  const h = await setup();
+  const t = task({ stage: "review" }), older = { ...t };
+  const limited = { agent: "antigravity" as const, until: Date.now() + 60_000 };
+  await h.moves.waitForQuota(t, limited);
+  expect(h.cards).toMatchObject([{ taskId: "T1", stage: "review", waits: true, actions: ["retry", "drop"] }]);
+  expect(h.news).toEqual([]);
+  await h.moves.update({ ...older, status: "queued" }, { priority: 1 });
+  expect(await h.store.load("T1")).toMatchObject({ status: "queued", limited });
+  expect(h.answered).toEqual([]);
+  await h.moves.update(t, { status: "working" });
+  expect((await h.store.load("T1"))!.limited).toBeUndefined();
+  expect(h.answered).toEqual(["T1 Orbit is trying the review again"]);
 });

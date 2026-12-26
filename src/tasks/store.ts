@@ -83,6 +83,10 @@ export type Task = {
   approved?: boolean;
   /** orbit halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */
   halted?: boolean;
+  /** Its review waits for a usage limit to reset, queued. Cleared when the task moves on. */
+  limited?: Limited;
+  /** You retried it while it waited, so its next review tries the reviewers even though their limits are still on record. */
+  tryLimited?: boolean;
   /** Orbit reloaded while the task was working. The new Orbit picks it up where it was, with no retry from you. */
   parked?: boolean;
   /** When the orchestrator put the task first in line. A queued task with one starts before other ready tasks, the latest first. */
@@ -118,6 +122,9 @@ export type Task = {
   /** How the checks on its PR's latest commit were going when Orbit last asked GitHub. Only for showing: the merge gate never reads it. From pr-checks.json. */
   prChecks?: PrChecks;
 };
+
+/** The agent a waiting review can go to first, and when it's due back, in ms. */
+export type Limited = { agent: AgentRef["agent"]; until: number };
 
 /** A PR's checks, counted. Whatever hasn't passed or failed is still running. */
 export type PrChecks = { passed: number; failed: number; total: number };
@@ -200,6 +207,8 @@ const WARNING = "warning.md";
 /** A task that ended or stopped, for the idle wake-up. what: how it ended, in words. held: the merge gate held its PR. */
 export type IdleWake = { key: string; id: string; what: string; held?: boolean };
 
+/** The usage limits Orbit knows of, by agent and model (refName), with when each resets. */
+const LIMITS = ".orbit/state/limits.json";
 const MODELS = "models.json";
 const PR_CHECKS = "pr-checks.json";
 
@@ -347,6 +356,23 @@ export class TaskStore {
     mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n");
+    renameSync(tmp, file);
+  }
+  /** When each limited agent and model is due back, in ms, by refName. One that's due stays until its next limit. Missing or unreadable counts as none. */
+  limits(): Record<string, number> {
+    try {
+      const saved = JSON.parse(readFileSync(join(this.repo, LIMITS), "utf8")) as Record<string, { until?: string }>;
+      return Object.fromEntries(Object.entries(saved).flatMap(([ref, l]) => { const until = Date.parse(l?.until ?? ""); return Number.isNaN(until) ? [] : [[ref, until]]; }));
+    } catch { return {}; }
+  }
+  /** Saves when an agent and model is due back, or with no time, forgets what it said before. */
+  saveLimit(ref: AgentRef, until: number | undefined) {
+    const { [refName(ref)]: _, ...rest } = this.limits();
+    const all = until === undefined ? rest : { ...rest, [refName(ref)]: until };
+    mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
+    const file = join(this.repo, LIMITS);
+    const tmp = `${file}.${process.pid}.${++saves}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(Object.entries(all).map(([name, at]) => [name, { until: new Date(at).toISOString() }])), null, 2) + "\n");
     renameSync(tmp, file);
   }
   /** Every counted token on record: all tasks' and `orbit run`s' plus the orchestrator's saved total. A budget reset doesn't change it. */

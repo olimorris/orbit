@@ -15,16 +15,16 @@ import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
-import { limitOf } from "../acp/limits.ts";
+import { limitOf, resetTime } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
-import { Moves, runIsIdle, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
+import { Moves, limitedNote, runIsIdle, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
-import { buildStageAt, lifecycleOf, refName, reviewerKey, reviewerSeats, spent, workerKey, workerMessagesSection, type IdleWake, type Running, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
+import { buildStageAt, lifecycleOf, refName, reviewerKey, reviewerSeats, spent, workerKey, workerMessagesSection, type IdleWake, type Limited, type Running, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -45,7 +45,7 @@ const MCP_ROLE: Record<StageRole, McpRole> = { spec: "spec", research: "report",
 export type { LiveEvent, LiveSession, StageSession, StageSessionOptions } from "./live.ts";
 
 /** A message waiting on you in its task's thread. Its id is "<task>-<kind>-<unique>" (see cardId in moves.ts), and kind says what a decision does. from says who sent it. actions names what a, r and e do: [approve, reject, again]. */
-/** waits: it joins Needs you with no signal while other work runs (a held PR at hands-off). */
+/** waits: it joins Needs you with no signal while other work runs (a held PR at hands-off, or a review waiting for a usage limit). */
 export type Card = { id: string; taskId: string; stage: Stage; from: string; title: string; summary: string; actions?: Actions; waits?: boolean; restored?: boolean };
 export type FeedItem = { kind: "text"; text: string } | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[] };
 /**
@@ -184,6 +184,8 @@ const shellWord = (f: string) => (/^[\w@%+=:,./-]+$/.test(f) ? f : `'${f.replace
 export class BudgetError extends Error {}
 /** worktreeSetup failed. */
 export class SetupError extends Error {}
+/** A review has nobody to go to until a usage limit resets, so the task waits. */
+class LimitWait extends Error { constructor(readonly limited: Limited) { super(limitedNote(limited)); } }
 /** An error no move can clear, so the task's card goes to you at once at every level: a spent budget, a usage limit, a failed worktreeSetup. */
 const unclearable = (e: unknown) => e instanceof BudgetError || e instanceof SetupError || limitOf(e) !== undefined;
 
@@ -201,6 +203,8 @@ type TaskSeat = { key: string; role: "implement" | "review"; stage: BuildStage |
 /** A worker or reviewer whose model you can change. name: its row. who: it in a sentence. next: a pick that waits for its next session. options: its live session's. refused: why an agent can't take it. */
 export type OpenAgent = { key: string; name: string; who: string; now: AgentRef; next?: AgentRef; options?: OfferedOption[]; refused: Partial<Record<AgentKind, string>> };
 
+/** Of what several reviewers wait for, the one that comes last: the review needs every reviewer. */
+const lastDue = (waits: Limited[]): Limited | undefined => waits.toSorted((a, b) => b.until - a.until)[0];
 const sameRun = (a: AgentRef | undefined, b: AgentRef) => !!a && a.agent === b.agent && a.model === b.model && a.effort === b.effort;
 const modelOption = (options?: OfferedOption[]) => options?.find((o) => o.id === "model") ?? options?.find((o) => o.category === "model");
 const effortOption = (agent: AgentKind, options?: OfferedOption[]) => options?.find((o) => o.id === AGENTS[agent].effortId);
@@ -214,6 +218,11 @@ export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "or
 
 /** The wait before each retry of an outside error. Once they're used up, the task blocks. */
 const RETRY_WAITS = [30_000, 60_000, 120_000];
+
+/** The shortest wait before a limited agent is tried again, whatever its message says. */
+const LIMIT_GAP = 60_000;
+/** The longest the queue sleeps before it looks at the waiting reviews again. A timer stops while the machine sleeps, so a long one would come late. */
+const LIMIT_POLL = 60_000;
 
 /** The waits between checks that a merged task's branch has left origin: about a minute in all. */
 const GONE_WAITS = [5_000, 10_000, 20_000, 30_000];
@@ -306,6 +315,8 @@ export class Engine {
   /** The retries of outside errors a task's stage has had. timer is set while one waits. In memory, so a restart starts again. */
   private retries = new Map<string, { tries: number; timer?: ReturnType<typeof setTimeout> }>();
   private unfinished = new Map<string, Unfinished>();
+  /** Wakes the queue when the first review that waits for a usage limit is due. pump() sets it. */
+  private limitTimer?: ReturnType<typeof setTimeout>;
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
   private specs = new Map<string, Seat & { task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
@@ -356,7 +367,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.sharePaths). Unset is false. */ sharePaths?: boolean; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.sharePaths). Unset is false. */ sharePaths?: boolean; checkMinutes?: number; checkSlots?: number; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -687,6 +698,8 @@ export class Engine {
       if (choice === "approve") await this.queue(task, `Approved ${task.id}'s spec.`);
       else await this.moves.drop(task, "You rejected the spec.", { notice: `Rejected ${task.id}'s spec.`, news: `The user rejected ${task.id}'s spec. Ask what they want changed, then create a new task.` });
     } else if (kind === "blocked") {
+      // A review that waited for a usage limit started by itself just before you chose.
+      if (choice !== "reject" && task.status === "working") return;
       if (choice === "reject") await this.moves.drop(task, "You dropped it.", { notice: `Dropped ${task.id}.`, news: `The user dropped ${task.id} (${task.title}).` });
       else {
         // Your retry is your call to spend more, so the task's rounds start again.
@@ -696,6 +709,7 @@ export class Engine {
         }
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
         await this.oweRebase(task);
+        if (task.limited) await this.moves.update(task, { tryLimited: true });
         if (task.stage === "spec") void this.draftSpec(task, undefined);
         else if (task.stage === "merge") void this.mergeStage.run(task); else await this.queue(task);
       }
@@ -797,7 +811,7 @@ export class Engine {
     const stage = this.atReviewStage(task) && !this.feedback.has(task.id) ? "review" : "build";
     // A task that moves on waits for no approval.
     await this.store.write(task.id, APPROVAL, "");
-    await this.moves.update(task, { stage, status: "queued", note: undefined });
+    await this.moves.update(task, { stage, status: "queued", note: undefined, limited: undefined });
     const started = await this.pump(task.id);
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
@@ -845,10 +859,19 @@ export class Engine {
         if (task.id === id) started = true;
         void this.build(task);
       };
+      /** When the first review waiting for a usage limit is due. */
+      let due = Infinity;
       const noWorker = () => (running.length >= this.limits.workers ? `Waiting for a free worker. ${this.limits.workers} are busy.` : undefined);
       for (const task of queued) {
         if (halted) {
           const note = "Waiting: orbit halt is on. Run orbit halt --lift to carry on.";
+          if (task.note !== note) await this.moves.update(task, { note });
+          continue;
+        }
+        // It holds no worker and no paths until its agent is due back.
+        if (task.limited && task.limited.until > Date.now()) {
+          due = Math.min(due, task.limited.until);
+          const note = limitedNote(task.limited);
           if (task.note !== note) await this.moves.update(task, { note });
           continue;
         }
@@ -881,6 +904,8 @@ export class Engine {
         if (!note) start(task);
         else if (task.note !== note) await this.moves.update(task, { note });
       }
+      clearTimeout(this.limitTimer);
+      if (due < Infinity && !this.reload.closing && !this.reload.draining) this.limitTimer = setTimeout(() => void this.pump(), Math.min(Math.max(due - Date.now(), 0), LIMIT_POLL));
       if (await this.judgeIdle()) this.on.idle?.();
     }).catch((e) => { logError("engine", "start_queued_tasks", e); this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
     return this.pumping.then(() => started);
@@ -2023,7 +2048,25 @@ export class Engine {
     this.on.task(saved);
     this.threadLine(saved, text);
     this.on.update?.(`The user changed a model on ${id}. ${text}`, false, id);
+    if (saved.limited) await this.waitAgain(id);
     return text;
+  }
+
+  /** You changed a model while the task's review waits for a usage limit: it starts now if every reviewer has an agent to go to, else it waits for the right one. */
+  private async waitAgain(id: string) {
+    // In turn with the pump, which may be starting it.
+    const done = this.pumping.then(async () => {
+      const task = await this.store.load(id);
+      if (!task?.limited || task.status !== "queued") return;
+      const wait = this.limitWait(task, this.reviewStage(task));
+      if (wait && (wait.agent !== task.limited.agent || wait.until !== task.limited.until)) await this.moves.waitForQuota(task, wait);
+      if (wait) return;
+      await this.moves.update(task, { limited: undefined, note: undefined });
+      this.on.answered?.(id, "Orbit is trying the review again", "orbit", false);
+    });
+    this.pumping = done.catch(() => {});
+    await done;
+    await this.pump(id);
   }
 
   /**
@@ -2664,10 +2707,21 @@ export class Engine {
 
   /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. */
   private async failed(task: Task, e: unknown) {
+    // A halt or a quit comes first: the task carries on after it, and its review waits then.
+    if (e instanceof LimitWait && !this.reload.closing && !haltRefusal(this.repo)) return this.waitForQuota(task, e.limited);
     if (e instanceof Paused) { this.paused.add(task.id); log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
     await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
+  }
+
+  /** The review waits for a usage limit to reset. It gives up its worker slot, and pump() starts it once it's due. */
+  private async waitForQuota(task: Task, limited: Limited) {
+    this.forgetRetries(task.id);
+    this.forgetStep(task.id);
+    await this.moves.waitForQuota(task, limited);
+    this.active.delete(task.id);
+    void this.pump();
   }
 
   /** The orchestrator's turn ended: each stopped task it was handed that's still stopped gets its card. */
@@ -2814,6 +2868,9 @@ export class Engine {
       } else if (task.status === "blocked" && task.halted) {
         // No card of its own: it carries on when the halt is lifted, below if it already has been. An open question still shows.
         if (task.question) await this.moves.restore(task);
+      } else if (task.status === "queued" && task.limited) {
+        // The last pump() of this resume starts it if it's due.
+        await this.moves.restore(task);
       } else if (task.status === "blocked") {
         if (task.parked) await this.moves.update(task, { parked: undefined });
         // The last run already told of this block.
@@ -3271,7 +3328,39 @@ export class Engine {
     return this.advance(task, to);
   }
 
+  /** Whether a reviewer is on the fallback and stays there. One whose agent gave a reset time goes back once that has passed. */
+  private staysFallen(slot: string, main: AgentRef): boolean {
+    return this.fallen.has(slot) && !((this.store.limits()[refName(main)] ?? Infinity) <= Date.now());
+  }
+
+  /**
+   * Who judges for a reviewer now: the agent it's set to, or the stage's fallback while that one is out of quota. With
+   * neither, when the first of them is due back, if either said. tried: what hit a limit already in this review. force: your
+   * retry, which tries the reviewer's own agent whatever is on record.
+   */
+  private judgeFor(task: Task, stage: ReviewStage, seat: { name: string; ref: AgentRef }, { tried, force }: { tried?: Set<string>; force?: boolean } = {}): { ref: AgentRef; spare: boolean } | { wait?: Limited } {
+    const known = this.store.limits();
+    const main = this.store.models(task.id).picks?.[reviewerKey(stage.name, seat.name)] ?? seat.ref;
+    const spare = stage.fallback;
+    const free = (ref: AgentRef, anyway = false) => !tried?.has(refName(ref)) && (anyway || !((known[refName(ref)] ?? 0) > Date.now()));
+    if (free(main, force) && (force || !this.staysFallen(`${task.id} ${seat.name}`, main))) return { ref: main, spare: false };
+    if (spare && free(spare)) return { ref: spare, spare: true };
+    const wait = [main, ...(spare ? [spare] : [])].flatMap((r) => { const until = known[refName(r)]; return until === undefined ? [] : [{ agent: r.agent, until }]; })
+      .sort((a, b) => a.until - b.until)[0];
+    return { wait };
+  }
+
+  /** What the stage's review must wait for before every reviewer has an agent to go to, or undefined when it can start. */
+  private limitWait(task: Task, stage: ReviewStage, force = false): Limited | undefined {
+    return lastDue(reviewerSeats(this.stagesOf(task), stage).flatMap((seat) => { const c = this.judgeFor(task, stage, seat, { force }); return "ref" in c || !c.wait ? [] : [c.wait]; }));
+  }
+
   private async runReviewers(task: Task, stage: ReviewStage, i: number, rejoined = false): Promise<Verdict[]> {
+    const force = !!task.tryLimited;
+    if (force) await this.moves.update(task, { tryLimited: undefined });
+    // Before any of them starts, so no reviewer judges a round that has to run again.
+    const wait = rejoined ? undefined : this.limitWait(task, stage, force);
+    if (wait) throw new LimitWait(wait);
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
     const base = this.base.get(task.id)!;
     const d = await git.diff(task.worktree!, base);
@@ -3318,20 +3407,36 @@ export class Engine {
       const key = reviewerKey(stage.name, name);
       /** A pick waits for this reviewer's next session. One on the fallback stays there: only a new pick moves it. */
       const owed = () => !this.fallen.has(slot) && this.owesPick(task.id, key, name);
-      /**
-       * Whether a usage limit leaves this review another agent to go to, without using up a try. The limit was the old
-       * model's, so a pick that waits comes first. Otherwise the first limit hands the review to the fallback. The
-       * fallback's own limit blocks the task, and a retry starts with the reviewer again.
-       */
-      const movesOn = (limit: string | undefined, waiting: boolean) => {
-        if (this.reload.closing || limit === undefined) return false;
-        if (waiting) return true;
-        if (!spare || this.fallen.delete(slot)) return false;
-        this.fallen.add(slot);
-        log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, limit }, task.id);
-        this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
-        this.threadLine(task, `Review by ${name}: ${handed}`);
-        return true;
+      /** What this reviewer's open session runs, a live model change included. */
+      const runsNow = () => this.store.models(task.id).running?.[name];
+      const tried = new Set<string>();
+      let limitError: unknown;
+      /** A usage limit is no try of the reviewer's. A pick made since goes first, then the fallback, as judgeFor says. */
+      const hitLimit = (ref: AgentRef, limit: string, e: unknown) => {
+        tried.add(refName(ref));
+        limitError = e;
+        const now = Date.now(), reset = resetTime(limit, now);
+        const until = reset === undefined ? undefined : Math.max(reset, now + (this.limits.limitGap ?? LIMIT_GAP));
+        log("engine", "usage_limit", { reviewer: name, ref: refName(ref), limit, ...(until === undefined ? {} : { until: new Date(until).toISOString() }) }, task.id);
+        this.store.saveLimit(ref, until);
+      };
+      /** The agent for this reviewer's next session. Throws when there's none: to wait for one that said when it's back, else with its limit, which blocks the task. */
+      const nextAgent = (): AgentRef => {
+        const c = this.judgeFor(task, stage, { name, ref: r }, { tried, force });
+        if (!("ref" in c)) {
+          if (c.wait) throw new LimitWait(c.wait);
+          // Your retry starts with the reviewer again.
+          this.fallen.delete(slot);
+          throw limitError;
+        }
+        if (!c.spare) this.fallen.delete(slot);
+        else if (!this.fallen.has(slot)) {
+          this.fallen.add(slot);
+          log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName }, task.id);
+          this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
+          this.threadLine(task, `Review by ${name}: ${handed}`);
+        }
+        return c.ref;
       };
       const first = open.get(name)?.seat;
       for (let attempt = first?.join ? (first.flow as ReviewFlow).attempt : 0; attempt < 2; attempt++) {
@@ -3339,9 +3444,15 @@ export class Engine {
         let prompt = full;
         // The turn in hand ended, or never went out before a reload, so a waiting pick takes over in a new session.
         const join = seat?.seat.join;
-        if (seat && (!join || (join.unsent && join.attempt === 0)) && owed()) {
-          open.delete(name); seat.seat.session.close();
-          seat = undefined;
+        // So does the agent it goes to now, when a usage limit or its reset has changed that.
+        let ref = r;
+        if (!this.reload.draining && (!join || (join.unsent && join.attempt === 0))) {
+          ref = nextAgent();
+          const now = runsNow();
+          if (seat && (owed() || (now && refName(now) !== refName(ref)))) {
+            open.delete(name); seat.seat.session.close();
+            seat = undefined;
+          }
         }
         if (seat?.seat.join) seat.task = task;
         else if (seat) {
@@ -3355,18 +3466,16 @@ export class Engine {
           const holder = { task, stage: stage.name } as Reviewer;
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
-          const pick = () => this.store.models(task.id).picks?.[key];
-          const ref = (this.fallen.has(slot) && spare) || pick() || r;
           let opened: Awaited<ReturnType<Engine["openSession"]>>;
           try { opened = await this.openSession(task, stage.name, "review", name, {
             cwd: task.worktree!, ...this.role(ref, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), agentsRule(task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
           }); }
           catch (e) {
-            // An agent can hit its limit before its first prompt, as it proves its guard. What it runs is saved only once
-            // it has started, so owed() would count the pick that just failed. Only one made since then waits.
-            const picked = pick();
-            if (!movesOn(limitOf(e), !this.fallen.has(slot) && !!picked && !sameRun(ref, picked))) throw e;
+            // An agent can hit its limit before its first prompt, as it proves its guard.
+            const limit = limitOf(e);
+            if (limit === undefined || this.reload.closing) throw e;
+            hitLimit(ref, limit, e);
             attempt--;
             continue;
           }
@@ -3381,17 +3490,21 @@ export class Engine {
         try { got = await this.handoff(task, `reviewer ${name}`, seat.seat, prompt); }
         catch (e) {
           if (this.reload.handedOver(e)) throw e;
+          const ran = runsNow() ?? ref;
           open.delete(name); seat.seat.session.close();
           const limit = limitOf(e);
-          if (movesOn(limit, owed())) { attempt--; continue; }
-          // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
-          if (this.reload.closing || limit !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
+          if (limit !== undefined && !this.reload.closing) { hitLimit(ran, limit, e); attempt--; continue; }
+          // A spent budget isn't the reviewer's failure, and quitting isn't one either.
+          if (this.reload.closing || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);
           log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
           continue;
         }
         if (got.kind === "submitted") {
           seat.head = head;
+          // Your retry worked, so the limit has ended early for every task.
+          const ran = runsNow();
+          if (force && ran && (this.store.limits()[refName(ran)] ?? 0) > Date.now()) this.store.saveLimit(ran, Date.now());
           const v: Verdict = { reviewer: name, verdict: got.value.verdict, risk: got.value.risk, summary: got.value.summary, findings: got.value.findings };
           this.store.patchState(task.id, (s) => {
             if (s.review) s.review.done[name] = v;
@@ -3412,8 +3525,11 @@ export class Engine {
     catch (e) {
       // The other reviewers finish first. A turn still running could save over the block or a retry, or be prompted again
       // by the retry. A handover waits for their own work too. Quitting waits for nobody.
-      if (!this.reload.closing) await Promise.allSettled(runs);
-      throw e;
+      if (this.reload.closing) throw e;
+      const failed = (await Promise.allSettled(runs)).flatMap((x) => (x.status === "rejected" ? [x.reason] : []));
+      // One that can't go on at all stops the task, whatever the others wait for.
+      const wait = failed.every((x) => x instanceof LimitWait) && lastDue(failed.map((x) => x.limited));
+      throw wait ? new LimitWait(wait) : failed.find((x) => !(x instanceof LimitWait)) ?? e;
     }
   }
 
@@ -3669,6 +3785,7 @@ export class Engine {
 
   private async stopWork(): Promise<void> {
     this.unwatch();
+    clearTimeout(this.limitTimer);
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     const done = this.reload.handOver();
     for (const t of this.counting) this.store.keepTokens(t);
@@ -3754,7 +3871,9 @@ export class Engine {
       const { picks, running } = this.store.models(task.id);
       // A pick that was waiting starts a new session, never the old one on another model.
       const waited = !!picks?.[role === "review" ? reviewerKey(stage, label) : workerKey(stage)] && !!running?.[label] && !sameRun(running[label], opts);
-      const resume = before && before.agent === opts.agent && before.stage === stage && !waited ? before : undefined;
+      // A fallback can be the same agent on another model, so a reviewer never resumes a session that ran the other one.
+      const other = role === "review" && !!running?.[label] && refName(running[label]) !== refName(opts);
+      const resume = before && before.agent === opts.agent && before.stage === stage && !waited && !other ? before : undefined;
       if (resume) options.resume = resume.sessionId;
       const session = await this.startAgent(options);
       this.store.patchState(task.id, (s) => { (s.seats ??= {})[label] = { agent: opts.agent, stage, ...(session.sessionId ? { sessionId: session.sessionId } : {}) }; });
@@ -3961,6 +4080,7 @@ export class Engine {
     for (const id of new Set([...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()])) {
       this.store.patchState(id, (s) => { for (const seat of Object.values(s.seats ?? {})) if (seat.turn) seat.cutOff = true; });
     }
+    clearTimeout(this.limitTimer);
     this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 

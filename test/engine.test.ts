@@ -761,8 +761,11 @@ test("a quota stop blocks the task as a usage limit, naming the agent, with no r
   expect(turns).toBe(1);
 });
 
-/** Reviewers on claude are out of usage. The fallback, codex, hands in a verdict unless it's out too. */
-function limitedReviewers(spareLimited = false) {
+const TIMED = "You've hit your 5-hour limit · resets 12:40pm", UNTIMED = "You've hit your 5-hour limit";
+/** Resolves once the task waits for a usage limit to reset. */
+const waiting = (h: ReturnType<typeof harness>) => h.engine.moves.next("T1", (t) => !!t.limited);
+/** Reviewers on claude are out of usage. The fallback, codex, hands in a verdict unless it's out too, with no reset time. */
+function limitedReviewers(spareLimited = false, limit = TIMED) {
   const base = fakeAgents({ write: ["src/a.ts"] });
   const opened: { agent?: string; model?: string; access?: string; prompt: string }[] = [];
   const agents: StartAgent = async (o) => {
@@ -770,7 +773,7 @@ function limitedReviewers(spareLimited = false) {
     if (o.role !== "review") return real;
     return { ...real, async prompt(text: string) {
       opened.push({ agent: o.agent, model: o.model, access: o.access, prompt: text });
-      if (o.agent === "claude") throw new UsageLimitError("claude", "You've hit your 5-hour limit · resets 12:40pm");
+      if (o.agent === "claude") throw new UsageLimitError("claude", limit);
       if (spareLimited) throw new UsageLimitError("codex", "Quota exceeded.");
       return real.prompt(text);
     } };
@@ -792,28 +795,21 @@ test("a reviewer on its usage limit is handed to the fallback, whose verdict cou
   expect(JSON.parse((await h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "claude/opus", verdict: "approve" }]);
 });
 
-test("a fallback that hits its usage limit too blocks the task with that limit", async () => {
-  const { agents, opened } = limitedReviewers(true);
-  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], withFallback);
-  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
-  await h.engine.decide(await h.specCard("T1"), "approve");
-  await until(() => h.tasks.get("T1")?.status === "blocked");
-  expect(h.tasks.get("T1")?.note).toBe("Codex usage limit: Quota exceeded.");
-  expect(opened.map((o) => o.agent)).toEqual(["claude", "codex"]);
-});
-
-test("with no fallback, a reviewer on its usage limit blocks the task", async () => {
-  const { agents, opened } = limitedReviewers();
-  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], { reviewers: withFallback.reviewers });
-  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
-  await h.engine.decide(await h.specCard("T1"), "approve");
-  await until(() => h.tasks.get("T1")?.status === "blocked");
-  expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
-  expect(opened).toHaveLength(1);
-});
+for (const [spare, limit] of [[true, TIMED], [true, UNTIMED], [false, TIMED], [false, UNTIMED]] as const) {
+  const ends = limit === TIMED ? "waits for the reset" : "blocks the task, as no limit has a time";
+  test(`a reviewer on its usage limit with ${spare ? "a limited fallback" : "no fallback"} ${ends}`, async () => {
+    const { agents, opened } = limitedReviewers(true, limit);
+    const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], spare ? withFallback : { reviewers: withFallback.reviewers });
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await h.engine.decide(await h.specCard("T1"), "approve");
+    if (limit === TIMED) expect((await waiting(h)).note).toStartWith("Claude is out of quota until ");
+    else expect((await h.reach("T1", "blocked")).note).toBe(spare ? "Codex usage limit: Quota exceeded." : `Claude usage limit: ${UNTIMED}`);
+    expect(opened.map((o) => o.agent)).toEqual(spare ? ["claude", "codex"] : ["claude"]);
+  });
+}
 
 /** Reviewers on claude fail as their session starts, before any prompt. So does the fallback, codex, when spareLimited is set. */
-function limitedStarts(error: () => Error = () => new UsageLimitError("claude", "You've hit your 5-hour limit · resets 12:40pm"), spareLimited = false) {
+function limitedStarts(error: () => Error = () => new UsageLimitError("claude", TIMED), spareLimited = false) {
   const base = fakeAgents({ write: ["src/a.ts"] });
   const started: (string | undefined)[] = [], prompted: (string | undefined)[] = [];
   const agents: StartAgent = async (o) => {
@@ -841,25 +837,18 @@ for (const [form, error] of [["", undefined], [", as the supervisor's plain text
   expect(JSON.parse((await h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "claude/opus", verdict: "approve" }]);
 });
 
-test("a fallback that hits its usage limit while starting blocks the task with that limit", async () => {
-  const { agents, started } = limitedStarts(undefined, true);
-  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], withFallback);
-  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
-  await h.engine.decide(await h.specCard("T1"), "approve");
-  await h.reach("T1", "blocked");
-  expect(h.tasks.get("T1")?.note).toBe("Codex usage limit: Quota exceeded.");
-  expect(started).toEqual(["claude", "codex"]);
-});
-
-test("with no fallback, a reviewer that hits its usage limit while starting blocks the task", async () => {
-  const { agents, started } = limitedStarts();
-  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], { reviewers: withFallback.reviewers });
-  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
-  await h.engine.decide(await h.specCard("T1"), "approve");
-  await h.reach("T1", "blocked");
-  expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
-  expect(started).toEqual(["claude"]);
-});
+for (const [spare, limit] of [[true, TIMED], [true, UNTIMED], [false, TIMED], [false, UNTIMED]] as const) {
+  const ends = limit === TIMED ? "waits for the reset" : "blocks the task, as no limit has a time";
+  test(`a reviewer that hits its usage limit while starting, with ${spare ? "a limited fallback" : "no fallback"}, ${ends}`, async () => {
+    const { agents, started } = limitedStarts(() => new UsageLimitError("claude", limit), true);
+    const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], spare ? withFallback : { reviewers: withFallback.reviewers });
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+    await h.engine.decide(await h.specCard("T1"), "approve");
+    if (limit === TIMED) expect((await waiting(h)).note).toStartWith("Claude is out of quota until ");
+    else expect((await h.reach("T1", "blocked")).note).toBe(spare ? "Codex usage limit: Quota exceeded." : `Claude usage limit: ${UNTIMED}`);
+    expect(started).toEqual(spare ? ["claude", "codex"] : ["claude"]);
+  });
+}
 
 test("a reviewer that can't start for another reason blocks the task with it, and never goes to the fallback", async () => {
   const { agents, started, prompted } = limitedStarts(() => new Error("The guard didn't block the test write."));
@@ -891,13 +880,13 @@ function quotaReviewer(env: Record<string, string>) {
   return { agents, started, prompts: () => prompts };
 }
 const agyReview = { reviewers: [{ agent: "antigravity" as const }] };
-const runQuota = async (env: Record<string, string>, workflow: Partial<Workflow>, status: "done" | "blocked") => {
+const runQuota = async (env: Record<string, string>, workflow: Partial<Workflow>, status: "done" | "waiting") => {
   const r = quotaReviewer(env);
   const thread: string[] = [];
   const h = harness(await tempRepo(), r.agents, 3, undefined, {}, offline, thread, workflow);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
-  await h.reach("T1", status);
+  await (status === "waiting" ? waiting(h) : h.reach("T1", status));
   return { ...r, h, thread, task: h.tasks.get("T1")! };
 };
 
@@ -916,9 +905,10 @@ for (const [when, env, prompts] of [
     expect(JSON.parse((await r.h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "antigravity", verdict: "approve" }]);
   });
 
-  test(`with no fallback, an Antigravity reviewer that ${when} blocks the task with the limit`, async () => {
-    const r = await runQuota(env, agyReview, "blocked");
-    expect(r.task.note).toBe("Antigravity usage limit: " + QUOTA.slice(2));
+  test(`with no fallback, an Antigravity reviewer that ${when} waits for the reset, and the guard isn't named`, async () => {
+    const r = await runQuota(env, agyReview, "waiting");
+    expect(r.task.note).toMatch(/^Antigravity is out of quota until (\w+ \d+ \w+ )?\d\d:\d\d$/);
+    expect(JSON.stringify([r.h.cards, r.thread])).not.toContain("guard");
     expect(r.started).toEqual(["antigravity"]);
     expect(r.prompts()).toBe(prompts);
   });

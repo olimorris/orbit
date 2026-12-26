@@ -53,7 +53,7 @@ Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` 
 
 A reviewer's name is its key for sessions, verdicts, overrules and the fallback. It comes from the stage list the task started with and never changes with a pick. So two reviewers on the same model stay two.
 
-A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back. A newer one does. Switching the lifecycle clears the picks.
+A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. `Engine.judgeFor` makes that choice before each of a reviewer's turns: the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all, and `resetTime` in `src/acp/limits.ts` reads the time ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). Switching the lifecycle clears the picks.
 
 ## What survives a reload
 
@@ -67,6 +67,8 @@ A worker's pick beats `escalate` in its stage. A reviewer that hits its usage li
 | Tasks and Threads | `.orbit/state/tasks/` |
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
 | A task's model picks, one that waits too | `models.json` in the task's folder. A full restart keeps it as well |
+| The usage limits reviewers met, and when each resets | `.orbit/state/limits.json`, by agent and model. A full restart keeps it as well |
+| A review's wait for a usage limit | `limited` in the task's `task.json`. A full restart keeps it as well |
 | How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
@@ -331,7 +333,7 @@ At `hands-on`, a reply in a thread whose task is on a `build` stage goes to the 
 
 The worker's reply is shown in the thread and never read as a result. The worker still ends with `submit_build` or `report_blocked`. Reviewers, later workers and the held PR's message include what you told the worker. A message uses no send-back and counts no round.
 
-A held PR at `hands-off` is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
+A held PR at `hands-off`, or a review waiting for a usage limit at any level, is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
 
 Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Orbit couldn't see begin or end.
 
@@ -348,6 +350,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
+| A review whose agents are out of quota | The task is `queued` at `review`, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. Agent turns and checks aren't waited for. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
