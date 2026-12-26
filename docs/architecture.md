@@ -178,7 +178,7 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `start_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/stage/<token>` | One helper's session | `submit_findings`, `report_blocked` and the knowledge tools |
 | `/knowledge` | An agent session started without a stage link | The knowledge tools |
@@ -273,6 +273,8 @@ A **Helper** (ADR 0045) is an agent session for longer reading, such as an audit
 **Told once.** The record is marked `told` when a turn takes the news. A start that finds an outcome not yet told tells it, unless it's in the saved queue. So a result that lands during a restart isn't lost.
 
 **Restart, quit or crash.** `/restart` waits for a helper's turn. The next start marks a helper that was still running as failed and wakes the orchestrator. It isn't resumed.
+
+**Stop.** `stop_helper` ends one helper, named by the ID in `start_helper`'s result (ADR 0050). Its session and link close, and the others carry on. If its session is still starting, that session closes once it has started, with no prompt sent. The orchestrator asked for the stop, so it gets no news: the record is saved as `stopped` and already `told`. An ID that matches no running helper is refused, with a list of the ones that are running.
 
 **Halt.** `orbit halt` closes every helper. That news waits for the orchestrator's next turn.
 

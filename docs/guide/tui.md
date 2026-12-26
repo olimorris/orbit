@@ -169,7 +169,7 @@ While a helper works, the chat ends with a line for it: `⠋ Architecture review
 - It isn't a task, so it has no thread and no place in the Tasks tab. `.orbit/state/log.jsonl` has what it did.
 - Name a skill and the helper gets it. A plugin's skill can't be used.
 - It carries on through a `/reload`, and `/restart` waits for it. If you quit Orbit, the helper stops. The orchestrator tells you at the next start, and you can ask for it again.
-- `orbit halt` stops every helper. There's no way to stop just one.
+- To stop just one, ask in the chat, such as "stop the architecture review". Its line goes and the others carry on. `orbit halt` stops every helper.
 - Its tokens count towards `budget.run`. Once that's spent, no helper starts.
 
 Helpers run on your `defaultAgent`. Set [`helper`](configuration.md#settings) in `config.json` to pick another agent, model or effort.

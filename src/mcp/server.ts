@@ -137,6 +137,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       },
     },
     {
+      name: "stop_helper",
+      description: "Stop one running helper, when the user asks or its work is no longer needed. The other helpers carry on. It hands in nothing more, and Orbit doesn't wake you about it.",
+      properties: { id: { type: "string", description: "The helper's ID, from start_helper's result" } },
+      required: ["id"],
+      async run(args) {
+        if (!helpers) throw new Error("This Orbit can't stop helpers.");
+        return helpers.stop(args.id as string);
+      },
+    },
+    {
       name: "send_back",
       description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec, merge included. The worker gets the note, in its own session when it still has one, and the task goes through review again, up to the review cap. Returns at once, and Orbit tells you when the task next stops.",
       properties: {
