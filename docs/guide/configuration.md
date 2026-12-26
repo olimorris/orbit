@@ -330,6 +330,14 @@ The orchestrator can recreate a task that needs a fresh start (`recreate_task`).
 
 ## Autonomy
 
+| Level | What it does for you |
+| --- | --- |
+| `hands-on` | You approve each spec, report and build. The orchestrator asks you about issues found along the way. You can message a worker while it builds |
+| `balanced` (default) | You approve each spec and merge every PR. Issues found along the way go to the roadmap |
+| `hands-off` | The orchestrator approves routine specs and answers routine task questions, and records what it decided. Low-risk PRs that pass the merge policy merge by themselves. Found issues become tasks |
+
+At every level, merging stays with code. The orchestrator never merges a held PR.
+
 `autonomy` says how involved you are. It fills every switch below that you left unset:
 
 | Switch | `hands-on` | `balanced` (default) | `hands-off` |
@@ -349,11 +357,32 @@ The other merge keys are the same at every level. The test globs are `test/**`, 
 
 A switch you write in `workflow.yaml` or `config.json` wins over the level, even a level set in your personal file. This holds key by key: writing `maxRisk` alone leaves the other merge keys to the level. A list you write replaces the level's list, `[]` included.
 
-`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've asked to review the spec or written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. If its turn ends with neither `approve_spec` nor `revise_spec`, Orbit approves the spec for you and writes `Approved for you: the orchestrator didn't decide` in the thread (a protected path or a message from you still sends it to you). Each call shows as `Decided for you` in the thread, the chat and `orbit summary`.
+`delegate` lets the orchestrator approve a spec for you, or send it back to the spec agent. You can write it on `stages.spec.advance` at any level. It can't approve once you've asked to review the spec or written in the task's thread, when an owned path is protected by `merge.protect`, or when the current config no longer says `delegate`. Then the spec comes to you. If its turn ends with neither `approve_spec` nor `revise_spec`, Orbit approves the spec for you and writes `Approved for you: the orchestrator didn't decide` in the thread (a protected path or a message from you still sends it to you).
+
+A **delegated decision** is one the orchestrator makes through a tool where Orbit would otherwise have waited for you: `approve_spec`, `revise_spec`, or a move on a stopped task. Each one shows as a `Decided for you` line with the orchestrator's reason, in the task's thread, in the chat and in `orbit summary`. Orbit writes it from the tool call, never from the orchestrator's words.
 
 You can ask the orchestrator in the chat to review one task's spec, such as "I want to review the spec for T3". That spec waits for you as with `approve`, even when `advance` is `auto` or `delegate`. The config and every other task stay as they are.
 
-A value that isn't one of the three, in either file, stops Orbit launching, and `orbit doctor` says which file holds it. `orbit config --verbose` shows the level you're on.
+A value that isn't one of the three, in either file, stops Orbit launching, and `orbit doctor` says which file holds it. `orbit config --verbose` shows the level you're on, and each switch it sets with where the value came from. [ADR 0024](../adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) has the reasons for the levels.
+
+### What interrupts you
+
+When something needs you, Orbit puts it in Needs you, tells your terminal that Orbit is waiting on you and lets `orbit wait` return. The TUI also sends a [terminal notification](tui.md#notifications). At `hands-on` and `balanced`, everything that needs you does that.
+
+At `hands-off` two things change:
+
+- **A stopped task goes to the orchestrator first.** That's a blocked task, reviewers who still want changes or checks that still fail. The orchestrator is told it decides this one for you, if it's routine: it has a move that answers it, the answer stays inside the approved spec and brief, and you can undo it before merge. If it isn't routine, it asks you. If its turn ends and the task is still stopped where it was, the task comes to you then. While the orchestrator has the task, it's not in Needs you.
+- **A held PR waits.** It's in Needs you at once, but sends no signal while other work runs. Once nothing is left running (no task being worked and the orchestrator idle), Orbit signals once for everything that waits, and `orbit wait` returns.
+
+These come to you at once at every level:
+
+- A block no move can clear: a spent task budget, a usage limit, an outside error past its retries, a failed `worktreeSetup` or no send-backs left.
+- The orchestrator's question, or a plan question.
+- A stage you approve, or a spec that reaches you.
+- A warning that your uncommitted edits were [left in a git stash](merging.md#your-local-branch-after-a-merge) after a merge.
+- A spent run budget, a halt or a broken config.
+
+[Hooks](#hooks) run the same at any level.
 
 ## `workflow.yaml`
 
@@ -369,6 +398,7 @@ The defaults below are for `balanced`. [Autonomy](#autonomy) changes some of the
 | `shared` | Docs any number of tasks may own at once | `[GLOSSARY.md]` |
 | `owned.alsoEditable` | Paths or globs | The test globs (see [Autonomy](#autonomy)) |
 | `hooks.worktreeSetup`, `hooks.postMerge`, `hooks.taskDone`, `hooks.taskBlocked` | A command or a list. See [Hooks](#hooks) | Unset. `postMerge` has a built-in default |
+| `proof` | A block with `test`, `tests` and `exempt`. See [Red-green proof](#red-green-proof) | Unset, so off |
 | `stages` | The default lifecycle's stages, below | |
 | `lifecycle` | [Your own lifecycle](#your-own-lifecycle), instead of `stages` | Unset |
 | `lifecycles`, `defaultLifecycle` | [Several lifecycles](#several-lifecycles), instead of `lifecycle` | Unset |
@@ -378,7 +408,7 @@ The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `mo
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `stages.spec.smallTasks` | `true`: a task the orchestrator marks small uses its brief as the spec, with no spec agent, when the brief passes the template and `checks`. `false`: every spec is drafted by the spec agent | `true` |
+| `stages.spec.smallTasks` | `true`: a task the orchestrator marks small uses its brief as the spec, with no spec agent, when the brief passes the template and `checks`. When it doesn't, the spec agent drafts the spec from it. `false`: every spec is drafted by the spec agent | `true` |
 | `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you. Asking in the chat to review one task's spec beats `auto` and `delegate` for that task | `approve` |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
@@ -472,6 +502,57 @@ Orbit won't launch when `commits` is any other word, a `format` has a placeholde
 Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
 
 Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), a bad `skills` or `models` entry, an `orchestrator.agentMcpServers` or `orchestrator.useRelevantSkills` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+
+## Red-green proof
+
+A worker's tests can pass without testing anything. Red-green proof makes code check that they do. It's off until you add a `proof:` block to `.orbit/workflow.yaml`, because Orbit needs your test command and which files are tests:
+
+```yaml
+proof:
+  test: bun test {file}            # runs one test file; {file} is its repo-relative path
+  tests: ["test/**/*.test.ts"]     # globs that say which changed files are tests
+  exempt: [docs]                   # commit types that skip the proof. Default: none
+```
+
+After a build's checks pass, Orbit takes each test file the task added or changed:
+
+1. It runs the file 3 times on a clean checkout of the task's base commit, with only those test files applied. Each run must fail for a real reason: a failed assertion, or a missing export, module or symbol.
+2. It runs the file 3 times on the task's branch. Each run must pass.
+
+These fail the proof:
+
+- A test that passes on the base.
+- A mixed result on either side, which is a flake.
+- A "red" that is really a syntax error, a file that collected no test or a timeout.
+- Output Orbit can't read. It counts as broken, so the proof fails closed. The defaults read `bun test` output. A command that prints something else counts as broken unless it passes.
+- A task with no new or changed tests, unless its commit type is exempt.
+
+A failed proof gets the worker a fix round with the reason, like a failed check. The proof runs again after each fix round, review fix rounds included. The task's thread gets one line with the result, which is saved in the task's folder as `proof.json`.
+
+A task whose commit type (the `type` in its commit message) is in `exempt` skips the proof and is recorded as exempt. No type is exempt unless you list it, `docs` included.
+
+With the proof on, the merge gate holds a PR whose latest proof isn't a pass or an exemption, or whose proved commit isn't the PR's head. So a rebase that moves the head holds the PR for you until the task is retried.
+
+A `proof:` block that doesn't parse stops Orbit launching, and `orbit doctor` says why. `orbit config` shows the proof settings, or that it's off.
+
+## Rules for contributors
+
+If your repo has a `CONTRIBUTING.md`, Orbit tells the orchestrator, spec agents, workers and reviewers to read it before they start. Your rules on tests, changelogs, style and PRs then reach each of them, with nothing to set up.
+
+- Orbit looks in `.github/`, then the repo root, then `docs/`, and uses the first one it finds. The name matches in any letter case.
+- Agents get its path, not its text. Orbit doesn't check that they read it.
+- Orbit's own rules win where the two clash. Workers still don't commit, push or open PRs, and they edit only their owned paths.
+- Workers and reviewers read the copy in the task's worktree, so commit the file.
+- Research, design and other report stages aren't told about it. Neither is `orbit run`.
+
+## Rules for coding agents
+
+If your repo has an `AGENTS.md` at its root, Orbit tells every reviewer to read it before they review and to check the change against it. It works the same whichever agent reviews.
+
+- Reviewers get its path, not its text. Orbit doesn't check that they read it.
+- Orbit's own rules win where the two clash.
+- Reviewers read the copy in the task's worktree, so commit the file.
+- Orbit doesn't mention it to the other roles, or look for one in subfolders. An agent may still load it by itself.
 
 ## Instructions
 
@@ -650,6 +731,67 @@ lifecycles:
 - **A name that's gone.** A task keeps its lifecycle's name and stages. If you rename or remove the lifecycle, the task still runs its saved stages, but its PR waits for you, and Orbit says why. It never merges on another lifecycle's policy. The same holds when a repo moves between `lifecycle:` and `lifecycles:` with tasks in flight.
 - **What stops Orbit launching.** `lifecycles:` together with `lifecycle:`, `stages:` or a top-level `merge:`. A missing `defaultLifecycle`, or one that names no lifecycle. `defaultLifecycle` without `lifecycles:`. An empty `lifecycles:`, or an entry with a bad name, no `when`, no `stages` or an unknown key. And any lifecycle that breaks the rules of [`lifecycle:`](#your-own-lifecycle). `orbit doctor` says which. It also checks the agents of every lifecycle.
 - **`orbit run`.** A lifecycle isn't a [workflow](named-workflows.md). `orbit run bugfix 12` with only a lifecycle of that name stops and says so, and lists the workflows there are. A name in both runs the workflow.
+
+## Two projects, side by side
+
+A solo library and a team service need different stages, reviewers and merge rules.
+
+**A solo library** has no design stage and one reviewer for one round. Orbit merges its low-risk PRs itself once GitHub's required checks pass.
+
+`.orbit/workflow.yaml`:
+
+```yaml
+lifecycle:
+  - kind: spec
+  - kind: build
+    model: sonnet
+  - kind: review
+    maxReviews: 1
+    reviewers:
+      - { agent: claude, model: sonnet }
+  - kind: merge
+    maxRisk: low
+```
+
+`.orbit/config.json`:
+
+```json
+{ "autonomy": "hands-off" }
+```
+
+**A team service** adds a design stage, two reviewers and up to three rounds. It gives its spec agent a Linear server and its workers a skill. It holds every PR for you.
+
+`.orbit/workflow.yaml`:
+
+```yaml
+lifecycle:
+  - kind: spec
+  - { kind: report, name: design, model: opus }
+  - kind: build
+    model: opus
+    effort: high
+  - kind: review
+    maxReviews: 3
+    reviewers:
+      - { agent: claude, model: opus }
+      - { agent: claude, model: sonnet }
+  - kind: merge
+    maxRisk: none
+    protect: ["db/migrations/**"]
+    required: [ci]
+```
+
+`.orbit/config.json`:
+
+```json
+{
+  "autonomy": "hands-on",
+  "mcpServers": [
+    { "name": "linear", "url": "https://mcp.linear.app/mcp", "roles": ["spec"] }
+  ],
+  "skills": [{ "name": "security-review", "roles": ["worker"] }]
+}
+```
 
 ## Orbit's own setup
 

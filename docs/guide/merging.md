@@ -53,6 +53,16 @@ The orchestrator can also send a task back at merge. The worker gets its note, a
 
 You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about 15 seconds. Orbit also checks as soon as it starts, and after a `/reload`. This covers a task waiting on you at merge, and one blocked at merge with an open PR. A blocked task whose PR is still open stays as it is.
 
+## Your local branch after a merge
+
+After Orbit merges a PR it fast-forwards your local copy of the base branch, such as main, and puts your uncommitted changes back. This is the default [`postMerge` hook](configuration.md#hooks). When some of your changes clash with what was merged:
+
+- **A file that clashes** is left as main has it, and your version stays in a stash. The other files come back as usual.
+- **The merged task moves to Needs you** with a warning from Orbit, though it stays done. The warning names the files and the stash, gives one `git diff ... | git apply --3way` command that brings them back and says how to drop the stash.
+- **The warning stays until you dismiss it**, with `a` or `orbit decide <message-id> dismiss`, through a `/reload` or a restart. Dismissing doesn't touch the stash.
+- **A file you edited and main deleted** stays on disk with your changes, untracked.
+- **The roadmap** keeps conflict markers with both versions, and the chat asks you to resolve them.
+
 ## Review bot
 
 If a bot reviews your PRs on GitHub, name it in the merge policy. Orbit then waits for its check, and the worker fixes what it finds.
@@ -98,6 +108,8 @@ This hasn't been tested against a live bot yet, so watch the first few PRs.
 
 If your repo has a pull request template, the PR opens with it, filled in by the worker. Orbit adds the tasks it builds on and the review verdicts at the end of its Summary section, under a `### Review` heading for a `## Summary`. With no Summary section, they go at the end of the first section. With no headings, they go at the end. Screenshots go in the template's own `## Screenshots` section, or last when it has none. The spec is left out.
 
+Only a task that owns a path under `src/tui` hands in screenshots, so this is for work on Orbit itself. The thread lists them under the build summary (`thread folded · 130x36`), and a click opens the PNG. The PR shows them as images.
+
 If the template has an `AI usage` section and the worker's text there mentions Orbit, Orbit links the first mention to [its repo](https://github.com/olimorris/orbit).
 
 Orbit looks for `pull_request_template.md` or `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. It uses the first it finds in the task's worktree. A repo with only a `PULL_REQUEST_TEMPLATE/` folder counts as having no template.
@@ -127,6 +139,6 @@ These sit under `stages.merge`.
 | `stages.merge.checkRetries` | Not a hold: how often a failed required check is rerun | `1` |
 | `stages.merge.reviewBot` | Its check fails and can't go back to the worker, or never arrives. Takes `check`, `login` and `rounds`. See [Review bot](#review-bot) | Unset. `rounds` is `3` |
 
-With `withoutReview` on, a PR with no reviewer has no risk, so the gate counts it as `medium`. It merges by itself only when `maxRisk` is `medium` or `high`. At `low` or `none` it waits for you. Every other rule still applies. `orbit doctor` warns while it's on.
+With `withoutReview` on, a PR with no reviewer has no risk, so the gate counts it as `medium`. It merges by itself only when `maxRisk` is `medium` or `high`. At `low` or `none` it waits for you. Every other rule still applies. `orbit doctor` warns while it's on. It also warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`. This setting is the only way a PR merges by itself without a reviewer's verdict.
 
 A bad value turns merging off until you fix it, and the held PR's message says why.

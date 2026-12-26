@@ -28,7 +28,7 @@ Never set a guard from docs or `--help`. A guard counts only when a **live** ses
 
 ## Pin or PATH
 
-With a `package`, pin it exactly in `package.json` (`bun add --exact`). Doctor fails when the installed version differs, and the command runs from Orbit's `node_modules/.bin`. Without one, the command comes from PATH and doctor reports `--version`, with no pin.
+With a `package`, pin it exactly in `package.json` (`bun add --exact`). Orbit runs the adapter on PATH when there is one, and the bundled copy in its own `node_modules/.bin` otherwise. Doctor warns when the PATH copy isn't the pinned version, and fails when the bundled one isn't. Without a `package`, the command comes from PATH and doctor reports `--version`, with no pin.
 
 ## ACP v1
 
