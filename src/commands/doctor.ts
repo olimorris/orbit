@@ -8,8 +8,9 @@ import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
 import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
 import { checkAgent, type Capability, type Exec } from "../acp/capability.ts";
-import { filtersSkills, keepsAgentMcp, type OfferedOption, type Probed } from "../acp/session.ts";
-import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, modelSkills, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
+import { checkPlugins } from "../acp/plugins.ts";
+import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
+import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, modelSkills, pluginSkillRefusal, pluginsFor, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -90,12 +91,14 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let keepAwake: boolean | undefined;
   let skills: Settings["skills"];
   let models: Settings["models"];
+  let plugins: Settings["plugins"];
   try {
     const settings = await loadSettings(repo, home);
     orchestrator = settings.orchestrator;
     keepAwake = settings.keepAwake;
     skills = settings.skills;
     models = settings.models;
+    plugins = settings.plugins;
     roles = rolesOf(await loadWorkflow(repo, home), settings);
   } catch {}
   // An agent's login and adapter. One that nobody uses only warns. With no readable config, the default agent counts as used.
@@ -148,7 +151,20 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     }
     // Skills: Claude limits each role to its list. An agent that can only keep all or none fails when a role on it is given skills.
     for (const kind of new Set(roles.map((r) => r.ref.agent))) {
-      if (filtersSkills(kind)) { add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: or models: names them"); continue; }
+      if (filtersSkills(kind)) {
+        // A plugin's skill stops its session starting when the plugin is off for the role.
+        const wrong = new Map<string, string[]>();
+        for (const r of roles) {
+          if (r.ref.agent !== kind || !r.skill || r.skill === "orchestrator") continue;
+          const refused = await pluginSkillRefusal([...skillsFor(skills, r.skill, instructionSkills(r.instructions)), ...modelSkills(models, r.ref)], r.skill, plugins ?? [], repo, exec);
+          if (!refused) continue;
+          const why = `The skill "${refused.name}" can't be used: ${refused.why}.`;
+          wrong.set(why, [...(wrong.get(why) ?? []), r.label]);
+        }
+        if (wrong.size) add(false, `Skills (${kind})`, `${[...new Set([...wrong.values()].flat())].join(", ")} · given a plugin's skill that can't load`, [...wrong.keys()].join(" "));
+        else add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: or models: names them");
+        continue;
+      }
       const limited = roles.filter((r) => r.ref.agent === kind).filter((r) => { const got = r.skill ? skillsFor(skills, r.skill, instructionSkills(r.instructions)) : []; return got !== "all" && got.length > 0; });
       // The orchestrator and helpers never get a model's skills.
       const bundled = roles.filter((r) => r.ref.agent === kind && r.skill && r.skill !== "orchestrator" && modelSkills(models, r.ref).length);
@@ -159,6 +175,23 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
       ];
       if (failing.length) add(false, `Skills (${kind})`, `${failing.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. ${fixes.join(" ")} Or give ${failing.length === 1 ? "that role" : "those roles"} another agent.`);
       else add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
+    }
+    // Plugins: each one a role turns on is installed and safe to load, on an agent that can load it.
+    for (const kind of plugins ? new Set(roles.map((r) => r.ref.agent)) : []) {
+      const label = `Plugins (${kind})`;
+      const on = roles.filter((r) => r.ref.agent === kind).map((r) => ({ label: r.label, ids: r.skill && r.skill !== "orchestrator" ? pluginsFor(plugins, r.skill) : [] })).filter((r) => r.ids.length);
+      const ids = [...new Set(on.flatMap((r) => r.ids))];
+      const named = (id: string) => on.filter((r) => r.ids.includes(id)).map((r) => r.label).join(", ");
+      if (!ids.length) { add(true, label, "no role on it has a plugin on"); continue; }
+      if (!loadsPlugins(kind)) {
+        add(false, label, `${on.map((r) => r.label).join(", ")} · can't load ${ids.join(", ")}`, `${kind} can't load Claude Code plugins, so ${on.length === 1 ? "that role" : "those roles"} won't start. Take the role off the entry in \`plugins\` in config.json, or give it another agent.`);
+        continue;
+      }
+      // A dependency has to be on for the same roles, so each set of plugins is checked as its roles have it.
+      const problems = new Map<string, string>();
+      for (const set of new Set(on.map((r) => r.ids.join("\n")))) for (const p of (await checkPlugins(set.split("\n"), repo, exec)).problems) problems.set(p.id, p.why);
+      if (problems.size) add(false, label, [...problems.keys()].map((id) => `${named(id)} · ${id} can't be turned on`).join(" · "), [...problems].map(([id, why]) => `${id}: ${why}.`).join(" "));
+      else add(true, label, `turns on ${ids.map((id) => `${id} (${named(id)})`).join(", ")}`);
     }
     // Compacting needs the agent's own `compact` command.
     if (orchestrator && isAgent(orchestrator.agent) && orchestrator.compactAt > 0) {

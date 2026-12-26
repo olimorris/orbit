@@ -94,6 +94,7 @@ function engineOn(repo: string, a: ReturnType<typeof agents>, workflow: Partial<
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, forge);
   engine.skillRules = () => [];
   engine.modelRules = () => [];
+  engine.pluginRules = () => [];
   servers.push(serveMcp(engine, store));
   const list = async (id = "T1") => { const r = await engine.openAgents(id); return "why" in r ? r.why : r.agents; };
   const keys = async (id = "T1") => { const r = await list(id); return typeof r === "string" ? r : r.map((x) => x.key); };
@@ -358,6 +359,18 @@ test("the engine refuses an agent whose guard doesn't cover the role, or that ca
   await expect(pick(WORKER, "codex")).rejects.toThrow("Codex can't be kept to the skills this role is given: pdf.");
   await pick(OPUS, "codex");
   expect(h.picks()).toHaveLength(2);
+});
+
+test("the engine refuses an agent that can't load a plugin the role has on", async () => {
+  const a = agents(), h = engineOn(await tempRepo(), a);
+  h.engine.pluginRules = () => [{ name: "tools@m", roles: ["worker"] }];
+  await make(h);
+  await a.turn("worker");
+  await expect(h.engine.changeModel("T1", WORKER, { agent: "codex", model: "m" })).rejects.toThrow("Codex can't load the Claude Code plugins this role has on: tools@m.");
+  expect((await h.one(WORKER)).refused).toMatchObject({ codex: expect.stringContaining("tools@m") });
+  expect((await h.one(WORKER)).refused.claude).toBeUndefined();
+  await h.engine.changeModel("T1", OPUS, { agent: "codex", model: "m" });
+  expect(h.picks()).toHaveLength(1);
 });
 
 test("a model whose skills the agent can't be kept to is refused and changes nothing, and the agent's other models aren't", async () => {

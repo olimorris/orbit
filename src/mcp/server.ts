@@ -101,11 +101,11 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         reviewSpec: { type: "boolean", description: "True when the user asked to review or see this task's spec before it's built. The spec then waits for them to approve it, whatever the spec stage's advance says. Leave out otherwise: the configured advance applies. False is the same as leaving it out, and never skips an approval." },
         skills: {
           type: "array",
-          description: "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill), or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
+          description: "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill) whose plugin isn't on for each role that gets it, or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
           items: {
             type: "object", required: ["name"],
             properties: {
-              name: { type: "string", description: "The skill's name, like 'pdf'" },
+              name: { type: "string", description: "The skill's name, like 'pdf', or 'engineering:debug' for a plugin's" },
               roles: { type: "array", items: { type: "string", enum: TASK_SKILL_ROLES }, description: "Who gets it: spec, report (research and design), worker or reviewer. Leave out for the worker." },
             },
           },

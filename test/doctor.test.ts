@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
 import { checkAgent } from "../src/acp/capability.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
+import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
 import { offline, quickGit } from "./repo.ts";
 
 quickGit();
@@ -441,6 +442,41 @@ test("doctor says what each agent does with skills, and fails a Codex role that'
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("doctor has a Plugins line for each agent once there's an entry, and fails what would stop a session", async () => {
+  const dir = await tempRepo();
+  const shelf = pluginShelf();
+  onTestFinished(shelf.install());
+  shelf.add("tools@m", { "skills/lint/SKILL.md": skillMd("lint") });
+  shelf.add("bad@m", { "hooks/hooks.json": { hooks: { PermissionRequest: [] } } });
+  const exec: typeof offline = async (cmd, cwd) => (cmd.includes("plugin") ? shelf.exec(cmd, cwd) : offline(cmd, cwd));
+  const lines = async (config: object) => {
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
+    const all = await doctor(dir, undefined, probe, exec, join(dir, "home"));
+    return (label: string) => all.find((c) => c.label === label);
+  };
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n");
+  expect((await lines({}))("Plugins (claude)")).toBeUndefined();
+  let at = await lines({ plugins: [{ name: "tools@m", roles: ["worker"] }] });
+  expect(at("Plugins (claude)")).toMatchObject({ ok: true, detail: "turns on tools@m (Implement)" });
+  expect(at("Plugins (codex)")).toMatchObject({ ok: true });
+  at = await lines({ plugins: [{ name: "tools@m" }, { name: "bad@m", roles: ["worker"] }, { name: "missing@m", roles: ["spec"] }] });
+  expect(at("Plugins (claude)")).toMatchObject({ ok: false });
+  expect(at("Plugins (claude)")!.detail).toContain("Implement · bad@m can't be turned on");
+  expect(at("Plugins (claude)")!.detail).toContain("Spec agent · missing@m can't be turned on");
+  expect(at("Plugins (claude)")!.fix).toContain("bad@m: it has a PermissionRequest hook");
+  expect(at("Plugins (claude)")!.fix).toContain("missing@m: it isn't installed");
+  expect(at("Plugins (codex)")).toMatchObject({ ok: false, detail: "Reviewer 1 · can't load tools@m" });
+  // A plugin's skill with its plugin off fails too, with the entry that turns it on, and so does one from a model.
+  at = await lines({ skills: [{ name: "tools:lint", roles: ["worker"] }] });
+  expect(at("Skills (claude)")).toMatchObject({ ok: false });
+  expect(at("Skills (claude)")!.detail).toContain("Implement");
+  expect(at("Skills (claude)")!.fix).toContain('{"name":"tools@m","roles":["worker"]}');
+  at = await lines({ skills: [{ name: "tools:lint", roles: ["worker"] }], plugins: [{ name: "tools@m", roles: ["worker"] }] });
+  expect(at("Skills (claude)")).toMatchObject({ ok: true });
+  // The orchestrator keeps every skill it has, a plugin's included.
+  expect((await lines({ skills: [{ name: "tools:lint", roles: ["orchestrator"] }] }))("Skills (claude)")).toMatchObject({ ok: true });
 });
 
 test("doctor fails a Codex stage whose instructions.skills names a skill", async () => {

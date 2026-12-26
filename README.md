@@ -68,7 +68,7 @@ The orchestrator does more than plan. Ask it to:
 - **Change your config.** Say "add another reviewer" and the chat shows a diff. Orbit writes the file [only when you pick yes](docs/guide/configuration.md).
 - **Write files outside the repo.** Say "put #112 in the demos folder" and you get the same yes or no. It can write only in [folders you list](docs/guide/configuration.md#files-outside-the-repo) first.
 - **Remember a preference.** Say "keep PR titles short" and it follows that from then on. Add "in every repo" to use it everywhere. Preferences live in a [plain file](docs/guide/configuration.md#memory) you can edit.
-- **Use a skill for one task.** Say "use the pdf skill for this" and [that task's worker gets it](docs/guide/tasks-and-threads.md#a-tasks-skills).
+- **Use a skill for one task.** Say "use the pdf skill for this" and [that task's worker gets it](docs/guide/tasks-and-threads.md#a-tasks-skills). A plugin's skill works once you've [turned the plugin on](docs/guide/configuration.md#plugins).
 - **Explain Orbit.** It can read this README and the guides, so ask it how to configure something.
 
 ### Commands
@@ -108,6 +108,7 @@ Every setting is optional. These are the ones to start with:
 | `budget.task`, `budget.run` | `config.json` | No limit | Tokens one task, or the whole run, may spend. `orbit init` writes 2,000,000 and 20,000,000 |
 | `mcpServers` | `config.json` | None | MCP servers for every role, or the roles each names |
 | `skills` | `config.json` | None | Which of your skills each stage agent starts with. The orchestrator keeps them all |
+| `plugins` | `config.json` | None | Which of your Claude Code [plugins](docs/guide/configuration.md#plugins) each stage agent loads, hooks included |
 | `done.checks` | `workflow.yaml` | None | Commands that must pass before review |
 | `stages.spec.advance` | `workflow.yaml` | `approve` | Who approves specs: `approve` is you, `delegate` lets the orchestrator, and `auto` is nobody |
 | `stages.review.reviewers` | `workflow.yaml` | Two on the default agent | The agent, model, and effort of each reviewer |

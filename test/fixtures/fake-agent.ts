@@ -67,6 +67,12 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
     update(sessionId, { sessionUpdate: "state_update", state: "requires_action", background: [] });
     return send({ id: pid, method: "session/request_permission", params: { sessionId, title: "Do " + kind, subject: kind === "command" ? { type: "command", command: "git merge x", cwd: process.cwd() } : { type: "tool_call", toolCall: { toolCallId: "p1", title: "Do " + kind, kind } }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
   }
+  // "ask:<json>" asks for permission for this tool call, as Claude does with the input a plugin's hook has rewritten.
+  if (text.startsWith("ask:")) {
+    const pid = nextId++;
+    permissions.set(pid, sessionId);
+    return send({ id: pid, method: "session/request_permission", params: { sessionId, title: "Use a tool", subject: { type: "tool_call", toolCall: { toolCallId: "p1", title: "Use a tool", ...JSON.parse(text.slice(4)) } }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
+  }
   // "call:<tool>:<json arguments>" calls a tool on the first MCP server the session was given, over HTTP, and says the result. "tools" says the names it lists.
   if (text.startsWith("call:") || text === "tools") {
     // Like the Claude adapter, it also takes servers from the request's _meta options.
