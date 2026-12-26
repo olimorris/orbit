@@ -464,6 +464,29 @@ test("the fingerprint changes with a tool's name, description or schema alone", 
     expect(fingerprint("prompt", [{ ...first!, ...changed }, ...rest])).not.toBe(same);
 });
 
+test("/new and /clear clear the context count, and a refused one keeps it", async () => {
+  const sup = supervisor();
+  const r = await start(await repo(), sup);
+  const count = () => [r.model.state.tokens, r.model.state.context];
+  for (const name of ["new", "clear"] as const) {
+    void r.say("hello");
+    await until(() => r.model.state.busy && sup.prompts.length > 0);
+    sup.event({ kind: "usage", used: 500_000, size: 1_000_000 });
+    r.newCommand(name);
+    expect(count()).toEqual([500_000, 50]);
+    sup.end();
+    await r.idle();
+    r.model.setRun(900, 1000);
+    r.newCommand(name);
+    expect(count()).toEqual([0, undefined]);
+    expect(r.model.state.run).toEqual({ tokens: 900, budget: 1000 });
+    await r.ready;
+    sup.prompts.length = 0;
+  }
+  sup.event({ kind: "usage", used: 20_000, size: 1_000_000 });
+  expect(count()).toEqual([20_000, 2]);
+});
+
 test("/new starts the image count again at 1", async () => {
   const { r } = await adopted(outdated);
   r.model.nextImage();

@@ -432,7 +432,7 @@ export function createModel(init: Partial<State> = {}) {
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
     setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
     setTokens(n: number) { set("tokens", n); },
-    setContext(percent: number) { set("context", percent); },
+    setContext(percent: number | undefined) { set("context", percent); },
     setHalted(h: boolean) { set("halted", h); },
     /** At hands-off the orchestrator has a stopped task first (on), until its turn ends (off). */
     delegate(taskId: string, on: boolean) {
