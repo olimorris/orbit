@@ -83,7 +83,8 @@ export type Settings = {
   orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ useRelevantSkills?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   /** Which agent runs the orchestrator's helpers (ADR 0045). */
   helper: AgentRef;
-  workers: { max: number };
+  /** max: how many tasks run at once. sharePaths: whether a worker that would sit idle takes a task that shares owned paths with a running one. */
+  workers: { max: number; sharePaths: boolean };
   /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
   mcpServers?: RoleServer[];
   /** Every server by role: the top-level list plus orchestrator.mcpServers, which is orchestrator-only. What sessions get. */
@@ -235,7 +236,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3 }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3, sharePaths: true }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -680,7 +681,10 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   return {
     orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, useRelevantSkills: orchestrator.useRelevantSkills === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
     helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
-    workers: { ...defaultSettings.workers, ...team.workers, ...mine.workers },
+    workers: {
+      ...defaultSettings.workers, ...team.workers, ...mine.workers,
+      sharePaths: [mine.workers?.sharePaths, team.workers?.sharePaths].find((v) => typeof v === "boolean") ?? defaultSettings.workers.sharePaths,
+    },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
     budget: { ...team.budget, ...mine.budget },

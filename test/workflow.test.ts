@@ -101,6 +101,21 @@ test("keepAwake is on by default, your own config overrides the team's, and a ba
   expect((await loadSettings(repo, home)).keepAwake).toBe(true);
 });
 
+test("workers.sharePaths is on by default, your own config overrides the team's, and a bad value is ignored", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
+  const workers = async () => (await loadSettings(repo, home)).workers;
+  expect(await workers()).toEqual({ max: 3, sharePaths: true });
+  await Bun.write(team, JSON.stringify({ workers: { max: 5, sharePaths: "no" } }));
+  expect(await workers()).toEqual({ max: 5, sharePaths: true });
+  await Bun.write(team, JSON.stringify({ workers: { sharePaths: false } }));
+  expect(await workers()).toEqual({ max: 3, sharePaths: false });
+  await Bun.write(mine, JSON.stringify({ workers: { sharePaths: 1 } }));
+  expect((await workers()).sharePaths).toBe(false);
+  await Bun.write(mine, JSON.stringify({ workers: { sharePaths: true } }));
+  expect((await workers()).sharePaths).toBe(true);
+});
+
 const refs = async (repo: string, home: string) => {
   const w = await loadWorkflow(repo, home);
   const all = [(await loadSettings(repo, home)).orchestrator, w.spec, w.research, w.design, w.implement, w.implement.escalate, ...w.reviewers];
