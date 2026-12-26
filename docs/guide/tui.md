@@ -245,7 +245,7 @@ Old running code can look like a new bug, so Orbit checks at start and every 5 m
 
 ## Tokens
 
-The line above the input shows the orchestrator's tokens and how full its context is. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
+The line above the input shows the orchestrator's tokens and how full its context is. `/new` and `/clear` start the count above the input again. Each of its replies shows what that reply cost in its heading. A thread's header shows the task's tokens. Press `c` to see the cost by stage.
 
 Set `budget.task` and `budget.run` in `config.json`. There's no limit by default. Input, cache writes and output count. Cache reads don't. A task that hits its budget stops and comes to you in its thread. When the run hits its budget, no new work starts. The run budget includes the orchestrator's tokens, its helpers' and every [`orbit run`](named-workflows.md)'s. When a budget is set and an agent reports no token usage, its tokens aren't counted, so budgets can't stop it. Orbit says so once per agent per run.
 
