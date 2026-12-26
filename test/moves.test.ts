@@ -349,3 +349,16 @@ test("a task that ends or stops is recorded for the idle wake-up, and a quiet bl
     { id: "T4", what: "T4 (Add a) has its PR held for the user", held: true },
   ]);
 });
+
+test("a stop from a stale copy of a dropped task tells nobody and leaves its idle record alone", async () => {
+  const h = await setup();
+  await h.moves.drop(task(), "", { notice: "n", news: "dropped" });
+  const before = h.store.idleWake();
+  expect(before.map((w) => w.what)).toEqual(["T1 (Add a) was dropped"]);
+  expect(await h.moves.block(task(), "No disk")).toBe(false);
+  await h.moves.needsYou(task(), "review", "Changes", "", "news");
+  await h.moves.hold(task(), { note: "big", gate: { checks: [], reasons: [] }, text: "", news: "held" });
+  expect(h.store.idleWake()).toEqual(before);
+  expect(h.cards).toEqual([]);
+  expect(h.news).toEqual(["T1: dropped"]);
+});

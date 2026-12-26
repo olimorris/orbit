@@ -727,10 +727,12 @@ export async function startRuntime(opts: {
       log("engine", "budget_reset", { baseline });
       void engine.pump();
     }
-    // A raised budget.run is only seen by looking.
-    void engine.carryOnIfFree().catch((e) => logError("engine", "carry_on_if_free", e));
     const now = haltRefusal(opts.cwd) !== undefined;
-    if (now === halted) return;
+    if (now === halted) {
+      // A raised budget.run is only seen by looking. Not as a halt lifts: lifted() restores the tasks it stopped before the queue starts.
+      if (!now) void engine.carryOnIfFree().catch((e) => logError("engine", "carry_on_if_free", e));
+      return;
+    }
     halted = now;
     model.setHalted(now);
     log("tui", now ? "halted" : "halt_lifted");

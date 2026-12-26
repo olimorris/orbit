@@ -229,8 +229,8 @@ export class Moves {
     const unchanged = this.announced.get(task.id) === note;
     this.announced.set(task.id, note);
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
-    await this.update(task, { status: "blocked", note });
-    if (unchanged || o.quiet) return false;
+    // A refused save is from a stale copy, such as of a task dropped since, so nothing stopped and nobody is told.
+    if (!(await this.update(task, { status: "blocked", note })) || unchanged || o.quiet) return false;
     const post = () => {
       this.blockedCard(task, again);
       this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
@@ -279,7 +279,7 @@ export class Moves {
 
   /** Needs you: the task waits at stage for you to open its PR anyway or stop it. news is what the orchestrator hears. */
   async needsYou(task: Task, stage: Stage, title: string, summary: string, news: string) {
-    await this.update(task, { stage, status: "needs-you", note: title });
+    if (!(await this.update(task, { stage, status: "needs-you", note: title }))) return;
     this.stopped(task, () => this.reviewCard(task, stage, title, summary), news, true);
   }
 
@@ -309,7 +309,7 @@ export class Moves {
 
   /** Held: the merge gate held the PR for you. note is why in short, text is heldMessage's. gate is what it saw. */
   async hold(task: Task, h: { note: string; gate: GateEvidence; text: string; news: string }) {
-    await this.update(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate });
+    if (!(await this.update(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate }))) return;
     this.heldCard(task, h.text);
     this.wake(task, h.news);
   }

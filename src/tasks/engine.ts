@@ -2756,8 +2756,9 @@ export class Engine {
   async lifted() {
     const stopped = (await this.store.list()).filter((t) => t.status === "blocked" && t.halted);
     for (const task of stopped) {
-      // Working at once at spec and merge, so the run isn't taken for idle before they start. The queue saves the rest.
-      await this.moves.update(task, { halted: undefined, note: undefined, ...(task.stage === "spec" || task.stage === "merge" ? { status: "working" as const } : {}) });
+      // Never saved as blocked with no halt, or the run could be taken for idle. A build or review keeps its halt on disk until queue() saves it as queued.
+      if (task.stage === "spec" || task.stage === "merge") await this.moves.update(task, { halted: undefined, note: undefined, status: "working" });
+      else task.halted = undefined;
       log("engine", "halt_carried_on", { stage: task.stage, step: task.step }, task.id);
       if (task.stage === "spec") void this.draftSpec(task);
       else if (task.stage === "merge") void this.mergeStage.run(task);

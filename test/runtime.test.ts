@@ -1869,6 +1869,21 @@ test("a task that ends while Orbit drains for a restart is told by the next Orbi
   next.end();
 });
 
+test("a lifted halt restores its tasks before the queue is looked at again", async () => {
+  const { dir, r } = await started("balanced", held);
+  halt(dir);
+  await leave(r);
+  await settle(r);
+  await until2(() => r.model.state.halted);
+  const calls: string[] = [];
+  const { lifted, carryOnIfFree } = r.engine;
+  r.engine.lifted = () => { calls.push("lifted"); return lifted.call(r.engine); };
+  r.engine.carryOnIfFree = () => { calls.push("carryOnIfFree"); return carryOnIfFree.call(r.engine); };
+  lift(dir);
+  await until2(() => calls.length > 0);
+  expect(calls).toEqual(["lifted"]);
+});
+
 /** The halt and budget watcher looks every 2 seconds, so these wait longer than until. */
 async function until2(check: () => unknown) {
   for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(25);
