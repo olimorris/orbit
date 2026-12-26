@@ -74,6 +74,7 @@ async function two(mergeable: string[], heldEvery?: number) {
   const cards: Card[] = [];
   const thread: string[] = [];
   const answered: string[] = [];
+  const notices: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const agents: StartAgent = async (a) => ({
@@ -92,7 +93,7 @@ async function two(mergeable: string[], heldEvery?: number) {
   });
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
   const engine = new Engine(repo, withStages(workflow), store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n), thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: 2, checkWait: { total: 3, every: 1 }, heldEvery }, forge);
   servers.push(serveMcp(engine, store));
@@ -105,7 +106,7 @@ async function two(mergeable: string[], heldEvery?: number) {
     await engine.decide(cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
     await until(() => tasks.get("T1")?.status === "done");
   };
-  return { engine, answered, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow, views, moveMain };
+  return { engine, answered, notices, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow, views, moveMain };
 }
 
 test("a held PR that a merge makes conflict is rebased, resolved by the worker and sent through the gate", async () => {
@@ -201,4 +202,28 @@ test("held PRs whose base hasn't moved aren't looked at", async () => {
     await until(() => fetch.mock.calls.length >= 2);
     expect(s.views.length).toBe(views);
   } finally { fetch.mockRestore(); s.engine.closeAll(); }
+});
+
+test("the chat says an approval waits for the rebase, and says it's merging only when it merges", async () => {
+  const s = await two(["CONFLICTING"]);
+  // The check of T2's branch is held open, so the approval lands while T2 still shows as held.
+  const { rebases } = s.engine as unknown as { rebases: { originKept(t: Task): Promise<boolean> } };
+  const originKept = rebases.originKept.bind(rebases);
+  const reached = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  rebases.originKept = async (t) => { reached.resolve(); await go.promise; return originKept(t); };
+  const merging = (id: string) => s.notices.filter((n) => n === `Merging ${id}'s PR as you asked.`).length;
+
+  await s.engine.decide(s.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
+  // Nothing is in T1's way.
+  expect(merging("T1")).toBe(1);
+  await reached.promise;
+  await s.engine.decide(s.cards.find((c) => c.id.startsWith("T2-merge-"))!.id, "approve");
+  expect(s.notices).toContain("Orbit is rebasing T2's PR. It merges once that's done, as you asked.");
+  expect(merging("T2")).toBe(0);
+  go.resolve();
+  await until(() => s.tasks.get("T2")?.status === "done");
+  expect(merging("T2")).toBe(1);
+  expect(await s.store.load("T2")).toMatchObject({ note: "Merged by Orbit, as you approved." });
+  expect(s.merges.filter((m) => m.includes("/2@"))).toEqual([`https://example.test/pr/2@${await remote(s.repo, s.t2.branch!)}`]);
+  expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(1);
 });
