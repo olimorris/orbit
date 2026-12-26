@@ -142,6 +142,27 @@ test("/mcp agent on and off save the setting and start a fresh orchestrator that
   } finally { rt.stop(); }
 });
 
+test("an /mcp change that starts a new conversation clears the context count, and one that doesn't keeps it", async () => {
+  const { rt, started } = await setup();
+  const count = () => [rt.model.state.tokens, rt.model.state.context];
+  const report = () => started.at(-1)!.onEvent({ kind: "usage", used: 500_000, size: 1_000_000 });
+  try {
+    rt.model.setRun(900, 1000);
+    report();
+    for (const args of ["", "agent off", "add docs", "add docs no-such-command-here"]) rt.mcpCommand(args);
+    expect(count()).toEqual([500_000, 50]);
+    for (const args of ["add docs http://docs", "agent on", "agent off"]) {
+      report();
+      rt.mcpCommand(args);
+      expect(count()).toEqual([0, undefined]);
+      await rt.ready;
+      expect(count()).toEqual([0, undefined]);
+    }
+    expect(started).toHaveLength(4);
+    expect(rt.model.state.run).toEqual({ tokens: 900, budget: 1000 });
+  } finally { rt.stop(); }
+});
+
 test("/mcp agent is refused, and writes nothing, for a bad argument, a busy orchestrator, a broken config, a reload and the demo", async () => {
   const { home, rt, started, notices, finish } = await setup();
   try {

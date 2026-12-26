@@ -182,6 +182,29 @@ test("the same agent starts fresh when it can't switch in the session, or settin
   expect(started[1]).toMatchObject({ agent: "claude", model: "sonnet" });
 });
 
+test("a pick that starts a new conversation clears the context count, and one that keeps the session or is refused leaves it", async () => {
+  const t = await setup();
+  const count = () => [t.rt.model.state.tokens, t.rt.model.state.context];
+  const report = (used: number) => t.orchestrator.started.at(-1)!.onEvent({ kind: "usage", used, size: 1_000_000 });
+  report(500_000);
+  t.rt.model.setRun(900, 1000);
+  // Set on the live session, and then no change at all.
+  await t.rt.pickModel({ agent: "claude", model: "sonnet", effort: "medium" });
+  await t.rt.pickModel({ agent: "claude", model: "sonnet", effort: "medium" });
+  expect(count()).toEqual([500_000, 50]);
+  // /model and /agents both pick through pickModel.
+  await t.rt.pickModel({ agent: "codex", model: "gpt-5", effort: "high" });
+  expect(count()).toEqual([0, undefined]);
+  await t.rt.ready;
+  expect(count()).toEqual([0, undefined]);
+  expect(t.rt.model.state.run).toEqual({ tokens: 900, budget: 1000 });
+  report(20_000);
+  expect(count()).toEqual([20_000, 2]);
+  void t.rt.say("work");
+  await t.rt.pickModel({ agent: "claude", model: "opus" });
+  expect(count()).toEqual([20_000, 2]);
+});
+
 test("/model refuses with a note while the orchestrator is busy, a demo pick, and while reloading", async () => {
   const t = await setup();
   void t.rt.say("work");

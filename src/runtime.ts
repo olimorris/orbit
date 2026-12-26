@@ -977,6 +977,10 @@ export async function startRuntime(opts: {
 
   /** Replaces the orchestrator's session. Turns wait on ready, so a message sent now goes to the new one. */
   const restartOrchestrator = (resume?: string) => {
+    // The count above the input is the old session's. Compacting goes by it too.
+    lastUsed = 0;
+    model.setTokens(0);
+    model.setContext(undefined);
     ready = ready.then(async () => {
       orchestrator?.close();
       orchestrator = undefined;
@@ -995,10 +999,6 @@ export async function startRuntime(opts: {
     log("engine", "orchestrator_new");
     leaveChat();
     model.resetImages();
-    // The count above the input is the old session's. Compacting goes by it too.
-    lastUsed = 0;
-    model.setTokens(0);
-    model.setContext(undefined);
     restartOrchestrator();
   };
 
