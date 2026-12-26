@@ -194,7 +194,7 @@ Type `/` for Orbit's commands, followed by the orchestrator's own, such as Claud
 | --- | --- |
 | `/restart` | Start Orbit again in full, once every running agent turn has ended. `/restart cancel` stops the wait. See [Reload](#reload) |
 | `/reload` | Start Orbit again on the code on disk, in seconds. Agents keep working. See [Reload](#reload) |
-| `/new` or `/clear` | Empty the chat and start a fresh orchestrator conversation. `/resume` opens the one you left. Refused while the orchestrator is busy, Orbit is reloading or in the demo |
+| `/new` or `/clear` | Empty the chat, which brings back the ORBIT logo, and start a fresh orchestrator conversation. `/resume` opens the one you left. Refused while the orchestrator is busy, Orbit is reloading or in the demo |
 | `/halt` | Stop the run and turn merging off. Run it again to lift the halt |
 | `/summary` | Show the morning summary |
 | `/mcp` | List the MCP servers you've added to the orchestrator, and say whether the agent's own are on or off |
