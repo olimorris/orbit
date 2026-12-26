@@ -434,6 +434,99 @@ test("the run isn't settled while a helper is running", async () => {
   expect(status(o.r).settled).toBe(true);
 });
 
+/** The ID in start_helper's result. */
+const idIn = (text: string) => text.match(/Its ID is (\S+)\. /)![1]!;
+
+test("stop_helper stops the one it names, and the other can still hand in", async () => {
+  const o = await orbit(await repo());
+  // The same title twice: only the ID tells them apart.
+  const first = idIn((await o.ask()).text);
+  const a = await o.helper(0);
+  const second = idIn((await o.ask()).text);
+  const b = await o.helper(1);
+  const answer = await callTool(o.orchestrator.options, "stop_helper", { id: first });
+  expect(answer).toMatchObject({ isError: false, text: 'Stopped the helper "Architecture review".' });
+  expect(a.closed).toBe(true);
+  expect((await callTool(a.options, "submit_findings", done())).isError).toBe(true);
+  expect(b.closed).toBe(false);
+  expect(o.r.model.state.helpers.map((h) => h.id)).toEqual([second]);
+  expect((await callTool(b.options, "submit_findings", done())).isError).toBe(false);
+  b.end();
+  await until(() => o.orchestrator.prompts.length);
+  expect(o.orchestrator.prompts[0]).toContain("Two modules overlap.");
+  expect(o.orchestrator.prompts[0]).not.toContain("stopped before it finished");
+});
+
+test("the orchestrator gets no news of a helper it stopped, and the next start neither tells it nor runs it", async () => {
+  const dir = await repo();
+  const o = await orbit(dir);
+  const id = idIn((await o.ask()).text);
+  await o.helper();
+  expect((await callTool(o.orchestrator.options, "stop_helper", { id })).isError).toBe(false);
+  await Bun.sleep(100);
+  expect(o.orchestrator.prompts).toEqual([]);
+  void o.r.say("Hello");
+  await until(() => o.orchestrator.prompts.length);
+  expect(o.orchestrator.prompts[0]).not.toContain("Architecture review");
+  o.orchestrator.end();
+  await o.r.idle();
+  stop(o.r);
+  expect(records(dir)).toMatchObject([{ id, outcome: { how: "stopped" }, told: true }]);
+  const next = await orbit(dir);
+  await next.r.idle();
+  expect(next.orchestrator.prompts).toEqual([]);
+  expect(next.sessions).toEqual([]);
+  expect(next.lines()).toEqual([]);
+  void next.r.say("Hello again");
+  await until(() => next.orchestrator.prompts.length);
+  expect(next.orchestrator.prompts[0]).not.toContain("Architecture review");
+});
+
+test("a stopped helper whose session outlives a reload is closed, not carried on or told", async () => {
+  const dir = await repo(), f = fakes();
+  const old = alone(dir, f.start);
+  const id = idIn(await old.helpers.start({ title: "Audit", brief: "Look" }));
+  await until(() => f.sessions[0]?.prompts.length);
+  old.helpers.stop(id);
+  expect(old.news).toEqual([]);
+  // The supervisor still has a session for it.
+  const left = await f.start({} as SessionOptions);
+  const next = alone(dir, f.start);
+  next.helpers.resume([outlived((f.sessions[0]!.options as any).meta, left)], new Set());
+  expect(f.sessions[1]).toMatchObject({ closed: true, prompts: [] });
+  expect(next.helpers.running).toEqual([]);
+  expect(next.news).toEqual([]);
+  expect(records(dir)[0].outcome.how).toBe("stopped");
+});
+
+test("a helper stopped while its session is starting never gets its prompt", async () => {
+  const f = fakes(), gate = Promise.withResolvers<void>();
+  const o = await orbit(await repo(), async (options) => { await gate.promise; return f.start(options); });
+  const id = idIn((await o.ask()).text);
+  expect((await callTool(o.orchestrator.options, "stop_helper", { id })).isError).toBe(false);
+  expect(o.lines()).toEqual([]);
+  gate.resolve();
+  await until(() => f.sessions[0]?.closed);
+  expect(f.sessions[0]!.prompts).toEqual([]);
+  expect(o.orchestrator.prompts).toEqual([]);
+});
+
+test("stop_helper with an ID that isn't running stops nothing, and lists what is", async () => {
+  const o = await orbit(await repo());
+  // A title isn't an ID.
+  const wrong = () => callTool(o.orchestrator.options, "stop_helper", { id: "Architecture review" });
+  const none = await wrong();
+  expect(none.isError).toBe(true);
+  expect(none.text).toContain("No helper is running.");
+  const ids = [idIn((await o.ask()).text), idIn((await o.ask({ title: "Test audit" })).text)];
+  const helpers = [await o.helper(0), await o.helper(1)];
+  const some = await wrong();
+  expect(some.isError).toBe(true);
+  expect(some.text).toContain(`Running: ${ids[0]} ("Architecture review"), ${ids[1]} ("Test audit").`);
+  expect(helpers.map((h) => h.closed)).toEqual([false, false]);
+  expect(o.lines()).toEqual(["Architecture review", "Test audit"]);
+});
+
 test("the prompt's helper bullet and the tool's descriptions stay short", async () => {
   const words = (s: string) => s.trim().split(/\s+/).length;
   const o = await orbit(await repo());

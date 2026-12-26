@@ -62,7 +62,7 @@ type HelperRecord = {
   turnEnded?: { error?: string };
   /** Unset while it runs. */
   outcome?: Outcome;
-  /** The orchestrator has been given the outcome. */
+  /** The orchestrator has been given the outcome, or stopped the helper itself. */
   told?: boolean;
 };
 
@@ -148,7 +148,22 @@ export class Helpers {
     this.add(helper);
     log("engine", "helper_started", { id: helper.record.id, title, agent, skills });
     void this.launch(helper, skills);
-    return `Started the helper "${title}". It works in the background, and Orbit wakes you with what it found. Tell the user in a line, then end your turn.`;
+    return `Started the helper "${title}". Its ID is ${helper.record.id}. It works in the background, and Orbit wakes you with what it found. Tell the user in a line, then end your turn.`;
+  }
+
+  /**
+   * The orchestrator's stop_helper tool: ends one helper and leaves the rest. The orchestrator asked for it, so it gets
+   * no news. Throws with the running helpers when none has this ID.
+   */
+  stop(id: string): string {
+    const helper = [...this.live.values()].find((h) => h.record.id === id.trim());
+    if (!helper) {
+      const running = this.running.map((h) => `${h.id} ("${h.title}")`).join(", ");
+      throw new Error(`No running helper has the ID "${id}", so nothing was stopped. ${running ? `Running: ${running}.` : "No helper is running."}`);
+    }
+    helper.record.told = true;
+    this.finish(helper, { how: "stopped", reason: "the orchestrator stopped it" });
+    return `Stopped the helper "${helper.record.title}".`;
   }
 
   private mayStart() {
@@ -223,7 +238,7 @@ export class Helpers {
         meta,
       };
       const session = await this.deps.start(options);
-      // Halted while it started.
+      // Stopped or halted while it started.
       if (helper.over) return session.close();
       helper.session = session;
       void this.run(helper);
@@ -313,7 +328,7 @@ export class Helpers {
     record.outcome = outcome;
     try { this.save(record); } catch (e) { logError("engine", "save_helper", e); }
     log("engine", "helper_ended", { id: record.id, title: record.title, how: outcome.how, ...("reason" in outcome ? { reason: outcome.reason } : {}) });
-    this.tell(record);
+    if (!record.told) this.tell(record);
   }
 
   private tell({ id, title, outcome }: HelperRecord) {
