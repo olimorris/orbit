@@ -5,12 +5,12 @@ import { TextAttributes } from "@opentui/core";
 import type { StageKind } from "../config/lifecycle.ts";
 import type { Task } from "../tasks/store.ts";
 import { colour, mix, stageColour } from "./theme.ts";
-import { kindOf, repoLifecycle } from "./stages.ts";
+import { currentKind, defaultLifecycleName, repoLifecycle, stageAt, type LifecycleChoice } from "./stages.ts";
 import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
 import { ago } from "./thread.tsx";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import { clip } from "./tools.ts";
-import { CELL_ASPECT, angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringsFor } from "./orbit.ts";
+import { CELL_ASPECT, angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringStages, ringsFor } from "./orbit.ts";
 
 /** How long a finished task drifts out past the outer ring before it disappears, in ms. */
 export const DONE_DRIFT_MS = 5000;
@@ -42,14 +42,14 @@ export type FrameInput = {
   drift: number;
   /** When each done task finished, in ms, by ID. A task with none has already left. */
   doneAt: (t: Task) => number | undefined;
-  /** The stages that get a ring. Defaults to the repo's lifecycle. */
+  /** The default lifecycle's stages, which always get a ring. Defaults to the repo's. */
   stages?: readonly RingStage[];
   /** The spinner frame a running task's label shows in place of the working icon. */
   spin?: string;
 };
 
-/** The kind of ring a task is on: the kind of the stage or step it's in. */
-export const ringKind = (t: Task): StageKind => kindOf(t, t.step ?? t.stage) as StageKind;
+/** The kind of ring a task is on: the kind of the stage it's in, by its saved stages. */
+export const ringKind = (t: Task): StageKind => currentKind(t) as StageKind;
 
 /** A kind's colour, dimmed toward the background. */
 const shade = (c: string, t: number) => mix(colour.background ?? "#1e1e1e", c, t);
@@ -59,10 +59,13 @@ export function leaving(groups: Groups, drift: number, doneAt: FrameInput["doneA
   return groups.finished.filter((t) => { const at = doneAt(t); return at !== undefined && drift - at >= 0 && drift - at < DONE_DRIFT_MS; });
 }
 
-/** The ring a task is on: the one named for its step or stage. A task on another lifecycle goes on the first ring of its kind, else the first build ring. */
+/** The ring a task is on: its stage's own, by name and kind, else the first of that kind. A kind with no ring at all goes on the first build ring. */
 export function ringOf(t: Task, rings: readonly Ring[]): Ring | undefined {
-  const name = t.step ?? t.stage;
-  return rings.find((r) => r.name === name) ?? rings.find((r) => r.kind === ringKind(t)) ?? rings.find((r) => r.kind === "build");
+  // A task that saved no stages is on the default lifecycle, whose stages are the rings that weren't added.
+  const list = t.lifecycle ?? rings.filter((r) => !r.added);
+  const stage = list[stageAt(t, list)];
+  const kind = stage?.kind ?? ringKind(t);
+  return rings.find((r) => r.kind === kind && r.name === stage?.name) ?? rings.find((r) => r.kind === kind) ?? rings.find((r) => r.kind === "build");
 }
 
 /** Where a task is drawn: the middle of its label on a ring. */
@@ -85,7 +88,8 @@ export function reserveFor(groups: Groups, leavingNow = false): number {
 /** The orbit as a grid of rows, each a list of same-style runs. Undefined when the rings don't fit. Pass `spots` to collect where each selectable task is drawn. `spin` is the spinner frame a running task wears in place of the working icon. */
 export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | undefined {
   const { size, groups } = input;
-  const stages = input.stages ?? repoLifecycle();
+  const active = [...groups.waiting, ...groups.running];
+  const stages = ringStages(input.stages ?? repoLifecycle(), active);
   if (!fits(size, stages)) return undefined;
   const grid: Cell[][] = Array.from({ length: size.rows }, () => Array.from({ length: size.cols }, () => ({ ch: " " })));
   const put = (row: number, col: number, cell: Cell) => {
@@ -112,7 +116,6 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
 
   const reserve = reserveFor(groups, leaving(groups, input.drift, input.doneAt).length > 0);
   const rings = ringsFor(size, stages, reserve);
-  const active = [...groups.waiting, ...groups.running];
   const onRing = new Map(rings.map((r) => [r, active.filter((t) => ringOf(t, rings) === r)]));
   const asked = new Set(groups.waiting.map((t) => t.id));
 
@@ -250,9 +253,28 @@ export function orbitCounts(groups: Groups, room: number): CountPart[] {
   return out;
 }
 
-/** The selected task's stage, step and time on the step: `build · implement · 4m`. */
-export function selectedLine(t: Task, now: number): string {
-  const parts: string[] = [t.status === "queued" || (t.halted && t.status === "blocked") ? "queued" : t.stage];
+/** The least space between the counts and the lifecycles' names. */
+const NAMES_GAP = 2;
+
+/** The loaded lifecycles' names, the default first and marked: `standard (default) · complex`. Cut to `room`. */
+export function lifecycleNames(all: readonly LifecycleChoice[], byDefault: string | undefined, room: number): string {
+  const names = all.map((l) => l.name);
+  const rest = names.filter((n) => n !== byDefault);
+  return clip([...(rest.length < names.length ? [`${byDefault} (default)`] : []), ...rest].join(SEP), room);
+}
+
+/** The bottom line: the counts, then the lifecycles' names at the right end in what room is left. */
+export function bottomLine(groups: Groups, lifecycles: readonly LifecycleChoice[] | undefined, byDefault: string | undefined, width: number): CountPart[] {
+  const counts = orbitCounts(groups, width);
+  if (!lifecycles) return counts;
+  const used = counts.reduce((n, p) => n + Bun.stringWidth(p.text), 0);
+  const names = lifecycleNames(lifecycles, byDefault, width - used - (used ? NAMES_GAP : 0));
+  return names ? [...counts, { text: " ".repeat(width - used - Bun.stringWidth(names)) + names, fg: colour.dim }] : counts;
+}
+
+/** The selected task's lifecycle when it's named, then its stage, step and time on the step: `secure · build · implement · 4m`. */
+export function selectedLine(t: Task, now: number, lifecycle?: string): string {
+  const parts: string[] = [...(lifecycle ? [lifecycle] : []), t.status === "queued" || (t.halted && t.status === "blocked") ? "queued" : t.stage];
   if (t.step && t.step !== t.stage) parts.push(t.step);
   if (t.stepAt !== undefined) parts.push(ago(t.stepAt, now));
   return parts.join(SEP);
@@ -263,6 +285,8 @@ export type OrbitProps = {
   selected?: string;
   /** What each task that needs you wants, by ID: the rail's ask lines. */
   asks: Record<string, string>;
+  /** The repo's lifecycles:. Unset in a repo without them, where nothing names one. */
+  lifecycles?: LifecycleChoice[];
   /** A number that changes on the shared redraw timer. */
   tick: number;
   /** The spinner's current frame. */
@@ -275,7 +299,7 @@ export type OrbitProps = {
   onSpots?: (spots: OrbitSpot[]) => void;
 };
 
-/** The Orbit tab: the rings, then a card for the selected task (two rows, three with an ask) and the counts. */
+/** The Orbit tab: the rings, then a card for the selected task (two rows, three with an ask) and the bottom line. */
 export function OrbitView(props: OrbitProps) {
   // Tasks move once a second, however often the timer redraws.
   const now = createMemo(() => { props.tick; return Math.floor(Date.now() / MOVE_MS) * MOVE_MS; });
@@ -290,9 +314,9 @@ export function OrbitView(props: OrbitProps) {
   const layout = createMemo(() => { const spots: OrbitSpot[] = []; const rows = orbitRows({ size: size(), groups: props.groups, selected: props.selected, now: now(), drift: drift(), doneAt: props.doneAt, spin: props.spin }, spots); return { rows, spots }; });
   const rows = () => layout().rows;
   createEffect(() => props.onSpots?.(layout().spots));
-  const counts = createMemo(() => orbitCounts(props.groups, area().width));
+  const bottom = createMemo(() => bottomLine(props.groups, props.lifecycles, defaultLifecycleName(), area().width));
   const title = () => { const t = selected(); return t ? [t.id, "  " + clip(t.title, Math.max(1, area().width - t.id.length - 2))] as const : undefined; };
-  const stage = () => { const t = selected(); return t ? clip(selectedLine(t, now()), area().width) : ""; };
+  const stage = () => { const t = selected(); return t ? clip(selectedLine(t, now(), props.lifecycles && t.lifecycleName), area().width) : ""; };
   return (
     <box ref={(el: BoxRenderable) => (box = el)} flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} onSizeChange={() => { if (box && box.width > 0 && box.height > 0) setMeasured({ width: box.width, height: box.height }); }}>
       <Show when={rows()} fallback={
@@ -315,7 +339,7 @@ export function OrbitView(props: OrbitProps) {
             <text wrapMode="none" fg={colour.dim}>{stage()}</text>
             <Show when={need()}>{(n) => <text wrapMode="none" fg={n().fg}>{n().text}</text>}</Show>
             <text wrapMode="none" fg={colour.dim}>
-              <For each={counts()}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
+              <For each={bottom()}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
             </text>
           </>
         )}

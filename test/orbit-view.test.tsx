@@ -5,8 +5,8 @@ import { RGBA } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo, loadHeavyDemo } from "../src/tui/demo.ts";
-import { DONE_DRIFT_MS, OrbitView, leaving, nearestSpot, orbitCounts, orbitRows, reserveFor, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
-import { CELL_ASPECT, halfWidth, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
+import { DONE_DRIFT_MS, OrbitView, bottomLine, leaving, nearestSpot, orbitCounts, orbitRows, reserveFor, ringKind, ringOf, selectedLine, type FrameInput, type OrbitSpot } from "../src/tui/orbit.tsx";
+import { CELL_ASPECT, halfWidth, plotRing, ringStages, ringsFor, toBraille } from "../src/tui/orbit.ts";
 import type { Groups } from "../src/tui/panel.tsx";
 import type { Task } from "../src/tasks/store.ts";
 import { colour, mix, stageColour } from "../src/tui/theme.ts";
@@ -118,7 +118,7 @@ test("the card follows the selection and enter opens the thread", async () => {
   const at = rows.findIndex((l) => /^ T4 {2}\S/.test(l));
   expect(at).toBeGreaterThan(0);
   expect(rows[at]).toContain(model.state.tasks.find((x) => x.id === "T4")!.title);
-  expect(rows[at + 1]).toMatch(/^ build( · \w[\w-]*)? · \d+m/);
+  expect(rows[at + 1]).toMatch(/^ feature · build( · \w[\w-]*)? · \d+m/);
   // No ask, so no ask row: the counts line follows.
   expect(rows[at + 2]).toMatch(/^ ◆ 2 needs you/);
   t.mockInput.pressEnter();
@@ -557,4 +557,99 @@ test("two-cell icons show on the rings, under them and in the counts, and every 
       expect(text).toContain("🚧 T2");
     }
   } finally { setIcons(); }
+});
+
+// Several lifecycles (ADR 0054).
+const plain = [stage("spec", "spec"), stage("build", "build"), stage("merge", "merge")];
+const secure = [stage("spec", "spec"), stage("build", "build"), stage("security", "review"), stage("merge", "merge")];
+const audited = [stage("spec", "spec"), stage("build", "build"), stage("audit", "review"), stage("merge", "merge")];
+const named = ["complex", "standard", "secure"].map((name) => ({ name, when: "x" }));
+const ringNames = (g: Groups, stages = plain) => ringStages(stages, [...g.waiting, ...g.running]).map((s) => s.name);
+
+test("a kind the default lacks gets one ring while a live task's lifecycle has it, before the first later kind", () => {
+  expect(ringNames(groups())).toEqual(["spec", "build", "merge"]);
+  // Still in build: its lifecycle has the kind, so the ring is there. Two names for one kind share it.
+  const g = groups({ running: [task("A", { lifecycle: secure })], waiting: [task("B", { lifecycle: audited, status: "needs-you" })] });
+  expect(ringNames(g)).toEqual(["spec", "build", "review", "merge"]);
+  expect(text(frameOf(g, { stages: plain }))).toContain("review");
+  // Queued and finished tasks don't keep it.
+  const gone = groups({ queued: [task("A", { lifecycle: secure, status: "queued" })], finished: [task("B", { lifecycle: audited, status: "done" })] });
+  expect(ringNames(gone)).toEqual(["spec", "build", "merge"]);
+  expect(text(frameOf(gone, { stages: plain }))).not.toContain("review");
+  // Two added kinds, each in its place. A report goes before the build.
+  expect(ringNames(groups({ running: [task("C", { lifecycle: fiveStages })] }))).toEqual(["spec", "report", "build", "review", "merge"]);
+  // The default's own stages keep their rings and order, whatever a task's are called.
+  expect(ringNames(g, fiveStages)).toEqual(fiveStages.map((s: { name: string }) => s.name));
+});
+
+test("a task sits on a ring of its saved stage's kind, not on a same-named stage of another kind", () => {
+  const ringsOf = (defaults: typeof plain, t: Task) => ringsFor({ cols: 130, rows: 36 }, ringStages(defaults, [t]), 26);
+  const on = (defaults: typeof plain, t: Task) => { const { name, kind } = ringOf(t, ringsOf(defaults, t))!; return { name, kind }; };
+  // The default's "security" is a report, and the task's is a review.
+  const report = [stage("spec", "spec"), stage("security", "report"), stage("build", "build"), stage("merge", "merge")];
+  expect(on(report, task("A", { stage: "review", step: "security", lifecycle: secure }))).toEqual({ name: "review", kind: "review" });
+  // Its step still names the review once it's at merge.
+  expect(on(report, task("A", { stage: "merge", step: "security", lifecycle: secure }))).toEqual({ name: "merge", kind: "merge" });
+  // Its build stage has another name, and the default's report is called build.
+  const oddBuild = [stage("spec", "spec"), stage("build", "report"), stage("code", "build"), stage("merge", "merge")];
+  expect(on(oddBuild, task("A", { stage: "build", step: "build", lifecycle: plain }))).toEqual({ name: "code", kind: "build" });
+  // Its own report shares a name with the coarse stage.
+  const oddReview = [stage("spec", "spec"), stage("review", "report"), stage("build", "build"), stage("audit", "review"), stage("merge", "merge")];
+  expect(on(fiveStages, task("A", { stage: "review", lifecycle: oddReview }))).toEqual({ name: "review", kind: "review" });
+  // Same name and kind: its own ring, not the first of the kind.
+  expect(on(fiveStages, task("A", { stage: "build", step: "design", lifecycle: fiveStages }))).toEqual({ name: "design", kind: "report" });
+});
+
+test("an added ring that doesn't fit brings up the notice", () => {
+  const size = { cols: 78, rows: 12 };
+  const at = (t: Task) => orbitRows({ size, groups: groups({ running: [t] }), now: 0, drift: 0, doneAt: () => undefined, stages: plain });
+  expect(at(task("A", { lifecycle: plain }))).toBeDefined();
+  expect(at(task("A", { lifecycle: secure }))).toBeUndefined();
+});
+
+test("the bottom line ends with the lifecycles' names, cut to what the counts leave", () => {
+  const g = groups({ waiting: [task("T3", { status: "needs-you" }), task("T4", { status: "blocked" })] });
+  const line = (width: number, of = g) => bottomLine(of, named, "standard", width).map((p) => p.text).join("");
+  const all = "standard (default) · complex · secure";
+  expect(line(100)).toBe("◆ 1 needs you · ■ 1 blocked" + " ".repeat(100 - 27 - all.length) + all);
+  expect(line(80, groups())).toBe(all.padStart(80));
+  expect(bottomLine(g, named, "standard", 100).at(-1)!.fg).toBe(colour.dim);
+  for (let width = 1; width <= 100; width++) {
+    const counts = orbitCounts(g, width).map((p) => p.text).join("");
+    const full = line(width);
+    expect(Bun.stringWidth(full)).toBeLessThanOrEqual(width);
+    expect(full.startsWith(counts)).toBe(true);
+    const names = full.slice(counts.length);
+    if (!names) continue;
+    expect(names).toStartWith("  ");
+    expect(names.endsWith("…") || names.endsWith(all)).toBe(true);
+    expect(Bun.stringWidth(full)).toBe(width);
+  }
+  // No lifecycles: only the counts.
+  expect(bottomLine(g, undefined, undefined, 100)).toEqual(orbitCounts(g, 100));
+});
+
+test("the Orbit tab names the selected task's lifecycle and every loaded one, only in a repo with lifecycles:", async () => {
+  setFallbackLifecycle(plain, "standard");
+  const now = Date.now();
+  const t4 = task("T4", { lifecycleName: "secure", lifecycle: secure, stepAt: now - 4 * 60_000 - 30_000 });
+  const draw = async (g: Groups, lifecycles?: typeof named, width = 100) => {
+    const t = await testRender(() => <OrbitView groups={g} selected="T4" asks={{}} lifecycles={lifecycles} tick={0} width={width} height={34} doneAt={() => undefined} />, { width, height: 34 });
+    open.push(t);
+    await t.renderOnce();
+    await t.renderOnce();
+    return t.captureCharFrame().trimEnd().split("\n").slice(-2).map((l) => l.trimEnd());
+  };
+  const g = groups({ running: [t4] });
+  const all = "standard (default) · complex · secure";
+  expect(await draw(g, named)).toEqual(["secure · build · 4m", all.padStart(100)]);
+  expect((await draw(groups({ running: [{ ...t4, step: "implement" }] }), named))[0]).toBe("secure · build · implement · 4m");
+  // Saved with no name, and a repo without lifecycles:.
+  expect((await draw(groups({ running: [{ ...t4, lifecycleName: undefined }] }), named))[0]).toBe("build · 4m");
+  expect((await draw(g)).at(-1)).toBe("build · 4m");
+  // Nothing started, and too narrow for the names.
+  expect((await draw(groups(), named)).at(-1)).toBe(all.padStart(100));
+  const waiting = groups({ waiting: [task("T9", { status: "needs-you" })], running: [t4] });
+  expect((await draw(waiting, named, 60)).at(-1)).toMatch(/^◆ 1 needs you {2,}standard \(default\)/);
+  expect((await draw(waiting, named, 48)).at(-1)).toMatch(/^◆ 1 needs you {2}standard \(default\).*…$/);
 });

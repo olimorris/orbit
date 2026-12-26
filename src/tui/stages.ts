@@ -7,11 +7,14 @@ import type { Kind } from "./theme.ts";
 /** What the TUI draws a task from: its own stage list, and which of them it's in. */
 
 const [fallback, setFallback] = createSignal<LifecycleStage[]>(defaultWorkflow.lifecycle);
-/** The repo's lifecycle, for a task saved before tasks kept their own. */
-export const setFallbackLifecycle = (stages: LifecycleStage[]) => void setFallback(stages);
+const [fallbackName, setFallbackName] = createSignal<string>();
+/** The repo's lifecycle, for a task saved before tasks kept their own. `name` is the default's under lifecycles:, unset in a repo without them. */
+export const setFallbackLifecycle = (stages: LifecycleStage[], name?: string) => { setFallback(stages); setFallbackName(name); };
 
-/** The repo's lifecycle: the stages the orbit draws a ring for. */
+/** The repo's lifecycle, the default one under lifecycles:. The orbit draws a ring for each of its stages. */
 export const repoLifecycle = (): LifecycleStage[] => fallback();
+/** The default lifecycle's name, in a repo with lifecycles:. */
+export const defaultLifecycleName = (): string | undefined => fallbackName();
 
 /** The task's stages, in order. */
 export const stagesOf = (task: Pick<Task, "lifecycle">): LifecycleStage[] => lifecycleOf(task, { lifecycle: fallback() });
@@ -32,14 +35,14 @@ export function lifecycleView(task: Pick<Task, "lifecycleName" | "stage" | "stat
 
 /**
  * Where the task is in its list, or -1. `task.step` names the stage when it's one the task's
- * `stage` covers: build covers the report and build stages.
+ * `stage` covers: build covers the report and build stages. A name on a stage of another kind doesn't count.
  */
-export function stageAt(task: Pick<Task, "lifecycle" | "stage" | "step">): number {
-  const list = stagesOf(task);
-  const named = (name: string) => list.findIndex((s) => s.name === name);
+export function stageAt(task: Pick<Task, "lifecycle" | "stage" | "step">, list: readonly Pick<LifecycleStage, "name" | "kind">[] = stagesOf(task)): number {
   const building = (kind: string) => kind === "report" || kind === "build";
+  const covered = (kind: string) => task.stage === "build" ? building(kind) : kind === task.stage;
+  const named = (name: string) => list.findIndex((s) => s.name === name && covered(s.kind));
   const step = task.step ? named(task.step) : -1;
-  if (step >= 0 && (task.stage === "build" ? building(list[step]!.kind) : list[step]!.kind === task.stage)) return step;
+  if (step >= 0) return step;
   // Queued for its build with no step yet: it starts at the first of them.
   if (task.stage === "build" && !task.step) {
     const first = list.findIndex((s) => building(s.kind));

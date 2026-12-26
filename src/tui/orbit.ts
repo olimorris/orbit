@@ -1,5 +1,5 @@
 // Pure geometry for the orbit view (ADR 0026). No OpenTUI: the view draws from this.
-import type { StageKind } from "../config/lifecycle";
+import { stageKinds, type StageKind } from "../config/lifecycle";
 
 /** Cell height / cell width, tuned so rings look round in a typical mono font. It can't be read from the terminal. */
 export const CELL_ASPECT = 2.2;
@@ -11,12 +11,13 @@ const RIGHT_MARGIN_COLS = 8;
 export const MIN_RING_GAP_ROWS = 1.5;
 
 export type Size = { cols: number; rows: number };
-/** A stage as a ring sees it: its name and its kind. */
-export type RingStage = { name: string; kind: StageKind };
+/** A stage as a ring sees it: its name and its kind. `added` marks a ring for a kind the default lifecycle lacks. */
+export type RingStage = { name: string; kind: StageKind; added?: boolean };
 export type Ring = {
   /** The stage's name, drawn at 12 o'clock. */
   name: string;
   kind: StageKind;
+  added?: boolean;
   /** Radius in rows. */
   radius: number;
   /** Horizontal stretch over the round ring, 1 or more. The same for every ring. Missing means 1. */
@@ -30,12 +31,26 @@ export type Dot = { x: number; y: number };
 /** The outer radius in rows: bounded by the height and by the right margin. */
 const outerRadius = ({ cols, rows }: Size) => Math.min(rows / 2 - 0.5, (cols / 2 - RIGHT_MARGIN_COLS) / CELL_ASPECT);
 
-/** One ring per stage of the lifecycle, from the centre out, in lifecycle order. */
+/**
+ * The stages that get a ring (ADR 0054): each of the default lifecycle's, then one for each kind it lacks that a live
+ * task's saved stages have. An added one is named for its kind, and goes before the first ring of a later kind.
+ */
+export function ringStages(defaults: readonly RingStage[], live: readonly { lifecycle?: readonly RingStage[] }[]): RingStage[] {
+  const out = [...defaults];
+  stageKinds.forEach((kind, i) => {
+    if (defaults.some((s) => s.kind === kind) || !live.some((t) => t.lifecycle?.some((s) => s.kind === kind))) return;
+    const later = out.findIndex((s) => stageKinds.indexOf(s.kind) > i);
+    out.splice(later < 0 ? out.length : later, 0, { name: kind, kind, added: true });
+  });
+  return out;
+}
+
+/** One ring per stage it's given, from the centre out, in lifecycle order. */
 export function ringsFor(size: Size, stages: readonly RingStage[], reserve: number): Ring[] {
   const outer = outerRadius(size);
   const step = stages.length > 1 ? (outer - INNER_ROWS) / (stages.length - 1) : 0;
   const stretch = stretchFor(size, reserve);
-  return stages.map(({ name, kind }, i) => ({ name, kind, radius: INNER_ROWS + step * i, stretch, cx: size.cols, cy: size.rows * 2 }));
+  return stages.map(({ name, kind, added }, i) => ({ name, kind, ...(added ? { added } : {}), radius: INNER_ROWS + step * i, stretch, cx: size.cols, cy: size.rows * 2 }));
 }
 
 /** How far the rings stretch sideways: the outer ring's half-width grows to the width left after the right reserve (columns from the right edge), never below round. */

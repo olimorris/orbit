@@ -2402,7 +2402,7 @@ export function App(props: AppProps) {
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
           <Show when={s.screen === "orbit"}>
-            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} tick={spin()} spin={spinnerFrames[spin()]} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} onSpots={(p) => { orbitSpots = p; }} />
+            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} lifecycles={s.lifecycles} tick={spin()} spin={spinnerFrames[spin()]} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} onSpots={(p) => { orbitSpots = p; }} />
           </Show>
           {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
           <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
