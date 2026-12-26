@@ -6,7 +6,7 @@ import { AGENTS, isAgent, roleRefusal } from "../acp/agents.ts";
 import { filtersSkills, isChecksCall, liveModelName, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { instructionSkills, loadSettings, loadSkillRules, loadSpecTemplate, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
+import { instructionSkills, loadModelRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
@@ -336,6 +336,8 @@ export class Engine {
   readonly moves: Moves;
   /** The top-level skills: entries of the config files, read each time a session starts. Only tests set it. */
   skillRules: () => SkillRule[] = () => loadSkillRules(this.repo);
+  /** The top-level models: entries, read the same way. Only tests set it. */
+  modelRules: () => ModelRule[] = () => loadModelRules(this.repo);
   /** The autonomy level now. The runtime reads the config each time. Unset, balanced. */
   autonomy: () => Autonomy = () => "balanced";
 
@@ -1856,12 +1858,21 @@ export class Engine {
     return { agent: ref.agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
   }
 
-  /** Why each agent that can't take the seat can't: its guard, or a list of skills it can't be kept to. */
-  private refusals(seat: TaskSeat): Partial<Record<AgentKind, string>> {
+  /**
+   * Why each agent that can't take the seat can't: its guard, or a list of skills it can't be kept to. With a model, the
+   * skills that come with it count too.
+   */
+  private refusals(seat: TaskSeat, model?: string): Partial<Record<AgentKind, string>> {
     const skills = skillsFor(this.skillRules(), SKILL_ROLE[seat.role], instructionSkills(seat.stage.instructions)) as string[];
+    const models = this.modelRules();
     const out: Partial<Record<AgentKind, string>> = {};
     for (const kind of Object.keys(AGENTS) as AgentKind[]) {
-      const why = guardRefusal(kind, seat.role) ?? (skills.length && !filtersSkills(kind) ? `${AGENTS[kind].label} can't be kept to the skills this role is given: ${skills.join(", ")}.` : undefined);
+      let why = guardRefusal(kind, seat.role);
+      if (!why && !filtersSkills(kind)) {
+        const bundled = modelSkills(models, { agent: kind, model });
+        if (skills.length) why = `${AGENTS[kind].label} can't be kept to the skills this role is given: ${skills.join(", ")}.`;
+        else if (bundled.length) why = `${AGENTS[kind].label} can't be kept to the skills \`models\` in config.json gives ${model}: ${bundled.join(", ")}.`;
+      }
       if (why) out[kind] = why;
     }
     return out;
@@ -1906,7 +1917,7 @@ export class Engine {
     if (!seat) throw new Error(`${id} has no such worker or reviewer.`);
     if (!seat.open) throw new Error(`${id} has finished its ${seat.stage.name} stage, so ${seat.who} can't change.`);
     if (!isAgent(pick.agent)) throw new Error(`Orbit doesn't run the agent "${pick.agent}".`);
-    const refused = this.refusals(seat)[pick.agent];
+    const refused = this.refusals(seat, pick.model)[pick.agent];
     if (refused) throw new Error(refused);
 
     const now = this.runs(id, seat);
@@ -3643,6 +3654,12 @@ export class Engine {
       if (given.length) {
         if (Array.isArray(skills) && filtersSkills(opts.agent)) skills = [...new Set([...skills, ...given])];
         opts = { ...opts, instructions: [opts.instructions, skillsLine(given)].filter(Boolean).join("\n\n") };
+      }
+      // Then the ones that come with this session's model (ADR 0051). They're listed for any agent, so one that can't limit skills fails closed.
+      const bundled = modelSkills(this.modelRules(), opts);
+      if (bundled.length) {
+        if (Array.isArray(skills)) skills = [...new Set([...skills, ...bundled])];
+        opts = { ...opts, instructions: [opts.instructions, modelSkillsLine(bundled)].filter(Boolean).join("\n\n") };
       }
       const options: StageSessionOptions = { ...opts, skills, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.

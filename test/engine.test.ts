@@ -3816,6 +3816,85 @@ test("a task's skills are saved, so a new Orbit's sessions get them, and so does
   expect((await next.store.load(copy.id))!.skills).toEqual([{ name: "pdf", roles: ["worker"] }, { name: "code-review", roles: ["reviewer", "worker"] }]);
 });
 
+test("every stage session on a model with an entry gets its skills on top of the rest, and one on another model gets nothing new", async () => {
+  const repo = await skilledRepo("pdf", "house", "magic");
+  const { seen, agents } = recorded();
+  const run = async (model: string) => {
+    seen.clear();
+    const ref = { agent: "claude" as const, model };
+    const h = harness(repo, agents, 3, undefined, { ...ref, instructions: "Use these skills: grill." }, offline, [], { implement: ref, reviewers: [ref] });
+    h.engine.skillRules = () => [{ name: "house" }];
+    h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["magic", "house"] }, { agent: "codex", model: "opus", skills: ["other"] }];
+    const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }] });
+    await h.engine.decide(await h.specCard(t.id), "approve");
+    await h.reach(t.id, "done");
+  };
+  await run("haiku");
+  expect(seen.get("spec")!.skills).toEqual(["house", "grill", "magic"]);
+  expect(seen.get("implement")!.skills).toEqual(["house", "pdf", "magic"]);
+  expect(seen.get("review")!.skills).toEqual(["house", "magic"]);
+  for (const s of seen.values()) {
+    expect(s.instructions).toContain("These skills come with your model: magic, house. Use each one when it fits the work.");
+    expect(s.instructions).toContain("aren't always needed");
+  }
+  expect(seen.get("implement")!.instructions).toContain("Use these skills: pdf.");
+
+  await run("opus");
+  expect(seen.get("spec")!.skills).toEqual(["house", "grill"]);
+  expect(seen.get("implement")!.skills).toEqual(["house", "pdf"]);
+  expect(seen.get("review")).toEqual({ skills: ["house"], instructions: "You are a reviewer" });
+  for (const s of seen.values()) expect(s.instructions).not.toContain("come with your model");
+});
+
+test("research and design get their model's skills, and an escalated worker gets the new model's and not the old one's", async () => {
+  const seen: { who: string; model?: string; skills: unknown }[] = [];
+  const inner = fakeAgents({ write: ["a.txt"] });
+  const agents: StartAgent = async (o) => {
+    seen.push({ who: o.role!, model: o.model, skills: o.skills });
+    if (o.role !== "research" && o.role !== "design") return inner(o);
+    return { async prompt() { await callTool(o, "submit_report", { report: "NOTES" }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+  };
+  const step = { agent: "claude" as const, model: "haiku", checks: [] };
+  // The check never passes, so the first failure escalates.
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { research: step, design: step, implement: { agent: "claude", model: "haiku", escalate: { agent: "claude", model: "opus" } }, done: { checks: ["test ! -f a.txt"], criteria: [], docs: [] } });
+  h.engine.skillRules = () => [];
+  h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["small"] }, { agent: "claude", model: "opus", skills: ["big"] }];
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await until(() => seen.some((s) => s.model === "opus"));
+  const of = (who: string) => seen.filter((s) => s.who === who).map((s) => [s.model, s.skills]);
+  expect(of("research")).toEqual([["haiku", ["small"]]]);
+  expect(of("design")).toEqual([["haiku", ["small"]]]);
+  expect(of("implement")).toEqual([["haiku", ["small"]], ["opus", ["big"]]]);
+});
+
+test("the models entries are read from the config each time a session starts", async () => {
+  const repo = await tempRepo();
+  const { seen, agents } = recorded();
+  const ref = { agent: "claude" as const, model: "a-model-only-this-test-names" };
+  const h = harness(repo, agents, 3, undefined, ref, offline, [], { implement: ref });
+  h.engine.skillRules = () => [];
+  const write = (skills: string[]) => Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ models: [{ ...ref, skills }] }));
+  await write(["one"]);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  const card = await h.specCard("T1");
+  await write(["two"]);
+  await h.engine.decide(card, "approve");
+  await until(() => seen.has("implement"));
+  expect(seen.get("spec")!.skills).toEqual(["one"]);
+  expect(seen.get("implement")!.skills).toEqual(["two"]);
+});
+
+test("a model's skills are listed for an agent that can't limit skills, so its session refuses to start", async () => {
+  const { seen, agents } = recorded();
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { implement: { agent: "codex", model: "gpt-5" }, reviewers: [{ agent: "codex", model: "gpt-6" }] });
+  h.engine.skillRules = () => [];
+  h.engine.modelRules = () => [{ agent: "codex", model: "gpt-5", skills: ["pdf"] }];
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await until(() => seen.has("review"));
+  expect(seen.get("implement")!.skills).toEqual(["pdf"]);
+  expect(seen.get("review")!.skills).toEqual([]);
+});
+
 /** Runs the default postMerge on a merged T9, with the sync coming back as given. */
 async function mergedWith(h: ReturnType<typeof harness>, extra: object) {
   const task: Task = { id: "T9", title: "b", stage: "merge", status: "done", owned: [] };

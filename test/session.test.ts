@@ -332,6 +332,8 @@ test("a skill is found in the user's folder or the repo's, by its folder or its 
 
 test("an agent that can only keep all skills or none doesn't start with a skill list, and starts with none", async () => {
   await expect(start({ agent: "codex", skills: ["code-review"] })).rejects.toThrow('codex can only keep all its skills or none, so it can\'t be limited to "code-review"');
+  // The names may come from a models entry, so the error points there too.
+  await expect(start({ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] })).rejects.toThrow(/limited to "pdf", "tdd"\..*its model's entry in `models`/);
   const { session } = await start({ agent: "codex", skills: [], access: "read-only", env: { FAKE_MODES: "agent,read-only,workspace-write" } });
   expect(session.sessionId).toBeDefined();
 });

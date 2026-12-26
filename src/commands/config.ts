@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { autonomyOf } from "../config/autonomy.ts";
 import { isKind, type Stage } from "../config/lifecycle.ts";
-import { checkConfig, isAgent, loadSettings, loadWorkflow, type ProofConfig } from "../config/workflow.ts";
+import { checkConfig, isAgent, loadSettings, loadWorkflow, mergeModels, type ProofConfig } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
 import { rolesOf, withoutReviewBlocks, type Role } from "./doctor.ts";
@@ -200,6 +200,8 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       const inMine = (Array.isArray(mine.skills) ? mine.skills : []).some((m: any) => m?.name === r.name);
       other.push(row(`skill ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
     }
+    const myModels = mergeModels(mine);
+    for (const m of settings.models ?? []) other.push(row(`skills for ${who(m)}`, m.skills, myModels.some((x) => x.agent === m.agent && x.model === m.model) ? MY_CONFIG : REPO_CONFIG));
     const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;
     if (w.proof) other.push(row("proof.test", w.proof.test, proofFrom), row("proof.tests", w.proof.tests, proofFrom), row("proof.exempt", w.proof.exempt.length ? w.proof.exempt : "none", proofFrom));
     else other.push(row("proof", "off", proofFrom));

@@ -9,7 +9,7 @@ import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
 import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
 import { checkAgent, type Capability, type Exec } from "../acp/capability.ts";
 import { filtersSkills, keepsAgentMcp, type OfferedOption, type Probed } from "../acp/session.ts";
-import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
+import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, modelSkills, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -89,11 +89,13 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let orchestrator: Settings["orchestrator"] | undefined;
   let keepAwake: boolean | undefined;
   let skills: Settings["skills"];
+  let models: Settings["models"];
   try {
     const settings = await loadSettings(repo, home);
     orchestrator = settings.orchestrator;
     keepAwake = settings.keepAwake;
     skills = settings.skills;
+    models = settings.models;
     roles = rolesOf(await loadWorkflow(repo, home), settings);
   } catch {}
   // An agent's login and adapter. One that nobody uses only warns. With no readable config, the default agent counts as used.
@@ -146,10 +148,17 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     }
     // Skills: Claude limits each role to its list. An agent that can only keep all or none fails when a role on it is given skills.
     for (const kind of new Set(roles.map((r) => r.ref.agent))) {
-      if (filtersSkills(kind)) { add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: names them"); continue; }
+      if (filtersSkills(kind)) { add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: or models: names them"); continue; }
       const limited = roles.filter((r) => r.ref.agent === kind).filter((r) => { const got = r.skill ? skillsFor(skills, r.skill, instructionSkills(r.instructions)) : []; return got !== "all" && got.length > 0; });
-      if (limited.length) add(false, `Skills (${kind})`, `${limited.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. Take the skills entries off ${limited.length === 1 ? "that role" : "those roles"}, or give ${limited.length === 1 ? "it" : "them"} another agent.`);
-      else add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind} stops it starting.`);
+      // The orchestrator and helpers never get a model's skills.
+      const bundled = roles.filter((r) => r.ref.agent === kind && r.skill && r.skill !== "orchestrator" && modelSkills(models, r.ref).length);
+      const failing = roles.filter((r) => limited.includes(r) || bundled.includes(r));
+      const fixes = [
+        ...(limited.length ? [`Take the skills entries off ${limited.map((r) => r.label).join(", ")}.`] : []),
+        ...(bundled.length ? [`Take the skills off ${[...new Set(bundled.map((r) => `${kind}/${r.ref.model}`))].join(", ")} in \`models\` in config.json, which ${bundled.map((r) => r.label).join(", ")} ${bundled.length === 1 ? "runs" : "run"} on.`] : []),
+      ];
+      if (failing.length) add(false, `Skills (${kind})`, `${failing.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. ${fixes.join(" ")} Or give ${failing.length === 1 ? "that role" : "those roles"} another agent.`);
+      else add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
     }
     // Compacting needs the agent's own `compact` command.
     if (orchestrator && isAgent(orchestrator.agent) && orchestrator.compactAt > 0) {

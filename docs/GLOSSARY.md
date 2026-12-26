@@ -368,3 +368,6 @@ The top-level `skills` in `config.json`: which of your skills each role gets. St
 
 **Task's skills**:
 The skills the **Orchestrator** gave one **Task** with `create_task`, and the roles that get them: the worker, unless it names others. They add to the **Skills list** (ADR 0043).
+
+**Model's skills**:
+The skills bundled with one agent's model, from the top-level `models` in `config.json`. Every stage session that starts on that model gets them, on top of the **Skills list** and the **Task's skills** (ADR 0051).

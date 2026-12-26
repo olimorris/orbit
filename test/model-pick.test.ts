@@ -62,6 +62,7 @@ async function setup(opts: { fixed?: boolean; supervisor?: Parameters<typeof sta
   await rt.ready;
   // Not the skills installed on this machine, which Codex can't be kept to.
   rt.engine.skillRules = () => [];
+  rt.engine.modelRules = () => [];
   const notices = () => rt.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
   const picker = () => rt.model.state.modelPicker!;
   const plain = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
