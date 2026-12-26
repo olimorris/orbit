@@ -3639,7 +3639,7 @@ export class Engine {
         if (Array.isArray(skills) && filtersSkills(opts.agent)) skills = [...new Set([...skills, ...given])];
         opts = { ...opts, instructions: [opts.instructions, skillsLine(given)].filter(Boolean).join("\n\n") };
       }
-      // Then the ones that come with this session's model (ADR 0050). They're listed for any agent, so one that can't limit skills fails closed.
+      // Then the ones that come with this session's model (ADR 0051). They're listed for any agent, so one that can't limit skills fails closed.
       const bundled = modelSkills(this.modelRules(), opts);
       if (bundled.length) {
         if (Array.isArray(skills)) skills = [...new Set([...skills, ...bundled])];

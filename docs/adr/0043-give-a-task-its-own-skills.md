@@ -3,13 +3,13 @@ date: 2026-12-23
 topics: ["skills", "orchestrator"]
 paths: ["src/tasks/engine.ts", "src/tasks/store.ts", "src/config/workflow.ts", "src/mcp/server.ts", "src/acp/session.ts"]
 amends: [33]
-amended_by: [50]
+amended_by: [51]
 ---
 # Give a task its own skills
 
 ## Status
 
-Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md). It isn't superseded. [ADR 0050](0050-bundle-skills-with-a-model.md) adds a model's skills after the task's.
+Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md). It isn't superseded. [ADR 0051](0051-bundle-skills-with-a-model.md) adds a model's skills after the task's.
 
 ## Context
 

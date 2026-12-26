@@ -100,7 +100,7 @@ export type Settings = {
   keepAwake: boolean;
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
-  /** The skills that come with a model, from the top-level models: list (ADR 0050). Unset: none do. */
+  /** The skills that come with a model, from the top-level models: list (ADR 0051). Unset: none do. */
   models?: ModelRule[];
 };
 
