@@ -28,7 +28,7 @@ import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
 import { commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, drawnCode, markLinks, mdParts, typedBlocks, namedLine, prLinks, prParts, type Part, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
+import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, helperText, drawnCode, markLinks, mdParts, typedBlocks, namedLine, prLinks, prParts, type Part, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
@@ -621,12 +621,12 @@ function FoldLine(props: { tools: ToolRef[]; width: number; task?: string }) {
   );
 }
 
-/** A running helper, on one dim line: the shared spinner, its title and its time. A long title is cut, never the time. */
-function HelperLine(props: { helper: { title: string; at: number }; width: number }) {
+/** A running helper, on one dim line: the shared spinner, then helperText. */
+function HelperLine(props: { helper: { title: string; at: number; step?: string }; width: number }) {
   onCleanup(holdToolTick());
   const line = () => {
-    const mark = spinnerFrames[toolTick()]! + " ", time = " · " + onStep(Date.now() - props.helper.at);
-    return mark + clip(props.helper.title, Math.max(1, props.width - mark.length - time.length)) + time;
+    const mark = spinnerFrames[toolTick()]! + " ";
+    return mark + helperText(props.helper.title, onStep(Date.now() - props.helper.at), props.helper.step, props.width - mark.length);
   };
   return <text fg={colour.dim} wrapMode="none" flexShrink={0}>{line()}</text>;
 }

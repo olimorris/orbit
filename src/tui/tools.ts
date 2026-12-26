@@ -143,6 +143,23 @@ export function toolLine(item: ToolRef, width: number, opts: ToolOpts = {}): Too
   return { time, state, text: fitText(toolText(item.title, opts), width - time.length - widest("done", "dropped") - 1) };
 }
 
+/** The most columns a helper's step takes. */
+const STEP_MAX = 40;
+/** A step cut to fewer columns than this says nothing, so it's left out. */
+const STEP_MIN = 8;
+
+/**
+ * A running helper's line after its spinner, in `width` columns: its title, its time and its latest tool call. The step
+ * gives way first, then the title's end. The time is never cut.
+ */
+export function helperText(title: string, time: string, step: string | undefined, width: number): string {
+  const sep = " · ";
+  const head = clip(title, Math.max(1, width - Bun.stringWidth(sep + time))) + sep + time;
+  const text = step ? toolText(step) : "";
+  const room = Math.min(STEP_MAX, width - Bun.stringWidth(head + sep));
+  return text && room >= Math.min(STEP_MIN, Bun.stringWidth(text)) ? head + sep + fitText(text, room) : head;
+}
+
 export type Span = { text: string; tone?: "ok" | "fail" };
 
 /**
