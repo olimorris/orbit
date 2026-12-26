@@ -72,6 +72,28 @@ await import(${agent});
   expect("input" in later).toBe(false);
 });
 
+test("a skill is on the tool event once its call completes, and never on a failed call or from an agent that can't limit skills", async () => {
+  // t1 goes as Claude's adapter sends it: "Load skill", then the name, then completed with no title. t2 names a skill and fails.
+  const dir = await mkdtemp(join(tmpdir(), "orbit-wrap-"));
+  const wrapper = join(dir, "wrap.ts");
+  await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
+process.stdout.write = ((c: any, ...r: any[]) => {
+  if (typeof c !== "string") return w(c, ...r);
+  if (c.includes('"toolCallId":"t1"') && c.includes('"status":"completed"')) w(c.replace('"status":"completed"', '"title":"Load skill: pdf"'));
+  return w(c.replace('"title":"Read a.ts"', '"title":"Load skill"').replace('"title":"Edit b.ts"', '"title":"Load skill: tdd"'), ...r);
+}) as any;
+await import(${JSON.stringify(fake[1])});
+`);
+  const tools = async (opts: Partial<SessionOptions> = {}) => {
+    const { session, events, until } = await start({ command: ["bun", wrapper], ...opts });
+    await session.prompt("ok");
+    await until(() => events.some((e) => e.kind === "done"));
+    return events.flatMap((e) => (e.kind === "tool" ? [[e.id, e.title, e.status, e.skill]] : []));
+  };
+  expect(await tools()).toEqual([["t1", "Load skill", "pending", undefined], ["t1", "Load skill: pdf", undefined, undefined], ["t1", "", "completed", "pdf"], ["t2", "Load skill: tdd", "failed", undefined]]);
+  for (const [, , , skill] of await tools({ agent: "codex" })) expect(skill).toBeUndefined();
+});
+
 test("a prompt streams the agent's text, tool calls and usage, then reports the turn's tokens", async () => {
   const { session, events, text, until } = await start();
   await session.prompt("ok");

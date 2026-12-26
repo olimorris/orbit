@@ -1,3 +1,8 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { skillFile } from "../acp/session.ts";
+
 /** Every review stage's latest verdicts, in stage order. The merge stage, the held PR and the summary read it. */
 export const VERDICTS = "review.json";
 /** One review stage's own record, by its name. */
@@ -32,4 +37,57 @@ export function combine(verdicts: Verdict[]) {
   const pass = verdicts.length > 0 && verdicts.every((v) => v.verdict === "approve");
   const risk = verdicts.reduce<Verdict["risk"]>((r, v) => (rank[v.risk] > rank[r] ? v.risk : r), "low");
   return { pass, risk };
+}
+
+/** The skills from `models` that a task's latest worker session started with, and every skill its worker sessions opened. */
+export type WorkerSkills = { given: string[]; opened: string[] };
+/** A file of its own, since step.json isn't read after a full restart. */
+const WORKER_SKILLS = "worker-skills.json";
+
+/** A task's saved record, from its state folder. A task with none has no skills. */
+export function workerSkills(dir: string): WorkerSkills {
+  const file = join(dir, WORKER_SKILLS);
+  return { given: [], opened: [], ...(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}) };
+}
+
+/** Changes a task's record. Synchronous, so two events at once can't lose each other's change. */
+export function saveWorkerSkills(dir: string, change: (now: WorkerSkills) => Partial<WorkerSkills>) {
+  const now = workerSkills(dir);
+  const next = { ...now, ...change(now) };
+  if (JSON.stringify(next) !== JSON.stringify(now)) writeFileSync(join(dir, WORKER_SKILLS), JSON.stringify(next, null, 2));
+}
+
+/** The description in a SKILL.md, on one line. */
+function skillDescription(file: string): string | undefined {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
+  let found: unknown;
+  // Many skills have an unquoted ": " in the description. YAML refuses that, but agents take it.
+  try { found = parse(front)?.description; } catch { found = /^description:[ \t]*(.*)$/m.exec(front)?.[1]; }
+  return typeof found === "string" ? found.replace(/\s+/g, " ").trim() || undefined : undefined;
+}
+
+/**
+ * The review prompt's section on the skills that came with the worker's model (ADR 0051), or "" when there were none. A
+ * reviewer's agent may not have them, so it gets each file's path. folders are where the worker's session finds its skills.
+ */
+export function workerSkillsText({ given, opened }: WorkerSkills, folders: string[]): string {
+  if (!given.length) return "";
+  // A skill goes by its folder's name or the one in its SKILL.md, so the config and the agent may name it differently.
+  const openedFiles = new Set(opened.map((name) => skillFile(name, folders)));
+  const list = given.map((name) => {
+    const file = skillFile(name, folders);
+    const seen = opened.includes(name) || (!!file && openedFiles.has(file));
+    const about = file && skillDescription(file);
+    return [`- \`${name}\`: ${seen ? "opened" : "not opened"}`, ...(about ? [`  Description: ${about}`] : []), ...(file ? [`  File: ${file}`] : [])].join("\n");
+  });
+  return `\n\n## Skills that came with the worker's model
+The worker had these skills because of the model it runs on. They aren't always needed, so skipping one isn't a fault by itself.
+
+${list.join("\n")}
+
+How to judge them:
+
+- "Not opened" means Orbit didn't see the worker open it. It isn't proof that the worker ignored it.
+- For each one not opened that looks relevant to this change, read its \`SKILL.md\` and judge the change against it. You don't need the skill itself, only the file.
+- Report a finding only when skipping it left a real problem in this change. Name the skill and the problem, with file:line.`;
 }

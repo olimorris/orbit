@@ -3895,6 +3895,132 @@ test("a model's skills are listed for an agent that can't limit skills, so its s
   expect(seen.get("review")!.skills).toEqual([]);
 });
 
+/** A repo with these skills committed, so a worker's worktree has them. Each is a folder and its SKILL.md's frontmatter. */
+async function committedSkills(skills: Record<string, string>) {
+  const repo = await tempRepo();
+  for (const [folder, front] of Object.entries(skills)) await Bun.write(join(repo, ".claude/skills", folder, "SKILL.md"), `---\n${front}\n---\nBody\n`);
+  // Forced, since your own global gitignore may leave .claude out.
+  await $`git add -f . && git commit -qm skills`.cwd(repo);
+  return repo;
+}
+/** Agents whose worker opens these skills, a list for each of its turns, and whose reviewer's prompts are kept. */
+function skillAgents(turns: string[][], prompts: string[], verdict: (n: number) => "approve" | "changes" = () => "approve", write: (model?: string) => string[] = () => ["a.txt"]): StartAgent {
+  return async (o) => {
+    const session = await fakeAgents({ write: write(o.model) })(o);
+    return {
+      ...session,
+      async prompt(text: string) {
+        if (o.role === "implement") for (const skill of turns.shift() ?? []) o.onEvent({ kind: "tool", id: skill, title: "", status: "completed", skill });
+        if (o.role !== "review") return session.prompt(text);
+        prompts.push(text);
+        await callTool(o, "submit_verdict", verdictArgs(verdict(prompts.length)));
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+    };
+  };
+}
+const haiku = { agent: "claude" as const, model: "haiku" };
+const oneReviewer = { reviewers: [{ agent: "claude" as const }] };
+const SKILLS_HEADING = "\n\n## Skills that came with the worker's model\n";
+/** The section on the worker's skills, which ends where the next heading starts. */
+const skillsSection = (prompt: string) => { const at = prompt.indexOf(SKILLS_HEADING); return at < 0 ? undefined : prompt.slice(at, prompt.indexOf("\n\n## ", at + 5)); };
+
+test("reviewers are told which of the worker's model skills it opened, and a re-review shows the ones opened since", async () => {
+  const repo = await committedSkills({
+    "t280-one": "name: t280-one\ndescription: >-\n  Folds\n  lines",
+    // Not valid YAML, but agents take it.
+    "t280-two": "name: t280-two\ndescription: Use when: writing",
+    // Opened by the name in its SKILL.md, and listed by its folder.
+    "t280-three": "name: t280-alias\ndescription: Third",
+  });
+  const prompts: string[] = [];
+  const h = harness(repo, skillAgents([["t280-one"], ["t280-alias"]], prompts, (n) => (n === 1 ? "changes" : "approve")), 3, undefined, { advance: "auto" }, offline, [], { implement: haiku, ...oneReviewer });
+  h.engine.skillRules = () => [{ name: "from-the-skills-list" }];
+  h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one", "t280-two", "t280-three", "t280-gone"] }];
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await until(() => prompts.length === 2);
+  const file = (name: string) => join(h.tasks.get("T1")!.worktree!, ".claude/skills", name, "SKILL.md");
+  const list = (three: string) => `
+- \`t280-one\`: opened
+  Description: Folds lines
+  File: ${file("t280-one")}
+- \`t280-two\`: not opened
+  Description: Use when: writing
+  File: ${file("t280-two")}
+- \`t280-three\`: ${three}
+  Description: Third
+  File: ${file("t280-three")}
+- \`t280-gone\`: not opened
+
+`;
+  expect(skillsSection(prompts[0]!)).toContain(list("not opened"));
+  expect(skillsSection(prompts[1]!)).toContain(list("opened"));
+  expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
+  expect(prompts[0]!.indexOf(SKILLS_HEADING)).toBeLessThan(prompts[0]!.indexOf("## Diff"));
+  expect(prompts[1]!.indexOf(SKILLS_HEADING)).toBeLessThan(prompts[1]!.indexOf("## What changed since your last review"));
+  for (const p of prompts) {
+    expect(p).not.toContain("from-the-skills-list");
+    for (const rule of ["skipping one isn't a fault by itself", "read its `SKILL.md` and judge the change against it", "You don't need the skill itself", "only when skipping it left a real problem in this change", "with file:line", "It isn't proof that the worker ignored it"]) expect(skillsSection(p)).toContain(rule);
+  }
+});
+
+test("with no skills from models, both review prompts are the same as without the section", async () => {
+  const run = async (model: string, extra: { skills?: { name: string }[] } = {}) => {
+    const prompts: string[] = [];
+    const h = harness(await committedSkills({ "t280-one": "name: t280-one" }), skillAgents([["t280-one"]], prompts, (n) => (n === 1 ? "changes" : "approve")), 3, undefined, { advance: "auto" }, offline, [], { implement: { agent: "claude", model }, ...oneReviewer });
+    h.engine.skillRules = () => [{ name: "t280-one", roles: ["worker"] }];
+    h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one"] }];
+    await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], ...extra });
+    await until(() => prompts.length === 2);
+    return prompts;
+  };
+  const given = await run("haiku");
+  // On this model the same skill comes from the skills list and the task, and the worker opens it.
+  const plain = await run("opus", { skills: [{ name: "t280-one" }] });
+  for (const [i, p] of plain.entries()) {
+    expect(p).not.toContain("t280-one");
+    expect(p).toBe(given[i]!.replace(skillsSection(given[i]!)!, ""));
+  }
+});
+
+test.each([
+  ["with its own skills lists those", ["t280-big", "t280-small"], ["`t280-big`: not opened", "`t280-small`: opened"]],
+  ["with none has no section", [], undefined],
+])("after an escalation, a model %s", async (_, big, listed) => {
+  const prompts: string[] = [];
+  // Only the escalated model writes the file the check needs. The check passes on the base commit, so it isn't excused.
+  const agents = skillAgents([["t280-small"]], prompts, undefined, (model) => (model === "opus" ? ["a.txt", "b.txt"] : ["a.txt"]));
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { implement: { ...haiku, escalate: { agent: "claude", model: "opus" } }, ...oneReviewer, done: { checks: ["test ! -f a.txt || test -f b.txt"], criteria: [], docs: [] } });
+  h.engine.skillRules = () => [];
+  h.engine.modelRules = () => [{ ...haiku, skills: ["t280-old", "t280-small"] }, { agent: "claude", model: "opus", skills: big }];
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt", "b.txt"] });
+  await until(() => prompts.length === 1);
+  const lines = skillsSection(prompts[0]!)?.split("\n").filter((l) => l.startsWith("- `")).map((l) => l.slice(2));
+  expect(lines).toEqual(listed);
+});
+
+test("the skills a worker opened are still known after a full restart", async () => {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  const working = skillAgents([["t280-one"]], prompts);
+  // The reviewer fails until the restart, so the review runs again after it.
+  const failing: StartAgent = async (o) => (o.role === "review" ? { async prompt() { throw new Error("no reviewer"); }, async cancel() {}, close() {} } : working(o));
+  const on = (agents: StartAgent) => {
+    const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, [], { implement: haiku, ...oneReviewer });
+    h.engine.skillRules = () => [];
+    h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one", "t280-two"] }];
+    return h;
+  };
+  const h = on(failing);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await h.reach("T1", "blocked");
+  const next = on(working);
+  await next.engine.resume();
+  await next.engine.decide(next.cards.findLast((c) => c.taskId === "T1")!.id, "approve");
+  await until(() => prompts.length === 1);
+  expect(skillsSection(prompts[0]!)).toContain("- `t280-one`: opened\n- `t280-two`: not opened");
+});
+
 /** Runs the default postMerge on a merged T9, with the sync coming back as given. */
 async function mergedWith(h: ReturnType<typeof harness>, extra: object) {
   const task: Task = { id: "T9", title: "b", stage: "merge", status: "done", owned: [] };
