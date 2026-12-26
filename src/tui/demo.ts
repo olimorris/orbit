@@ -46,11 +46,21 @@ const began = (t: Task): Task => ({ ...t, ...(t.stepAt ? { stepAt: Date.now() - 
 /** A message that was answered a while ago, so a thread has history to read. */
 type Past = { id: string; stage: "spec" | "review"; from: string; title: string; summary: string; ago: number; answer: ["yes" | "no" | "reply", string] };
 
-/** The header states a demo can open in, to see each one: `orbit --demo halted`. */
-export const demoStates = ["halted", "spent", "reloading", "outdated"] as const;
+/** The states a demo can open in, to see each one: `orbit --demo halted`. All but lifecycles change the header. */
+export const demoStates = ["halted", "spent", "reloading", "outdated", "lifecycles"] as const;
 export type DemoState = (typeof demoStates)[number];
 
-/** Puts the header in a state that stops work: halted, budget spent, reloading, or the supervisor out of date. */
+/** A repo whose default lifecycle has no review stage. Three live tasks run `secure`, so the orbit adds a review ring. Only a queued task runs `complex`, so its report adds none. */
+const lifecyclesDemo = {
+  standard: { when: "Everyday work.", stages: lifecycle("spec", "build", "merge") },
+  complex: { when: "Work that needs a design first.", stages: lifecycle("spec", ["design", "report"], "build", "review", "merge") },
+  secure: { when: "Anything that touches keys or permissions.", stages: lifecycle("spec", "build", ["security", "review"], "merge") },
+};
+const lifecyclesDemoTasks: Record<string, Partial<Task> & { lifecycleName: keyof typeof lifecyclesDemo }> = {
+  T2: { lifecycleName: "secure", step: "security" }, T3: { lifecycleName: "secure", step: "security" }, T5: { lifecycleName: "secure", step: "build" }, T8: { lifecycleName: "complex" },
+};
+
+/** Puts the demo in a state: one that stops work (halted, budget spent, reloading, or the supervisor out of date), or a repo with several lifecycles. */
 export function setDemoState(m: Model, s: DemoState) {
   if (s === "halted") {
     m.setHalted(true);
@@ -59,6 +69,14 @@ export function setDemoState(m: Model, s: DemoState) {
   }
   else if (s === "spent") { const budget = m.state.run.budget ?? 500_000; m.setRun(budget, budget); }
   else if (s === "reloading") m.setReloading(true);
+  else if (s === "lifecycles") {
+    setFallbackLifecycle(lifecyclesDemo.standard.stages, "standard");
+    m.setLifecycles(Object.entries(lifecyclesDemo).map(([name, l]) => ({ name, when: l.when })));
+    m.setTasks(m.state.tasks.map((t) => {
+      const over = lifecyclesDemoTasks[t.id] ?? { lifecycleName: "standard" as const };
+      return { ...t, ...over, lifecycle: lifecyclesDemo[over.lifecycleName].stages };
+    }));
+  }
   else m.setOutOfDate(true);
 }
 
@@ -66,7 +84,7 @@ export function setDemoState(m: Model, s: DemoState) {
 const sampleLifecycle = lifecycle("spec", ["research", "report"], ["design", "report"], "build", "review", "merge");
 
 export function loadDemo(m: Model) {
-  setFallbackLifecycle(sampleLifecycle);
+  setFallbackLifecycle(sampleLifecycle, "feature");
   const at = (min: number) => Date.now() - min * 60_000;
   m.setRun(480_000);
   m.setLifecycles(demoLifecycles);
@@ -236,7 +254,7 @@ export const heavyTasks: Task[] = Array.from({ length: 64 }, (_, i) => ({
 }));
 
 export function loadHeavyDemo(m: Model) {
-  setFallbackLifecycle(writtenLifecycle);
+  setFallbackLifecycle(writtenLifecycle, "feature");
   const long = heavyTitle;
   m.setTokens(1_234_567);
   // A run budget, so the header shows tokens against it. The 32 tasks overflow the rail.

@@ -137,6 +137,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   // The orbit: the heavy run's 32 tasks on rings, as the third tab, from Chat and from a thread. Under its minimum size it's the notice.
   orbit: { setup: (m) => m.openOrbit() },
   "orbit thread": { setup: (m) => { m.openThread("T2"); m.openOrbit(); } },
+  // The names of five lifecycles beside the counts, and a report ring the default lacks.
+  "orbit lifecycles": { setup: (m) => { setFallbackLifecycle(defaultWorkflow.lifecycle, "feature"); m.openOrbit(); } },
   "orbit short": { setup: (m) => m.openOrbit(), height: 20 },
   // The dock: a held PR (T17), a long block (T8), a revised spec (T7), and the live line of a working task (T24).
   // Taller: the held PR's reasons are under the merge heading, above its card.
@@ -257,6 +259,7 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         else {
           expect(f).toContain("◉");
           expect(f).toMatch(/[◆■✓] \d+( needs you| blocked| left)?/);
+          if (name === "orbit lifecycles") expect(f).toMatch(/[◆■] \d+[^\n]* {2,}feature \(default\)[^\n]*(…|docs) *$/m);
         }
       }
       if (name === "breakdown") {

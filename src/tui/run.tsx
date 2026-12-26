@@ -94,8 +94,8 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   // The demo downloads nothing.
   if (!opts.demo && tuiDownloadParsers()) setParsers(createParsers());
 
-  // A task saved with no stage list of its own is drawn with the repo's.
-  if (!opts.demo) await loadWorkflow(opts.cwd).then((w) => setFallbackLifecycle(w.lifecycle), () => {});
+  // A task saved with no stage list of its own is drawn with the repo's, and the orbit draws a ring for each of its stages.
+  if (!opts.demo) await loadWorkflow(opts.cwd).then((w) => setFallbackLifecycle(w.lifecycle, w.defaultLifecycle), () => {});
 
   // Orbit owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
   const renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [] });
