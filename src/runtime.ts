@@ -994,7 +994,6 @@ export async function startRuntime(opts: {
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
     leaveChat();
-    note("The orchestrator starts a fresh conversation.");
     model.resetImages();
     restartOrchestrator();
   };

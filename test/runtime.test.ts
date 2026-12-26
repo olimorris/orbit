@@ -903,7 +903,7 @@ test("/clear does what /new does, and a refusal names /clear", async () => {
   r.newCommand("clear");
   await r.ready;
   expect(sup.starts).toHaveLength(2);
-  expect(texts(r)).not.toContain("hello one");
+  expect(r.model.state.items).toEqual([]);
   r.resumeCommand();
   expect(picker(r)!.chats.map((c) => c.first)).toEqual(["hello one"]);
   await r.reload();
@@ -932,8 +932,8 @@ const picker = (r: Runtime) => r.model.state.resumePicker;
 
 test("/new empties the chat, and the chat it left is in the /resume picker, without a notice", async () => {
   const { r, sup } = await twoChats();
-  expect(r.model.state.items.some((i) => i.kind === "you")).toBe(false);
-  expect(texts(r)).not.toContain("hello one");
+  // No items at all, so the TUI shows the logo.
+  expect(r.model.state.items).toEqual([]);
   void r.say("hello two");
   await until(() => sup.prompts.length === 2);
   sup.end();
