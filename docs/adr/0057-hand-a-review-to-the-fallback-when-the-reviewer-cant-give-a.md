@@ -21,20 +21,21 @@ The guard check runs in the supervisor, which sent the engine only an error's te
 
 ## Decision
 
-With a `fallback` set, code hands the review over for one of three causes. None of them needs what the agent said, except a usage limit, which is recognised as before.
+With a `fallback` set, code hands the review over for two more causes. Neither needs what the agent said.
 
-- **A usage limit.** At once.
 - **A second failed try.** A try fails when the turn ends with no verdict or errors, when the reviewer reports it can't review, or when its session can't start.
 - **A failed guard check.** At once. The unproven session gets no prompt.
 
-The rules around them:
+A usage limit follows its own rules, in ADR 0056 (Wait out a reviewer's usage limit). It's never one of the two failed tries.
+
+The rules around the two causes:
 
 - An outside error as a session starts is waited out first (30, 60 and 120 seconds). If it outlasts the waits, the fallback takes over.
-- The fallback gets two tries, and one review hands over at most once. If the fallback fails too, the task blocks and names both agents and both errors. That block is never retried as an outside error.
-- The task stays on the fallback until Orbit restarts, the user picks the reviewer a new model, or the task blocks and is retried. Other tasks aren't affected.
+- The fallback gets two tries, and one review hands over at most once for these causes. If the fallback fails too, the task blocks and names both agents and both errors. That block is never retried as an outside error.
+- The task stays on the fallback until Orbit restarts, the user picks the reviewer a new model, or the task blocks and is retried. A usage limit's reset time doesn't bring back a reviewer that was handed over because it failed. Other tasks aren't affected.
 - A model the user picked while the failing turn ran goes before the fallback.
 - A spent budget, a halt, a drop, a quit or a reload never hands over.
-- The cause and its error are saved in the task's `fallback.json`.
+- The cause and its error, a usage limit's included, are saved in the task's `fallback.json`.
 - The supervisor marks a failed guard check with an optional `guard` field beside the error's text, and the client rebuilds the typed error. `PROTOCOL` stays at 1.
 
 With no `fallback`, nothing changes.
