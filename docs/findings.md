@@ -9,7 +9,7 @@ What we've learned about the agents and tools Orbit drives. Add to it when somet
 - The package exports only its library. Run `node_modules/.bin/claude-agent-acp`, not a path inside `dist/`.
 - Sessions start in `auto` permission mode.
 - `usage_update` carries the context size, not tokens spent, so budgets don't use it. The reply to a prompt carries `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) in the unstable schema, and Orbit reads that per turn. Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Orbit counts input + cache write + output (thought as output) and keeps cache reads apart.
-- A usage limit doesn't come back as an error. The turn ends normally and the agent's reply is the limit message, such as "You've hit your 5-hour limit · resets 12:40pm". `src/acp/session.ts` raises `UsageLimitError` when that message is the turn's whole reply, never when a longer reply mentions it. Codex stops with an error instead ("Quota exceeded. Check your plan and billing details."), which raises the same.
+- A usage limit can come back as a normal reply or as an error, so Orbit looks for both. See "Usage limits, agent by agent (T285)".
 
 ## ACP v2 (both adapters, 6 Dec 2026)
 
@@ -1160,3 +1160,33 @@ One `orbit serve` task in a scaffolded repo, Claude Sonnet in every role, the pl
 **Testing with a throwaway plugin**
 
 - Set `CLAUDE_CODE_PLUGIN_CACHE_DIR` to a temp folder for `claude plugin` and for `orbit serve`. The plugin is then installed there, and the user's own plugins aren't touched.
+
+## Usage limits, agent by agent (T285, 26 Dec 2026)
+
+**Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:
+
+```
+⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.
+```
+
+- It answers the guard check the same way. The session still starts, so the check is often where it first shows.
+- Seen in real reviews on 26 Dec 2026. Not seen live: the message with no reset time, or after other text in the same turn.
+- `agy`'s binary also holds "third-party quota reached" and "Model quota reached". Nobody has seen either over ACP, so Orbit doesn't match them.
+
+**How Orbit reads a limit.** `src/acp/session.ts` raises `UsageLimitError` when the turn's last message is a limit message (`src/acp/limits.ts`). Antigravity's also counts at the end of a longer message, on its own line or after the `⚠`. A message that only quotes one doesn't count. A hand-in made in the same turn still counts: the engine keeps it, and the agent's next turn meets the limit. `orbit run` doesn't do that, so it stops.
+
+**Claude and Codex**, from Orbit's log and the pinned adapters' code. No limit was hit on purpose.
+
+| | As a normal reply | As an error | After other text |
+| --- | --- | --- | --- |
+| Claude (claude-agent-acp 0.114.0) | Seen earlier | Seen on 21 Dec 2026: "Internal error: You've hit your 5-hour limit · resets 11pm (Europe/London)" | Was missed as a normal reply. Now matched. Not seen live |
+| Codex (codex-acp 2.13.0) | Not in the adapter's code: a limit fails the turn | Seen with an API key: "Quota exceeded. Check your plan and billing details." | The adapter sends the limit as text, then an idle with `stopReason: "error"`. One path in its code can give that error the message "Internal error" alone, so Orbit reads the last text too. Not seen live |
+
+- Claude's SDK exports its limit messages as `USAGE_LIMIT_ERROR_PREFIXES`. Several have neither "limit" nor "quota" in them, such as "You're out of usage credits". Orbit missed those, and now matches them.
+- Codex's binary has some like that too: "Your workspace is out of credits" and "You hit your spend cap". Orbit now matches them. Not seen live.
+
+**Live, 26 Dec 2026**, through `orbit serve` in scaffolded repos, with Claude as orchestrator, worker and fallback:
+
+- With real `agy` as the reviewer, the guard check passed and its verdict went in as normal.
+- With a stand-in `agy` on `PATH` (the fake v1 agent) that answers the guard check with the quota message, Claude took the review over in the same second and approved it.
+- Both tasks stopped at opening the PR, as a scratch repo does. The real quota wasn't used up, and Codex wasn't run.

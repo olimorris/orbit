@@ -664,8 +664,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
   // On ACP v1 the reply is the end of the turn, and v1Session turns it into that idle.
   // It ends at the first idle after the prompt's own user message. The prompt's reply and its echo can come in either order.
-  type Turn = { /** What the agent has said in this turn. */ reply: string; accepted: boolean; /** The reply's messageId, once it's known. */ messageId?: string; /** The prompt's user message has come back. */ echoed: boolean; echoId?: string; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
+  type Turn = { /** The last message the agent has sent in this turn. */ last: string; /** That message's ID, when the agent gives one. */ lastId?: string; /** A tool call came since. */ cut?: boolean; accepted: boolean; /** The reply's messageId, once it's known. */ messageId?: string; /** The prompt's user message has come back. */ echoed: boolean; echoId?: string; early?: { error?: string }; end(error?: string): void; fail(e: unknown): void };
   let turn: Turn | undefined;
+  /** Adds text to the turn's last message. A new ID starts a new message. With no IDs, a tool call in between does. */
+  const hear = (t: Turn, text: string, id?: string) => {
+    if (id ? id !== t.lastId : t.cut) t.last = "";
+    t.last += text; t.lastId = id; t.cut = false;
+  };
   let closed = false;
   // The agent's last reported state, and whether anything happened since the last idle that counted. An idle with
   // nothing before it repeats a snapshot, and doesn't end a turn or report usage twice.
@@ -740,9 +745,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // The first one after the prompt went out is the prompt's own, unless the agent says it's another message's.
         if (turn && !turn.echoed && !(turn.messageId && u.messageId && turn.messageId !== u.messageId)) { turn.echoed = true; turn.echoId = u.messageId ?? undefined; }
       }
-      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; if (turn) turn.reply += u.content.text; emit({ kind: "text", text: u.content.text }); }
+      else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") { active = true; said += u.content.text; if (turn) hear(turn, u.content.text, u.messageId ?? undefined); emit({ kind: "text", text: u.content.text }); }
       else if (u.sessionUpdate === "tool_call_update") {
         active = true;
+        if (turn) turn.cut = true;
         // A tool call arrives as upserts: the first one for an ID is the call, the rest update it.
         const first = !seen.has(u.toolCallId);
         seen.add(u.toolCallId);
@@ -786,7 +792,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       if (!how?.command) preface = "";
       note("prompt", { text: sent, ...(pasted?.length ? { images: pasted.length } : {}) });
       const ended = new Promise<void>((resolve, reject) => {
-        const t: Turn = { reply: "", accepted: false, echoed: false, end: (error) => { turn = undefined; stopClock(); error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; stopClock(); reject(e); } };
+        const t: Turn = { last: "", accepted: false, echoed: false, end: (error) => { turn = undefined; stopClock(); error ? reject(new Error(error)) : resolve(); }, fail: (e) => { turn = undefined; stopClock(); reject(e); } };
         turn = t;
       });
       ended.catch(() => {});
@@ -807,8 +813,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // A turn that ends in an error throws, so a caller never takes the partial reply for a finished one.
         await ended;
         flushText();
-        // Claude sends no error for a limit: its turn ends normally, and the whole reply is the limit message.
-        const limit = agent.limitInReply ? usageLimit(mine.reply) : undefined;
+        // A limit can come with no error: the turn ends normally, and the last thing the agent says is the limit message.
+        const limit = agent.limitInReply ? usageLimit(mine.last) : undefined;
         if (limit) throw new UsageLimitError(kind, limit);
       } catch (e) {
         if (turn === mine) turn = undefined;
@@ -818,6 +824,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         // A limit isn't reported as an error event: the caller says what it means.
         if (e instanceof UsageLimitError) throw e;
         if (limitError(message)) throw new UsageLimitError(kind, message);
+        // An adapter can send the limit as text, then end the turn in an error that doesn't say why.
+        const limit = usageLimit(mine.last);
+        if (limit) throw new UsageLimitError(kind, limit);
         emit({ kind: "error", message: String(e) });
         throw e;
       }

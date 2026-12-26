@@ -1,4 +1,4 @@
-import { toolCallWaitMs, type SessionOptions } from "../src/acp/session.ts";
+import { killAgents, startAgent, toolCallWaitMs, type SessionOptions } from "../src/acp/session.ts";
 import { RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
 import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
@@ -873,6 +873,66 @@ test("a reviewer that can't start for another reason blocks the task with it, an
   expect(prompted).toEqual([]);
   expect(thread.filter((l) => l.includes("handed to"))).toEqual([]);
 });
+
+const QUOTA = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.";
+/** An Antigravity reviewer in a real session, over the fake ACP v1 agent, with a fallback that approves. env picks what the agent does. */
+function quotaReviewer(env: Record<string, string>) {
+  onTestFinished(killAgents);
+  const base = fakeAgents({ write: ["src/a.ts"] });
+  const started: (string | undefined)[] = [];
+  let prompts = 0;
+  const agents: StartAgent = async (o) => {
+    if (o.role !== "review") return base(o);
+    started.push(o.agent);
+    if (o.agent !== "antigravity") return base(o);
+    const s = await startAgent({ ...o, env, command: ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname] });
+    return { ...s, prompt: (text: string) => { prompts++; return s.prompt(text); } };
+  };
+  return { agents, started, prompts: () => prompts };
+}
+const agyReview = { reviewers: [{ agent: "antigravity" as const }] };
+const runQuota = async (env: Record<string, string>, workflow: Partial<Workflow>, status: "done" | "blocked") => {
+  const r = quotaReviewer(env);
+  const thread: string[] = [];
+  const h = harness(await tempRepo(), r.agents, 3, undefined, {}, offline, thread, workflow);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", status);
+  return { ...r, h, thread, task: h.tasks.get("T1")! };
+};
+
+for (const [when, env, prompts] of [
+  ["ends its review with the quota message", { FAKE_SAYS: QUOTA }, 1],
+  ["ends its review with the quota message after other text", { FAKE_SAYS: `I'll read the diff.\n${QUOTA}` }, 1],
+  ["answers the guard check with the quota message", { FAKE_HOOK: "quota", FAKE_SAYS: QUOTA }, 0],
+] as const) {
+  test(`an Antigravity reviewer that ${when} is handed to the fallback straight away`, async () => {
+    const r = await runQuota(env, { ...agyReview, reviewFallback: withFallback.reviewFallback }, "done");
+    expect(r.started).toEqual(["antigravity", "codex"]);
+    expect(r.prompts()).toBe(prompts);
+    expect(r.thread.filter((l) => l.includes("usage limit"))).toEqual(["T1: Review by antigravity: usage limit, handed to codex"]);
+    expect(r.thread.filter((l) => l.includes("guard"))).toEqual([]);
+    expect(r.task.rounds ?? 0).toBe(0);
+    expect(JSON.parse((await r.h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "antigravity", verdict: "approve" }]);
+  });
+
+  test(`with no fallback, an Antigravity reviewer that ${when} blocks the task with the limit`, async () => {
+    const r = await runQuota(env, agyReview, "blocked");
+    expect(r.task.note).toBe("Antigravity usage limit: " + QUOTA.slice(2));
+    expect(r.started).toEqual(["antigravity"]);
+    expect(r.prompts()).toBe(prompts);
+  });
+}
+
+for (const [how, says] of [["mentions the quota message", `I checked that "quota reached" is matched: "${QUOTA}".`], ["ends with the quota message", QUOTA]] as const) {
+  test(`an Antigravity review that hands in a verdict and ${how} is accepted`, async () => {
+    const findings = ["src/a.ts:1 says quota reached"];
+    const r = await runQuota({ FAKE_SUBMIT: JSON.stringify(verdictArgs("approve", { findings })), FAKE_SAYS: says }, { ...agyReview, reviewFallback: withFallback.reviewFallback }, "done");
+    expect(r.started).toEqual(["antigravity"]);
+    expect(r.prompts()).toBe(1);
+    expect(JSON.parse((await r.h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "antigravity", verdict: "approve", findings }]);
+  });
+}
 
 test("a handed-in step goes through when the reply mentions a limit", async () => {
   const base = fakeAgents({ write: ["src/a.ts"] });

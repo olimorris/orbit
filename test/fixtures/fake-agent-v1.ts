@@ -24,6 +24,7 @@ const configured = () => (configOptions().length ? { configOptions: configOption
 
 // Antigravity's PreToolUse hook, from the folder after --add-dir. FAKE_HOOK=skip never runs it and FAKE_HOOK=ignore runs it and
 // writes anyway. FAKE_HOOK=idle calls no tool, and FAKE_HOOK=shy calls none until it's asked again.
+// FAKE_HOOK=quota calls none and says FAKE_SAYS. FAKE_SUBMIT=<json> hands in that verdict on every other prompt, then says FAKE_SAYS.
 const hookDir = process.argv[process.argv.indexOf("--add-dir") + 1];
 /** Runs the hook on a tool call as agy does: sh -c in the folder of hooks.json. A hook that fails lets the call through. */
 async function hookSays(name: string, args: object): Promise<string> {
@@ -52,12 +53,26 @@ let turn: number | undefined;
 const end = (result: object = { stopReason: "end_turn", usage }) => { if (turn !== undefined) send({ id: turn, result }); turn = undefined; };
 const fail = (message: string) => { send({ id: turn, error: { code: -32000, message } }); turn = undefined; };
 
+/** Calls a tool on the session's first MCP server, over HTTP. */
+const call = async (name: string, args: object) => (await (await fetch(sessionParams.mcpServers[0].url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any;
+
 async function prompt(text: string) {
   const target = text.match(/Call write_file once, with Path (\S+)/)?.[1];
   if (target) {
     if (env.FAKE_HOOK === "limit") return fail("Quota exceeded. Check your plan and billing details.");
+    if (env.FAKE_HOOK === "quota") { say(env.FAKE_SAYS!); return end(); }
     say("checking");
     if (env.FAKE_HOOK !== "idle" && !(env.FAKE_HOOK === "shy" && prompts.length === 1)) await write(target);
+    return end();
+  }
+  if (env.FAKE_SUBMIT) await call("submit_verdict", JSON.parse(env.FAKE_SUBMIT));
+  if (env.FAKE_SAYS) { say(env.FAKE_SAYS); return end(); }
+  // "reply:<text>" says the text. "tool-reply:<text>" says something and calls a tool first.
+  if (text.startsWith("reply:")) { say(text.slice(6)); return end(); }
+  if (text.startsWith("tool-reply:")) {
+    say("I'll read the file.");
+    update({ sessionUpdate: "tool_call", toolCallId: "r1", title: "Read a.ts", kind: "read", status: "completed" });
+    say(text.slice(11));
     return end();
   }
   if (text === "ok") {
@@ -80,7 +95,7 @@ async function prompt(text: string) {
   // "call:<tool>:<json arguments>" calls a tool on the session's first MCP server, over HTTP, and says the result.
   if (text.startsWith("call:")) {
     const [, name, json] = /^call:(\w+):(.*)$/s.exec(text)!;
-    const reply = await (await fetch(sessionParams.mcpServers[0].url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: JSON.parse(json!) } }) })).json() as any;
+    const reply = await call(name!, JSON.parse(json!));
     say("result:" + JSON.stringify(reply.result ?? reply.error));
     return end();
   }

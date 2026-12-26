@@ -40,7 +40,7 @@ const commands = (names: string) => names.split(",").filter(Boolean).map((name) 
 
 const running = (id: string) => update(id, { sessionUpdate: "state_update", state: "running", background: [] });
 const idle = (id: string, extra: object = { stopReason: "end_turn", usage }) => update(id, { sessionUpdate: "state_update", state: "idle", background: [], ...extra });
-const say = (id: string, text: string) => update(id, { sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text } });
+const say = (id: string, text: string, messageId = "a1") => update(id, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
 
 /** What a prompt does after the agent has accepted it: the echo, the response, then the turn. */
 async function prompt(rpcId: number, sessionId: string, text: string) {
@@ -94,6 +94,8 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
   if (text.startsWith("stop:")) return idle(sessionId, { stopReason: text.slice(5) });
   if (text === "quota") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "Quota exceeded. Check your plan and billing details." } });
   if (text.startsWith("reply:")) { say(sessionId, text.slice(6)); return idle(sessionId); }
+  // "then:<text>" says the text as a second message. "then-error:<text>" does too, then stops with an error that doesn't say why.
+  if (text.startsWith("then")) { say(sessionId, "I'll start with the tests."); say(sessionId, text.slice(text.indexOf(":") + 1), "a2"); return idle(sessionId, text.startsWith("then-error:") ? { stopReason: "error", error: { code: -32603, message: "Internal error" } } : undefined); }
   if (text === "fail-idle") return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "model overloaded" } });
   if (text === "ok" || text === "no-usage" || text === "no-reason") {
     say(sessionId, "hello ");
