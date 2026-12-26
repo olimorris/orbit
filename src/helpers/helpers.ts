@@ -79,10 +79,16 @@ type Helper = {
   over: boolean;
   /** Its next prompt waits for a restart that may be cancelled. */
   parked: boolean;
+  /** The tool calls it has started, by ID. */
+  calls: Set<string>;
+  /** The ID of the last one to start. */
+  latest?: string;
+  /** That call's title, for the chat alone. It isn't on the record. */
+  step?: string;
 };
 
-/** A helper that's running, for the chat. */
-export type RunningHelper = { id: string; title: string; at: number };
+/** A helper that's running, for the chat. step: the title of its latest tool call, unset until it makes one. */
+export type RunningHelper = { id: string; title: string; at: number; step?: string };
 /** What the orchestrator is told. wake: it's told now, not in its next updates. */
 export type HelperNews = { text: string; helper: string; wake: boolean };
 
@@ -120,7 +126,7 @@ export class Helpers {
   constructor(private deps: HelperDeps) {}
 
   /** The helpers still running, oldest first. */
-  get running(): RunningHelper[] { return [...this.live.values()].map(({ record: { id, title, at } }) => ({ id, title, at })); }
+  get running(): RunningHelper[] { return [...this.live.values()].map(({ record: { id, title, at }, step }) => ({ id, title, at, ...(step ? { step } : {}) })); }
 
   /**
    * The orchestrator's start_helper tool. It returns once the helper is on record, before its session has started.
@@ -142,7 +148,7 @@ export class Helpers {
     const helper: Helper = {
       record: { id: this.newId(title, at), title, agent, at, attempt: 0, prompt: `# ${title}\n\n${brief}` },
       token: Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join(""),
-      waiting: false, metered: false, over: false, parked: false,
+      waiting: false, metered: false, over: false, parked: false, calls: new Set(),
     };
     this.save(helper.record);
     this.add(helper);
@@ -249,6 +255,7 @@ export class Helpers {
   }
 
   private onEvent(helper: Helper, e: LiveEvent) {
+    if (e.kind === "tool") return this.onTool(helper, e.id, e.title);
     if (e.kind !== "tokens") return;
     helper.metered = true;
     // A replay of one already counted.
@@ -256,6 +263,14 @@ export class Helpers {
     // The orchestrator's total has its helpers' in it, so the run budget and orbit summary both count them.
     try { this.deps.store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); }
     catch (err) { logError("engine", "helper_tokens", err); }
+  }
+
+  /** The first event for an ID is the call, and the rest update it. An update often has no title. */
+  private onTool(helper: Helper, id: string, title: string) {
+    if (!helper.calls.has(id)) { helper.calls.add(id); helper.latest = id; }
+    if (id !== helper.latest || !title.trim() || title === helper.step) return;
+    helper.step = title;
+    this.deps.changed(this.running);
   }
 
   /**
@@ -374,7 +389,7 @@ export class Helpers {
 
   private rejoin(record: HelperRecord, { meta, attach }: LiveSession) {
     // An unsent prompt means no turn is running.
-    const helper: Helper = { record, token: meta.helper!.token, waiting: record.prompt === undefined, metered: false, over: false, parked: false };
+    const helper: Helper = { record, token: meta.helper!.token, waiting: record.prompt === undefined, metered: false, over: false, parked: false, calls: new Set() };
     this.add(helper);
     const { session, turn } = attach((e) => this.onEvent(helper, e));
     helper.session = session;

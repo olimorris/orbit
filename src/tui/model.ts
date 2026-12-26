@@ -1,4 +1,4 @@
-import { createStore, produce } from "solid-js/store";
+import { createStore, produce, reconcile } from "solid-js/store";
 import { log } from "../log.ts";
 import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
@@ -97,7 +97,7 @@ export type State = {
   /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
   run: { tokens: number; budget?: number };
   /** The orchestrator's helpers still running, oldest first: one line each at the end of the chat. Not saved. */
-  helpers: { id: string; title: string; at: number }[];
+  helpers: { id: string; title: string; at: number; /** Its latest tool call's title. */ step?: string }[];
   /** Orbit is handing over to a new one. Not saved. */
   reloading: boolean;
   /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
@@ -441,7 +441,8 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** The run's tokens and budget, for the header. */
     setRun(tokens: number, budget?: number) { set("run", { tokens, ...(budget ? { budget } : {}) }); },
-    setHelpers(running: State["helpers"]) { set("helpers", running); },
+    /** Matched by ID, so a new step changes a line's text and doesn't redraw the line. */
+    setHelpers(running: State["helpers"]) { set("helpers", reconcile(running, { key: "id" })); },
     setReloading(b: boolean) { set("reloading", b); },
     setOutOfDate(b: boolean) { set("outOfDate", b); },
     /** From a narrow thread back to the list. The task stays selected. */

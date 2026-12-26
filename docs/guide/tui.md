@@ -163,7 +163,7 @@ A new plan question scrolls into view with all its options, and stays there, eve
 
 Ask for something that takes a lot of reading and changes no code: an audit, some research or the cause of a bug. For example, "review the architecture" or "audit the tests with the worthwhile-tests skill". The orchestrator starts a helper for it, and you carry on chatting.
 
-While a helper works, the chat ends with a line for it: `⠋ Architecture review · 3m12s`. When it's done the line goes, and the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
+While a helper works, the chat ends with a line for it: `⠋ Architecture review · 3m12s · Read src/runtime.ts`. The end of the line is its current step, so you can tell how it's getting on. When there's little room, the step is cut or left out first. When it's done the line goes, and the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
 
 - A helper reads your checkout, uncommitted changes included. It can't edit files, commit or start other helpers.
 - It isn't a task, so it has no thread and no place in the Tasks tab. `.orbit/state/log.jsonl` has what it did.
