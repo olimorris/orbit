@@ -92,6 +92,20 @@ test("config sources autonomy switches from the level, and a written one from it
   expect(at("Merge policy", "maxLines")).toBe("400 | autonomy hands-off");
 });
 
+test("config shows a size limit set to none as no limit, from the file that set it", async () => {
+  for (const autonomy of ["hands-off", "balanced", "hands-on"]) {
+    const { r, at } = await groups({ team: { autonomy }, workflow: "stages:\n  merge:\n    maxRisk: low\n    maxLines: none\n    maxFiles: none\n" });
+    expect(at("Merge policy", "maxLines")).toBe("no limit | .orbit/workflow.yaml");
+    expect(at("Merge policy", "maxFiles")).toBe("no limit | .orbit/workflow.yaml");
+    expect(r.reading.join("\n")).toContain("A PR merges by itself when its risk is low or lower, with");
+    expect(r.reading.join("\n")).not.toContain("it changes at most");
+  }
+  const one = await groups({ team: { autonomy: "hands-off" }, workflow: "stages:\n  merge:\n    maxLines: none\n" });
+  expect(one.at("Merge policy", "maxFiles")).toBe("15 | autonomy hands-off");
+  expect(one.r.reading.join("\n")).toContain("it changes at most 15 files");
+  expect(one.r.reading.join("\n")).not.toMatch(/at most \d+ lines/);
+});
+
 test("a value in the personal file shows it as the source, even when the repo's file sets it too", async () => {
   const { at } = await groups({
     team: { autonomy: "hands-off", keepAwake: false, workers: { max: 5, sharePaths: true }, orchestrator: { foundIssues: "ask" } },

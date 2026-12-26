@@ -85,9 +85,22 @@ test("a written switch wins over the level key by key, even a personal one", asy
   expect(on.workflow.owned.alsoEditable).toEqual(["docs/**"]);
 });
 
+test("none removes a size limit at every level, and the other keys still come from the level", async () => {
+  for (const autonomy of autonomyLevels) {
+    const base = (await load({ team: { autonomy } })).workflow.merge;
+    for (const keys of [["maxLines"], ["maxFiles"], ["maxLines", "maxFiles"]] as const) {
+      const lines = keys.map((k) => `    ${k}: none\n`).join("");
+      for (const workflow of [`stages:\n  merge:\n${lines}`, `lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n${lines}`]) {
+        const { merge } = (await load({ team: { autonomy }, workflow })).workflow;
+        expect(merge).toEqual({ ...base, ...Object.fromEntries(keys.map((k) => [k, undefined])) });
+      }
+    }
+  }
+});
+
 test("a bad merge value turns merging off at every level", async () => {
   for (const autonomy of autonomyLevels) {
-    for (const bad of ["maxRisk: lwo", "maxRisk:", "maxLines: many", "protect: all"]) {
+    for (const bad of ["maxRisk: lwo", "maxRisk:", "maxLines: many", "maxLines: non", "maxLines:", "maxFiles: 0", "protect: all"]) {
       const { workflow } = await load({ team: { autonomy }, workflow: `stages:\n  merge:\n    ${bad}\n` });
       expect(workflow.merge.maxRisk).toBe("none");
       if (bad !== "maxRisk:") expect(workflow.merge.problem).toContain("merge.");

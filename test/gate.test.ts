@@ -240,6 +240,35 @@ test("maxLines and maxFiles are inclusive: at the limit passes, one over holds",
   expect(why(ok({ changes: [{ file: "a", lines: 1 }, { file: "b", lines: 1 }, { file: "c", lines: 1 }] }, m))).toEqual(["max-files"]);
 });
 
+test("maxLines: none and maxFiles: none each remove only their own limit", () => {
+  const level = { ...defaultMerge, maxRisk: "low" as const, protect: [".github/**"], maxLines: 400, maxFiles: 15 };
+  const many = Array.from({ length: 16 }, (_, i) => ({ file: `f${i}`, lines: 100 }));
+  const holds = (raw: object) => why(ok({ changes: many }, parseMerge(raw, level)));
+  expect(holds({})).toEqual(["max-lines", "max-files"]);
+  expect(holds({ maxLines: "none" })).toEqual(["max-files"]);
+  expect(holds({ maxFiles: "none" })).toEqual(["max-lines"]);
+  expect(holds({ maxLines: "none", maxFiles: "none" })).toEqual([]);
+  expect(parseMerge({ maxLines: "none" }, level)).toEqual({ ...level, maxLines: undefined });
+  expect(parseMerge({ maxFiles: "none" }, level)).toEqual({ ...level, maxFiles: undefined });
+});
+
+test("a file whose lines can't be counted holds a PR only when there's a line limit", () => {
+  const level = { ...defaultMerge, maxRisk: "low" as const, maxLines: 400, maxFiles: 15 };
+  const holds = (raw: object) => why(ok({ changes: [{ file: "logo.png" }, { file: "a", lines: 1 }] }, parseMerge(raw, level)));
+  expect(holds({ maxLines: "none" })).toEqual([]);
+  expect(holds({ maxLines: 1000 })).toEqual(["lines-uncounted"]);
+  expect(holds({})).toEqual(["lines-uncounted"]);
+  expect(holds({ maxFiles: "none" })).toEqual(["lines-uncounted"]);
+});
+
+test("a size limit that's neither none nor a whole number above 0 turns merging off, and says none is allowed", () => {
+  for (const key of ["maxLines", "maxFiles"]) {
+    for (const bad of ["non", "None", "many", "", "400", null, 0, -1, 1.5, true, []]) {
+      expect(parseMerge({ maxRisk: "low", [key]: bad })).toMatchObject({ maxRisk: "none", problem: `merge.${key} must be a whole number above 0, or none for no limit` });
+    }
+  }
+});
+
 test("withoutReview drops only the no-review hold, and only with no review stage", () => {
   const free = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}) =>
     ok({ reviewed: false, risk: undefined, hasReviewStage: false, ...over }, { withoutReview: true, ...merge });
