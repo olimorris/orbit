@@ -455,6 +455,29 @@ test("doctor fails a Codex stage whose instructions.skills names a skill", async
   }
 });
 
+test("doctor fails a Codex stage role whose model has a models entry with skills, and names the role and models", async () => {
+  const dir = await tempRepo();
+  const line = async (models: unknown[], more: object = {}) => {
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ ...more, models }));
+    return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Skills (codex)")!;
+  };
+  try {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n      - agent: codex\n        model: gpt-y\n");
+    const got = await line([{ agent: "codex", model: "gpt-x", skills: ["pdf"] }]);
+    expect(got.ok).toBe(false);
+    expect(got.detail).toContain("Reviewer 1");
+    expect(got.detail).not.toContain("Reviewer 2");
+    expect(got.fix).toContain("codex/gpt-x in `models`");
+    expect(got.fix).not.toContain("skills entries");
+    // Another model, another agent, an empty entry, and the orchestrator or helper on the model don't fail it.
+    expect((await line([{ agent: "codex", model: "gpt-z", skills: ["pdf"] }, { agent: "claude", model: "gpt-x", skills: ["pdf"] }, { agent: "codex", model: "gpt-y", skills: [] }])).ok).toBe("warn");
+    const ref = { agent: "codex", model: "gpt-o" };
+    expect((await line([{ ...ref, skills: ["pdf"] }], { orchestrator: ref, helper: ref })).ok).toBe("warn");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 async function noEffect(yaml: string) {
   const dir = await tempRepo();
   await Bun.write(join(dir, ".orbit/workflow.yaml"), yaml);

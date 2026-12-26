@@ -93,6 +93,7 @@ function engineOn(repo: string, a: ReturnType<typeof agents>, workflow: Partial<
   const engine = new Engine(repo, w, store, a.start, { task: (t) => tasks.set(t.id, JSON.parse(JSON.stringify(t))), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(`${id}: ${text}`) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, forge);
   engine.skillRules = () => [];
+  engine.modelRules = () => [];
   servers.push(serveMcp(engine, store));
   const list = async (id = "T1") => { const r = await engine.openAgents(id); return "why" in r ? r.why : r.agents; };
   const keys = async (id = "T1") => { const r = await list(id); return typeof r === "string" ? r : r.map((x) => x.key); };
@@ -357,6 +358,54 @@ test("the engine refuses an agent whose guard doesn't cover the role, or that ca
   await expect(pick(WORKER, "codex")).rejects.toThrow("Codex can't be kept to the skills this role is given: pdf.");
   await pick(OPUS, "codex");
   expect(h.picks()).toHaveLength(2);
+});
+
+test("a model whose skills the agent can't be kept to is refused and changes nothing, and the agent's other models aren't", async () => {
+  const a = agents(), h = engineOn(await tempRepo(), a);
+  await make(h);
+  await a.turn("worker");
+  h.engine.modelRules = () => [{ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] }, { agent: "codex", model: "off", skills: [] }, { agent: "claude", model: "gpt-6", skills: ["house"] }];
+  const before = await h.one(WORKER);
+  await expect(h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-5" })).rejects.toThrow("Codex can't be kept to the skills `models` in config.json gives gpt-5: pdf, tdd.");
+  expect(await h.one(WORKER)).toEqual(before);
+  expect((await h.store.load("T1"))!.picks).toBeUndefined();
+  expect(h.picks()).toEqual([]);
+  // Another model on Codex, and an entry that lists none, are fine.
+  await h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-6" });
+  await h.engine.changeModel("T1", WORKER, { agent: "codex", model: "off" });
+  expect(h.picks()).toHaveLength(2);
+});
+
+test("a model's skills follow the model each session starts on, through a pick and a fallback, and a live switch keeps its own", async () => {
+  const a = agents(), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }], reviewFallback: { agent: "claude", model: "haiku" } });
+  h.engine.modelRules = () => [{ agent: "claude", model: "sonnet", skills: ["for-sonnet"] }, { agent: "claude", model: "opus", skills: ["for-opus"] }, { agent: "claude", model: "haiku", skills: ["for-haiku"] }];
+  await make(h);
+  const worker = await a.turn("worker");
+  expect(worker.o.skills).toEqual(["for-sonnet"]);
+  // Switched live: the same session, with what it started with.
+  await h.engine.changeModel("T1", WORKER, { agent: "claude", model: "haiku" });
+  expect(a.of("worker")).toHaveLength(1);
+  expect(worker.o.skills).toEqual(["for-sonnet"]);
+  await a.build(worker);
+  const first = await a.turn("claude/opus");
+  expect(first.o.skills).toEqual(["for-opus"]);
+  a.end(first, new UsageLimitError("claude", "You've hit your 5-hour limit"));
+  const spare = await a.turn("claude/opus", 2);
+  expect(spare.o.skills).toEqual(["for-haiku"]);
+  expect(spare.o.instructions).toContain("for-haiku");
+  expect(spare.o.instructions).not.toContain("for-opus");
+});
+
+test("a pick to a model with no entry starts the next session with no skills and no line", async () => {
+  const a = agents(), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }] });
+  h.engine.modelRules = () => [{ agent: "claude", model: "opus", skills: ["for-opus"] }];
+  await make(h);
+  const worker = await a.turn("worker");
+  await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "plain" });
+  await a.build(worker);
+  const picked = await a.turn("claude/opus");
+  expect(picked.o).toMatchObject({ model: "plain", skills: [] });
+  expect(picked.o.instructions).not.toContain("come with your model");
 });
 
 test("waiting picks survive a reload: the turn in hand ends on the old model, and the next starts on the pick", async () => {

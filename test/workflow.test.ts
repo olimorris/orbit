@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, defaultWorkflow, editorCommand, instructionSkills, loadSettings, loadWorkflow, skillsFor, taskSkills, tuiDownloadParsers, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
+import { checkConfig, defaultWorkflow, editorCommand, instructionSkills, loadModelRules, loadSettings, loadWorkflow, modelSkills, modelSkillsLine, skillsFor, taskSkills, tuiDownloadParsers, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
@@ -772,6 +772,40 @@ test("a skills entry with no name or roles that isn't a list is skipped, and an 
   expect(said[3]).toContain("~/.config/orbit/config.json: skills isn't a list");
 });
 
+test("models entries merge by agent and model, the personal one winning, and match the model exactly", async () => {
+  const { repo, home } = await setup({
+    team: { models: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "codex", model: "haiku", skills: ["codex"] }, { agent: "claude", model: "sonnet", skills: ["off"] }] },
+    mine: { models: [{ agent: "claude", model: "haiku", skills: ["mine", "mine", "tdd"] }, { agent: "claude", model: "sonnet", skills: [] }] },
+  });
+  const rules = loadModelRules(repo, home);
+  expect((await loadSettings(repo, home)).models).toEqual(rules);
+  expect(modelSkills(rules, { agent: "claude", model: "haiku" })).toEqual(["mine", "tdd"]);
+  expect(modelSkills(rules, { agent: "codex", model: "haiku" })).toEqual(["codex"]);
+  expect(modelSkills(rules, { agent: "claude", model: "sonnet" })).toEqual([]);
+  for (const model of ["claude-haiku-5-5", "Haiku", undefined]) expect(modelSkills(rules, { agent: "claude", model })).toEqual([]);
+  // The orchestrator's skills come from the skills list alone.
+  expect((await loadSettings(repo, home)).skills).toBeUndefined();
+  // Both files are read on each call.
+  await Bun.write(join(home, ".config/orbit/config.json"), "{}");
+  expect(modelSkills(loadModelRules(repo, home), { agent: "claude", model: "haiku" })).toEqual(["team"]);
+});
+
+test("a bad models entry is skipped with a warning, and the rest count", async () => {
+  const { repo, home } = await setup({
+    team: { models: [{ model: "haiku", skills: ["a"] }, { agent: "aider", model: "m", skills: ["a"] }, { agent: "claude", skills: ["a"] }, { agent: "claude", model: "opus", skills: "a" }, { agent: "claude", model: "haiku", skills: ["a", 3] }] },
+    mine: { models: {} },
+  });
+  expect(loadModelRules(repo, home)).toEqual([{ agent: "claude", model: "haiku", skills: ["a"] }]);
+  expect((await checkConfig(repo, home)).skipped.map((s) => s.message)).toEqual([
+    ".orbit/config.json: models[0] is skipped: it has no agent.",
+    '.orbit/config.json: models[1] is skipped: Orbit doesn\'t run the agent "aider".',
+    ".orbit/config.json: models[2] (claude) is skipped: it has no model.",
+    ".orbit/config.json: models[3] (claude/opus) is skipped: skills isn't a list.",
+    ".orbit/config.json: models[4] (claude/haiku) has skills that aren't names, so they're ignored.",
+    "~/.config/orbit/config.json: models isn't a list, so it's skipped.",
+  ]);
+});
+
 test("a task's skills go to the worker unless roles are named, and a name given twice is one entry", () => {
   expect(taskSkills(undefined)).toEqual([]);
   expect(taskSkills([{ name: "pdf" }, { name: "tdd", roles: [] }, { name: "review", roles: ["reviewer"] }, { name: "pdf", roles: ["reviewer", "worker"] }])).toEqual([
@@ -788,4 +822,6 @@ test("a stage's instructions.skills reads back from its instructions text", asyn
   expect(instructionSkills("Use these skills: grill, pdf.\nAlways: be brief")).toEqual(["grill", "pdf"]);
   expect(instructionSkills("Be brief.")).toEqual([]);
   expect(instructionSkills(undefined)).toEqual([]);
+  // A model's skills have their own line, which isn't read as the stage's.
+  expect(instructionSkills(modelSkillsLine(["pdf"]))).toEqual([]);
 });

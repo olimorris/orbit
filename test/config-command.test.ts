@@ -389,3 +389,15 @@ test("unifiedDiff shows every changed line of texts too long to compare line by 
   expect(d.filter((l) => l.startsWith("-a"))).toHaveLength(6000);
   expect(d.filter((l) => l.startsWith("+b"))).toHaveLength(6000);
 });
+
+test("config --verbose shows each models entry's skills and the file it came from", async () => {
+  const files = {
+    team: { models: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "claude", model: "sonnet", skills: ["house"] }] },
+    mine: { models: [{ agent: "claude", model: "haiku", skills: ["pdf", "tdd"] }, { agent: "claude", model: "sonnet" }] },
+  };
+  const { at } = await groups(files);
+  expect(at("Other settings", "skills for claude/haiku")).toBe("pdf, tdd | ~/.config/orbit/config.json");
+  // The personal entry has no skills list, so it's skipped and the team's counts.
+  expect(at("Other settings", "skills for claude/sonnet")).toBe("house | .orbit/config.json");
+  expect(await text(files, false, { verbose: true })).toMatch(/skills for claude\/haiku\s+pdf, tdd\s+~\/\.config\/orbit\/config\.json/);
+});

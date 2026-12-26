@@ -100,6 +100,8 @@ export type Settings = {
   keepAwake: boolean;
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
+  /** The skills that come with a model, from the top-level models: list (ADR 0050). Unset: none do. */
+  models?: ModelRule[];
 };
 
 /** The roles a skills entry can name, the same as an MCP server's. report is research and design, worker is build and its fixes. */
@@ -178,6 +180,46 @@ export function loadSkillRules(repo: string, home = homedir()): SkillRule[] {
   try { return mergeSkills(teamSettings(repo), mySettings(home)); } catch { return []; }
 }
 
+/** One models entry: the skills every stage session on this agent and model gets. */
+export type ModelRule = { agent: AgentKind; model: string; skills: string[] };
+
+/** The models entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
+function readModels(layer: any): { rules: ModelRule[]; problems: string[] } {
+  const list = layer?.models;
+  if (list === undefined || list === null) return { rules: [], problems: [] };
+  if (!Array.isArray(list)) return { rules: [], problems: ["models isn't a list, so it's skipped."] };
+  const rules: ModelRule[] = [];
+  const problems: string[] = [];
+  list.forEach((e, i) => {
+    if (!filled(e?.agent)) return void problems.push(`models[${i}] is skipped: it has no agent.`);
+    if (!isAgent(e.agent)) return void problems.push(`models[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`);
+    if (!filled(e.model)) return void problems.push(`models[${i}] (${e.agent}) is skipped: it has no model.`);
+    const shown = `models[${i}] (${e.agent}/${e.model})`;
+    if (!Array.isArray(e.skills)) return void problems.push(`${shown} is skipped: skills isn't a list.`);
+    const names: string[] = e.skills.filter(filled);
+    if (names.length < e.skills.length) problems.push(`${shown} has skills that aren't names, so they're ignored.`);
+    rules.push({ agent: e.agent, model: e.model, skills: [...new Set(names)] });
+  });
+  return { rules, problems };
+}
+
+/** The models lists of the config files merged by agent and model. A later layer's entry replaces the whole of an earlier one. */
+export function mergeModels(...layers: any[]): ModelRule[] {
+  const byModel = new Map<string, ModelRule>();
+  for (const l of layers) for (const r of readModels(l).rules) byModel.set(`${r.agent} ${r.model}`, r);
+  return [...byModel.values()];
+}
+
+/** The skills that come with the model a stage session starts on. The model matches exactly as written, so a role with none set gets none. */
+export function modelSkills(rules: ModelRule[] | undefined, ref: { agent: string; model?: string }): string[] {
+  return rules?.find((r) => r.agent === ref.agent && r.model === ref.model)?.skills ?? [];
+}
+
+/** The merged models entries of both config files, read now, as loadSkillRules reads skills. */
+export function loadModelRules(repo: string, home = homedir()): ModelRule[] {
+  try { return mergeModels(teamSettings(repo), mySettings(home)); } catch { return []; }
+}
+
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
   done: { checks: [], criteria: [], docs: [], checkRetries: 1 },
@@ -203,6 +245,8 @@ async function readIf(path: string): Promise<string | undefined> {
 const SKILLS_LINE = "Use these skills: ";
 /** The line that tells an agent to use these skills. */
 export const skillsLine = (names: string[]) => SKILLS_LINE + names.join(", ") + ".";
+/** The line for the skills that come with a session's model. It doesn't start as skillsLine does, so instructionSkills never reads it back. */
+export const modelSkillsLine = (names: string[]) => `These skills come with your model: ${names.join(", ")}. Use each one when it fits the work. They aren't always needed, but always use one that a "Use these skills" line names.`;
 /** The skills a stage's instructions name (its instructions.skills), read back from the text instructionsText wrote. */
 export function instructionSkills(text?: string): string[] {
   const found: string[] = [];
@@ -624,6 +668,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const topServers = mergeRoleServers([team, mine], false);
   const allServers = mergeRoleServers([team, mine], true);
   const skills = mergeSkills(team, mine);
+  const models = mergeModels(team, mine);
   const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const merged = (layers: any[], start: Record<string, any>) => layers.reduce((acc, layer) => {
@@ -647,6 +692,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     },
     keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
     ...(skills.length ? { skills } : {}),
+    ...(models.length ? { models } : {}),
   };
 }
 
@@ -834,7 +880,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
       });
     }
-    for (const why of readSkills(c).problems) skip(shown, why);
+    for (const why of [...readSkills(c).problems, ...readModels(c).problems]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
     if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
   }

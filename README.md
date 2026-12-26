@@ -169,6 +169,16 @@ Stage agents (spec, research and design, workers, reviewers) start with none of 
 
 Roles are `orchestrator`, `spec`, `report` (research and design), `worker` and `reviewer`. An entry with no `roles` reaches every stage role. A skill a stage's `instructions.skills` names is on for that stage too. Codex can't limit skills: a skills entry for a Codex role stops it starting, and `orbit doctor` says so. See docs/guide/configuration.md.
 
+To give a less powerful model more help, bundle skills with it in a top-level `models` list. Every stage agent on that model gets them, and is told to use each one when it fits:
+
+```json
+"models": [
+  { "agent": "claude", "model": "haiku", "skills": ["typescript-magician", "worthwhile-tests"] }
+]
+```
+
+The model must match exactly: `haiku` doesn't match `claude-haiku-5-5`. A Codex model with an entry won't start.
+
 For one task, just ask in the chat: "use the pdf skill for this". The orchestrator gives the skill to that task's worker, or to the roles it names, on top of the list above. To let it also pick skills that clearly fit a task, set `orchestrator.useRelevantSkills` to `true`. It's off by default, because each skill costs tokens. The task's thread shows who got it. This works on Codex too: Orbit tells it which skills to use. A plugin's skill can't be used, and for a Claude role the skill must be in `~/.claude/skills` or the repo's `.claude/skills`.
 
 ## What it costs
