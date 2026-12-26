@@ -56,6 +56,11 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   return out;
 }
 
+/** The brief's label line, in the thread. */
+const BRIEF = /^ [ │] Brief *(│|$)/m;
+/** `/review`, typed: every review of the newest round, open. */
+const REVIEWS = [..."/review", "RETURN"];
+
 const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string | string[]; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
   // Three rows taller than the rest, for the two running helpers at its end.
   chat: { height: 43 },
@@ -92,9 +97,14 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   "written cost": { setup: (m) => m.openThread("T16"), press: "c" },
   // T3 has two reviewers with notes, T16 one reviewer with a long name and long notes, T2 three of them.
   "review folded": { setup: (m) => { m.setQuiet(false); m.openThread("T3"); } },
-  "review open": { setup: (m) => m.openThread("T3"), press: "o" },
-  "review open heavy": { setup: (m) => m.openThread("T16"), press: "o" },
-  "review open three": { setup: (m) => m.openThread("T2"), press: "o" },
+  "review open": { setup: (m) => m.openThread("T3"), press: REVIEWS },
+  "review open heavy": { setup: (m) => m.openThread("T16"), press: REVIEWS },
+  "review open three": { setup: (m) => m.openThread("T2"), press: REVIEWS },
+  // The long items of a thread, folded with the newest marked, then each open: a brief, a replaced spec, a build summary.
+  "folded items": { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, press: " ", height: 90 },
+  "folded specs": { setup: (m) => { m.setQuiet(false); m.answer("yes", "approved", "T7-spec-big", true); m.openThread("T7"); }, height: 60 },
+  "open items": { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, press: [" ", ...Array.from({ length: 12 }, () => [" ", "k"]).flat()], height: 120 },
+  "open specs": { setup: (m) => { m.setQuiet(false); m.setOpen("T7/spec:1", true); m.openThread("T7"); }, height: 240 },
   breakdown: { setup: (m) => m.openThread("T2"), press: "c" },
   unspent: { setup: (m) => m.openThread("T1"), press: "c" },
   keys: { press: "?" },
@@ -145,8 +155,8 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   // T7's spec: two versions, 40 criteria, 21 deep paths and long checks. At the bottom, then scrolled up into it.
   spec: { setup: (m) => m.openThread("T7"), height: 52 },
   "scrolled spec": { setup: (m) => m.openThread("T7"), scroll: 12 },
-  // Commenting on a line (n): picking in the spec view and the walkthrough, then the note being typed.
-  "picking spec": { setup: (m) => m.openThread("T7"), press: ["v", "n"] },
+  // Commenting on a line (n): picking in the open spec and the walkthrough, then the note being typed.
+  "picking spec": { setup: (m) => m.openThread("T7"), press: "n" },
   "picking walkthrough": { setup: (m) => m.openThread("T17"), press: ["w", "n"] },
   "typing a comment": { setup: (m) => m.openThread("T17"), press: ["w", "n", "RETURN"] },
 };
@@ -319,17 +329,31 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
       }
       if (name === "spec") {
         const rows = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
-        // The latest version's end, indented under its SPEC heading: the owned paths with their marks, then the checks cut
-        // with …. No scroll lines at the bottom.
+        // Waiting, so it's open. Its end, indented under its SPEC heading: the owned paths with their marks, then the
+        // checks cut with …, then the line that closes it. The row above counts to the end, and none is below.
         expect(rows).toContain("   + src/engine/queue/priority.ts");
         expect(rows.some((l) => /^ {3}- src\/engine\/queue\/part-0\.ts/.test(l))).toBe(true);
         expect(rows.some((l) => /^ {5}(bun run typecheck && bun test|bunx eslint).*…$/.test(l))).toBe(true);
-        expect(rows.some((l) => /lines \d+–\d+ of \d+/.test(l) || /↓ \d+ more/.test(l))).toBe(false);
+        expect(rows).toContain("   ▾ less");
+        const [, to, of] = /lines \d+–(\d+) of (\d+)$/.exec(rows.find((l) => /lines \d+–\d+ of \d+$/.test(l))!)!;
+        expect(to).toBe(of!);
+        expect(rows.some((l) => /↓ \d+ more/.test(l))).toBe(false);
+      }
+      if (name === "folded items" || name === "folded specs") {
+        const f = t.captureCharFrame();
+        expect(f.match(/▸ \d+ more lines?/g)!.length).toBeGreaterThanOrEqual(2);
+        expect(f).not.toContain("▾ less");
+      }
+      if (name === "open items" || name === "open specs") {
+        const f = t.captureCharFrame();
+        expect(f.match(/▾ less/g)!.length).toBeGreaterThanOrEqual(2);
+        // Nothing is drawn over the line that closes an item.
+        expect(f).not.toMatch(/▾ less *[^ │\n]/);
       }
       if (name === "scrolled spec") {
         const rows = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
-        // Scrolled up: the section and the lines at the top, the count below, right-aligned and one line each.
-        expect(rows.some((l) => /^ +lines \d+–\d+ of \d+$/.test(l))).toBe(true);
+        // Scrolled up: the item and the lines at the top, the count below, right-aligned and one line each.
+        expect(rows.some((l) => /^ +Spec v2 · lines \d+–\d+ of \d+$/.test(l))).toBe(true);
         const more = rows.find((l) => /↓ \d+ more lines$/.test(l));
         expect(more).toBeDefined();
         expect(more!.length).toBeGreaterThan(width - 40 - 10);
@@ -501,7 +525,7 @@ for (const width of [60, 89, 110, 125]) {
         expect(f).toMatch(/T16 +━━━━━◆○○/);
         expect(f).toMatch(/T8 +Lifecycles 5 +[━○◆▸■◌✓✗]{4}\s*\n\s*Rework the/);
         expect(f).toMatch(/\n[^\n]*\n? {2}review ready/);
-        expect(f).not.toContain("Brief from the orchestrator");
+        expect(f).not.toMatch(BRIEF);
       }
     });
   }
@@ -551,7 +575,7 @@ test("the Tasks key list still fits 24 rows with the walkthrough's key", async (
 });
 
 for (const [width, height] of [[80, 24], [130, 36]] as const) {
-  for (const [name, id, key] of [["spec", "T7", "v"], ["walkthrough", "T17", "w"]] as const) {
+  for (const [name, id, key] of [["spec", "T7", undefined], ["walkthrough", "T17", "w"]] as const) {
     test(`picking a line in the ${name} works at ${width}x${height}: the band moves, stays in view and takes a note`, async () => {
       const model = heavy();
       model.openThread(id);
@@ -569,7 +593,7 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
       });
       const press = async (k: string, times = 1) => { for (let i = 0; i < times; i++) t.mockInput.pressKey(k); await draw(); };
       await draw();
-      await press(key);
+      if (key) await press(key);
       await press("n");
       const first = band();
       expect(first.length).toBeGreaterThan(0);

@@ -100,7 +100,7 @@ export function loadDemo(m: Model) {
   m.addThread("T1", { kind: "move", stage: "merge", text: "Done", at: at(58) });
 
   // T3: a spec revised with the spec agent, built, and now in review.
-  m.addThread("T3", { kind: "brief", at: at(80), text: "Wrap one ACP session: start, prompt, stream updates, close. Workers, reviewers and the orchestrator all use it." });
+  m.addThread("T3", { kind: "brief", at: at(80), text: "Wrap one ACP session: start, prompt, stream updates, close. Workers, reviewers and the orchestrator all use it.\n\nDecided:\n\n- One class owns the agent's process and its session, so nothing else starts or stops one.\n- A call the agent refuses comes back as an error the caller can show, never as a crash.\n- It speaks ACP only. Which agent is behind it is the config's business.\n- The permission prompts stay where they are for now." });
   past("T3", { id: "T3-spec-a", stage: "spec", from: "Spec agent", title: "T3 ACP session wrapper - approve the spec", ago: 78, answer: ["reply", "Also cover the case where initialize fails."],
     summary: "## What to build\nOne class that owns an agent process and its session.\n\n## Acceptance criteria\n1. `prompt` streams text and tool calls.\n2. `close` stops the process.\n\nOwned paths you approve: src/acp/session.ts" });
   past("T3", { id: "T3-spec-b", stage: "spec", from: "Spec agent", title: "T3 ACP session wrapper - approve the revised spec", ago: 74, answer: ["yes", "approved"],
@@ -150,9 +150,9 @@ export function loadDemo(m: Model) {
   // T9: its PR is held, with a walkthrough.
   m.addThread("T9", { kind: "brief", at: at(20), text: "Say in the task list why each queued task waits." });
   move("T9", "build", 18);
-  m.addThread("T9", { kind: "result", stage: "build", role: "implement", at: at(9), text: "The queue now says why it holds a task back, and the task list shows it." });
+  m.addThread("T9", { kind: "result", stage: "build", role: "implement", at: at(9), text: "The queue now says why it holds a task back, and the task list shows it. `next` returns a reason with each task it skips: `waits on T4` when a running task owns the same path, or `waits for a free worker`. Shared docs, the glossary and the roadmap, no longer count as an overlap, so two tasks that both add a term run side by side.\n\nThe old spinner beside a waiting task is gone, as the reason takes its place. Tests cover both reasons, shared docs and a task that waits on two others. I haven't tried it with more than 12 tasks queued." });
   move("T9", "review", 8);
-  m.addThread("T9", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "approve", risk: "medium", at: at(3), text: "Meets the spec. Medium risk: it changes what the queue starts next." });
+  m.addThread("T9", { kind: "result", stage: "review", role: "review", reviewer: "claude (opus)", verdict: "approve", risk: "medium", at: at(3), text: "Meets the spec. Medium risk: it changes what the queue starts next.\n\n- src/engine/queue.ts:16 names only the first task it waits on, so a task held by two reads as held by one.\n- src/engine/locks.ts:5 lists the shared docs by hand. A setting would let a repo add its own." });
   move("T9", "merge", 2);
   m.message({ id: "T9-merge-a", taskId: "T9", stage: "merge", from: "Orbit", title: "T9 Say why a task waits - PR waiting", actions: ["merge", "leave it"], at: at(0.5),
     summary: "Held: its risk is medium, and Orbit merges low or less." });
@@ -279,7 +279,7 @@ export function loadHeavyDemo(m: Model) {
   m.setBusy(false);
   // T2: a build round, a review that asks for changes, a fix round and a second review, with long reviewer names.
   const now = Date.now();
-  const done = (stage: "build" | "review", role: "research" | "design" | "implement", k: number) => m.addThread("T2", { kind: "result", stage, role, at: now + k, text: "Done." });
+  const done = (stage: "build" | "review", role: "research" | "design" | "implement", k: number) => m.addThread("T2", { kind: "result", stage, role, at: now + k, text: k === 4 ? `${long}. `.repeat(5) + "\n\n" + Array.from({ length: 12 }, (_, i) => `- src/tui/${"deeply/nested/".repeat(4)}file${i}.ts: ${long}`).join("\n") : "Done." });
   const review = (reviewer: string, verdict: string, k: number) => m.addThread("T2", { kind: "result", stage: "review", role: "review", reviewer, verdict, risk: "low", at: now + k, text: k < 10 ? "Reviewed." : "Reviewed. " + long + "\n\n- " + "src/tui/" + "deeply/nested/".repeat(4) + "file.ts:120-148 " + long });
   m.addThread("T2", { kind: "move", stage: "spec", text: "Moved to spec", at: now });
   m.addThread("T2", { kind: "move", stage: "build", text: "Moved to build", at: now + 1 });
@@ -371,7 +371,7 @@ function heavyExtras(m: Model) {
     const file = /^(?:Edit|Write) (\S+)$/.exec(title)?.[1];
     m.feed("T24", { kind: "tool", id: "s" + i, title, status: i % 37 === 1 ? "failed" : "completed", ...(file ? { toolKind: "edit", locations: [{ path: file }] } : {}) });
   }
-  // T24 is building on its approved spec: quiet folds it to one line, the full view shows it, headings and all.
+  // T24 is building on its approved spec: it folds to three lines, and opens headings and all.
   m.addThread("T24", { kind: "result", stage: "spec", role: "spec", at: Date.now() - 900_000, text: specText(v1.slice(0, 6), ["src/tui/panel.tsx"]), owned: ["src/tui/panel.tsx"], checks: longChecks });
   // A burst of the same notice for eleven tasks, as when the spec agent drafts a batch and the workers are busy. It's one line.
   m.notice("The spec agent drafted T27's spec. A worker is starting.");

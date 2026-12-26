@@ -97,7 +97,7 @@ Claude and Codex can take any role. Antigravity can only review: use `agent: ant
 
 Gemini is known to Orbit but can run no role yet. If any role or `defaultAgent` names another, Orbit won't launch, and says which file, role and name.
 
-`tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `v` switches while you work. The team file is never read for it.
+`tui.threads` in your personal `config.json` sets how threads open: `"full"` shows tool calls and progress lines, anything else (the default) is quiet. `f` switches while you work. The team file is never read for it.
 
 `tui.notify` in your personal `config.json` set to `false` stops the TUI sending a terminal notification when a task needs you. Any other value, a missing setting or a file that doesn't parse leaves it on. The team file is never read for it.
 
@@ -174,7 +174,7 @@ It's read each time you press the key, so a change counts at once. A value that 
 `tui.keys` in your personal `config.json` changes the TUI's keys by action name. The team file is never read for it. Set only the ones you want to change:
 
 ```json
-{ "tui": { "keys": { "openSpec": "s", "switchLifecycle": "v" } } }
+{ "tui": { "keys": { "openWalkthrough": "s", "switchLifecycle": "w" } } }
 ```
 
 `?` and every hint on screen then show your keys. The old key no longer does the job.
@@ -199,15 +199,14 @@ It's read each time you press the key, so a change counts at once. A value that 
 | `jumpToTop` | `gg` | To the top | Chat, input left |
 | `jumpToLatest` | `G` | To the latest message | Chat, input left |
 | `startTyping` | `i` | Go to the input | Chat with its input left, Orbit |
-| `nextTask` | `j` | Next task, or next marked spec or review | A thread, the narrow task list |
-| `previousTask` | `k` | Previous task, or previous marked spec or review | A thread, the narrow task list |
-| `openMarked` | `space` | Mark, then open, a spec or review | A thread |
+| `nextTask` | `j` | Next task, or the next item while one is marked | A thread, the narrow task list |
+| `previousTask` | `k` | Previous task, or the previous item while one is marked | A thread, the narrow task list |
+| `openMarked` | `space` | Mark a long item, then open or close it | A thread |
 | `toggleDone` | `d` | Show or fold done tasks | A thread, the task list |
 | `openOrbit` | `l` | Open the Orbit tab | A thread, the task list |
 | `toggleQuiet` | `f` | Quiet or full thread | A thread |
-| `openSpec` | `v` | Open the latest spec | A thread |
 | `openWalkthrough` | `w` | Open the walkthrough | A thread |
-| `openReview` | `o` | Open the task's reviews | A thread, Orbit |
+| `openReview` | `o` | Go to the newest reviews of the selected task | Orbit |
 | `openCost` | `c` | Tokens and models by stage | A thread, Orbit |
 | `commentOnLine` | `n` | Comment on a line | A thread |
 | `expandDock` | `x` | Expand the dock's text | A thread |
@@ -241,7 +240,7 @@ Some keys don't move with an action:
 
 An open question's option letters win over any action.
 
-**Clashes.** Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the task list or `/` in a thread. A doubled letter uses up that letter, so `zz` clashes with `z`. Orbit checks with all your changes applied, so two actions can swap keys. Each changed action that still clashes goes back to its default. `"openSpec": "s"` on its own is a clash, as `s` is `switchLifecycle` in a thread, even in a repo with no `lifecycles:`.
+**Clashes.** Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the task list or `/` in a thread. A doubled letter uses up that letter, so `zz` clashes with `z`. Orbit checks with all your changes applied, so two actions can swap keys. Each changed action that still clashes goes back to its default. `"openWalkthrough": "s"` on its own is a clash, as `s` is `switchLifecycle` in a thread, even in a repo with no `lifecycles:`.
 
 An unknown action, a key that isn't allowed or a clash is skipped: the default is used, the other entries still count, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your keys too.
 

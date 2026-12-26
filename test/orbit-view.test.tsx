@@ -87,7 +87,7 @@ test("l types on Chat, opens Orbit from Tasks and stays there; tab and esc leave
   expect(model.state.screen).toBe("chat");
 });
 
-test("the cost view and the review view open the selected task's thread", async () => {
+test("the cost view and the reviews open in the selected task's thread", async () => {
   const { model, press } = await start(loadDemo, 130, 36);
   model.openThread("T3");
   await press("l");
@@ -99,7 +99,9 @@ test("the cost view and the review view open the selected task's thread", async 
   await press("l");
   await press("o");
   expect(model.state.screen).toBe("tasks");
-  expect(model.state.reviewing).toBe(true);
+  // The newest round, open, with the mark on its first review.
+  expect(model.state.highlight).toStartWith("result:");
+  expect(Object.values(model.state.opened)).toEqual([true, true]);
 });
 
 test("the card follows the selection and enter opens the thread", async () => {

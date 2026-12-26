@@ -1,5 +1,5 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
-import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
+import { TextAttributes, type BoxRenderable, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { ActivityLine, AgentLine, CodeBlock, Item, Keys, LinkedText, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
 import { TOOLS_SHOWN, clock, codeRows, mdBlocks, prParts } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
@@ -22,7 +22,8 @@ import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { diffSpec, parseSpec, specApproved, specFolded, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
+import { FOLD_LINES, foldKey, foldLine, foldName, isOpen, selectShown } from "./fold.ts";
+import { diffSpec, parseSpec, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, liveText, movedAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
@@ -51,11 +52,11 @@ type ThreadEntry =
   | ChatItem
   | ToolSummary
   /** skills: the line naming what the task was given, when it was. */
-  | { kind: "brief"; text: string; skills?: string }
+  | { kind: "brief"; text: string; at: number; skills?: string }
   /** The worker's reply to your message to it (hands-on). */
   | { kind: "worker"; text: string }
-  /** review: the review round this heading leads, so it can be marked and opened. held: why the PR is held, listed under it. */
-  | ({ kind: "stage"; stage: Stage; at: number; review?: number; held?: string[] } & StageSays)
+  /** held: why the PR is held, listed under it. */
+  | ({ kind: "stage"; stage: Stage; at: number; held?: string[] } & StageSays)
   /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. A model you changed stays too. */
   | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
   | { kind: "new" }
@@ -73,9 +74,9 @@ type ThreadEntry =
 
 /**
  * A review's hand-in in the thread. `solo` is the only review in its section, so the section's heading says its
- * verdict. `last` is the section's last review, which ends with the hint. `sectionNotes` counts the section's notes.
+ * verdict. `round` is which review round of the thread it's in, from 1.
  */
-export type ReviewShown = { who: string; verdict: string; risk: string; notes: number; solo?: boolean; last?: boolean; sectionNotes?: number; /** Which review round of the thread, from 1. */ round?: number; stage?: Stage };
+export type ReviewShown = { who: string; verdict: string; risk: string; solo?: boolean; round?: number };
 
 /** One finding of a review: the `file:line` it holds, and its words. */
 export type ReviewNote = { ref: string; text: string };
@@ -106,86 +107,39 @@ export function parseReview(text: string): { summary: string; notes: ReviewNote[
   };
 }
 
-/** `3 notes`, `1 note`, and nothing for none. */
-const notesWord = (n: number) => (n ? n + (n === 1 ? " note" : " notes") : "");
+/** A review's verdict line without the reviewer: `approve · medium risk`, with the risk only when it isn't low. */
+const reviewFacts = (r: Pick<ReviewShown, "verdict" | "risk">) =>
+  [r.verdict, r.risk && r.risk !== "low" && r.risk + " risk"].filter((x): x is string => !!x);
 
-/** Words wrapped to `width`, at most `max` lines. When there's more, the last line is cut with `…`. */
-export function wrapLines(text: string, width: number, max: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    if (line && Bun.stringWidth(line + " " + word) > width) { lines.push(line); line = word; }
-    else line = line ? line + " " + word : word;
-  }
-  if (line) lines.push(line);
-  return lines.length > max ? [...lines.slice(0, max - 1), clip(lines.slice(max - 1).join(" "), width)] : lines.map((l) => clip(l, width));
-}
-
-/**
- * A review's verdict line without the reviewer. The thread says `approve · medium risk`, and risk only when it isn't
- * low. `full` is the review view's line, with any risk and the note count: `approve · low risk · 3 notes`.
- */
-const reviewFacts = (r: Pick<ReviewShown, "verdict" | "risk" | "notes">, full = false) =>
-  [r.verdict, r.risk && (full || r.risk !== "low") && r.risk + " risk", full && notesWord(r.notes)].filter((x): x is string => !!x);
-
-/** Marks which review is alone in its section and which is last in it, so a folded section has one hint with its note count. */
+/** Marks which review is alone in its section. */
 function markReviews(items: ThreadItem[]): ThreadItem[] {
   const out = items.slice();
   let start = -1;
   const flush = (end: number) => {
     const at = out.map((x, i) => [x, i] as const).filter(([x, i]) => i > start && i < end && x.kind === "result" && x.review).map(([, i]) => i);
-    const sectionNotes = at.reduce((sum, i) => sum + (out[i] as Extract<ThreadItem, { kind: "result" }>).review!.notes, 0);
-    at.forEach((i, n) => {
+    for (const i of at) {
       const x = out[i] as Extract<ThreadItem, { kind: "result" }>;
-      out[i] = { ...x, review: { ...x.review!, solo: start >= 0 && at.length === 1, last: n === at.length - 1, sectionNotes } };
-    });
+      out[i] = { ...x, review: { ...x.review!, solo: start >= 0 && at.length === 1 } };
+    }
   };
   items.forEach((x, i) => { if (x.kind === "stage") { flush(i); start = i; } });
   flush(items.length);
   return out;
 }
 
-type ReviewItem = Extract<ThreadItem, { kind: "result" }>;
-
-/** One review round, as the review view draws it. n: the round on its stage's divider in the thread. passed: every reviewer passed it. */
-export type ReviewRound = { round: number; stage: Stage; n: number; at: number; passed: boolean; reviews: ReviewItem[] };
-
-/** Every review round of a thread, newest first. Give it the full thread, since quiet can hide earlier rounds. */
-export function reviewRounds(items: ThreadItem[]): ReviewRound[] {
-  const out: ReviewRound[] = [];
-  for (const x of items) {
-    if (x.kind !== "result" || !x.review) continue;
-    const { round = 1, stage = "review", verdict } = x.review;
-    const got = out.find((r) => r.round === round);
-    if (got) {
-      got.reviews.push(x);
-      got.passed &&= passes(verdict);
-      continue;
-    }
-    const heading = items.find((h): h is Extract<ThreadItem, { kind: "stage" }> => h.kind === "stage" && h.review === round);
-    // A round with no divider in the thread counts on from its stage's last one.
-    const n = heading ? heading.round ?? 1 : (out.findLast((r) => r.stage === stage)?.n ?? 0) + 1;
-    out.push({ round, stage, n, at: heading?.at ?? x.at, passed: passes(verdict), reviews: [x] });
-  }
-  return out.reverse();
-}
-
-/**
- * One version of a task's spec. Only the latest is drawn in full, with what changed since the version before. An
- * earlier one is a single line.
- */
+/** One version of a task's spec, with what changed since the version before. It folds like the brief, a result or a review. */
 export type SpecItem = {
   kind: "spec";
   version: number;
+  /** No newer version has replaced it. */
   latest: boolean;
-  /** The label line of the latest version, or the whole line of an earlier one. */
   label: string;
   spec: ParsedSpec;
   checks: string[];
   /** Against the version before. Absent for v1. */
   diff?: SpecDiff;
-  /** A newer version has replaced this one. Set only on a version opened in the spec view. */
-  replaced?: boolean;
+  /** It's waiting for your approval, so it starts open. */
+  waiting?: boolean;
 };
 
 /** How the orchestrator's send-back starts, as the answer to the message it settled. */
@@ -257,10 +211,10 @@ type ShownTask = Pick<Task, "lifecycle"> & Partial<Pick<Task, "stage" | "status"
 
 /**
  * A thread's events as items, in time order, but for a reply: one that a stage started ahead of goes above that stage's
- * heading, so it stays with your message. A stage move is a stage heading, and the round's replies and the current
+ * heading, so it stays with your message. A stage move is a stage heading, and so is the brief when no move to spec was saved before it, and the round's replies and the current
  * agent's tool calls sit under it. An answered message is one line with its answer. The message waiting on you
  * comes last, so it's the last thing above the keys. "new" goes above the first event after `since`. Quiet drops the
- * tool calls, the folded-tools line and the worker's progress lines, and folds the spec to one line unless you're asked to approve it.
+ * tool calls, the folded-tools line and the worker's progress lines.
  * With an ask open, quiet keeps only the last round's work and what was said since: the dock holds the ask.
  * A finished task's outcome stays too, with the path it took.
  * A held PR's reasons go under the latest merge heading, which quiet always keeps.
@@ -278,6 +232,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   let waiting: { id: string; at: number } | undefined;
   const open = events.flatMap((e) => (e.kind === "message" ? [messages.find((x) => x.id === e.message.id && !x.answer)] : [])).findLast((m) => !!m);
   const askMoved = movedAt(events, open);
+  const specWaits = events.some((e) => e.kind === "message" && cardKind(e.message.id) === "spec" && messages.some((x) => x.id === e.message.id && !x.answer));
   // Everything from the first unread event on. The "new" marker goes in once replies have moved.
   const fresh = new Set<ThreadItem>();
   let unread = false;
@@ -293,11 +248,10 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   // A move that stays in its stage is no new section: Done or Dropped is the section's last line, anything else nothing.
   let section: Stage | undefined;
   // A review round is the reviews under one heading.
-  let heading: Extract<ThreadItem, { kind: "stage" }> | undefined;
   let rounds = 0, newRound = true;
   const roundsOf = new Map<ThreadEvent, number>();
   const roundOf = (e: ResultEvent) => {
-    if (newRound) { newRound = false; rounds++; if (heading?.stage === e.stage) heading.review = rounds; }
+    if (newRound) { newRound = false; rounds++; }
     roundsOf.set(e, rounds);
     return rounds;
   };
@@ -328,10 +282,19 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     }
     add(at, item);
   };
+  /** A stage's heading, which starts its section. */
+  const enter = (e: ThreadEvent, stage: Stage) => {
+    section = stage;
+    newRound = true;
+    const heading: ThreadItem = { kind: "stage", stage, at: e.at, ...(lines.get(e) ?? { parts: [] }) };
+    add(e.at, heading);
+    if (question) question.heading ??= heading;
+  };
   const over = () => { if (question?.who) question.over = true; };
   for (const [n, e] of events.entries()) {
     if (n === askMoved) add(e.at, { kind: "ask", id: open!.id, full: !quiet });
-    if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text, ...(e.skills?.length ? { skills: skillsGiven(e.skills) } : {}) });
+    if (startsSpec(e, section)) enter(e, "spec");
+    if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text, at: e.at, ...(e.skills?.length ? { skills: skillsGiven(e.skills) } : {}) });
     else if (e.kind === "message") { if (!e.message.restored) over(); const m = messages.find((x) => x.id === e.message.id); if (m && !m.answer) waiting = { id: m.id, at: e.at }; }
     else if (e.kind === "answer") {
       const a = e.answer;
@@ -348,20 +311,14 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       const spec = parsedSpecs[version - 1]!;
       const latest = version === specs.length;
       const diff = version > 1 ? diffSpec(parsedSpecs[version - 2]!, spec) : undefined;
-      add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: latest ? specLabel(version, diff) : specFolded(version, spec) });
+      add(e.at, { kind: "spec", version, latest, spec, checks: e.checks ?? [], diff, label: specLabel(version, diff, !latest), ...(latest && specWaits ? { waiting: true } : {}) });
     }
-    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", notes: parseReview(e.text).notes.length, round: roundOf(e), stage: e.stage } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
+    else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", round: roundOf(e) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && (/^Switched to \S+$/.test(e.text) || e.text.startsWith(MODEL_CHANGED))) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move") {
-      if (e.stage !== section) {
-        section = e.stage;
-        heading = { kind: "stage", stage: e.stage, at: e.at, ...(lines.get(e) ?? { parts: [] }) };
-        newRound = true;
-        add(e.at, heading);
-        if (question) question.heading ??= heading;
-      }
+      if (e.stage !== section) enter(e, e.stage);
       // A task dropped at spec has no move before its end, so the end can bring the heading too.
       const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
       if (end) {
@@ -396,13 +353,12 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     out.splice(first, 0, { kind: "new" });
   }
   if (!quiet) return out;
-  // Quiet folds the spec to one line unless it's the thing waiting on you.
   const specAsk = !!waiting && cardKind(waiting.id) === "spec";
-  const shown = out.filter((i) => i.kind !== "progress").map((i) => (i.kind === "spec" && i.latest && !specAsk ? { ...i, latest: false, label: specApproved(i.version, i.spec, i.checks.length) } : i));
+  const shown = out.filter((i) => i.kind !== "progress");
   if (!waiting) return shown;
   // With an ask open, quiet is the last round's work and what was said since. The ask itself is in the dock, and the
   // brief, the earlier rounds and the stage headings are history.
-  const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest));
+  const work = shown.findLastIndex((i) => i.kind === "result" || (i.kind === "spec" && i.latest && specAsk));
   const holds = (i: ThreadItem) => i.kind === "stage" && !!i.held;
   const kept = (i: ThreadItem) => holds(i) || i.kind === "you" || i.kind === "orchestrator" || i.kind === "worker" || (i.kind === "answered" && !!i.keep) || i.kind === "ask" || (i.kind === "outcome" && !!i.path);
   if (work < 0) return shown.filter(kept);
@@ -425,6 +381,10 @@ const MODEL_CHANGED = "Model changed: ";
  */
 export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Moved to |(Done|Dropped)(: |$))/.test(e.text);
 
+/** Whether an event starts a visit to spec that no move was saved for: a brief, or a note or spec at the top of a thread that has none. */
+const startsSpec = (e: ThreadEvent, section?: Stage) =>
+  (e.kind === "brief" ? section !== "spec" : section === undefined && ((e.kind === "result" && e.role === "spec") || (e.kind === "move" && e.stage === "spec" && isNote(e))));
+
 /** The build steps that hand in, in lifecycle order. */
 const BUILD_STEPS = ["research", "design", "implement"];
 
@@ -432,20 +392,24 @@ const BUILD_STEPS = ["research", "design", "implement"];
 export type StageSays = { parts: string[]; round?: number };
 
 /**
- * What each `move` event's stage heading says: in `parts` the build steps that handed in and each reviewer's verdict,
+ * What the stage heading of each event that starts one says: in `parts` the build steps that handed in and each reviewer's verdict,
  * and the round when the stage was entered before. What has nothing to say is left out.
  */
 export function stageLines(events: ThreadEvent[], task?: Pick<Task, "lifecycle">): Map<ThreadEvent, StageSays> {
-  const moves = events.map((e, i) => [e, i] as const).filter(([e]) => e.kind === "move" && !isNote(e)) as [Extract<ThreadEvent, { kind: "move" }>, number][];
+  const moves: { e: ThreadEvent; i: number; stage: Stage }[] = [];
+  events.forEach((e, i) => {
+    if (e.kind === "move" && !isNote(e)) moves.push({ e, i, stage: e.stage });
+    else if (startsSpec(e, moves.at(-1)?.stage)) moves.push({ e, i, stage: "spec" });
+  });
   const out = new Map<ThreadEvent, StageSays>();
   const entered: Record<string, number> = {};
-  moves.forEach(([e, i], n) => {
+  moves.forEach(({ e, i, stage }, n) => {
     // Some moves stay in a stage (Done, an escalation), so a stage repeated in a row is the same round.
-    if (moves[n - 1]?.[0].stage !== e.stage) entered[e.stage] = (entered[e.stage] ?? 0) + 1;
-    const round = entered[e.stage]!;
-    const stretch = events.slice(i + 1, moves[n + 1]?.[1] ?? events.length).filter((x): x is Extract<ThreadEvent, { kind: "result" }> => x.kind === "result" && x.stage === e.stage);
+    if (moves[n - 1]?.stage !== stage) entered[stage] = (entered[stage] ?? 0) + 1;
+    const round = entered[stage]!;
+    const stretch = events.slice(i + 1, moves[n + 1]?.i ?? events.length).filter((x): x is Extract<ThreadEvent, { kind: "result" }> => x.kind === "result" && x.stage === stage);
     const parts: string[] = [];
-    const kind = kindOf(task, e.stage);
+    const kind = kindOf(task, stage);
     if (kind === "build") {
       const steps = BUILD_STEPS.filter((s) => stretch.some((r) => r.role === s));
       if (steps.length) parts.push(steps.join(", "));
@@ -457,7 +421,7 @@ export function stageLines(events: ThreadEvent[], task?: Pick<Task, "lifecycle">
         const r = reviews[0]!;
         const verdict = r.verdict ?? "";
         parts.push((r.reviewer ?? "reviewer") + " " + (passes(verdict) ? icons.done : icons.dropped) + (verdict ? " " + verdict : ""));
-        parts.push(...reviewFacts({ verdict: "", risk: r.risk ?? "", notes: 0 }));
+        parts.push(...reviewFacts({ verdict: "", risk: r.risk ?? "" }));
       } else if (n) parts.push(n + " reviewers");
     }
     out.set(e, { parts, ...(round > 1 ? { round } : {}) });
@@ -473,11 +437,10 @@ export function sectionHeading(name: string, at: number | undefined, parts: stri
 }
 
 /** A section's heading line, its name bold in its colour. It never wraps. */
-export function SectionLine(props: { name: string; fg: string; at?: number; parts: string[]; width: number; id?: string; first?: boolean; marked?: boolean }) {
-  const h = () => sectionHeading(props.name, props.at, props.parts, props.width - (props.marked ? HIGHLIGHT.length : 0));
+export function SectionLine(props: { name: string; fg: string; at?: number; parts: string[]; width: number; id?: string; first?: boolean }) {
+  const h = () => sectionHeading(props.name, props.at, props.parts, props.width);
   return (
     <text id={props.id} fg={colour.dim} wrapMode="none" marginTop={props.first ? 0 : 1}>
-      <span style={{ fg: colour.needsYou, bold: true }}>{props.marked ? HIGHLIGHT : ""}</span>
       <span style={{ fg: props.fg, bold: true }}>{h().name}</span>
       {h().rest}
     </text>
@@ -503,11 +466,10 @@ export function stageDivider(stage: Stage, at: number, says: StageSays, width: n
 }
 
 /** A stage section's divider. It never wraps. */
-export function StageLine(props: StageSays & { stage: Stage; kind: Kind; at: number; width: number; id?: string; first?: boolean; marked?: boolean }) {
-  const d = () => stageDivider(props.stage, props.at, props, props.width - (props.marked ? HIGHLIGHT.length : 0));
+export function StageLine(props: StageSays & { stage: Stage; kind: Kind; at: number; width: number; id?: string; first?: boolean }) {
+  const d = () => stageDivider(props.stage, props.at, props, props.width);
   return (
     <text id={props.id} fg={colour.faint} wrapMode="none" marginTop={props.first ? 0 : 1}>
-      <span style={{ fg: colour.needsYou, bold: true }}>{props.marked ? HIGHLIGHT : ""}</span>
       {"── "}
       <span style={{ fg: stageColour[props.kind], bold: true }}>{d().name}</span>
       <span style={{ fg: colour.dim }}>{d().said}</span>
@@ -640,8 +602,8 @@ export function ThreadHeader(props: { task: Task; agent?: string; message?: Mess
   );
 }
 
-/** A reviewer's verdict line: `✓ claude/opus · approve · medium risk`. `full` as in `reviewFacts`. It never wraps. */
-function ReviewLine(props: { review: ReviewShown; width: number; full?: boolean }) {
+/** A reviewer's verdict line: `✓ claude/opus · approve · medium risk`. It never wraps. */
+function ReviewLine(props: { review: ReviewShown; width: number }) {
   const pass = () => passes(props.review.verdict);
   const icon = () => (pass() ? icons.done : icons.dropped);
   const room = () => props.width - iconWidth(icon()) - 1;
@@ -649,7 +611,7 @@ function ReviewLine(props: { review: ReviewShown; width: number; full?: boolean 
     <text fg={colour.dim} wrapMode="none">
       <span style={{ fg: pass() ? stageColour.merge : colour.blocked }}>{icon() + " "}</span>
       <span style={{ fg: colour.text, bold: true }}>{clip(props.review.who, room())}</span>
-      {clip(reviewFacts(props.review, props.full).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
+      {clip(reviewFacts(props.review).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
     </text>
   );
 }
@@ -697,19 +659,18 @@ function PathLines(props: { path: TaskPath; width: number; onOpen: (round: numbe
   );
 }
 
-/** One reviewer's hand-in in full: the verdict line, the whole summary, then the notes by `file:line`. */
-function FullReview(props: { item: ReviewItem; width: number; first: boolean }) {
-  const parsed = () => parseReview(props.item.text);
+/** A review's words: the whole summary, then the notes with their `file:line` in a column. */
+function ReviewBody(props: { text: string; width: number }) {
+  const parsed = createMemo(() => parseReview(props.text));
   const refs = () => Math.min(Math.floor(props.width / 3), Math.max(0, ...parsed().notes.map((x) => Bun.stringWidth(x.ref))));
   return (
-    <box flexDirection="column" flexShrink={0} marginTop={props.first ? 0 : 1}>
-      <ReviewLine review={props.item.review!} width={props.width} full />
-      <Show when={parsed().summary}><box marginTop={1}><Md text={parsed().summary} width={props.width} /></box></Show>
+    <>
+      <Show when={parsed().summary}>{(text) => <Md text={text()} width={props.width} />}</Show>
       <Show when={parsed().notes.length}>
-        <box flexDirection="column" marginTop={1}>
+        <box flexDirection="column" flexShrink={0} marginTop={parsed().summary ? 1 : 0}>
           <Index each={parsed().notes}>
             {(note) => (
-              <box flexDirection="row">
+              <box flexDirection="row" flexShrink={0}>
                 <box width={refs() + 2} flexShrink={0}><text fg={colour.dim} wrapMode="none">{clip(note().ref, refs())}</text></box>
                 <box flexGrow={1} flexShrink={1}><text id="note-text" fg={colour.text} wrapMode="word">{note().text}</text></box>
               </box>
@@ -717,38 +678,8 @@ function FullReview(props: { item: ReviewItem; width: number; first: boolean }) 
           </Index>
         </box>
       </Show>
-    </box>
+    </>
   );
-}
-
-/** A task's reviews in full, in place of the thread: every round, newest first, or only `round`. Two or more rounds each start with a divider. */
-export function ReviewView(props: { items: ThreadItem[]; width: number; round?: number; ref?: (el: ScrollBoxRenderable) => void }) {
-  const rounds = createMemo(() => reviewRounds(props.items).filter((r) => props.round === undefined || r.round === props.round));
-  return (
-    <scrollbox ref={props.ref} flexGrow={1} flexShrink={1} minHeight={0} marginTop={1} verticalScrollbarOptions={{ visible: false }}>
-      <Index each={rounds()}>
-        {(r, i) => (
-          <box flexDirection="column" flexShrink={0}>
-            <Show when={rounds().length > 1}>
-              <StageLine stage={r().stage} kind="review" at={r().at} round={r().n} parts={[r().passed ? icons.done : icons.dropped]} width={props.width} first={i === 0} />
-            </Show>
-            <Index each={r().reviews}>
-              {(review, n) => <FullReview item={review()} width={props.width} first={n === 0 && rounds().length === 1} />}
-            </Index>
-          </box>
-        )}
-      </Index>
-    </scrollbox>
-  );
-}
-
-/** A spec version in full (the latest unless `version` says), whatever the quiet view folds. An older one says it was replaced. */
-export function latestSpec(items: ThreadItem[], version?: number): SpecItem | undefined {
-  const specs = items.filter((x): x is SpecItem => x.kind === "spec");
-  const it = version === undefined ? specs.at(-1) : specs.find((x) => x.version === version);
-  if (!it) return undefined;
-  const replaced = it !== specs.at(-1);
-  return { ...it, latest: true, replaced, label: specLabel(it.version, it.diff) + (replaced ? " · replaced" : "") };
 }
 
 /**
@@ -791,14 +722,13 @@ function Page(props: { width: number; ref?: (el: ScrollBoxRenderable) => void; c
 }
 
 /**
- * A view while you pick a line to comment on: a row for each line, the picked one on the selection band. It draws them as
- * the view does, with nothing folded.
+ * A spec or walkthrough while you pick a line to comment on: a row for each line, the picked one on the selection band. It
+ * draws them as they were, with no code block folded.
  */
 function PickRows(props: { rows: Row[]; at: number; width: number }) {
   const gutter = (m: Mark) => marks[m];
   const draw = (r: Row) => {
     switch (r.kind) {
-      case "label": return <text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>;
       case "note": return <text fg={colour.dim} wrapMode="none">{clip(r.text, props.width)}</text>;
       case "head": return <text fg={stageColour.plan} attributes={TextAttributes.BOLD} wrapMode="none">{clip(r.text, props.width)}</text>;
       case "title": return <text id="walk-title" fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="word">{r.text}</text>;
@@ -824,22 +754,6 @@ function PickRows(props: { rows: Row[]; at: number; width: number }) {
         )}
       </Index>
     </box>
-  );
-}
-
-/** A spec version (the latest unless `version` says) in place of the thread, drawn as the full thread draws it. at is the picked line while you comment. */
-export function SpecView(props: { model: Model; taskId: string; width: number; version?: number; at?: number; ref?: (el: ScrollBoxRenderable) => void }) {
-  const spec = () => latestSpecOf(props.model, props.taskId, props.version);
-  return (
-    <Page width={props.width} ref={props.ref}>
-      <Show when={spec()}>
-        {(sp) => (
-          <Show when={props.at !== undefined} fallback={<SpecBlock item={sp()} width={props.width} />}>
-            <box marginTop={1} flexShrink={0}><PickRows rows={specRows(sp())} at={props.at!} width={props.width} /></box>
-          </Show>
-        )}
-      </Show>
-    </Page>
   );
 }
 
@@ -1032,10 +946,6 @@ function SpecLine(props: { gutter: Gutter; text: string; fg: string | undefined;
 }
 
 /**
- * One version of the spec. An earlier one is a dim line. The latest is its label line, its prose and criteria, its owned
- * paths one per line, then its checks one per line. What changed since the version before has a `+` or `-` gutter mark.
- */
-/**
  * A spec's prose, a section at a time. Orbit draws each heading itself, in the markdown heading style, so the text
  * sits right under it as the criteria, owned paths and checks do. Markdown would put a blank line between them.
  */
@@ -1053,89 +963,106 @@ function SpecProse(props: { text: string; width: number }) {
   );
 }
 
-/** The `›` on the highlighted spec or review. */
-const HIGHLIGHT = "› ";
+/** The `›` on the marked item, in the margin beside its first line. */
+const MARK = "›";
 
-/** A line that can be highlighted. In a section's margin the `›` sits in the margin, so the line doesn't move. */
-function Markable(props: { marked?: boolean; margin?: boolean; width: number; id?: string; marginTop?: number; children: (width: number) => JSX.Element }) {
-  const out = () => !!props.marked && !!props.margin;
+/**
+ * An item that folds: its head, then its body's first lines and how many more there are, or all of it. A click opens or
+ * closes it, and a drag that selects text doesn't. The whole body is always laid out, so its lines are counted as drawn.
+ */
+function Foldable(props: { index: number; open: boolean; marked: boolean; margin: number; marginTop?: number; indent?: number; head?: JSX.Element; foot?: JSX.Element; onPress?: () => void; children: JSX.Element }) {
+  const [rows, setRows] = createSignal(0);
+  const hidden = () => Math.max(0, rows() - FOLD_LINES);
+  let pressed: { x: number; y: number } | undefined;
+  const at = (e: MouseEvent) => e.x === pressed?.x && e.y === pressed.y;
   return (
-    <box id={props.id} flexDirection="row" flexShrink={0} marginTop={props.marginTop ?? 0} marginLeft={out() ? -HIGHLIGHT.length : 0}>
-      <Show when={props.marked}><text fg={colour.needsYou} attributes={TextAttributes.BOLD} wrapMode="none" flexShrink={0}>{HIGHLIGHT}</text></Show>
-      {props.children(props.width - (props.marked && !props.margin ? HIGHLIGHT.length : 0))}
+    <box id={itemId(props.index)} flexDirection="column" flexShrink={0} marginTop={props.marginTop ?? 1}
+      onMouseDown={(e: MouseEvent) => { pressed = e.button === 0 ? { x: e.x, y: e.y } : undefined; }}
+      onMouseDrag={(e: MouseEvent) => { if (!at(e)) pressed = undefined; }}
+      onMouseUp={(e: MouseEvent) => { const click = at(e); pressed = undefined; if (click) props.onPress?.(); }}>
+      <Show when={props.marked}>
+        <box position="absolute" left={-props.margin} top={0} width={1} height={1}><text fg={colour.needsYou} attributes={TextAttributes.BOLD} wrapMode="none">{MARK}</text></box>
+      </Show>
+      {props.head}
+      <box ref={(el: BoxRenderable) => selectShown(el, () => !props.open)} flexDirection="column" flexShrink={0} paddingLeft={props.indent ?? 0} maxHeight={props.open ? undefined : FOLD_LINES} overflow={props.open ? "visible" : "hidden"}>
+        <box id={bodyId(props.index)} flexDirection="column" flexShrink={0} ref={(el: BoxRenderable) => { el.onSizeChange = () => setRows(el.height); }}>{props.children}</box>
+      </box>
+      <Show when={hidden()}><box paddingLeft={props.indent ?? 0} flexShrink={0}><text fg={colour.dim} wrapMode="none">{foldLine(hidden(), props.open)}</text></box></Show>
+      {props.foot}
     </box>
   );
 }
 
-function SpecBlock(props: { item: SpecItem; width: number; id?: string; marked?: boolean; margin?: boolean }) {
-  const it = () => props.item;
+/**
+ * A version's prose and criteria, its owned paths one per line, then its checks one per line. What changed since the
+ * version before has a `+` or `-` gutter mark. at is the picked line while you comment on it.
+ */
+function SpecBody(props: { item: SpecItem; width: number; at?: number }) {
+  // Every event in the thread parses the spec again. The same spec keeps its elements, so it isn't drawn afresh.
+  const it = createMemo(() => props.item, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const added = () => new Set(it().diff?.added);
   const labelWidth = () => Math.max(1, ...it().spec.criteria.map((c) => c.label.length), ...(it().diff?.removed.map((c) => c.label.length) ?? []));
   return (
-    <Show when={it().latest} fallback={
-      <box id={props.id} flexDirection="column">
-        <Markable id={labelId(props.id)} marked={props.marked} margin={props.margin} width={props.width} marginTop={1}>{(w) => <text fg={colour.dim} wrapMode="none">{clip(it().label, w)}</text>}</Markable>
-      </box>
-    }>
-      <box id={props.id} flexDirection="column" marginTop={1}>
-        <Markable id={labelId(props.id)} marked={props.marked} margin={props.margin} width={props.width}>{(w) => <text fg={colour.dim} wrapMode="none">{clip(it().label, w)}</text>}</Markable>
-        <For each={it().spec.blocks}>
-          {(b) => (
-            <Show when={b.kind === "criteria" ? b : undefined} fallback={<SpecProse text={(b as { text: string }).text} width={props.width} />}>
-              {(c) => {
-                const items = () => (c() as { items: Criterion[] }).items;
-                const first = () => it().spec.criteria.indexOf(items()[0]!);
-                const last = () => it().spec.criteria.indexOf(items()[items().length - 1]!);
-                return (
-                  <>
-                    <For each={items()}>
-                      {(row, i) => <CriterionRow item={row} labelWidth={labelWidth()} width={props.width} gutter={added().has(first() + i()) ? marks.added : marks.none} />}
-                    </For>
-                    {/* The criteria the version before had, after the section's last item. */}
-                    <Show when={last() === it().spec.criteria.length - 1}>
-                      <For each={it().diff?.removed ?? []}>{(row) => <CriterionRow item={row} labelWidth={labelWidth()} width={props.width} gutter={marks.removed} />}</For>
-                    </Show>
-                  </>
-                );
-              }}
-            </Show>
-          )}
-        </For>
-        <Show when={it().spec.paths.length || it().diff?.removedPaths.length}>
-          <Md text="## Owned paths" width={props.width} />
-          <For each={it().spec.paths}>{(p) => <SpecLine gutter={it().diff?.addedPaths.includes(p) ? marks.added : marks.none} text={p} fg={colour.text} width={props.width} />}</For>
-          <For each={it().diff?.removedPaths ?? []}>{(p) => <SpecLine gutter={marks.removed} text={p} fg={colour.text} width={props.width} />}</For>
-        </Show>
-        <Show when={it().checks.length} fallback={<text fg={colour.dim} wrapMode="none" marginTop={1}>Checks: none</text>}>
-          <Md text="## Checks" width={props.width} />
-          <For each={it().checks}>{(c) => <SpecLine gutter={marks.none} text={c} fg={colour.dim} width={props.width} />}</For>
-        </Show>
-      </box>
+    <Show when={props.at === undefined} fallback={<PickRows rows={specRows(it())} at={props.at!} width={props.width} />}>
+      <For each={it().spec.blocks}>
+        {(b) => (
+          <Show when={b.kind === "criteria" ? b : undefined} fallback={<SpecProse text={(b as { text: string }).text} width={props.width} />}>
+            {(c) => {
+              const items = () => (c() as { items: Criterion[] }).items;
+              const first = () => it().spec.criteria.indexOf(items()[0]!);
+              const last = () => it().spec.criteria.indexOf(items()[items().length - 1]!);
+              return (
+                <>
+                  <For each={items()}>
+                    {(row, i) => <CriterionRow item={row} labelWidth={labelWidth()} width={props.width} gutter={added().has(first() + i()) ? marks.added : marks.none} />}
+                  </For>
+                  {/* The criteria the version before had, after the section's last item. */}
+                  <Show when={last() === it().spec.criteria.length - 1}>
+                    <For each={it().diff?.removed ?? []}>{(row) => <CriterionRow item={row} labelWidth={labelWidth()} width={props.width} gutter={marks.removed} />}</For>
+                  </Show>
+                </>
+              );
+            }}
+          </Show>
+        )}
+      </For>
+      <Show when={it().spec.paths.length || it().diff?.removedPaths.length}>
+        <Md text="## Owned paths" width={props.width} />
+        <For each={it().spec.paths}>{(p) => <SpecLine gutter={it().diff?.addedPaths.includes(p) ? marks.added : marks.none} text={p} fg={colour.text} width={props.width} />}</For>
+        <For each={it().diff?.removedPaths ?? []}>{(p) => <SpecLine gutter={marks.removed} text={p} fg={colour.text} width={props.width} />}</For>
+      </Show>
+      <Show when={it().checks.length} fallback={<text fg={colour.dim} wrapMode="none" marginTop={1}>Checks: none</text>}>
+        <Md text="## Checks" width={props.width} />
+        <For each={it().checks}>{(c) => <SpecLine gutter={marks.none} text={c} fg={colour.dim} width={props.width} />}</For>
+      </Show>
     </Show>
   );
 }
 
-function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean; after?: Voice; marked?: boolean; margin?: boolean; onOpenUrl?: (url: string) => void }) {
+function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: boolean; width: number; index: number; spec: boolean; after?: Voice; marked: boolean; margin: number; onOpenUrl?: (url: string) => void; onPress?: (key: string) => void; onReviews?: (round: number) => void }) {
   const task = () => props.model.state.tasks.find((t) => t.id === props.taskId);
-  const id = () => SECTION_ID + props.index;
+  /** What every item that folds is drawn with. */
+  const fold = () => ({ index: props.index, open: isOpen(props.model, props.taskId, props.item), marked: props.marked, margin: props.margin, onPress: () => props.onPress?.(foldKey(props.item)!) });
   const message = (id: string) => props.model.state.messages.find((x) => x.id === id);
   return (
     <Switch fallback={<Item item={props.item as ChatItem} model={props.model} last={props.last} width={props.width} />}>
       <Match when={props.item.kind === "brief" && props.item}>
-        {(it) => (
-          <box id={id()} flexDirection="column" marginTop={1}>
-            <text fg={colour.dim} wrapMode="none">Brief from the orchestrator</text>
-            <Md text={(it() as { text: string }).text} width={props.width} />
-            <Show when={(it() as { skills?: string }).skills}>{(line) => <text fg={colour.dim} wrapMode="word" marginTop={1}>{line()}</text>}</Show>
-          </box>
-        )}
+        {(it) => {
+          const b = () => it() as Extract<ThreadItem, { kind: "brief" }>;
+          return (
+            <Foldable {...fold()} head={<text fg={colour.dim} wrapMode="none">Brief</text>}
+              foot={<Show when={b().skills}>{(line) => <text fg={colour.dim} wrapMode="word" marginTop={1}>{line()}</text>}</Show>}>
+              <Md text={b().text} width={props.width} />
+            </Foldable>
+          );
+        }}
       </Match>
       <Match when={props.item.kind === "stage" && props.item}>
         {(it) => {
           const s = () => it() as Extract<ThreadItem, { kind: "stage" }>;
           return (
             <>
-              <StageLine id={id()} {...s()} kind={kindOf(task(), s().stage)} width={props.width} first={props.index === 0} marked={props.marked} />
+              <StageLine id={itemId(props.index)} {...s()} kind={kindOf(task(), s().stage)} width={props.width} first={props.index === 0} />
               <Show when={s().held}>
                 {(held) => (
                   <box flexDirection="column" flexShrink={0} marginTop={1} paddingLeft={2}>
@@ -1158,7 +1085,7 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
                 {clip(o().text, props.width - iconWidth(icon()) - 1 - 7)}
                 <span style={{ fg: colour.dim }}>{"  " + clock(o().at)}</span>
               </text>
-              <Show when={o().path}>{(path) => <PathLines path={path()} width={props.width} onOpen={(round) => { props.model.setReplying(false); props.model.toggleReview(round); }} />}</Show>
+              <Show when={o().path}>{(path) => <PathLines path={path()} width={props.width} onOpen={(round) => props.onReviews?.(round)} />}</Show>
             </>
           );
         }}
@@ -1191,28 +1118,18 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
           // The stage's heading names a build summary and holds a lone review's verdict, until a message comes between.
           const build = () => r().label === "Build summary";
           const solo = () => !!r().review?.solo && !props.after;
-          // A review folds: its verdict line (unless the heading holds it), up to 2 lines of its summary, then the hint.
-          const summary = () => wrapLines(parseReview(r().text).summary, props.width - (solo() ? 0 : 2), 2);
+          const named = () => !!props.after && build() && props.after !== "worker";
           return (
-            <box id={id()} flexDirection="column">
+            <box flexDirection="column">
               {/* SectionLine brings its own blank line. */}
-              <Show when={props.after && build() && props.after !== "worker"}><SectionLine name={voiceName.worker} fg={voiceColour("worker")} at={r().at} parts={[]} width={props.width} /></Show>
-              <box flexDirection="column" marginTop={props.after && (!build() || props.after === "worker") ? 1 : 0}>
+              <Show when={named()}><SectionLine name={voiceName.worker} fg={voiceColour("worker")} at={r().at} parts={[]} width={props.width} /></Show>
+              <Foldable {...fold()} marginTop={named() ? 0 : 1} indent={r().review && !solo() ? 2 : 0} head={
                 <Show when={r().review} fallback={<Show when={!build()}><text fg={colour.dim} wrapMode="none">{clip(r().label, props.width)}</text></Show>}>
-                  {(v) => (
-                    <>
-                      <Show when={!solo()}><Markable marked={props.marked} margin={props.margin} width={props.width}>{(w) => <ReviewLine review={v()} width={w} />}</Markable></Show>
-                      <Show when={summary().length}>
-                        <box flexDirection="column" paddingLeft={solo() ? 0 : 2} marginTop={solo() ? 1 : 0}>
-                          <For each={summary()}>{(l) => <text fg={colour.text} wrapMode="none">{l}</text>}</For>
-                        </box>
-                      </Show>
-                      <Show when={v().last}><text fg={colour.dim} wrapMode="none" marginTop={1}><span style={{ fg: colour.text, bold: true }}>{keyOf("openReview")}</span>{" open the review" + (v().sectionNotes ? " · " + notesWord(v().sectionNotes!) : "")}</text></Show>
-                    </>
-                  )}
+                  {(v) => <Show when={!solo()}><ReviewLine review={v()} width={props.width} /></Show>}
                 </Show>
-                <Show when={!r().review}><Md text={r().text} width={props.width} /></Show>
-              </box>
+              }>
+                <Show when={r().review} fallback={<Md text={r().text} width={props.width} />}><ReviewBody text={r().text} width={props.width - (solo() ? 0 : 2)} /></Show>
+              </Foldable>
             </box>
           );
         }}
@@ -1229,7 +1146,11 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
         }}
       </Match>
       <Match when={props.item.kind === "spec" && props.item}>
-        {(it) => <SpecBlock item={it() as SpecItem} width={props.width} id={id()} marked={props.marked} margin={props.margin} />}
+        {(it) => {
+          const x = () => it() as SpecItem;
+          const picking = () => { const c = props.model.state.comment; return c?.version === x().version ? c.at : undefined; };
+          return <Foldable {...fold()} head={<text fg={colour.dim} wrapMode="none">{clip(x().label, props.width)}</text>}><SpecBody item={x()} width={props.width} at={picking()} /></Foldable>;
+        }}
       </Match>
       <Match when={props.item.kind === "progress" && props.item}>
         {(it) => {
@@ -1253,37 +1174,15 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
 /** The "new" marker's element, so a thread can open with it at the top. */
 export const NEW_MARKER_ID = "thread-new";
 
-/** The id of the element that heads item `n`, so the scroll lines can find where each section starts. */
-const SECTION_ID = "thread-section-";
-/** A spec's `Spec vN` line, inside its section. */
-const labelId = (section?: string) => (section ? section + "-label" : undefined);
+/** The id of item `n`'s element, and of a folding item's body, to scroll to and measure. */
+export const itemId = (n: number) => "thread-section-" + n;
+export const bodyId = (n: number) => itemId(n) + "-body";
 
-/** Something `space` can highlight and open: a spec version or a review round. `index` is the item that carries the `›`. */
-export type Stop = { key: string; index: number; anchor: string } & ({ kind: "spec"; n: number } | { kind: "review"; n: number });
+/** An item `space` can mark and open. `index` is where it is in the thread. */
+export type Stop = { key: string; index: number; item: ThreadItem };
 
-/** The specs and review rounds a thread shows, oldest first. A round is marked on its heading, or else on its first review. */
-export function stopsOf(items: ThreadItem[]): Stop[] {
-  const out: Stop[] = [];
-  const rounds = new Set<number>();
-  items.forEach((x, index) => {
-    if (x.kind === "spec") out.push({ key: "spec:" + x.version, kind: "spec", n: x.version, index, anchor: labelId(SECTION_ID + index)! });
-    const n = x.kind === "stage" ? x.review : x.kind === "result" ? x.review?.round : undefined;
-    if (n === undefined || rounds.has(n)) return;
-    rounds.add(n);
-    out.push({ key: "review:" + n, kind: "review", n, index, anchor: SECTION_ID + index });
-  });
-  return out;
-}
-
-/** What an item heads, for the sticky line: the label of a stage heading, a spec version or the brief. Other items head nothing. */
-export function sectionLabel(item: ThreadItem): string | undefined {
-  switch (item.kind) {
-    case "brief": return "Brief";
-    case "stage": return item.stage;
-    case "spec": return `Spec v${item.version}`;
-    default: return undefined;
-  }
-}
+/** The items a thread shows that fold, oldest first: the brief, each spec version, each hand-in and each review. */
+export const stopsOf = (items: ThreadItem[]): Stop[] => items.flatMap((item, index) => { const key = foldKey(item); return key ? [{ key, index, item }] : []; });
 
 /** A task's thread as items: what the thread draws, and what its scroll lines read. */
 export function threadItemsOf(model: Model, taskId: string): ThreadItem[] {
@@ -1301,7 +1200,7 @@ export function fullItemsOf(model: Model, taskId: string): ThreadItem[] {
 
 /** A task's spec, the latest unless `version` says, found in the full thread. */
 export function latestSpecOf(model: Model, taskId: string, version?: number): SpecItem | undefined {
-  return latestSpec(fullItemsOf(model, taskId), version);
+  return fullItemsOf(model, taskId).findLast((x): x is SpecItem => x.kind === "spec" && (version === undefined || x.version === version));
 }
 
 type Voice = "you" | "orchestrator" | "worker";
@@ -1387,7 +1286,7 @@ function Conversation(props: { voice: Voice; items: ThreadItem[]; at: number[]; 
 }
 
 /** A task's thread, rendered like the chat. The scrollbox around it sticks to the bottom. */
-export function ThreadBody(props: { model: Model; taskId: string; width: number; items?: () => ThreadItem[]; onOpenUrl?: (url: string) => void }) {
+export function ThreadBody(props: { model: Model; taskId: string; width: number; items?: () => ThreadItem[]; onOpenUrl?: (url: string) => void; onPress?: (key: string) => void; onReviews?: (round: number) => void }) {
   const items = createMemo(() => (props.items ? props.items() : threadItemsOf(props.model, props.taskId)));
   const hasSpec = createMemo(() => items().some((x) => x.kind === "spec"));
   const markedAt = createMemo(() => (props.model.state.highlight ? stopsOf(items()).find((x) => x.key === props.model.state.highlight)?.index : undefined));
@@ -1400,7 +1299,7 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
         {(g) => (
           <Gutter at={g().items[0]!} items={items()} width={props.width}>
             {(width, margin) => (
-              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} after={saidAbove(items(), g().items[0]!)} marked={markedAt() === g().items[0]} margin={margin} onOpenUrl={props.onOpenUrl} />}>
+              <Show when={g().voice} fallback={<Show when={g().activity} fallback={<Entry item={items()[g().items[0]!]!} model={props.model} taskId={props.taskId} last={g().items[0] === items().length - 1} width={width} index={g().items[0]!} spec={hasSpec()} after={saidAbove(items(), g().items[0]!)} marked={markedAt() === g().items[0]} margin={margin} onOpenUrl={props.onOpenUrl} onPress={props.onPress} onReviews={props.onReviews} />}>
                 <box marginTop={1} border={["left"]} borderColor={colour.faint} paddingLeft={1} flexDirection="column">
                   <Index each={g().items}>{(i) => <ActivityLine item={items()[i()] as ChatItem} width={width - 2} task={props.taskId} />}</Index>
                 </box>
@@ -1417,52 +1316,64 @@ export function ThreadBody(props: { model: Model; taskId: string; width: number;
 
 /**
  * The margin an item sits in. Inside a stage section it's two columns, so the section's lines sit under its heading.
- * A line you haven't seen has a bar in the needs-you colour there. Headings stay at the edge.
+ * A line you haven't seen has a bar in the needs-you colour there. Headings stay at the edge. An item that folds always has
+ * a margin, for its `›`: margin is how many columns left of the item that goes.
  */
-function Gutter(props: { at: number; items: ThreadItem[]; width: number; children: (width: number, margin: boolean) => JSX.Element }) {
+function Gutter(props: { at: number; items: ThreadItem[]; width: number; children: (width: number, margin: number) => JSX.Element }) {
   const item = () => props.items[props.at]!;
   const inSection = () => item().kind !== "stage" && props.items.slice(0, props.at).some((x) => x.kind === "stage");
   const fresh = () => item().kind !== "stage" && item().kind !== "new" && !item().seen && props.items.slice(0, props.at).some((x) => x.kind === "new");
-  const pad = () => (inSection() || fresh() ? 2 : 0);
+  const pad = () => (inSection() || fresh() || foldKey(item()) ? 2 : 0);
   // The first line after "new" is where an unread thread opens.
   const id = () => (props.items[props.at - 1]?.kind === "new" ? NEW_MARKER_ID : undefined);
   return (
-    <Show when={fresh()} fallback={<box id={id()} paddingLeft={pad()} flexDirection="column">{props.children(props.width - pad(), pad() > 0)}</box>}>
-      <box id={id()} border={["left"]} borderColor={colour.needsYou} paddingLeft={1} flexDirection="column">{props.children(props.width - 2, false)}</box>
+    <Show when={fresh()} fallback={<box id={id()} paddingLeft={pad()} flexDirection="column">{props.children(props.width - pad(), pad())}</box>}>
+      <box id={id()} border={["left"]} borderColor={colour.needsYou} paddingLeft={1} flexDirection="column">{props.children(props.width - 2, 1)}</box>
     </Show>
   );
 }
 
-/** Where a scrolled thread is: the lines shown, and how many lines are below. */
-export type ScrollView = { from: number; to: number; total: number; more: number };
+/** Where a thread taller than its view is: the lines shown, and how many are below. name: the item at the top of the view. */
+export type ScrollView = { from: number; to: number; total: number; more: number; name?: string };
 
 /**
  * Reads a thread's scrollbox. `more` is the lines below the view, and counts the row the "more lines" line takes when
- * it shows (`moreShown`), so the numbers hold still when that row comes and goes. A thread at the bottom has no view.
+ * it shows (`moreShown`), so the numbers hold still when that row comes and goes. A thread that fits has no view.
  */
 export function scrollView(box: ScrollBoxRenderable, items: ThreadItem[], moreShown: boolean): ScrollView | undefined {
   const top = Math.round(box.scrollTop), total = Math.round(box.scrollHeight);
   const height = box.viewport.height + (moreShown ? 1 : 0);
-  const more = Math.max(0, total - top - height);
-  if (!more) return undefined;
-  return { from: top + 1, to: Math.min(total, top + height), total, more };
+  if (total <= height) return undefined;
+  const name = topName(box, items, top);
+  return { from: top + 1, to: Math.min(total, top + height), total, more: Math.max(0, total - top - height), ...(name ? { name } : {}) };
 }
 
-/** The sticky line: `lines 31–52 of 118`, right-aligned in the width. */
+/** The name of the item on the view's first line. The blank line above an item is taken as its own. */
+function topName(box: ScrollBoxRenderable, items: ThreadItem[], top: number): string | undefined {
+  for (const stop of stopsOf(items).reverse()) {
+    const el = box.content.findDescendantById(itemId(stop.index));
+    const from = el && el.y - box.content.y;
+    if (from === undefined || from - 1 > top) continue;
+    return top < from + el!.height ? foldName(stop.item) : undefined;
+  }
+  return undefined;
+}
+
+/** The row above a thread: `Spec v1 · lines 31–52 of 118`, right-aligned in the width. */
 export function stickyLine(v: ScrollView, width: number): string {
-  return clip(`lines ${v.from}–${v.to} of ${v.total}`, width).padStart(width);
+  return clip(`${v.name ? v.name + " · " : ""}lines ${v.from}–${v.to} of ${v.total}`, width).padStart(width);
 }
 
 /** `↓ 12 more lines`, right-aligned in the width. */
 export const moreLine = (more: number, width: number) => clip(`↓ ${more} more line${more === 1 ? "" : "s"}`, width).padStart(width);
 
 /**
- * The open thread's scrollbox. Scrolled up, the row above it gives the range
- * (`lines 31–52 of 118`, right-aligned), and `↓ N more lines` sits under it. At the bottom neither shows. The row above is
- * always there, blank at the bottom, so the body never moves when it fills. `live` is the task while it's being worked:
- * its live line is then the last line in the scrollbox, so it scrolls with the rest.
+ * The open thread's scrollbox. When it's taller than the view, the row above it gives the item at the top and the range
+ * (`Spec v1 · lines 31–52 of 118`, right-aligned), and `↓ N more lines` sits under it until you reach the bottom. The row
+ * above is always there, so the body never moves when it fills. `live` is the task while it's being worked: its live line
+ * is then the last line in the scrollbox, so it scrolls with the rest.
  */
-export function ThreadScroll(props: { model: Model; taskId: string; live?: Task; agent?: string; width: number; visible: boolean; onOpenUrl?: (url: string) => void; ref?: (el: ScrollBoxRenderable) => void }) {
+export function ThreadScroll(props: { model: Model; taskId: string; live?: Task; agent?: string; width: number; visible: boolean; onOpenUrl?: (url: string) => void; onPress?: (key: string) => void; onReviews?: (round: number) => void; ref?: (el: ScrollBoxRenderable) => void }) {
   const items = createMemo(() => threadItemsOf(props.model, props.taskId));
   // In a stage section the live line sits in the section's margin, like its other lines.
   const pad = createMemo(() => (items().some((x) => x.kind === "stage") ? 2 : 0));
@@ -1472,7 +1383,7 @@ export function ThreadScroll(props: { model: Model; taskId: string; live?: Task;
     if (!box || box.isDestroyed) return setView(undefined);
     // Hidden, it keeps its view. Its viewport keeps the height it had with the "more lines" row, so a cleared view would count one line too many when it shows again.
     if (!props.visible) return;
-    const next = scrollView(box, items(), !!view());
+    const next = scrollView(box, items(), !!view()?.more);
     if (JSON.stringify(next) !== JSON.stringify(view())) setView(next);
   });
   // Scrolling, a resize and new content all move the numbers. The timer catches what has no event of its own.
@@ -1493,12 +1404,12 @@ export function ThreadScroll(props: { model: Model; taskId: string; live?: Task;
         }}
         flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" verticalScrollbarOptions={{ visible: false }}
       >
-        <ThreadBody model={props.model} taskId={props.taskId} width={props.width} items={items} onOpenUrl={props.onOpenUrl} />
+        <ThreadBody model={props.model} taskId={props.taskId} width={props.width} items={items} onOpenUrl={props.onOpenUrl} onPress={props.onPress} onReviews={props.onReviews} />
         <Show when={props.live}>
           {(t) => <box paddingLeft={pad()} flexDirection="column" flexShrink={0}><LiveLine task={t()} agent={props.agent} width={props.width - pad()} /></box>}
         </Show>
       </scrollbox>
-      <Show when={view()}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
+      <Show when={view()?.more ? view() : undefined}>{(v) => <text fg={colour.dim} wrapMode="none" flexShrink={0}>{moreLine(v().more, props.width)}</text>}</Show>
     </box>
   );
 }
@@ -1549,8 +1460,8 @@ export function answerKeys(props: AnswerProps, room = Infinity): [string, string
   return shownKeys(answerRow(props, room));
 }
 
-/** The key row while a spec or review is highlighted. */
-const highlightKeys = (): [string, string][] => [["↑/↓", "move"], [keyOf("openMarked"), "open"], ["esc", "back"]];
+/** The key row while an item is marked. */
+const highlightKeys = (): [string, string][] => [["↑/↓", "move"], [keyOf("openMarked"), "open or close"], ["esc", "back"]];
 
 /** The answers for the open thread, on their own row under a blank one, in the dim style. They sit just above the input, so they stay put however long the thread is. */
 export function AnswerKeys(props: { message?: Message; task?: Task; autonomy?: Autonomy; width?: number; lifecycle?: LifecycleView; writing?: boolean; comment?: Model["state"]["comment"]; highlighted?: boolean }) {
