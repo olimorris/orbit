@@ -992,6 +992,22 @@ test("resuming a session shows that chat and resumes that agent session", async 
   expect(picker(r)!.chats.map((c) => c.first)).toEqual(["hello two"]);
 });
 
+test("/resume clears the context count until the resumed session reports, and a refused one keeps it", async () => {
+  const { sup, r } = await twoChats();
+  const count = () => [r.model.state.tokens, r.model.state.context];
+  sup.event({ kind: "usage", used: 500_000, size: 1_000_000 });
+  r.model.setRun(900, 1000);
+  r.resumeSession("nope");
+  expect(count()).toEqual([500_000, 50]);
+  r.resumeSession("acp-1");
+  expect(count()).toEqual([0, undefined]);
+  await r.ready;
+  expect(count()).toEqual([0, undefined]);
+  expect(r.model.state.run).toEqual({ tokens: 900, budget: 1000 });
+  sup.event({ kind: "usage", used: 20_000, size: 1_000_000 });
+  expect(count()).toEqual([20_000, 2]);
+});
+
 test("resuming an unknown session says so and changes nothing", async () => {
   const { sup, r } = await twoChats();
   void r.say("hello two");
