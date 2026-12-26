@@ -392,6 +392,17 @@ test("unifiedDiff shows every changed line of texts too long to compare line by 
   expect(d.filter((l) => l.startsWith("+b"))).toHaveLength(6000);
 });
 
+test("config --verbose shows each plugins entry, its roles and the file it came from", async () => {
+  const files = {
+    team: { plugins: [{ name: "engineering@synced", roles: ["worker"] }, { name: "house@team" }] },
+    mine: { plugins: [{ name: "engineering@synced", roles: ["worker", "reviewer"] }] },
+  };
+  const { at } = await groups(files);
+  expect(at("Other settings", "plugin engineering@synced")).toBe("worker, reviewer | ~/.config/orbit/config.json");
+  expect(at("Other settings", "plugin house@team")).toBe("every stage role | .orbit/config.json");
+  expect(await text(files, false, { verbose: true })).toMatch(/plugin house@team\s+every stage role/);
+});
+
 test("config --verbose shows each models entry's skills and the file it came from", async () => {
   const files = {
     team: { models: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "claude", model: "sonnet", skills: ["house"] }] },

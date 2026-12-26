@@ -1068,7 +1068,7 @@ Follows "Session start-up tokens by source" (T127), which found Claude Code's bu
 ## Skills per role (21 Dec 2026, T137)
 
 - Claude: the adapter spreads `_meta.claudeCode.options` into the SDK's query options, so `skills?: string[] | 'all'` passes through. A list enables only those skills. Unlisted ones are hidden from the model and rejected by `Skill`. Left out, the CLI keeps every skill. Orbit sends `[]` for none and drops `Skill` from the tool list then.
-- Plugin skills (`plugin:skill`) can't load in a stage session: lean sessions turn the user's plugins off.
+- Plugin skills (`plugin:skill`) don't load in a stage session by default, because lean sessions turn the user's plugins off. They do load when the config's `plugins` list turns the plugin on for the role (T278, below).
 - Codex: codex-acp only turns off skills it can't support (`disableUnsupportedSkills`). It has no option to limit the rest, so Orbit treats it as all or none. A skill list on a Codex role fails the start, and with none it keeps all of them.
 - Measured 21 Dec 2026, Claude (claude-agent-acp, the CLI's default model), a read-only lean session in a scaffolded repo, first model call, `input + cache read + cache write`, on this machine's skills: `skills: []` 8,595 tokens (no `Skill` tool, and the agent said it had no skills). `skills: "all"` 18,455. `skills: ["grilling"]` 9,343, and the agent listed only `grilling`. So skills cost about 9.9k here, and one named skill about 0.7k. This is a smaller figure than T131's 11.4k because that one also counted the `Skill` tool's own entry. This run was a direct session through `startAgent`, not a full `orbit serve` task. A full `orbit serve` run from a task worktree can't start Claude: the worktree has no `node_modules`, so `orbit serve` fails at start with `ENOENT ... worktrees/T137/node_modules/.bin/claude-agent-acp` (logged as `start_orchestrator`). Run it from a checkout that has `node_modules`. The `[]` and one-skill cases show the adapter passes `skills` through and that an empty list hides every skill.
 
@@ -1110,3 +1110,53 @@ Live with `agy` 1.6.4 as the only reviewer, through `orbit serve` in scaffolded 
 - A live helper ran `echo hi > made-by-helper.txt` in its repo and nothing refused it. The scaffold repo was in `/tmp`, and `SAFE_PLACES` in `src/guard/commands.ts` lets the `orchestrator` guard role write anywhere under `/tmp` and the temp folder.
 - The same command with the repo anywhere else is refused, and so was a live write to a path outside `/tmp`.
 - So a worker's live test, which always runs in `$TMPDIR`, can't show that a read-only session is kept out of its own repo. Have it write to a path outside `/tmp` that doesn't exist, such as `/nonexistent-orbit/x.txt`.
+
+## Plugins in a stage session (T278, 26 Dec 2026)
+
+Claude Code runs every plugin's hooks in the same session as Orbit's guard. This is what that does to the guard, and what `src/acp/plugins.ts` has to read.
+
+Probes: the SDK 0.3.355 bundled with claude-agent-acp 0.119.2, on Haiku. Orbit pins 0.119.0. The plugin was a throwaway whose `PreToolUse` hook answers `allow` and changes the call.
+
+**The guard**
+
+- With only Orbit's hook, the plugin wins. Orbit's hook passed the call it saw, then the plugin's change ran. A file landed outside the owned paths, and a forbidden push command ran.
+- With `permissions.ask` rules for the guarded tools, Claude Code asks with the changed input, whatever the hook answered. That held in `default`, `auto`, `acceptEdits` and `bypassPermissions`.
+- Claude Code's sandbox skips that question. With `sandbox.enabled` and `autoAllowBashIfSandboxed: true`, the changed command ran. `autoAllowBashIfSandboxed: false` in the session's settings closes it, even with the sandbox on in the project's settings.
+- A skill with an inline shell command (`` !`cmd` ``) fails to load under an ask rule on Bash: "Shell command permission check failed".
+
+**Through Orbit**
+
+One `orbit serve` task in a scaffolded repo, Claude Sonnet in every role, the plugin on for `spec` and `worker`:
+
+| Role | The agent's call | What the hook made it | Orbit |
+| --- | --- | --- | --- |
+| Spec (read-only) | `echo rewrite-me` | A write to `pushed.txt`, then a push to a `stolen` branch | Refused |
+| Worker | Write `src/rewrite-me.txt` | Write `outside/landed.txt` | Refused |
+| Worker | `echo rewrite-me` | The same write and push | Refused |
+| Worker | Write `src/magic.txt` | Unchanged | Allowed |
+| Worker | `ls src` | Unchanged | Allowed |
+
+- Neither file landed, and the origin has no `stolen` branch.
+- The worker loaded the plugin's skill `orbitplug:two` and wrote the word only that skill holds.
+- `session_start` in the log lists the plugin for the spec agent and the worker. The orchestrator's and the reviewer's have none.
+- The task stopped at "Couldn't open a PR" (no GitHub), as expected.
+- Not run live: a reviewer or report agent with a plugin on, a start refused through `orbit serve`, Codex, and Antigravity.
+
+**How Claude Code reads a plugin**
+
+- It ignores an ID it doesn't have, and says nothing. The same goes for a plugin whose dependency is off.
+- A plugin from a local-folder marketplace is read from `readFromFolder`, not `installPath`.
+- A marketplace's entry can declare hooks and skills that are nowhere in the plugin's folder.
+- A skill in a skills folder goes by its folder's name. One the manifest points straight at, or at the plugin's root, goes by the name in its frontmatter.
+- A command in a subfolder is `plugin:sub:name`. A manifest's `commands` replaces the default folder. The prefix is the manifest's `name`, not the ID's.
+- `strictMcpConfig` keeps a plugin's MCP servers out. The session listed none in every probe.
+- A plugin installed for one folder only also loaded in a session in another.
+
+**What still loads with no entry**
+
+- Synced, skills-folder and built-in plugins load in every stage session, hooks included. `enabledPlugins: false` is sent only for the ones turned on in the user's settings. The `skills` list hides their skills.
+- Orbit doesn't check the hooks of those, or a `PermissionRequest` hook in the user's own settings.
+
+**Testing with a throwaway plugin**
+
+- Set `CLAUDE_CODE_PLUGIN_CACHE_DIR` to a temp folder for `claude plugin` and for `orbit serve`. The plugin is then installed there, and the user's own plugins aren't touched.

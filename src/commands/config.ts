@@ -200,6 +200,10 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       const inMine = (Array.isArray(mine.skills) ? mine.skills : []).some((m: any) => m?.name === r.name);
       other.push(row(`skill ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
     }
+    for (const r of settings.plugins ?? []) {
+      const inMine = (Array.isArray(mine.plugins) ? mine.plugins : []).some((m: any) => m?.name === r.name);
+      other.push(row(`plugin ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
+    }
     const myModels = mergeModels(mine);
     for (const m of settings.models ?? []) other.push(row(`skills for ${who(m)}`, m.skills, myModels.some((x) => x.agent === m.agent && x.model === m.model) ? MY_CONFIG : REPO_CONFIG));
     const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;

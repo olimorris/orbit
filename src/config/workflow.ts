@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import { agentList, DEFAULT_AGENT, isAgent, type AgentKind } from "../acp/agents.ts";
+import { checkPlugins, isPluginSkill, pluginIdOf, pluginProblems, pluginSkillProblem, type PluginExec } from "../acp/plugins.ts";
 import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
@@ -103,12 +104,13 @@ export type Settings = {
   skills?: SkillRule[];
   /** The skills that come with a model, from the top-level models: list (ADR 0051). Unset: none do. */
   models?: ModelRule[];
+  /** The Claude Code plugins each stage role turns on, from the top-level plugins: list (ADR 0053). Unset: none. */
+  plugins?: PluginRule[];
 };
 
 /** The roles a skills entry can name, the same as an MCP server's. report is research and design, worker is build and its fixes. */
 export const SKILL_ROLES = ["orchestrator", "spec", "report", "worker", "reviewer"] as const;
 export type SkillRole = (typeof SKILL_ROLES)[number];
-const isSkillRole = (r: unknown): r is SkillRole => (SKILL_ROLES as readonly unknown[]).includes(r);
 /** One skills entry. No roles: every stage role (not the orchestrator). */
 export type SkillRule = { name: string; roles?: SkillRole[] };
 
@@ -138,30 +140,37 @@ export function taskSkills(raw: unknown): TaskSkill[] {
   return [...byName.values()];
 }
 
-/** The skills entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
-function readSkills(layer: any): { rules: SkillRule[]; problems: string[] } {
-  const list = layer?.skills;
+/** One plugins entry: a plugin's full ID, `plugin@marketplace`, and the stage roles it's on for. No roles: every one. */
+export type PluginRule = { name: string; roles?: TaskSkillRole[] };
+
+/** The skills or plugins entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
+function readRoleEntries<R extends string>(layer: any, key: "skills" | "plugins", known: readonly R[]): { rules: { name: string; roles?: R[] }[]; problems: string[] } {
+  const isKnown = (r: unknown): r is R => (known as readonly unknown[]).includes(r);
+  const list = layer?.[key];
   if (list === undefined || list === null) return { rules: [], problems: [] };
-  if (!Array.isArray(list)) return { rules: [], problems: ["skills isn't a list, so it's skipped."] };
-  const rules: SkillRule[] = [];
+  if (!Array.isArray(list)) return { rules: [], problems: [`${key} isn't a list, so it's skipped.`] };
+  const rules: { name: string; roles?: R[] }[] = [];
   const problems: string[] = [];
   list.forEach((e, i) => {
-    if (!filled(e?.name)) return void problems.push(`skills[${i}] is skipped: it has no name.`);
+    if (!filled(e?.name)) return void problems.push(`${key}[${i}] is skipped: it has no name.`);
     if (e.roles === undefined || e.roles === null) return void rules.push({ name: e.name });
-    if (!Array.isArray(e.roles)) return void problems.push(`skills[${i}] (${e.name}) is skipped: roles isn't a list.`);
-    const unknown = e.roles.filter((r: unknown) => !isSkillRole(r));
-    if (unknown.length) problems.push(`skills[${i}] (${e.name}) names ${unknown.map((r: unknown) => JSON.stringify(r)).join(", ")}, which ${unknown.length === 1 ? "isn't a role" : "aren't roles"}, so ${unknown.length === 1 ? "it's" : "they're"} ignored. Roles are ${SKILL_ROLES.join(", ")}.`);
-    rules.push({ name: e.name, roles: e.roles.filter(isSkillRole) });
+    if (!Array.isArray(e.roles)) return void problems.push(`${key}[${i}] (${e.name}) is skipped: roles isn't a list.`);
+    const unknown = e.roles.filter((r: unknown) => !isKnown(r));
+    if (unknown.length) problems.push(`${key}[${i}] (${e.name}) names ${unknown.map((r: unknown) => JSON.stringify(r)).join(", ")}, which ${unknown.length === 1 ? "isn't a role" : "aren't roles"}, so ${unknown.length === 1 ? "it's" : "they're"} ignored. Roles are ${known.join(", ")}.`);
+    rules.push({ name: e.name, roles: e.roles.filter(isKnown) });
   });
   return { rules, problems };
 }
 
-/** The skills lists of the config files merged by name. A later layer wins. */
-function mergeSkills(...layers: any[]): SkillRule[] {
-  const byName = new Map<string, SkillRule>();
-  for (const l of layers) for (const r of readSkills(l).rules) byName.set(r.name, r);
-  return [...byName.values()];
+const readSkills = (layer: any) => readRoleEntries(layer, "skills", SKILL_ROLES);
+const readPlugins = (layer: any) => readRoleEntries(layer, "plugins", TASK_SKILL_ROLES);
+
+/** The lists of the config files merged by name. A later layer wins. */
+function mergeByName<T extends { name: string }>(lists: T[][]): T[] {
+  return [...new Map(lists.flat().map((r) => [r.name, r])).values()];
 }
+const mergeSkills = (...layers: any[]): SkillRule[] => mergeByName(layers.map((l) => readSkills(l).rules));
+const mergePlugins = (...layers: any[]): PluginRule[] => mergeByName(layers.map((l) => readPlugins(l).rules));
 
 /**
  * The skills a role's session gets. A stage role gets the entries that name it or name no role, and the skills its stage's
@@ -179,6 +188,37 @@ export function skillsFor(rules: SkillRule[] | undefined, role: SkillRole, extra
 /** The merged skills entries of both config files, read now. The engine uses it each time it starts a session, so a change applies to the next one. */
 export function loadSkillRules(repo: string, home = homedir()): SkillRule[] {
   try { return mergeSkills(teamSettings(repo), mySettings(home)); } catch { return []; }
+}
+
+/** The merged plugins entries of both config files, read now, as loadSkillRules reads skills. */
+export function loadPluginRules(repo: string, home = homedir()): PluginRule[] {
+  try { return mergePlugins(teamSettings(repo), mySettings(home)); } catch { return []; }
+}
+
+/** The IDs of the plugins a stage role turns on. */
+export const pluginsFor = (rules: PluginRule[] | undefined, role: TaskSkillRole): string[] =>
+  (rules ?? []).filter((r) => !r.roles || r.roles.includes(role)).map((r) => r.name);
+
+/**
+ * Why a role's session can't use one of these skills, for the first that's a plugin's and can't be: its plugin is off for
+ * the role, can't be turned on, or has no such skill. Undefined when they all can, or none is a plugin's.
+ */
+export async function pluginSkillRefusal(names: string[], role: TaskSkillRole, rules: PluginRule[], cwd: string, exec?: PluginExec): Promise<{ name: string; why: string } | undefined> {
+  const named = names.filter(isPluginSkill);
+  if (!named.length) return undefined;
+  const { plugins, problems } = await checkPlugins(pluginsFor(rules, role), cwd, exec);
+  for (const name of named) {
+    const wrong = pluginSkillProblem(name, plugins);
+    if (!wrong) continue;
+    if (!wrong.off) return { name, why: wrong.why };
+    // One that's on but won't load looks off too, and its own reason says more.
+    const broken = problems.filter((p) => p.id.split("@")[0] === name.split(":")[0]);
+    if (broken.length) return { name, why: pluginProblems(broken).slice(0, -1) };
+    const id = rules.find((r) => r.name.split("@")[0] === name.split(":")[0])?.name ?? (await pluginIdOf(name, cwd, exec));
+    const roles = [...(rules.find((r) => r.name === id)?.roles ?? []), role];
+    return { name, why: `it comes from a plugin that's off for the ${role}. This entry in \`plugins\` in config.json turns it on: ${JSON.stringify({ name: id, roles })}` };
+  }
+  return undefined;
 }
 
 /** One models entry: the skills every stage session on this agent and model gets. */
@@ -670,6 +710,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const allServers = mergeRoleServers([team, mine], true);
   const skills = mergeSkills(team, mine);
   const models = mergeModels(team, mine);
+  const plugins = mergePlugins(team, mine);
   const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const merged = (layers: any[], start: Record<string, any>) => layers.reduce((acc, layer) => {
@@ -697,6 +738,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
     ...(skills.length ? { skills } : {}),
     ...(models.length ? { models } : {}),
+    ...(plugins.length ? { plugins } : {}),
   };
 }
 
@@ -884,7 +926,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
       });
     }
-    for (const why of [...readSkills(c).problems, ...readModels(c).problems]) skip(shown, why);
+    for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
     if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
   }

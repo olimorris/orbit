@@ -1,4 +1,4 @@
-import { toolCallWaitMs } from "../src/acp/session.ts";
+import { toolCallWaitMs, type SessionOptions } from "../src/acp/session.ts";
 import { RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
 import { afterAll, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
@@ -25,6 +25,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
 
 // A task's life runs many git commands, which can be slow on a busy machine. Tests wait on conditions, not fixed sleeps.
 setDefaultTimeout(30_000);
@@ -3783,6 +3784,8 @@ test("a skill the agent can't load is refused, and no task is created", async ()
   const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { implement: { agent: "codex" }, reviewers: [{ agent: "codex" }], reviewFallback: { agent: "claude" } });
   const refused = (name: string, roles?: string[]) => h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }, { name, ...(roles ? { roles } : {}) }] }).then(() => "", (e: Error) => e.message);
   // A plugin's skill, whichever agent runs the role, and with no stage for it.
+  h.engine.pluginRules = () => [];
+  h.engine.pluginExec = async () => ({ ok: true, out: "[]" });
   expect(await refused("tools:lint")).toMatch(/"tools:lint" can't be given to the worker: it comes from a plugin.*No task was created.*create the task without it/);
   expect(await refused("tools:lint", ["report"])).toContain("it comes from a plugin");
   // The review's fallback limits skills, so the name is checked though the reviewer itself doesn't.
@@ -3793,6 +3796,57 @@ test("a skill the agent can't load is refused, and no task is created", async ()
   expect(await refused("pdf", ["orchestrator"])).toContain('names "orchestrator"');
   expect(await h.store.list()).toEqual([]);
   expect(h.briefs).toEqual([]);
+});
+
+test("a plugin's skill reaches the roles its plugin is on for, from the config, a stage, a model and create_task", async () => {
+  const repo = await tempRepo();
+  const shelf = pluginShelf();
+  onTestFinished(shelf.install());
+  shelf.add("tools@m", Object.fromEntries(["cfg", "stage", "model", "task"].map((n) => [`skills/${n}/SKILL.md`, skillMd(n)])));
+  const seen = new Map<string, SessionOptions>();
+  const inner = fakeAgents({ write: ["a.txt"] });
+  const agents: StartAgent = async (o) => { if (!seen.has(o.role!)) seen.set(o.role!, o); return inner(o); };
+  const h = harness(repo, agents, 3, undefined, {}, offline, [], { implement: { agent: "claude", model: "haiku", instructions: "Use these skills: tools:stage." } });
+  h.engine.skillRules = () => [{ name: "tools:cfg", roles: ["worker"] }];
+  h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["tools:model"] }];
+  h.engine.pluginRules = () => [{ name: "tools@m", roles: ["worker"] }];
+  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "tools:task" }] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "done");
+  expect(seen.get("implement")).toMatchObject({ plugins: ["tools@m"], skills: ["tools:cfg", "tools:stage", "tools:task", "tools:model"] });
+  // Roles it isn't on for start with no word of it.
+  for (const role of ["spec", "review"]) { expect(seen.get(role)!.skills).toEqual([]); expect("plugins" in seen.get(role)!).toBe(false); }
+});
+
+test("create_task refuses a plugin's skill whose plugin is off for a role that gets it, or that its agent can't load", async () => {
+  const shelf = pluginShelf();
+  onTestFinished(shelf.install());
+  shelf.add("tools@m", { "skills/lint/SKILL.md": skillMd("lint") });
+  const h = harness(await tempRepo(), fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { reviewers: [{ agent: "codex" }] });
+  h.engine.skillRules = () => [];
+  h.engine.pluginRules = () => [{ name: "tools@m", roles: ["worker"] }];
+  const refused = (name: string, roles: string[]) => h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name, roles }] }).then(() => "", (e: Error) => e.message);
+  expect(await refused("tools:lint", ["worker", "spec"])).toContain('can\'t be given to the spec: it comes from a plugin that\'s off for the spec. This entry in `plugins` in config.json turns it on: {"name":"tools@m","roles":["worker","spec"]}. No task was created.');
+  expect(await refused("tools:nope", ["worker"])).toContain("tools@m has no such skill. It has tools:lint");
+  h.engine.pluginRules = () => [{ name: "tools@m" }];
+  expect(await refused("tools:lint", ["reviewer"])).toContain("Codex can't load Claude Code plugins");
+  expect(await h.store.list()).toEqual([]);
+});
+
+test("a session doesn't start when the config names a plugin's skill with its plugin off, and says which entry turns it on", async () => {
+  const shelf = pluginShelf();
+  onTestFinished(shelf.install());
+  shelf.add("tools@m", { "skills/lint/SKILL.md": skillMd("lint") });
+  const started: string[] = [];
+  const inner = fakeAgents({ write: ["a.txt"] });
+  const h = harness(await tempRepo(), async (o) => { started.push(o.role!); return inner(o); });
+  h.engine.skillRules = () => [{ name: "tools:lint", roles: ["worker"] }];
+  h.engine.pluginRules = () => [];
+  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "blocked");
+  expect(started).not.toContain("implement");
+  expect(h.cards.map((c) => c.summary).join("\n")).toContain('off for the worker. This entry in `plugins` in config.json turns it on: {"name":"tools@m","roles":["worker"]}');
 });
 
 test("a task's skills are saved, so a new Orbit's sessions get them, and so does a recreated copy", async () => {

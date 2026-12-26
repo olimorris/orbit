@@ -30,7 +30,7 @@ Ask for a skill in the chat, such as "use the pdf skill for this", and the orche
 Skills: pdf (worker), code-review (reviewer)
 ```
 
-The line shows and hides with the brief, so press `f` if the quiet view hides it. A task with no skills of its own has no line. A recreated task keeps its skills. [Configuration](configuration.md) says which skills an agent can load.
+The line shows and hides with the brief, so press `f` if the quiet view hides it. A task with no skills of its own has no line. A recreated task keeps its skills. A plugin's skill, such as `engineering:tdd`, works when [the plugin is on](configuration.md#plugins) for that role. If it's off, no task is created and the orchestrator is told which entry turns it on. [Configuration](configuration.md) says which skills an agent can load.
 
 ## Opening a long item
 

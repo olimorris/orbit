@@ -6,8 +6,9 @@ import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import { callsOrbit, hookFolder } from "../guard/antigravity.ts";
-import { guardSettings } from "../guard/owned.ts";
+import { guardSettings, pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { agentCommand, DEFAULT_AGENT, isAgent, roleRefusal, spec, type AgentKind } from "./agents.ts";
+import { checkPlugins, pluginProblems } from "./plugins.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
 
@@ -41,6 +42,9 @@ export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).ke
  */
 export const filtersSkills = (kind: AgentKind) => isAgent(kind) && !!spec(kind).meta;
 
+/** Whether a stage session on this agent can turn on Claude Code plugins (ADR 0053). */
+export const loadsPlugins = (kind: AgentKind) => isAgent(kind) && !!spec(kind).plugins;
+
 /** Where a stage session on an agent that limits skills finds them: the user's skills folder, then the repo's. */
 export const skillFolders = (repo: string, user = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")) => [join(user, "skills"), join(repo, ".claude/skills")];
 
@@ -69,11 +73,11 @@ function skillEntry(dir: string, name: string): string | undefined {
 }
 
 /**
- * Why a stage session on one of these agents can't load a skill, or undefined when nothing says it can't. An agent that keeps
+ * Why a session with no plugins on can't load a skill on one of these agents, or undefined when nothing says it can't. An agent that keeps
  * all its skills gives Orbit nothing to check a plain name against, so only one that limits them can refuse it.
  */
 export function skillProblem(name: string, agents: AgentKind[], folders: string[]): string | undefined {
-  if (name.includes(":")) return "it comes from a plugin, and stage agents start with plugins off";
+  if (name.includes(":")) return "it comes from a plugin, and none is on";
   if (!agents.some(filtersSkills) || skillFile(name, folders)) return undefined;
   return `it isn't in ${folders.join(" or ")}`;
 }
@@ -162,6 +166,11 @@ export type SessionOptions = {
    * none it keeps what it has (ADR 0033).
    */
   skills?: string[] | "all";
+  /**
+   * The IDs of the Claude Code plugins to turn on, as `plugin@marketplace` (ADR 0053). Each loads whole: its hooks run and
+   * all its skills are on. The session never starts when one can't be turned on safely, or the agent can't load plugins.
+   */
+  plugins?: string[];
   /** MCP servers the agent can call. */
   mcp?: McpServer[];
   /** Run without the terminal's identity, so the agent can't act on the tab Orbit runs in. Workers and reviewers are headless. */
@@ -282,7 +291,7 @@ const harmless = new Set(["read", "search", "fetch", "think"]);
 /** What decidePermission reads of a v2 permission request. The subject is the tool call, or the command the agent will run. */
 type PermissionParams = {
   title?: string;
-  subject?: { type: string; toolCall?: { kind?: string | null; rawInput?: unknown } | null; command?: string } | null;
+  subject?: { type: string; toolCall?: { /** The agent's own name for the tool, such as Write. */ name?: string | null; kind?: string | null; rawInput?: unknown } | null; command?: string } | null;
   options: { kind: string; optionId: string }[];
 };
 
@@ -295,14 +304,16 @@ const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s
 export const isChecksCall = (title: string) => /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)run_checks\s*$/i.test(title);
 
 /** Answers an agent's permission request. A read-only session is denied anything that isn't plainly a read, except Orbit's own tools. */
-export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string }) {
+export function decidePermission(params: PermissionParams, readOnly?: boolean, guard?: { role: Role; cwd: string; /** The paths the session may edit, set when a plugin is on: its hook can change a call after Orbit's hook has checked it. */ owned?: string[]; /** The session's own TMPDIR, when it isn't Orbit's. */ tmp?: string }) {
   const subject = params.subject;
   // A command subject is a command being run. A tool call carries the command in its raw input, when it has one.
   const command = subject?.type === "command" ? subject.command : (subject?.toolCall?.rawInput as { command?: unknown } | null | undefined)?.command;
   const kind = subject?.type === "command" ? "execute" : (subject?.toolCall?.kind ?? "");
   // The command guard also holds here, for an agent that asks before it runs a command: no session merges, pushes or pulls.
-  const forbidden = guard && typeof command === "string" ? forbiddenCommand(command, guard.role, guard.cwd) : undefined;
-  if (forbidden || (readOnly && !harmless.has(kind) && !(subject?.type !== "command" && (orbitTool(params.title) || orbitTool((subject?.toolCall as { title?: string } | null | undefined)?.title))))) {
+  const forbidden = guard && typeof command === "string" ? withTmp(guard.tmp, () => forbiddenCommand(command, guard.role, guard.cwd)) : undefined;
+  const call = subject?.type === "command" ? { name: "Bash", rawInput: { command } } : (subject?.toolCall ?? {});
+  const outside = guard?.owned && withTmp(guard.tmp, () => refusesCall(call, guard.owned!, guard.role, guard.cwd));
+  if (forbidden || outside || (readOnly && !harmless.has(kind) && !(subject?.type !== "command" && (orbitTool(params.title) || orbitTool((subject?.toolCall as { title?: string } | null | undefined)?.title))))) {
     // Codex offers two rejections: "decline" carries on without the call, "cancel" ends the whole turn. Prefer one that carries on.
     const rejects = params.options.filter((o) => o.kind === "reject_once" || o.kind === "reject_always");
     const deny = rejects.find((o) => !/cancel|abort/i.test(o.optionId)) ?? rejects[0];
@@ -476,11 +487,14 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.`);
   if (!isAgent(kind)) throw new Error(`Orbit doesn't run the agent "${kind}".`);
   if (Array.isArray(opts.skills) && opts.skills.length && !filtersSkills(kind)) throw new Error(`${kind} can only keep all its skills or none, so it can't be limited to ${opts.skills.map((n) => `"${n}"`).join(", ")}. Take ${opts.skills.length === 1 ? "that skill" : "those skills"} out of the \`skills\` list for this role, its stage's instructions.skills or its model's entry in \`models\`, or give the role another agent or model.`);
+  if (opts.plugins?.length && !loadsPlugins(kind)) throw new Error(`${kind} can't load Claude Code plugins, so it can't run a role that has ${opts.plugins.map((n) => `"${n}"`).join(", ")} on. Take the role off ${opts.plugins.length === 1 ? "that entry" : "those entries"} in \`plugins\` in config.json, or give the role another agent.`);
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
   if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
   const refused = roleRefusal(kind, opts.role);
   if (refused) throw new Error(refused);
+  const { plugins, problems } = await checkPlugins(opts.plugins ?? [], opts.cwd);
+  if (problems.length) throw new Error(`${pluginProblems(problems)} The \`plugins\` list in config.json turns it on for this role.`);
   const v1 = agent.protocol === 1;
   // While the agent proves its hook runs, nothing it does is part of its work, so only the tokens it spends are reported.
   let proving = false, triedTool = false;
@@ -510,7 +524,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     // This kind of agent's titles don't say which MCP server a tool is on, so its tool name and input do.
     const call = p.subject?.toolCall as { name?: string; rawInput?: unknown } | null | undefined;
     const own = !!hook && callsOrbit(call?.name, call?.rawInput);
-    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"), cwd: opts.cwd });
+    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"), cwd: opts.cwd, ...(plugins.length ? { owned: opts.owned ?? [], tmp: env.TMPDIR } : {}) });
     const tc = p.subject;
     log("acp", "permission", { role: opts.role, tool: p.title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
     const chosen = (decision.outcome as { optionId?: string }).optionId;
@@ -564,6 +578,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         const off = await userPlugins();
         if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
       }
+      if (plugins.length) Object.assign(settings, pluginGuardSettings(), { enabledPlugins: { ...(settings.enabledPlugins as object | undefined), ...Object.fromEntries(plugins.map((p) => [p.id, true])) } });
       if (Object.keys(settings).length) options.settings = settings;
       // ACP has no field for a server's timeout, so Orbit's own server goes in the options. The adapter prefers an ACP server of the same name, so it goes only there.
       const own = (opts.mcp ?? []).find((m): m is Extract<McpServer, { url: string }> => m.name === "orbit" && !!m.url);
@@ -572,9 +587,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         request.mcpServers = mcpServers.filter((m) => m.name !== "orbit");
       }
       // A list limits the session to those skills, and [] hides them all. "all" and unset leave the CLI's default, which is every skill.
-      const skills = Array.isArray(opts.skills) ? opts.skills : undefined;
+      // A plugin's skills are named one by one, because Claude Code refuses `plugin:*`.
+      const skills = Array.isArray(opts.skills) ? [...new Set([...opts.skills, ...plugins.flatMap((p) => p.skills)])] : undefined;
       if (skills) options.skills = skills;
-      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, (opts.mcp ?? []).some((s) => s.name !== "orbit"), !skills || skills.length > 0);
+      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, (opts.mcp ?? []).some((s) => s.name !== "orbit"), !skills || skills.length > 0 || plugins.length > 0);
       request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
     } else if (opts.instructions) {
       if (caps.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };
@@ -623,7 +639,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
   if (resumed) preface = "";
   if (resumed) log("acp", "session_resumed", { ...who, cwd: opts.cwd, sessionId: session.sessionId, task: opts.task }, opts.task);
-  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
+  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
   // Agent text arrives in small chunks. Log it as one line when something else happens.
   let said = "";
   const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };

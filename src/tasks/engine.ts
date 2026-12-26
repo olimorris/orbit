@@ -3,10 +3,11 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { AGENTS, isAgent, roleRefusal } from "../acp/agents.ts";
-import { filtersSkills, isChecksCall, liveModelName, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
+import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
+import { filtersSkills, isChecksCall, liveModelName, loadsPlugins, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { instructionSkills, loadModelRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
+import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, pluginSkillRefusal, pluginsFor, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type PluginRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
@@ -338,6 +339,10 @@ export class Engine {
   skillRules: () => SkillRule[] = () => loadSkillRules(this.repo);
   /** The top-level models: entries, read the same way. Only tests set it. */
   modelRules: () => ModelRule[] = () => loadModelRules(this.repo);
+  /** The top-level plugins: entries of the config files, read each time a session starts. Only tests set it. */
+  pluginRules: () => PluginRule[] = () => loadPluginRules(this.repo);
+  /** Asks Claude Code for its plugins. Only tests set it. */
+  pluginExec?: PluginExec;
   /** The autonomy level now. The runtime reads the config each time. Unset, balanced. */
   autonomy: () => Autonomy = () => "balanced";
 
@@ -587,9 +592,17 @@ export class Engine {
   }
 
   /** The skills create_task gave, ready to save. Throws on one an agent it's for can't load. */
-  private skillsGiven(raw: unknown, stages: LifecycleStage[]): TaskSkill[] {
+  private async skillsGiven(raw: unknown, stages: LifecycleStage[]): Promise<TaskSkill[]> {
     const skills = taskSkills(raw);
     for (const { name, roles } of skills) {
+      if (isPluginSkill(name)) {
+        for (const role of roles) {
+          const cant = this.agentsFor(role, stages).find((kind) => !loadsPlugins(kind));
+          const why = (await pluginSkillRefusal([name], role, this.pluginRules(), this.repo, this.pluginExec))?.why ?? (cant && `it comes from a plugin, and ${AGENTS[cant].label} can't load Claude Code plugins`);
+          if (why) throw new Error(`The skill "${name}" can't be given to the ${role}: ${why}. No task was created. Ask the user to change that, or create the task without it.`);
+        }
+        continue;
+      }
       const folders = skillFolders(this.repo);
       const why = skillProblem(name, roles.flatMap((r) => this.agentsFor(r, stages)), folders);
       if (why) throw new Error(`The skill "${name}" can't be given to the ${roles.join(" or ")}: ${why}. No task was created. Check the name, ask the user to put the skill in ${folders.join(" or ")}, or create the task without it.`);
@@ -609,7 +622,7 @@ export class Engine {
     const runs = this.lifecycleFor(input.lifecycle);
     const wrong = git.commitPartProblem(this.workflow.commits, input);
     if (wrong) throw new Error(`The ${wrong} Create the task again with one of them, or leave it out.`);
-    const skills = this.skillsGiven(input.skills, runs.lifecycle ?? []);
+    const skills = await this.skillsGiven(input.skills, runs.lifecycle ?? []);
     const after = [...new Set(input.after ?? [])];
     for (const id of after) {
       const dep = await this.store.load(id);
@@ -1873,12 +1886,13 @@ export class Engine {
   }
 
   /**
-   * Why each agent that can't take the seat can't: its guard, or a list of skills it can't be kept to. With a model, the
+   * Why each agent that can't take the seat can't: its guard, a list of skills it can't be kept to, or a plugin it can't load. With a model, the
    * skills that come with it count too.
    */
   private refusals(seat: TaskSeat, model?: string): Partial<Record<AgentKind, string>> {
     const skills = skillsFor(this.skillRules(), SKILL_ROLE[seat.role], instructionSkills(seat.stage.instructions)) as string[];
     const models = this.modelRules();
+    const plugins = pluginsFor(this.pluginRules(), SKILL_ROLE[seat.role]);
     const out: Partial<Record<AgentKind, string>> = {};
     for (const kind of Object.keys(AGENTS) as AgentKind[]) {
       let why = guardRefusal(kind, seat.role);
@@ -1887,6 +1901,7 @@ export class Engine {
         if (skills.length) why = `${AGENTS[kind].label} can't be kept to the skills this role is given: ${skills.join(", ")}.`;
         else if (bundled.length) why = `${AGENTS[kind].label} can't be kept to the skills \`models\` in config.json gives ${model}: ${bundled.join(", ")}.`;
       }
+      if (!why && plugins.length && !loadsPlugins(kind)) why = `${AGENTS[kind].label} can't load the Claude Code plugins this role has on: ${plugins.join(", ")}.`;
       if (why) out[kind] = why;
     }
     return out;
@@ -3682,7 +3697,12 @@ export class Engine {
         if (Array.isArray(skills)) skills = [...new Set([...skills, ...bundled])];
         opts = { ...opts, instructions: [opts.instructions, modelSkillsLine(bundled)].filter(Boolean).join("\n\n") };
       }
-      const options: StageSessionOptions = { ...opts, skills, env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
+      // A plugin's skill needs its plugin on for the role, or Claude Code would leave it out and say nothing (ADR 0053).
+      const kind = SKILL_ROLE[role];
+      const plugins = pluginsFor(this.pluginRules(), kind);
+      const wrong = await pluginSkillRefusal([...(Array.isArray(skills) ? skills : []), ...given], kind, this.pluginRules(), this.repo, this.pluginExec);
+      if (wrong) throw new Error(`The ${label} can't have the skill "${wrong.name}": ${wrong.why}.`);
+      const options: StageSessionOptions = { ...opts, skills, ...(plugins.length ? { plugins } : {}), env: { ...opts.env, TMPDIR }, onEvent: this.meter(grant, opts.agent, opts.onEvent, stage), role, task: task.id, mcp: [{ name: "orbit", url: grant.url }, ...serversFor(this.limits.mcpServers, MCP_ROLE[role])], meta: grant.meta() };
       // The seat's session from before a restart is resumed once, and only for the same agent and stage.
       const before = this.resumable.get(task.id)?.get(label);
       this.resumable.get(task.id)?.delete(label);

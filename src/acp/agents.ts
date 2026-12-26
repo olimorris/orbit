@@ -31,6 +31,8 @@ export type AgentSpec = {
   keepsMcp: boolean;
   /** Whether the adapter reads its system prompt, plugins and settings from the new-session request's _meta, as claude-agent-acp does. */
   meta?: boolean;
+  /** Whether a stage session can turn on Claude Code plugins, with the guard still holding (ADR 0053). */
+  plugins?: boolean;
   /** Environment a lean session adds, such as leaving out connectors. */
   leanEnv?: Record<string, string>;
   /** Whether a normal turn ending with a limit message is the agent's usage limit. */
@@ -42,7 +44,7 @@ export type AgentSpec = {
 export const AGENTS = {
   claude: {
     label: "Claude", command: ["claude-agent-acp"], package: "@agentclientprotocol/claude-agent-acp", guard: "hook", effortId: "effort",
-    echoesPrompt: true, keepsMcp: true, meta: true, leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, limitInReply: true, login: "claude",
+    echoesPrompt: true, keepsMcp: true, meta: true, plugins: true, leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, limitInReply: true, login: "claude",
   },
   codex: {
     label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", guard: "sandbox", effortId: "reasoning_effort",
