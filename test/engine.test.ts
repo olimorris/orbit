@@ -2455,6 +2455,23 @@ test("a halt stops a task without a card, and lifting it carries the task on", a
   expect(h.notices).toContain("Halt lifted. T1 carries on from where it was.");
 });
 
+test("lifting a halt never saves a task it stopped as blocked with no halt, so the run isn't taken for idle", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  const stages = ["spec", "build", "review", "merge"] as const;
+  for (const [i, stage] of stages.entries()) await h.store.save({ id: `T${i + 1}`, title: "a", stage, status: "blocked", halted: true, owned: [`src/${i}`] });
+  // Only how lifted() saves them is under test, so none of them goes on to work.
+  h.engine["build"] = async () => {};
+  h.engine["draftSpec"] = async () => {};
+  h.engine["mergeStage"].run = async () => {};
+  const saves: Task[] = [];
+  const save = h.store.save.bind(h.store);
+  h.store.save = async (t) => { saves.push({ ...t }); await save(t); };
+  await h.engine.lifted();
+  expect(saves.filter((t) => t.status === "blocked" && !t.halted)).toEqual([]);
+  expect((await h.store.list()).map((t) => [t.status, t.halted])).toEqual([["working", undefined], ["queued", undefined], ["queued", undefined], ["working", undefined]]);
+});
+
 test("a task a halt stopped carries on at start when the halt was lifted while Orbit was closed", async () => {
   const repo = await tempRepo();
   const prompts: string[] = [];

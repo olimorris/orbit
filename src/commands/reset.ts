@@ -9,7 +9,7 @@ import { pidFile, runningServe } from "../reload.ts";
  */
 
 /** The run's own state files, beside the tasks folder. */
-const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json", "next-task-id"];
+const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json", "idle-wake.json", "next-task-id"];
 
 /** Orbit's task branches: orbit/t<n>-<slug>. A user branch like orbit/tweaks is not one. */
 export const TASK_BRANCH = /^orbit\/t\d+-/;

@@ -95,8 +95,11 @@ test("news of a dropped task rides in the next chat prompt, answered in the chat
   const { dir, s } = await start();
   await task(s);
   const waited = await remote(dir, "wait", ["--timeout", "20"]);
+  // Another task still runs, so the run isn't idle and the drop wakes nobody.
+  await new TaskStore(dir).save({ id: "T9", title: "Busy", stage: "build", step: "build", status: "working", owned: ["b"] });
   await remote(dir, "decide", [idOf(waited.out), "reject"]);
-  await remote(dir, "wait", ["--timeout", "20"]);
+  await s.runtime.engine.pump();
+  await s.runtime.idle();
   expect((await remote(dir, "chat", [])).out).not.toContain("echo:[Orbit updates]");
   await remote(dir, "say", ["what now?"]);
   expect((await remote(dir, "chat", [])).out).toContain("orchestrator: echo:[Orbit updates]\n- The user rejected T1's spec");

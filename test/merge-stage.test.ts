@@ -186,7 +186,7 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   ].join("\n");
   expect(mergeCards(h.cards)[0]!.summary).toBe(`${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`);
   // The orchestrator hears only that it's held: no held text and no verdicts.
-  expect(h.news).toEqual([`T1 passed review and its PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Reply with one line only: merge, or don't and why.`]);
+  expect(h.news).toEqual([`T1 passed review and its PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Say one line only about this PR: merge, or don't and why.`]);
   expect(h.calls.merged).toEqual([]);
   expect(h.calls.ready).toEqual([PR]);
   expect(h.asked).toContain("release T1");

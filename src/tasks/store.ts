@@ -197,6 +197,9 @@ export function spent(t: Pick<Task, "tokens">): number {
 }
 
 const WARNING = "warning.md";
+/** A task that ended or stopped, for the idle wake-up. what: how it ended, in words. held: the merge gate held its PR. */
+export type IdleWake = { key: string; id: string; what: string; held?: boolean };
+
 const MODELS = "models.json";
 const PR_CHECKS = "pr-checks.json";
 
@@ -319,6 +322,31 @@ export class TaskStore {
     mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(q, null, 2) + "\n");
+    renameSync(tmp, file);
+  }
+  /**
+   * The tasks that ended or stopped since the orchestrator was last told the run is idle, in .orbit/state/idle-wake.json.
+   * It outlives a restart and a quit, so the next Orbit still sends the wake-up. Missing or unreadable counts as none.
+   */
+  idleWake(): IdleWake[] {
+    try { const w = JSON.parse(readFileSync(join(this.repo, ".orbit/state/idle-wake.json"), "utf8")); return Array.isArray(w) ? w : []; }
+    catch { return []; }
+  }
+  /** Records a task that ended or stopped. A later one for the same task replaces it. Synchronous, so it's on disk before the news of it goes anywhere. */
+  addIdleWake(w: Omit<IdleWake, "key">) {
+    this.saveIdleWake([...this.idleWake().filter((x) => x.id !== w.id), { ...w, key: crypto.randomUUID() }]);
+  }
+  /** Takes these off: they were told, or work is running. One recorded since is kept. */
+  dropIdleWake(gone: IdleWake[]) {
+    const keys = new Set(gone.map((w) => w.key));
+    if (keys.size) this.saveIdleWake(this.idleWake().filter((w) => !keys.has(w.key)));
+  }
+  private saveIdleWake(all: IdleWake[]) {
+    const file = join(this.repo, ".orbit/state/idle-wake.json");
+    if (!all.length) return rmSync(file, { force: true });
+    mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n");
     renameSync(tmp, file);
   }
   /** Every counted token on record: all tasks' and `orbit run`s' plus the orchestrator's saved total. A budget reset doesn't change it. */
