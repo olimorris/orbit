@@ -148,7 +148,7 @@ That's a factory, and you're its owner:
 - **Code** runs your checks. A stage passes only when they do.
 - **The merge gate** is code too. It merges a PR only when it meets your [merge policy](docs/guide/merging.md). Otherwise the PR waits for you. By default, you merge every PR.
 
-Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. It has its own [thread](docs/guide/tasks-and-threads.md), which holds each version of its spec, every review, and your messages.
+Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. It has its own [thread](docs/guide/tasks-and-threads.md), which holds each version of its spec, every review, and your messages. Long specs and reviews show their first three lines, and `space` or a click [opens one in place](docs/guide/tasks-and-threads.md#opening-a-long-item).
 
 ### Guarantees
 

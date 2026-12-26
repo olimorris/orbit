@@ -40,9 +40,9 @@ test("every heading, line of prose, criterion and owned path of a spec can be pi
   ]);
 });
 
-test("a spec's removed lines, checks and label line are drawn but can't be picked", () => {
+test("a spec's removed lines and checks are drawn but can't be picked", () => {
   const unpicked = specRows(item).filter((r) => !r.pick).map((r) => ("text" in r ? r.text : ""));
-  expect(unpicked).toEqual(["Spec v2 · 2 added, 1 removed", "|---|---|", "Old one.", "src/old.ts", "Checks", "bun test"]);
+  expect(unpicked).toEqual(["|---|---|", "Old one.", "src/old.ts", "Checks", "bun test"]);
 });
 
 const block = { path: "src/a.ts", lines: [" const a = 1;", "-const b = 2;", "+const b = 3;", " const c = 4;"] };

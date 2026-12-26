@@ -253,11 +253,11 @@ test("a bad tui.icons entry is reported by file, key and what's allowed, and the
 
 test("tui.keys is read from the personal config only, and each bad entry is reported by file, entry and fault", async () => {
   expect(tuiKeys((await setup()).home)).toEqual({});
-  const team = await setup({ team: { tui: { keys: { openSpec: "p", nope: "x" } } } });
+  const team = await setup({ team: { tui: { keys: { openWalkthrough: "p", nope: "x" } } } });
   expect(tuiKeys(team.home)).toEqual({});
   expect((await checkConfig(team.repo, team.home)).skipped).toEqual([]);
-  const r = await setup({ mine: { tui: { keys: { openSpec: "p", nope: "x", toggleQuiet: "enter", toggleTools: "z", openCost: "d" } } } });
-  expect(tuiKeys(r.home)).toEqual({ openSpec: "p" });
+  const r = await setup({ mine: { tui: { keys: { openWalkthrough: "p", nope: "x", toggleQuiet: "enter", toggleTools: "z", openCost: "d" } } } });
+  expect(tuiKeys(r.home)).toEqual({ openWalkthrough: "p" });
   const found = await checkConfig(r.repo, r.home);
   expect(found.lifecycle).toEqual([]);
   const skipped = found.skipped.map((p) => p.message);

@@ -17,11 +17,11 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
 | `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
 | `i` / `enter` | Start a reply in Tasks. On Chat, [go back to typing](#leaving-the-chats-input) once you've left the input |
-| `esc` | Close the `/` list, stop a reply, close the cost view, spec or review, clear the mark on a spec or review, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat [leave the input](#leaving-the-chats-input) |
-| `j/k` or `up` / `down` | Move between tasks, in Tasks. While a spec or review is marked, move between those |
+| `esc` | Close the `/` list, stop a reply, close the cost view or walkthrough, clear the mark on an item, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat [leave the input](#leaving-the-chats-input) |
+| `j/k` or `up` / `down` | Move between tasks, in Tasks. While an item of the thread is marked, move between those |
 | `j/k` | Scroll the chat a few lines, once you've [left its input](#leaving-the-chats-input) |
 | `gg` / `G` | Jump to the top of the chat or to its latest message, once you've [left its input](#leaving-the-chats-input). New messages follow again at the bottom |
-| `space` | In a task's thread, [mark the newest spec or review](tasks-and-threads.md#opening-an-older-spec-or-review). Press it again to open the marked one |
+| `space` | In a task's thread, [mark the newest long item](tasks-and-threads.md#opening-a-long-item): a brief, spec, build summary or review. Press it again to open or close the marked one |
 | `enter` / `space` | Open a task from the Tasks list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. While you type in the chat's input, only when it's empty |
@@ -29,13 +29,11 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `cmd+up` / `cmd+down` | Jump to the top or the bottom of the thread, or to the top or the latest message in the chat, even with text in the input. Only in a terminal that passes cmd through (see below) |
 | `Home` / `End` | The same, for terminals that keep cmd+arrows. While you type in the chat's input, only when it's empty, otherwise they move the cursor. New messages follow again at the bottom |
 | `f` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
-| `v` | Open the task's latest spec, in Tasks. `v` or `esc` goes back |
 | `c` | Show the open task's cost by stage |
 | `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks. On Orbit it goes back to the tab you came from |
 | `x` | Expand or fold a long message in the dock, in Tasks |
-| `o` | Open [all of the task's reviews](tasks-and-threads.md#opening-an-older-spec-or-review) in full, newest first, in Tasks, when the thread has one |
 | `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
-| `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with the spec or walkthrough open. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
+| `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with a spec open in the thread, or in the walkthrough. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
 | `E` | [Open a task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line |
 | `ctrl+r` | Show or hide the [task list beside the Chat or a thread](#header-and-narrow-terminals), from 96 columns. In Chat and Tasks, the input too |
 | `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
@@ -61,9 +59,9 @@ In a task's thread, press `/`. The reply input opens with a list of what you can
 | Command | What it does | Key | Listed when |
 | --- | --- | --- | --- |
 | `/model` | [Change the model](#changing-a-tasks-model) of a worker or reviewer | | The task isn't done, dropped or at merge |
-| `/spec` | Open the latest spec | `v` | The task has a spec |
+| `/spec` | Go to the latest spec in the thread, open | | The task has a spec |
 | `/walkthrough` | Open the PR's walkthrough | `w` | The PR is held for you and has one |
-| `/review` | Open the task's reviews, newest first | `o` | The thread has a review |
+| `/review` | Go to the newest round's reviews in the thread, open | | The thread has a review |
 | `/cost` | Show tokens and models by stage | `c` | Always |
 | `/lifecycle` | Switch the task's lifecycle | `s` | The task is at spec, in a repo with another lifecycle |
 | `/checks` | Run the checks again | `e` | The open message offers it |
@@ -113,7 +111,7 @@ Tasks opens on the task you were last on, so you can look at Chat or Orbit and c
 - A task that finishes drifts out past the outer ring for a few seconds, then disappears.
 - `h`/`j`/`k`/`l` move to the nearest task on the rings in that direction. Queued tasks can't be selected here. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), then, only for a `◆` or `■` task, what it needs from you in that colour. With no ask the card is two rows and the rings take the third. `enter` opens its thread in Tasks. The line under the card counts only tasks that need you and blocked tasks: `◆ 1 needs you · ■ 1 blocked`. With neither, it's empty. When it's short, the words go first, then the line is cut. The header has no running or queued count.
 - The input stays at the bottom, and what you send goes to the orchestrator, as in Chat. It never goes to the selected task. The reply shows in Chat. Keys start on the orbit: `i` or a click on the input types, and `esc` goes back to the orbit keys. `esc` on the orbit goes to Chat.
-- `c` and `o` open the selected task's cost view or review, in Tasks.
+- `c` opens the selected task's cost view, in Tasks. `o` opens its thread at the newest round's reviews.
 - When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
 
 On Chat, the cursor starts in the input, and is back there each time you come to the tab. A click on the rail, the history or a link never takes it away: only `esc` [leaves the input](#leaving-the-chats-input). Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Once a task has a PR, its number follows the task's ID in the rail, in its thread's header and in Orbit's chat lines about it: `T259 (#441)`. Click `#441` to open the PR in your browser. A chat line about several tasks shows only their IDs. Any other GitHub PR link in those lines shows as `↗ #113`, and a click on the number opens it.

@@ -35,7 +35,8 @@ import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
 import { QuestionPicker, askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
-import { AnswerKeys, Breakdown, Dock, ReviewView, SpecView, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, clipRuns, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
+import { FOLD_LINES, isOpen, setOpen } from "./fold.ts";
+import { AnswerKeys, Breakdown, Dock, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, itemId, bodyId, type Stop, clipRuns, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll, SectionLine, answerColour, answerMark } from "./thread.tsx";
 export { clip };
 
 /** The rail is one width, 36. By default it shows when the chat keeps 90 columns beside it (from 126). ctrl+r shows or hides it from 96. */
@@ -797,9 +798,7 @@ const TASK_KEYS: { title: string; right?: boolean; rows: TaskKeyRow[] }[] = [
     [["commentOnLine"], "comment on a line"],
   ] },
   { title: "Open", rows: [
-    [["openSpec"], "spec"],
     [["openWalkthrough"], "walkthrough"],
-    [["openReview"], "reviews"],
     [["openCost"], "tokens and models"],
     [["openEditor"], "files in your editor"],
     [["openMarked"], "the marked item"],
@@ -1214,7 +1213,7 @@ export function App(props: AppProps) {
       const sent = commentText(about, text);
       clearInput();
       setInputLines(1);
-      // The view closes first, so the thread is there to scroll to its end.
+      // The walkthrough closes first, so the thread is there to scroll to its end.
       m.closeComment();
       sendReply(id, sent, images.length ? images : undefined);
       threadScroll?.afterLayout(() => threadScroll?.scrollTo(Infinity));
@@ -1250,11 +1249,9 @@ export function App(props: AppProps) {
   // The wrapped count is known only after layout, so measure again once the frame has drawn.
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
   let threadScroll: ScrollBoxRenderable | undefined;
-  let specScroll: ScrollBoxRenderable | undefined;
   let walkScroll: ScrollBoxRenderable | undefined;
-  let reviewScroll: ScrollBoxRenderable | undefined;
-  /** The scrollbox the keys move: the spec, walkthrough or reviews when one is open, else the thread. */
-  const scroller = () => (s.specOpen ? specScroll : s.walkOpen ? walkScroll : s.reviewing ? reviewScroll : threadScroll);
+  /** The scrollbox the keys move: the walkthrough when it's open, else the thread. */
+  const scroller = () => (s.walkOpen ? walkScroll : threadScroll);
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
@@ -1703,12 +1700,12 @@ export function App(props: AppProps) {
   const [pickAt, setPickAt] = createSignal(0);
   const [own, setOwn] = createSignal("");
   createEffect(on(() => asked()?.key, () => { const a = asked(); setPickAt(a ? startRow(a.asked) : 0); setOwn(""); }));
-  /** The picker takes keys: not while a view covers the dock, and in the chat only with the input empty and focused. */
+  /** The picker takes keys: not while a view covers the dock or you pick a spec's line, and in the chat only with the input empty and focused. */
   const pickLive = () => {
     const a = asked();
     if (!a || help()) return false;
-    // A highlighted spec or review has the move and open keys until esc.
-    return a.where === "thread" ? !viewing() && !s.highlight : s.focus === "input" && !line();
+    // A marked item has the move and open keys until esc.
+    return a.where === "thread" ? !viewing() && !s.highlight && !s.comment : s.focus === "input" && !line();
   };
   const pickView = (): PickView | undefined => (asked() ? { at: pickAt(), own: own(), live: pickLive() } : undefined);
   const canSwitch = () => !!lifecycle()?.others.length;
@@ -1723,14 +1720,13 @@ export function App(props: AppProps) {
   };
   const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
   const hasSpec = () => { const id = openedTask()?.id; return !!id && !!latestSpecOf(m, id); };
-  const toggleSpec = () => { if (openedTask() && (s.specOpen || hasSpec())) m.toggleSpec(); };
   const toggleWalkthrough = () => { if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough(); };
   /** The steps the walkthrough view draws: the task's, or the ones you're commenting on when the PR stops being held. */
   const walkSteps = () => walkthroughOf(openedTask()) ?? s.comment?.steps ?? [];
-  /** The open view's rows as drawn while picking, and its lines you can comment on. */
+  /** The rows of the spec or walkthrough you're picking from, and its lines you can comment on. */
   const pickRows = createMemo(() => {
     const id = openedTask()?.id;
-    const spec = id && s.specOpen ? latestSpecOf(m, id, s.specVersion) : undefined;
+    const spec = id && s.comment?.version !== undefined ? latestSpecOf(m, id, s.comment.version) : undefined;
     return spec ? specRows(spec) : s.walkOpen ? walkRows(walkSteps()) : [];
   });
   const picks = createMemo(() => pickRows().flatMap((r) => (r.pick ? [r.pick] : [])));
@@ -1742,23 +1738,38 @@ export function App(props: AppProps) {
   };
   /** The height of each table drawn under node, top to bottom. */
   const tableHeights = (node: Renderable): number[] => (node.constructor.name === "TextTableRenderable" ? [node.height] : node.getChildren().flatMap((c) => tableHeights(c as Renderable)));
+  /** The open spec `n` comments on: the marked one when it's in view, else the topmost in view. */
+  const specInView = () => {
+    const box = threadScroll, id = openedTask()?.id;
+    if (!box || box.isDestroyed || !id || viewing()) return undefined;
+    const shown = stops().filter((x) => {
+      const el = x.item.kind === "spec" && isOpen(m, id, x.item) ? box.content.findDescendantById(bodyId(x.index)) : undefined;
+      return !!el && el.y < box.viewport.y + box.viewport.height && el.y + el.height > box.viewport.y;
+    });
+    return shown.find((x) => x.key === s.highlight) ?? shown[0];
+  };
   /** n: the first line in view gets the band. Its rows are drawn first, so it's found after their layout. */
   const startPicking = () => {
-    if (!s.specOpen && !s.walkOpen) return false;
+    const spec = s.walkOpen ? undefined : specInView();
     const box = scroller();
-    const was = box?.scrollTop ?? 0;
-    const tables = box ? tableHeights(box.content as unknown as Renderable) : [];
-    m.startComment(s.walkOpen ? walkSteps() : undefined);
-    box?.afterLayout(() => {
+    if (!box || (!s.walkOpen && !spec)) return false;
+    /** What the rows are drawn in. A spec starts partway down its thread. */
+    const body = () => (spec ? box.content.findDescendantById(bodyId(stops().find((x) => x.key === spec.key)?.index ?? -1)) : undefined) ?? box.content;
+    const was = box.scrollTop, from = body().y - box.content.y;
+    const tables = tableHeights(body() as unknown as Renderable);
+    m.startComment(spec?.item.kind === "spec" ? { version: spec.item.version } : { steps: walkSteps() });
+    box.afterLayout(() => {
       if (!s.comment || box.isDestroyed) return;
       // Folded code and tables are other heights now, so scroll on by what that added above the view.
+      const el = body();
       const shift = regrown(pickRows(), (i) => {
-        const el = box.content.findDescendantById(rowId(pickRows()[i]!, i));
-        return el && { top: el.y - box.content.y, height: el.height };
-      }, was, tables);
-      if (shift) box.scrollTo(was + shift);
+        const row = el.findDescendantById(rowId(pickRows()[i]!, i));
+        return row && { top: row.y - el.y, height: row.height };
+      }, was - from, tables);
+      // Also from the thread's end, which it would follow down as the spec grows.
+      if (box.scrollTop !== was + shift) box.scrollTo(was + shift);
       const top = box.viewport.y;
-      const found = picks().find((p) => (box.content.findDescendantById(pickId(p.n))?.y ?? -Infinity) >= top);
+      const found = picks().find((p) => (el.findDescendantById(pickId(p.n))?.y ?? -Infinity) >= top);
       m.pickLine(found?.n ?? Math.max(0, picks().length - 1));
       showPick();
     });
@@ -1808,12 +1819,13 @@ export function App(props: AppProps) {
   createEffect(() => { if (s.comment?.typing && !s.replying) m.stopTyping(); });
   // The PR stopped being held while its walkthrough was open, so the thread comes back.
   createEffect(() => { if (s.walkOpen && !s.comment?.typing && !walkthroughOf(openedTask())) m.toggleWalkthrough(); });
+  // Quiet can hide the spec you're picking in, when an ask lands. The note you're typing keeps its line.
+  createEffect(() => { const c = s.comment; if (c?.version !== undefined && !c.typing && !stops().some((x) => x.key === "spec:" + c.version)) m.stopComment(); });
   /** Something is in the thread's place: the dock hides and the thread isn't drawn. */
-  const viewing = () => s.breakdown || s.reviewing || s.specOpen || s.walkOpen;
+  const viewing = () => s.breakdown || s.walkOpen;
   /** The thread ends with the live line. A view over the thread hides it but doesn't take it out, so the thread comes back where you left it. */
   const live = (t: Task) => t.status === "working" && !picking() && !(m.current() && !m.current()!.answer);
   const hasReview = () => { const id = openedTask()?.id; return !!id && !!s.threads[id]?.some((e) => e.kind === "result" && e.role === "review"); };
-  const toggleReview = () => { if (hasReview()) m.toggleReview(); };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
   const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
   const orbitSelected = () => { const order = orbitOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
@@ -1822,7 +1834,7 @@ export function App(props: AppProps) {
     if (s.screen === "tasks" && s.thread && !listing()) m.selectTask(s.thread);
     m.openOrbit();
   };
-  /** c and o on the Orbit tab open the selected task's thread first, then its cost or review view. */
+  /** c and o on the Orbit tab open the selected task's thread first, then its cost view or its reviews. */
   const orbitThen = (f: () => void) => { const id = orbitSelected(); if (!id) return; openTask(id); f(); };
   // Where the orbit last drew each task. h/j/k/l move by it.
   let orbitSpots: OrbitSpot[] = [];
@@ -1867,18 +1879,99 @@ export function App(props: AppProps) {
     if (!d?.lead || !foldLead(d.lead, chatWidth() - 2, d.foldable !== false).hidden) return false;
     m.toggleLead(msg.id);
   };
-  /** The specs and reviews the open thread shows now. */
-  const stops = () => { const id = openedTask()?.id; return id ? stopsOf(threadItemsOf(m, id)) : []; };
-  /** space: highlights the newest spec or review, then opens the highlighted one. */
+  /** The items of the open thread that fold, as it shows them now. */
+  const stops = (): Stop[] => { const id = openedTask()?.id; return id ? stopsOf(threadItemsOf(m, id)) : []; };
+  /** A stop's rows in the thread, from its first line. Undefined until it's drawn. */
+  const placeOfStop = (key: string | undefined) => {
+    const stop = stops().find((x) => x.key === key), box = threadScroll;
+    const el = stop && box && !box.isDestroyed ? box.content.findDescendantById(itemId(stop.index)) : undefined;
+    return el && { el, top: el.y - box!.content.y, height: el.height };
+  };
+  /** Runs after the next layout, and again after the one that follows it, as the `↓ N more lines` row can take a line between them. */
+  const settled = (run: () => void) => {
+    const box = threadScroll;
+    if (!box || box.isDestroyed) return;
+    box.afterLayout(() => { run(); if (!box.isDestroyed) box.afterLayout(run); });
+    renderer.requestRender();
+  };
+  /** Scrolls as little as shows the item, or its first `rows`. One taller than the view starts at the top. */
+  const reveal = (key: string, rows = Infinity) => {
+    const box = threadScroll, at = s.highlight === key ? placeOfStop(key) : undefined;
+    if (!box || !at) return;
+    const view = box.viewport.height, end = at.top + Math.min(rows, at.height);
+    if (at.top < box.scrollTop) box.scrollTo(at.top);
+    else if (end > box.scrollTop + view) box.scrollTo(Math.min(at.top, end - view));
+  };
+  /** Where a landing put an item, while the thread around it may still be settling: a thread just opened counts its lines as it draws. */
+  let landed: { key: string; at: number; until: number } | undefined;
+  const land = (key: string) => {
+    const box = threadScroll, at = s.highlight === key ? placeOfStop(key) : undefined;
+    if (!box || !at) return;
+    box.scrollTo(at.top);
+    landed = { key, at: box.scrollTop, until: landed?.key === key ? landed.until : Date.now() + 1000 };
+  };
+  const landAgain = () => {
+    const box = threadScroll;
+    if (!landed || !box || box.isDestroyed) return;
+    // You've scrolled since, or moved the mark.
+    const moved = box.scrollTop !== landed.at && box.scrollTop + box.viewport.height < box.scrollHeight;
+    if (moved || s.highlight !== landed.key || Date.now() > landed.until) landed = undefined;
+    else land(landed.key);
+  };
+  /** The mark takes the keys, so a reply or the lifecycle picker closes for it. The reply's draft waits. */
+  const giveKeysToMark = () => { m.setReplying(false); m.closePicker(); };
+  /** Opens items of the thread, marks the first and puts it at the top. The thread goes to full when quiet hides one. */
+  const landOn = (wanted: (x: Stop) => boolean) => {
+    const id = openedTask()?.id;
+    if (!id) return;
+    const all = stopsOf(fullItemsOf(m, id)).filter(wanted);
+    if (!all.length) return;
+    m.closeViews();
+    giveKeysToMark();
+    if (!all.every((x) => stops().some((y) => y.key === x.key))) m.setQuiet(false);
+    for (const x of all) setOpen(m, id, x.item, true);
+    const key = all[0]!.key;
+    landed = undefined;
+    m.setHighlight(key);
+    settled(() => land(key));
+  };
+  const toSpec = () => { const id = openedTask()?.id, spec = id ? latestSpecOf(m, id) : undefined; if (spec) landOn((x) => x.item === spec || x.key === "spec:" + spec.version); };
+  const roundOf = (x: Stop) => (x.item.kind === "result" ? x.item.review?.round : undefined);
+  /** The reviews of one round, the newest unless `round` says. */
+  const toReviews = (round?: number) => {
+    const id = openedTask()?.id;
+    const to = round ?? (id ? Math.max(0, ...stopsOf(fullItemsOf(m, id)).map((x) => roundOf(x) ?? 0)) : 0);
+    landOn((x) => roundOf(x) === to);
+  };
+  /** Opens or folds the marked item, with its first line kept in view. One with nothing folded away has nothing to do. */
+  const toggleItem = (stop: Stop) => {
+    const box = threadScroll, id = openedTask()?.id;
+    if (!box || box.isDestroyed || !id || (box.content.findDescendantById(bodyId(stop.index))?.height ?? 0) <= FOLD_LINES) return;
+    landed = undefined;
+    // Held where it is through the layout, as the thread's end would otherwise pull it up and away.
+    const at = placeOfStop(stop.key);
+    const release = at && box.anchor(at.el);
+    setOpen(m, id, stop.item, !isOpen(m, id, stop.item));
+    box.afterLayout(() => release?.());
+    settled(() => reveal(stop.key));
+  };
+  /** space: marks the newest item, then opens or folds the marked one. */
   const pickOrOpen = () => {
     if (viewing()) return;
     const all = stops();
     const on = all.find((x) => x.key === s.highlight);
-    if (!on) m.setHighlight(all.at(-1)?.key);
-    else if (on.kind === "spec") m.toggleSpec(on.n);
-    else m.toggleReview(on.n);
+    if (on) toggleItem(on);
+    else m.setHighlight(all.at(-1)?.key);
   };
-  /** j/k: the next or previous spec or review while one is highlighted, else the next or previous task. */
+  /** A click on an item: marks it, and opens or folds it. Not while you're picking a line. */
+  const pressItem = (key: string) => {
+    if (s.comment) return;
+    giveKeysToMark();
+    m.setHighlight(key);
+    const on = stops().find((x) => x.key === key);
+    if (on) toggleItem(on);
+  };
+  /** j/k: the next or previous item while one is marked, else the next or previous task. */
   const moveDown = (dir: 1 | -1) => {
     if (!s.highlight) return moveThread(dir);
     if (viewing()) return;
@@ -1886,16 +1979,17 @@ export function App(props: AppProps) {
     const at = all.findIndex((x) => x.key === s.highlight);
     m.setHighlight((at < 0 ? all.at(-1) : all[Math.max(0, Math.min(all.length - 1, at + dir))])?.key);
   };
-  // The highlight stays on screen as it moves, and as the thread around it changes. When the view stops showing it (quiet),
-  // it goes to the newest one shown.
-  createEffect(on(() => [s.highlight, viewing(), s.quiet, s.showTools, s.thread ? s.threads[s.thread]?.length : 0, m.current()?.id, chatWidth(), dims().height], () => {
-    const box = threadScroll;
-    if (!s.highlight || viewing() || !box || box.isDestroyed) return;
+  // The mark stays on screen as it moves, and as the thread around it changes, unless you've scrolled off it to read on.
+  // When the thread stops showing it (quiet), it goes to the newest one shown.
+  createEffect(on(() => [s.highlight, viewing(), s.quiet, s.showTools, s.thread ? s.threads[s.thread]?.length : 0, m.current()?.id, chatWidth(), dims().height] as const, (now, was) => {
+    const box = threadScroll, key = s.highlight;
+    if (!key || viewing() || !box || box.isDestroyed) return;
     const all = stops();
-    const on = all.find((x) => x.key === s.highlight);
-    if (!on) return m.setHighlight(all.at(-1)?.key);
-    box.afterLayout(() => { if (!box.isDestroyed && s.highlight === on.key) box.scrollChildIntoView(on.anchor); });
-    renderer.requestRender();
+    if (!all.some((x) => x.key === key)) return m.setHighlight(all.at(-1)?.key);
+    const same = was && now.slice(0, 4).every((x, i) => x === was[i]);
+    if (!same) return settled(() => reveal(key));
+    const at = placeOfStop(key);
+    if (at && at.top >= box.scrollTop && at.top < box.scrollTop + box.viewport.height) settled(() => reveal(key, 1));
   }, { defer: true }));
   const reply = () => { if (!s.thread || listing() || s.comment?.typing) return false; m.setReplying(true); };
   /** /: opens the reply with the task's commands listed. An unsent draft stays as it is. */
@@ -1910,9 +2004,9 @@ export function App(props: AppProps) {
   const taskCommands: Record<TaskCommand["name"], { can: () => boolean; run: () => void }> = {
     // The engine keeps a worker open until then, so there's always one to change.
     model: { can: () => { const t = openedTask(); return !!t && t.status !== "done" && t.status !== "dropped" && t.stage !== "merge"; }, run: () => props.onChangeModel?.(openedTask()!.id) },
-    spec: { can: hasSpec, run: toggleSpec },
+    spec: { can: hasSpec, run: toSpec },
     walkthrough: { can: () => !!walkthroughOf(openedTask()), run: toggleWalkthrough },
-    review: { can: hasReview, run: toggleReview },
+    review: { can: hasReview, run: toReviews },
     cost: { can: () => !!openedTask(), run: toggleCost },
     lifecycle: { can: canSwitch, run: openPicker },
     checks: { can: () => !!offering("again"), run: () => decide("again") },
@@ -1927,10 +2021,10 @@ export function App(props: AppProps) {
   /** A letter of the open question's options is your reply, and the next one moves to the row you write on. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
     const msg = m.current();
-    // In a spec or walkthrough, n picks a line, while n is still its key.
-    if (letter === "n" && keys.commentOnLine === "n" && (s.specOpen || s.walkOpen)) return false;
+    // With a walkthrough or an open spec in view, n picks a line, while n is still its key.
+    if (letter === "n" && keys.commentOnLine === "n" && (s.walkOpen || specInView())) return false;
     const a = asked();
-    // A mark on a spec or review holds the picker's keys, so it goes and you can type. A view hides the row.
+    // A mark holds the picker's keys, so it goes and you can type. A view hides the row.
     if (a?.where === "thread" && !viewing() && letter === ownLetter(a.asked)) { m.setHighlight(undefined); setPickAt(a.asked.rows.length); return; }
     if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
     sendReply(msg.taskId, letter);
@@ -2097,11 +2191,9 @@ export function App(props: AppProps) {
       { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
       { key: keys.toggleDone, cmd: () => m.toggleDone() },
       { key: keys.toggleQuiet, cmd: () => m.toggleQuiet() },
-      { key: keys.openSpec, cmd: toggleSpec },
       { key: keys.openWalkthrough, cmd: toggleWalkthrough },
       { key: keys.commentOnLine, cmd: startPicking },
       { key: keys.openCost, cmd: toggleCost },
-      { key: keys.openReview, cmd: toggleReview },
       { key: keys.openOrbit, cmd: openOrbit },
       { key: keys.expandDock, cmd: toggleLead },
       { key: keys.approve, cmd: () => decide("approve") },
@@ -2113,7 +2205,7 @@ export function App(props: AppProps) {
       { key: "return", cmd: reply },
       { key: keys.openEditor, cmd: openEditor },
       { key: "/", cmd: replyCommand },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.reviewing ? m.toggleReview() : s.specOpen ? m.toggleSpec() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")) },
+      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")) },
     ] },
     { enabled: picking, bindings: [
       ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
@@ -2138,7 +2230,7 @@ export function App(props: AppProps) {
     ] },
     // Before the picking keys, which win if yours is one of them.
     { enabled: () => s.screen === "tasks" && s.walkOpen && !!s.comment && !s.replying, bindings: [{ key: keys.openEditor, cmd: openEditor }] },
-    // Picking a line to comment on takes the view's keys.
+    // Picking a line to comment on takes the thread's keys, or the walkthrough's.
     { enabled: () => s.screen === "tasks" && !!s.comment && !s.replying, bindings: [
       { key: "j", cmd: () => movePick(1) },
       { key: "k", cmd: () => movePick(-1) },
@@ -2158,7 +2250,7 @@ export function App(props: AppProps) {
       { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
       { key: "space", cmd: openOrbitTask },
       { key: keys.openCost, cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
-      { key: keys.openReview, cmd: () => orbitThen(toggleReview), desc: "open the reviews", group: "Orbit" },
+      { key: keys.openReview, cmd: () => orbitThen(toReviews), desc: "open the newest reviews", group: "Orbit" },
       { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
       { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
     ] },
@@ -2322,11 +2414,9 @@ export function App(props: AppProps) {
                   {(t) => (
                     <>
                       <ThreadHeader task={t()} message={m.current()} agent={(live(t()) && !viewing()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} onOpenUrl={props.onOpenUrl} />
-                      <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} ref={(el) => (threadScroll = el)} />
+                      <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} onPress={pressItem} onReviews={toReviews} ref={(el) => { threadScroll = el; el.content.on("resize", landAgain); }} />
                       {/* The thread stays mounted under it, so it comes back where you left it. */}
                       <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
-                      <Show when={s.reviewing}><ReviewView items={fullItemsOf(m, t().id)} round={s.reviewRound} width={chatWidth()} ref={(el) => (reviewScroll = el)} /></Show>
-                      <Show when={s.specOpen}><SpecView model={m} taskId={t().id} width={chatWidth()} version={s.specVersion} at={s.comment?.at} ref={(el) => (specScroll = el)} /></Show>
                       <Show when={s.walkOpen}><WalkthroughView steps={walkSteps()} width={chatWidth()} at={s.comment?.at} ref={(el) => (walkScroll = el)} /></Show>
                     </>
                   )}

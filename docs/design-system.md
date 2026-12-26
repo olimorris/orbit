@@ -151,12 +151,15 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 
 - Each stage move opens a **stage section** under a **stage divider**: one line of `─` in the faint colour across the thread's width, `── build · round 2 ───── 22:09 ──`. The stage's name is bold, lower case and in its kind's colour. `round N` follows it once the stage has been entered before. Then what else is worth saying, left out when empty: the build step (`implement`), the reviewer count (`2 reviewers`). At the right is the time. It never wraps: the details after the round are cut with `…` first. What happened in that stage sits under it.
 - A **reply** sits with the question it answers. When a stage starts between your message and the reply, the whole reply shows above that stage's divider, even while it streams. The reply is the first orchestrator or worker words after your message, and that speaker's later ones until you write again, or a stage result, a message to you, or Done or Dropped lands. Anything else stays where it was written. The `The orchestrator sent back: …` line is left out when the reply has words after the send-back.
-- A review **folds**. Its stage divider carries the reviewer, `✓` or `✗`, the verdict, and the risk when it's medium or high: `── review · claude/opus ✓ approve · medium risk ───── 17:09 ──`. The verdict isn't said again under it. Under the divider come the summary, at most 2 lines and cut with `…`, then a dim `o open the review · 3 notes` line that ends the section (`1 note`, and no count at 0).
-- With several reviewers the divider keeps the count (`2 reviewers`). Under it each reviewer has a verdict line, `✓ claude/opus · approve · medium risk`, with their summary (2 lines at most) under it. One `o open the review` line, with the section's total note count, ends the section, under one blank row and no more, even when a summary is empty or has paragraphs. A review folds the same in every review-kind stage, every round, and while a PR is held. Low risk and each reviewer's note count show only in the review view, where the notes live.
+- **Long items fold.** The brief, each spec version, a build summary, a research or design report and each review show the first 3 drawn lines of their body, then a dim `▸ 12 more lines` (`▸ 1 more line`). The count is the lines hidden at this width. `space` or a click opens one in place, and it then ends `▾ less`. An item of 3 lines or fewer has neither line. Quiet and full fold the same. A label, a verdict line and the skills line are outside the fold. What you open stays open until you close it or restart, whatever task or tab you look at in between.
+- The **brief** is the first thing under the `spec` divider, labelled `Brief`. A thread with no saved move to spec gets the divider anyway. The task's skills line sits under the brief.
+- A lone review's stage divider carries the reviewer, `✓` or `✗`, the verdict, and the risk when it's medium or high: `── review · claude/opus ✓ approve · medium risk ───── 17:09 ──`. The verdict isn't said again under it.
+- With several reviewers the divider keeps the count (`2 reviewers`). Under it each reviewer has a verdict line, `✓ claude/opus · approve · medium risk`, and folds on their own under it. Low risk isn't shown.
+- An open review is the whole summary, a blank line, then the notes. A note's `file:line` sits in its own left column, as wide as the widest entry and cut with `…` past a third of the width, and the note text beside it wraps. A note with no `file:line` has an empty column. The `file:line` is the first `path:N` or `path:N-M` in the finding.
 - A lifecycle switch is a line, `· Switched to bugfix  15:02`, after the line saying the old spec card was withdrawn. It shows in quiet too, even with an ask open.
 - A task's end is one **outcome line** in its last section: `✓ Done`, `✓ Merged by hand`, `✗ Dropped`. A message Orbit closed with the same words shows no line of its own. An engine note (a push warning) is its own `› ` line and never starts a round.
 - Under a done or dropped task's outcome line is its **path**, one dim line: `spec → build → review ✗ → build → review ✓ → merge`. It has a step for each visit to a stage. A review has `icons.done` when every reviewer passed, `icons.dropped` when any didn't, and nothing when no verdict was saved. The icons keep their pass and fail colours. A review a retry cut short, and the empty build after it, aren't steps.
-- Under the path is a **reason line** for each return to build, in path order: the first line of what sent it back, or else the failing review's first finding, led by its `file:line`. A return with no saved reason has no line. One that came from a failing review is a link in the review colour, `↗ src/merge/forge.ts:186: stateChecks ignores …`. A click opens that review round, and `esc` goes back. The others are dim.
+- Under the path is a **reason line** for each return to build, in path order: the first line of what sent it back, or else the failing review's first finding, led by its `file:line`. A return with no saved reason has no line. One that came from a failing review is a link in the review colour, `↗ src/merge/forge.ts:186: stateChecks ignores …`. A click lands on that round in the thread (see Marking and opening an item). The others are dim.
 - The path and its reasons show in quiet and full. Each is a one-line element, cut at its end with `…`.
 - Your answers show once each, in plain words: `✓ You approved the merge  15:02`.
 - Lines new since you last read the thread carry a yellow `│` bar in the margin. The thread opens on the first of them. A new reply that moved up has the bar, and what you've read below it doesn't.
@@ -164,9 +167,9 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 - **Conversation** is under plain names. A run of one speaker's `you`, orchestrator or worker items sits under one `You`, `Orchestrator` or `Worker` heading, bold in the spec, review and build colours, with the first message's time dim after it: your text plain and unbanded, theirs as Markdown, a blank line between items.
 - A notice from Orbit is a sentence, so it wraps. The same notice for task after task, in the chat or a thread, is one line: the IDs that fit in a third of the width, `+N`, then the notice with "its" for the task (`· T98 T95 T109 +8 · The spec agent drafted its spec. It's queued: …`). A different notice starts a new line.
 - Each spec draft that passed its checks is a spec block (see Spec), in the thread whether specs advance on their own or wait for approval. A spec message's card leaves out its body once the thread holds a spec version, and keeps its title and labels.
-- **Scrolled up**, the row above the thread body is a dim sticky line, right-aligned, with only the lines shown: `lines 31–52 of 118`. It names no section.
+- When the thread is taller than the view, the **row above** it is dim and right-aligned, with the lines shown: `lines 31–52 of 118`. When a long item is at the top, its name leads: `Spec v1 · lines 1–26 of 52`. The names are `Brief`, `Spec vN`, `Build`, `Review` and a report's own label. It shows at the bottom too.
 - `↓ N more lines` is one dim line under the body, right-aligned, above the dock. It counts the lines below the view, the live line among them.
-- **At the bottom** neither shows. The sticky row is always there, blank at the bottom, so the body never moves when it fills. Both are one-line elements.
+- At the bottom `↓ N more lines` is left out. The row above is always there, blank when the whole thread fits, so the body never moves when it fills. Both are one-line elements.
 
 ### Chat
 
@@ -182,7 +185,7 @@ The chat is in sections by turn. `YOU` (spec colour) holds your messages and the
 
 ### Spec
 
-Each version of a task's spec is a block in its thread, so the spec shows even with `stages.spec.advance: auto`. Only the latest is in full. Earlier versions fold to one dim line: `Spec v1 · 12 criteria · 4 paths · replaced`. In the quiet view the latest folds too, unless it's waiting on you (see Quiet view). Section headings are bold in the plan colour, with their text right under them.
+Each version of a task's spec is a block in its thread, so the spec shows even with `stages.spec.advance: auto`. Every version folds to 3 lines (see Thread history), the latest too. The one waiting for your approval is open when it's shown. You can close it, and it folds once you've answered. Section headings are bold in the plan colour, with their text right under them.
 
 ```
 Spec v2 · 2 added, 1 removed
@@ -202,7 +205,7 @@ Spec v2 · 2 added, 1 removed
   bun test
 ```
 
-- The **label line** is dim and one line: `Spec v2 · 2 added, 1 removed`, cut with `…`. Version 1 has no count. A version that changes nothing says `no changes`.
+- The **label line** is dim and one line: `Spec v2 · 2 added, 1 removed`, cut with `…`. Version 1 has no count. An older version's ends `· replaced`. A version that changes nothing says `no changes`.
 - The prose is Md. Numbered criteria keep a hanging indent. Order: prose and criteria, then owned paths, then checks.
 - **Owned paths**: one per line, each a one-line element cut with `…`.
 - **Checks**: the commands the build must pass, one per line, dim, each a one-line element cut with `…`. With none, the block says `Checks: none`.
@@ -269,32 +272,30 @@ In a repo with `lifecycles:`, `s` switches a task's lifecycle while it's at its 
 
 `c` shows the open task's tokens and models in place of its thread: a row for each stage that used tokens, in the task's order, named by stage and coloured by kind, then the total. Tokens under an old key (`research`, `design`, `implement`) still get a row. The name column is as wide as the longest name. The models are cut with `…` first.
 
-### Highlighted spec or review
+### Marking and opening an item
 
-`space` in a thread puts `› ` (Needs you colour, bold) on the newest spec or review and scrolls it into view. A spec is marked on its `Spec vN` line, a review round on its `review` divider, or on its first verdict line when it has no divider. In a section's margin the `›` sits in the margin, so the line doesn't move. At the edge the line moves right by two, and a divider shortens to fit.
+`space` in a thread puts `› ` (Needs you colour, bold) on the newest item that folds and scrolls it into view. It goes on the item's first line: a label, a verdict line, or the first line of a build summary or a lone review. It sits in the margin, so the line doesn't move.
 
-- A review round is one stop, however many reviewers it has. Only what the current view shows is a stop, so quiet with an ask open may hide earlier rounds. If the view stops showing the marked one, the mark goes to the newest shown.
+- The stops are the brief, each spec version, build summary and report, and each review. Several reviewers are a stop each. Only what the current view shows is a stop. If the view stops showing the marked one, the mark goes to the newest shown.
 - `↑`/`↓` and `j`/`k` move between stops, stop at the ends and keep the mark on screen. With no mark they move between tasks.
-- `space` opens the marked one in the spec or review view, which stays on that version or round when a newer one arrives. An older spec's label ends `· replaced`, and a comment on it starts `On Spec v1 (replaced), …`.
-- `esc` steps back one level: view, mark, thread. Leaving the thread, starting or sending a reply, and the lifecycle picker clear the mark.
-- The key row is `↑/↓ move   space open   esc back` while the thread shows a mark.
+- `space` opens or closes the marked one. A left click on an item marks it and does the same. A click while you're replying or picking a lifecycle closes that first, and keeps the reply's draft. Dragging to select text does neither, and copies only the lines that show. An item with nothing folded can be marked, and `space` does nothing.
+- Opening keeps the item's first line on screen, from the thread's end too. Closing leaves it in view.
+- `esc` clears the mark, and open items stay open. Leaving the thread, starting or sending a reply, and the lifecycle picker clear it too.
+- The key row is `↑/↓ move   space open or close   esc back` while the thread shows a mark.
 - With a question open, `space` on `Write your own…` types a space. On any other row it starts the mark, and the picker takes no keys until `esc` clears it. Option letters still answer, and the letter of `Write your own…` clears the mark and moves to that row.
 
-### Review view
+**Ways in.** Each one opens what it's for, marks it (the first review of a round) and scrolls its first line to the top, or as near as the thread allows. One already open stays open. If quiet hides it, the thread switches to full first, as `f` does.
 
-`o` shows every review round of the task in place of the thread, newest first, from the top of the newest. It shows them all in quiet and full, and with an ask open. `space` and a finished task's path open one round on its own (see Highlighted spec or review). `esc` goes back. Leaving the thread or starting a reply closes it. `o` does nothing when the thread has no review, or while a reply is typed or the lifecycle picker is open. The dock is hidden while it shows, as for the cost view. It scrolls with the thread's keys, and the thread behind it stays where it was.
-
-With two or more rounds in the view, each starts with a stage divider, `── review · round 2 · ✓ ───── 17:31 ──`. It has the stage's name, the round (`round 1` included), `icons.done` when every reviewer passed or `icons.dropped` when any didn't, and the stage's time. The round is the one on that stage's divider in the thread, where no number means 1. A blank line goes above and below it, and every reviewer of the round is under it. With one round there's no divider.
-
-For each reviewer: the verdict line (`✓ claude/opus · approve · medium risk · 3 notes`), a blank line, the whole summary, a blank line, then the notes. A note's `file:line` sits in its own left column, as wide as the widest entry and cut with `…` past a third of the width, and the note text beside it wraps. A note with no `file:line` has an empty column. The `file:line` is the first `path:N` or `path:N-M` in the finding.
-
-### Spec view
-
-`v` shows the task's latest spec version in place of the thread (`space` can open an older one), drawn in full as the full thread draws it (headings, criteria, owned paths, checks), with no brief and no other items. It opens at the spec's first line. The row above reads `lines 1–19 of 85`, right-aligned, counted in this view's own lines, and `↓ N more lines` sits under it, as in the thread. Neither shows when the whole spec fits or it's scrolled to the bottom. It scrolls with the thread's keys. `v` or `esc` goes back to the thread as it was. Leaving the thread or starting a reply closes it, opening the review or cost view closes it, and they close it. `v` does nothing when the task has no spec yet. The dock is hidden while it shows.
+| Way in | Lands on |
+| --- | --- |
+| `/spec` | The latest spec version |
+| `/review` | Every review of the newest round |
+| `o` on the Orbit tab | The selected task's thread, then as `/review` |
+| A `↗` line in a finished task's path | Every review of that round |
 
 ### Walkthrough view
 
-`w` shows a held PR's walkthrough in place of the thread, built like the spec view: the same `lines 1–19 of 85` row, `↓ N more lines` line, scroll keys and hidden dock. `w` or `esc` goes back. It's one scrolling page with every step, so it isn't an overlay.
+`w` shows a held PR's walkthrough in place of the thread, with the thread's scroll keys and no dock. Scrolled up, the row above it reads `lines 1–19 of 85`, right-aligned, with `↓ N more lines` under it. `w` or `esc` goes back. It's one scrolling page with every step, so it isn't an overlay.
 
 Each step is its number and title in bold, then why, both wrapped. Then each block: the file's path, and its diff lines. A block shows every line, with no fold past 8, because the fold would hide the lines the step is about. Long lines and paths are still cut with `…`.
 
@@ -310,13 +311,13 @@ The key row has `w walkthrough` only while there's one to open: the PR is held f
 
 ### Commenting on a line
 
-`n` in the spec or walkthrough view starts picking. The first line in view sits on the selection band. `↑`/`↓` and `j`/`k` move it, and the view scrolls to keep it on screen. `enter` opens the input for the note with the line still on its band. `enter` sends and closes the view, and the thread shows the comment at its end. `esc` steps back one level: typing, picking, view, thread. A half-written reply in the input waits while you write the note.
+`n` picks a line of an open spec, in the thread, or of the walkthrough. It needs no mark. With several specs open it takes the marked one when that's in view, else the topmost in view. With none in view it does nothing. The first line in view sits on the selection band. `↑`/`↓` and `j`/`k` move it, and the thread scrolls to keep it on screen. `enter` opens the input for the note with the line still on its band. `enter` sends, closing the walkthrough, and the thread shows the comment at its end. A comment on an older spec starts `On Spec v1 (replaced), …`. `esc` steps back one level: typing, picking, then the thread or the walkthrough. A half-written reply in the input waits while you write the note.
 
 `E` opens the task's files in the user's editor. Its results are one line on the input's rule for 5 seconds, like `/model`'s. After a terminal editor, the line shows once Orbit has the screen back. The key is under `?` and never in the header or the thread's key row.
 
 - **One pick is one line as written:** a heading, a line of prose, a criterion with the lines under it, an owned path, a step's title, a file's path or a diff line. A line that wraps is one pick and its band covers all its rows. A picked diff line has the band alone, with no diff tint, and keeps its sign and syntax colours, so it can't pass for an added, removed or unchanged line. Nothing else changes while picking. The label line, removed (`-`) lines and checks can't be picked.
-- While picking, the view draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest looks as it did, and the line at the top of the view stays there.
-- The key row has only `↑/↓ move   enter comment   esc back` while picking and `enter send   esc back` while typing. The view's other keys do nothing while picking.
+- While picking, the spec or walkthrough draws every line on its own row and folds nothing, so a long code block in a spec shows whole. The rest of the thread looks as it did, and the line at the top of the view stays there.
+- The key row has only `↑/↓ move   enter comment   esc back` while picking and `enter send   esc back` while typing. The other keys do nothing while picking.
 - While typing, the input rule reads ` comment on T3 `.
 - The comment is sent as plain reply text: `On <where>:`, the line quoted with `> `, a blank line, then the note. A diff line's `<where>` ends in `file:line`, or the file alone when the line can't be placed.
 
@@ -402,7 +403,7 @@ Every new overlay goes in the registry, `src/tui/overlays.ts`, and gets an opene
 
 A thread shows **quiet** or **full**. Quiet is the default for everyone. `f` switches. To open threads full, set `"tui": { "threads": "full" }` in `~/.config/orbit/config.json`. It changes what a thread shows, never what keys do, so it isn't a mode (ADR 0008).
 
-Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. A held PR's merge heading and reasons stay too. Once you've written in the thread there's no dock: the ask's details are in the thread where it was asked, and quiet keeps them and what followed. A spec folds to one line (`Spec v1 · 6 criteria · 1 path · 2 checks · v to read`) unless it's the ask waiting on you. `v` reads it in full (see Spec view). Full shows everything, with tool calls folded (`ctrl+t` lists them). `f` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
+Quiet keeps the header, ladder, brief, one line per stage, results, messages to the user, their answers, the dock and the live line. It hides tool calls, the fold line and the worker's own progress lines. **With an ask open**, quiet shows only the last round's work (its results, or the spec you're asked to approve) and what was said since. The ask is in the dock, once: no card in the thread, nothing in the header. A held PR's merge heading and reasons stay too. Once you've written in the thread there's no dock: the ask's details are in the thread where it was asked, and quiet keeps them and what followed. Full shows everything, with tool calls folded (`ctrl+t` lists them). `f` flips one switch for every thread, for the session. An unrecognised `tui.threads` value means quiet. Only the personal file is read for it.
 
 ## Verifying a UI change
 

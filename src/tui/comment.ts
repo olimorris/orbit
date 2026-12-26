@@ -20,7 +20,7 @@ export type Mark = "added" | "removed" | "none";
 /** One row of a view while you pick. gap: a blank row above it. A row with no pick can't be commented on. */
 /** folds: a folded block's first row, and how many rows longer it is whole. table: a table's first row, and its rows. */
 export type Row = { gap?: boolean; pick?: Pickable; folds?: number; table?: number } & (
-  | { kind: "label" | "note" | "head" | "title" | "file" | "diff" | "code"; text: string }
+  | { kind: "note" | "head" | "title" | "file" | "diff" | "code"; text: string }
   /** A line of prose, drawn as Markdown, indented as written. */
   | { kind: "prose"; text: string; indent: number }
   | { kind: "raw"; text: string }
@@ -87,15 +87,15 @@ function proseRows(text: string, source: string): Draft[] {
   return out;
 }
 
-/** A spec version as rows, the latest or a replaced one. Removed lines and the checks aren't part of the current spec, so they have no pick. */
+/** A spec version's body as rows, the latest or a replaced one. Its label line isn't one. Removed lines and the checks aren't part of the current spec, so they have no pick. */
 export function specRows(item: SpecItem): Row[] {
-  const spec = `Spec v${item.version}${item.replaced ? " (replaced)" : ""}`;
+  const spec = `Spec v${item.version}${!item.latest ? " (replaced)" : ""}`;
   let section = "";
   const source = () => (section ? `${spec}, ${section}` : spec);
   const added = new Set(item.diff?.added);
   const removed = item.diff?.removed ?? [];
   const labelWidth = Math.max(1, ...item.spec.criteria.map((c) => c.label.length), ...removed.map((c) => c.label.length));
-  const rows: Draft[] = [{ kind: "label", text: item.label }];
+  const rows: Draft[] = [];
   let at = 0;
   for (const b of item.spec.blocks) {
     if (b.kind === "prose") {

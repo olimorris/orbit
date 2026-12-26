@@ -1,4 +1,3 @@
-import { keyOf as actionKey } from "./keys.ts";
 import { parseOwnedPaths } from "../tasks/spec.ts";
 
 /** One acceptance criterion: its number or bullet as written, and its text, which may run over lines. */
@@ -81,18 +80,11 @@ export function diffSpec(before: ParsedSpec, now: ParsedSpec): SpecDiff {
 /** How many were added and how many removed, criteria and paths together. */
 export const changeCounts = (d: SpecDiff) => ({ added: d.added.length + d.addedPaths.length, removed: d.removed.length + d.removedPaths.length });
 
-/** The label line of the latest version: `Spec v2 · 2 added, 1 removed`. Version 1 has no count. */
-export function specLabel(version: number, diff?: SpecDiff): string {
-  if (!diff) return `Spec v${version}`;
+/** A version's label line: `Spec v2 · 2 added, 1 removed`. Version 1 has no count. One that isn't the latest ends `· replaced`. */
+export function specLabel(version: number, diff?: SpecDiff, replaced = false): string {
+  const end = replaced ? " · replaced" : "";
+  if (!diff) return `Spec v${version}${end}`;
   const { added, removed } = changeCounts(diff);
   const parts = [added && `${added} added`, removed && `${removed} removed`].filter(Boolean);
-  return `Spec v${version} · ${parts.length ? parts.join(", ") : "no changes"}`;
+  return `Spec v${version} · ${parts.length ? parts.join(", ") : "no changes"}${end}`;
 }
-
-/** The current version, folded to one line once it's past approval, in the quiet view: `Spec v1 · 6 criteria · 1 path · 2 checks · v to read`. */
-export const specApproved = (version: number, spec: ParsedSpec, checks: number) =>
-  `Spec v${version} · ${spec.criteria.length} ${spec.criteria.length === 1 ? "criterion" : "criteria"} · ${spec.paths.length} ${spec.paths.length === 1 ? "path" : "paths"} · ${checks} ${checks === 1 ? "check" : "checks"} · ${actionKey("openSpec")} to read`;
-
-/** An earlier version, folded to one line: `Spec v1 · 12 criteria · 4 paths · replaced`. */
-export const specFolded = (version: number, spec: ParsedSpec) =>
-  `Spec v${version} · ${spec.criteria.length} ${spec.criteria.length === 1 ? "criterion" : "criteria"} · ${spec.paths.length} ${spec.paths.length === 1 ? "path" : "paths"} · replaced`;

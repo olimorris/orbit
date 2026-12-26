@@ -149,8 +149,9 @@ test("the key list names ctrl+r on Chat and Tasks, and fits 24 rows at 80 and 13
   }
 });
 
-// Every action on a long key of its own, then only a few, as a user's ctrl+ keys would be.
-const longKeys: Partial<Keys> = Object.fromEntries((Object.keys(ACTIONS) as ActionName[]).map((name, i) => [name, "ctrl+alt+shift+" + String.fromCodePoint(0x61 + (i % 26))]));
+// Every action on a long key, then only a few, as a user's ctrl+ keys would be. There are more actions than letters, so
+// some share one. The list's own key, a, is the only one that must not.
+const longKeys: Partial<Keys> = Object.fromEntries((Object.keys(ACTIONS) as ActionName[]).map((name, i) => [name, "ctrl+alt+shift+" + (name === "showKeys" ? "a" : String.fromCodePoint(0x62 + (i % 25)))]));
 const someKeys: Partial<Keys> = { openReview: "ctrl+shift+q", openCost: "ctrl+pagedown", halfPageUp: "ctrl+shift+pageup", halfPageDown: "ctrl+shift+pagedown", scrollToTop: "ctrl+shift+home", jumpToTop: "ctrl+shift+t", orbitLeft: "ctrl+alt+h" };
 
 test("the key list with long keys stays on screen with its last line, at 80x24 and 130x50", async () => {
@@ -222,9 +223,7 @@ const TASKS_LEFT = [
   " n           comment on a line",
   "",
   "Open",
-  " v           spec",
   " w           walkthrough",
-  " o           reviews",
   " c           tokens and models",
   " E           files in your editor",
   " space       the marked item",
@@ -280,7 +279,7 @@ for (const width of [80, 130]) {
     expect(chat.right).toEqual([" ↑/↓         pick a / command", " ↑/↓         past prompts", " esc         leave the input", " j/k         scroll a few lines", " i/enter     back to typing", "", ...anywhere]);
     const orbit = (await keyBox("keys-orbit", { width, height: 24 })).read();
     expect(orbit.left).toEqual(["Orbit", " h           task to the left", " j           task below", " k           task above", " l           task to the right", " enter       open a task's thread",
-      ...(width === 80 ? [" c           tokens and models by", "stage"] : [" c           tokens and models by stage"]), " o           open the reviews"]);
+      ...(width === 80 ? [" c           tokens and models by", "stage"] : [" c           tokens and models by stage"]), " o           open the newest reviews"]);
     expect(orbit.right).toEqual([" i           type to the orchestrator", " esc         back to the chat", "", ...anywhere]);
     // Both keep the blank line above the footer.
     for (const { body } of [chat, orbit]) expect(body.slice(-2)).toEqual(["", "any key closes this"]);
@@ -297,8 +296,8 @@ test("the Tasks key list names every key that works in a thread", async () => {
 });
 
 test("the Tasks key list shows changed keys in their rows, in two columns while they fit", async () => {
-  const { left, right } = (await keyBox("keys-tasks", { width: 80, height: 24 }, { own: { openSpec: "p", nextTask: "ctrl+n", previousTask: "ctrl+p" } })).read();
-  expect(left).toEqual(TASKS_LEFT.map((l) => l.replace(/^ v /, " p ")));
+  const { left, right } = (await keyBox("keys-tasks", { width: 80, height: 24 }, { own: { openWalkthrough: "p", nextTask: "ctrl+n", previousTask: "ctrl+p" } })).read();
+  expect(left).toEqual(TASKS_LEFT.map((l) => l.replace(/^ w /, " p ")));
   expect(right).toEqual(TASKS_RIGHT.map((l) => l.replace(" j / k   ", " ctrl+n/p")));
 });
 

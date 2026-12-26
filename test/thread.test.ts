@@ -6,7 +6,7 @@ import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { taskStatus, type Message, type ThreadEvent } from "../src/tasks/thread.ts";
 import { pathRuns, stageDivider, threadItems, type SpecItem, type ThreadItem } from "../src/tui/thread.tsx";
 import { setIcons } from "../src/tui/icons.ts";
-import { diffSpec, parseSpec, specFolded, specLabel } from "../src/tui/spec.ts";
+import { diffSpec, parseSpec, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
 /** The thread's writes are fire-and-forget: this waits until n events are saved for the task, not a fixed time. */
@@ -44,8 +44,9 @@ test("a brief's skills are saved with it, and read back into the same line", asy
   const second = createModel();
   second.loadThreads(await savedThreads(store, "T2", 1));
   const items = (id: string) => threadItems(second.state.threads[id]!, [], []);
-  expect(items("T1")).toEqual([{ kind: "brief", text: "Do a.", skills: "Skills: pdf (worker), code-review (reviewer)" }]);
-  expect(items("T2")).toEqual([{ kind: "brief", text: "Do b." }]);
+  const spec = { kind: "stage" as const, stage: "spec" as const, at: expect.any(Number), parts: [] };
+  expect(items("T1")).toEqual([spec, { kind: "brief", at: expect.any(Number), text: "Do a.", skills: "Skills: pdf (worker), code-review (reviewer)" }]);
+  expect(items("T2")).toEqual([spec, { kind: "brief", at: expect.any(Number), text: "Do b." }]);
   expect(second.history("T1")).toBe("Brief: Do a.\n\nSkills: pdf (worker), code-review (reviewer)");
 });
 
@@ -198,7 +199,8 @@ test("a spec diff compares criteria by text, ignoring number and spacing, and pa
   expect(specLabel(2, d)).toBe("Spec v2 · 3 added, 3 removed");
   expect(specLabel(1)).toBe("Spec v1");
   expect(specLabel(3, diffSpec(now, now))).toBe("Spec v3 · no changes");
-  expect(specFolded(1, before)).toBe("Spec v1 · 3 criteria · 2 paths · replaced");
+  expect(specLabel(1, undefined, true)).toBe("Spec v1 · replaced");
+  expect(specLabel(2, d, true)).toBe("Spec v2 · 3 added, 3 removed · replaced");
 });
 
 test("a spec's owned paths and criteria are parsed out of its prose", () => {
@@ -211,26 +213,27 @@ test("a spec's owned paths and criteria are parsed out of its prose", () => {
   expect(prose).not.toContain("Owned paths");
 });
 
-test("each spec result is a spec item numbered by version, and only the latest is in full", () => {
+test("each spec result is a spec item numbered by version, and an older one says it was replaced", () => {
   const spec = (n: number, texts: string[], paths: string[]): ThreadEvent => ({ kind: "result", at: n, stage: "spec", role: "spec", text: specText(texts, paths), owned: paths, checks: ["bun test"] });
   const items = threadItems([spec(1, ["A.", "B."], ["src/a.ts"]), spec(2, ["A.", "C."], ["src/a.ts", "src/b.ts"])], [], []);
   const specs = items.filter((i) => i.kind === "spec") as SpecItem[];
   expect(specs.map((s) => [s.version, s.latest, s.label])).toEqual([
-    [1, false, "Spec v1 · 2 criteria · 1 path · replaced"],
+    [1, false, "Spec v1 · replaced"],
     [2, true, "Spec v2 · 2 added, 1 removed"],
   ]);
   expect(specs[1]!.checks).toEqual(["bun test"]);
   // A thread with no spec event has no spec item, and an old event with no owned paths or checks still loads.
   expect(threadItems([], [], []).some((i) => i.kind === "spec")).toBe(false);
   const old = threadItems([{ kind: "result", at: 1, stage: "spec", role: "spec", text: specText(["A."], ["src/a.ts"]) }], [], []);
-  expect(old[0]).toMatchObject({ kind: "spec", version: 1, latest: true, checks: [] });
+  expect(old.at(-1)).toMatchObject({ kind: "spec", version: 1, latest: true, checks: [] });
 });
 
-test("the sticky line is only the line range, right-aligned", async () => {
+test("the row above a thread is the item at the top, when there is one, and the line range, right-aligned", async () => {
   const { stickyLine } = await import("../src/tui/thread.tsx");
   const v = { from: 1, to: 21, total: 69, more: 48 };
   expect(stickyLine(v, 30)).toBe(" ".repeat(30 - "lines 1–21 of 69".length) + "lines 1–21 of 69");
-  expect(stickyLine(v, 10)).not.toContain("Brief");
+  expect(stickyLine({ ...v, name: "Spec v1" }, 40)).toBe(" ".repeat(40 - "Spec v1 · lines 1–21 of 69".length) + "Spec v1 · lines 1–21 of 69");
+  expect(Bun.stringWidth(stickyLine({ ...v, name: "Spec v1" }, 10))).toBe(10);
 });
 
 const dividerLine = (says: Parameters<typeof stageDivider>[2], width: number, stage = "build") => {

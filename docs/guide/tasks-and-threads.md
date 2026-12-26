@@ -4,7 +4,7 @@ The Tasks tab lists your tasks: Needs you, Running, Queued and Done. Each task h
 
 A thread's header is the task's ID and title, then its ladder of stages. Once the task has a PR, its number follows the ID, `T259 (#441)`, and a click on `#441` opens the PR. A task that isn't working adds a line saying where it stands (`✓ Done · merged`, `◌ Queued after T3`). A working task has none: the ladder shows its stage.
 
-Threads show **quiet** by default: a folded spec, one line per stage and no tool calls. `f` switches to full. `v` opens the latest spec in full, in place of the thread, from its first line. A row above it reads `Spec v1 · lines 1–19 of 85`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`. `v` or `esc` goes back to the thread. `v` does nothing until the task has a spec.
+Threads show **quiet** by default: one line per stage and no tool calls. `f` switches to full. Either way a long brief, spec, build summary or review shows its first three lines, then `▸ 12 more lines`. [Press `space` or click to open one](#opening-a-long-item). When the thread is taller than the screen, a row above it says where you are, such as `Spec v1 · lines 1–26 of 52`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`.
 
 Press `/` in a thread to pick a command for its task from a list, such as `/model`, `/spec` or `/cost`. See [a task's commands](tui.md#a-tasks-commands).
 
@@ -20,7 +20,7 @@ spec → build → review ✗ → build → review ✓ → merge
 
 A review has `✓` when every reviewer passed it, and `✗` when any didn't. Under the path is a line for each time the task went back to build, saying why: the failed check, the orchestrator's note or the review's first finding. A return with no saved reason has no line.
 
-Click a line that starts with `↗` to open the review that sent the task back. `esc` goes back to the thread. Tasks that finished before Orbit had this show it too.
+Click a line that starts with `↗` to go to the review that sent the task back, open in the thread. Tasks that finished before Orbit had this show it too.
 
 ## A task's skills
 
@@ -32,34 +32,37 @@ Skills: pdf (worker), code-review (reviewer)
 
 The line shows and hides with the brief, so press `f` if the quiet view hides it. A task with no skills of its own has no line. A recreated task keeps its skills. [Configuration](configuration.md) says which skills an agent can load.
 
-## Opening an older spec or review
+## Opening a long item
 
-`o` shows every review of the task in one view, newest first. Scroll down with the thread's keys for the older ones, such as the review that sent the task back. With two or more rounds, each starts with a line saying which round it is and whether it passed (`✓`) or not (`✗`):
+Briefs, specs, build summaries and reviews can run to pages, so each shows its first three lines and folds the rest. Click one to open it where it is, and click again to close it.
 
-```
-── review · round 2 · ✓ ──────────────── 17:31 ──
-
-✓ claude/opus · approve · low risk
-
-── review · round 1 · ✗ ──────────────── 17:09 ──
-
-✗ claude/opus · changes · medium risk · 3 notes
-```
-
-To open one spec or one review round on its own, use `space`.
-
-Press `space` in a thread. A `›` marks the newest spec or review:
+From the keyboard, press `space` in a thread. A `›` marks the newest:
 
 ```
-  Spec v1 · 12 criteria · 4 paths · replaced
-  Spec v2 · 14 criteria · 4 paths · v to read
-── review · claude/opus ✗ changes ────────────── 17:09 ──
-› ── review · round 2 · claude/opus ✓ approve ── 17:31 ──
+── spec ─────────────────────────────── 16:40 ──
+
+  Spec v1 · replaced
+  What to build
+  One class that owns an agent process and its session.
+  Acceptance criteria
+  ▸ 14 more lines
+
+› Spec v2 · 2 added, 1 removed
+  What to build
+  One class that owns an agent process and its session.
+  Acceptance criteria
+  ▸ 16 more lines
 ```
 
-`↑`/`↓` or `j`/`k` now move between the specs and reviews only, not between tasks. `space` opens the marked one, so a double tap opens the newest. A spec opens at that version with what changed since the one before. An older one says it was replaced, and so does a comment you make on it. A review opens with every reviewer of that round.
+`↑`/`↓` or `j`/`k` now move between these items, not between tasks. `space` opens the marked one, so a double tap opens the newest. An open one ends `▾ less`, and `space` closes it. `esc` clears the mark and leaves what you opened open. So does replying or leaving the thread.
 
-`esc` steps back: from the view to the mark, then from the mark to the thread. Replying or leaving the thread clears the mark too. The mark only goes to what the thread shows, so press `f` to reach rounds the quiet view hides.
+- **A spec** opens with its criteria, owned paths and checks, and what changed since the version before. An older one says it was replaced.
+- **A review** opens with its whole summary, then its notes, each beside the file and line it's about. With several reviewers, each opens on its own.
+- **A spec waiting for your approval** is already open. It folds once you've answered.
+
+To go straight to one, type `/spec` for the latest spec or `/review` for the newest round's reviews. On the Orbit tab, `o` does the same as `/review` for the selected task. If the quiet view hides what you asked for, the thread switches to full.
+
+Items stay open until you close them or restart Orbit. The mark only goes to what the thread shows, so press `f` to reach rounds the quiet view hides.
 
 With a question open, `space` on `Write your own…` types a space. On any other row it starts the mark, and the question's options get `↑`/`↓` and `enter` back after `esc`. The letter of `Write your own…` clears the mark and moves to that row.
 
@@ -73,9 +76,9 @@ The worker writes the steps when it hands in. The lines come from git. If a late
 
 ## Commenting on a line
 
-With the spec (`v`) or the walkthrough (`w`) open, press `n`. The first line in view is highlighted. `↑`/`↓` or `j`/`k` move it over every heading, line of text, criterion, owned path and diff line. A spec's checks and removed lines can't be picked.
+With a spec [open in the thread](#opening-a-long-item), or in the walkthrough (`w`), press `n`. The first line in view is highlighted. With two specs open, it's the marked one's, or else the top one's. `↑`/`↓` or `j`/`k` move it over every heading, line of text, criterion, owned path and diff line. A spec's checks and removed lines can't be picked.
 
-Press `enter`, type your note and press `enter` again. The view closes and your comment is at the end of the thread:
+Press `enter`, type your note and press `enter` again. Your comment is at the end of the thread:
 
 ```
 On Spec v2, Acceptance criteria:
@@ -86,7 +89,7 @@ Your note.
 
 A walkthrough comment names the step, such as `On the walkthrough, step 2, src/tui/app.tsx:120:` for a diff line. The line number is left out when Orbit can't tell which line of the file it is.
 
-It's an ordinary reply, so it goes where a reply goes: to the spec agent while the task is at spec, and otherwise as [Waiting messages](#waiting-messages) says. A comment on a spec made after that doesn't reopen the spec. `esc` steps back one level: from typing to picking, from picking to the view, from the view to the thread.
+It's an ordinary reply, so it goes where a reply goes: to the spec agent while the task is at spec, and otherwise as [Waiting messages](#waiting-messages) says. A comment on a spec made after that doesn't reopen the spec. `esc` steps back one level: from typing to picking, from picking to the thread or the walkthrough.
 
 ## Opening the files in your editor
 

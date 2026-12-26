@@ -15,26 +15,26 @@ test("the defaults have no clash, and each default is a key its action may have"
 });
 
 test("a clash names both actions, and the changed one keeps its default", () => {
-  const { own, problems } = readKeys({ openSpec: "s" });
+  const { own, problems } = readKeys({ openWalkthrough: "s" });
   expect(own).toEqual({});
-  expect(problems).toEqual(['tui.keys.openSpec is "s", which clashes with switchLifecycle in the same place. The default v is used.']);
+  expect(problems).toEqual(['tui.keys.openWalkthrough is "s", which clashes with switchLifecycle in the same place. The default w is used.']);
 });
 
 test("a swap is accepted, and so is one key for two actions that share no place", () => {
-  expect(readKeys({ openSpec: "s", switchLifecycle: "v" })).toEqual({ own: { openSpec: "s", switchLifecycle: "v" }, problems: [] });
+  expect(readKeys({ openWalkthrough: "s", switchLifecycle: "w" })).toEqual({ own: { openWalkthrough: "s", switchLifecycle: "w" }, problems: [] });
   expect(readKeys({ nextTab: "shift+tab", previousTab: "tab" }).problems).toEqual([]);
   // scrollDown works on the Chat, and toggleQuiet in a thread.
   expect(readKeys({ scrollDown: "f" })).toEqual({ own: { scrollDown: "f" }, problems: [] });
 });
 
 test("two changes to one key both go back, and a default brought back can clash in turn", () => {
-  const both = readKeys({ openSpec: "z", openCost: "z" });
+  const both = readKeys({ openWalkthrough: "z", openCost: "z" });
   expect(both.own).toEqual({});
   expect(both.problems).toHaveLength(2);
   expect(both.problems[0]).toContain("openCost");
-  expect(both.problems[1]).toContain("openSpec");
-  // openSpec takes switchLifecycle's s, which moved to d, which is taken: switchLifecycle goes back to s, so openSpec does.
-  const chain = readKeys({ openSpec: "s", switchLifecycle: "d" });
+  expect(both.problems[1]).toContain("openWalkthrough");
+  // openWalkthrough takes switchLifecycle's s, which moved to d, which is taken: switchLifecycle goes back to s, so openWalkthrough does.
+  const chain = readKeys({ openWalkthrough: "s", switchLifecycle: "d" });
   expect(chain.own).toEqual({});
   expect(chain.problems).toHaveLength(2);
 });
@@ -44,7 +44,7 @@ test("a doubled letter uses up its letter, and only jumpToTop takes one", () => 
   expect(readKeys({ jumpToTop: "t" }).own).toEqual({ jumpToTop: "t" });
   expect(readKeys({ jumpToTop: "zz", scrollDown: "z" }).own).toEqual({});
   expect(readKeys({ jumpToTop: "GG" }).own).toEqual({});
-  expect(readKeys({ openSpec: "zz" }).problems[0]).toContain("isn't a key Orbit knows");
+  expect(readKeys({ openWalkthrough: "zz" }).problems[0]).toContain("isn't a key Orbit knows");
   expect(readKeys({ jumpToTop: "zx" }).own).toEqual({});
 });
 
@@ -59,8 +59,8 @@ test("space is a second way to open a task, so no action on the list or Orbit ma
 
 test("/ lists a task's commands in a thread, so no action there may take it", () => {
   for (const name of ["toggleQuiet", "openCost", "reply", "toggleDone"] as const) {
-    const { own, problems } = readKeys({ [name]: "/", openSpec: "p" });
-    expect(own).toEqual({ openSpec: "p" });
+    const { own, problems } = readKeys({ [name]: "/", openWalkthrough: "p" });
+    expect(own).toEqual({ openWalkthrough: "p" });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toStartWith(`tui.keys.${name} is "/", which clashes with the fixed key that lists a task's commands in the same place.`);
   }
@@ -90,16 +90,16 @@ test("showKeys may also be a symbol, but not one that starts a message", () => {
 });
 
 test("unknown actions and a tui.keys that isn't an object are reported, and the good entries count", () => {
-  const got = readKeys({ openSpek: "p", openSpec: "p", toString: "x" });
-  expect(got.own).toEqual({ openSpec: "p" });
+  const got = readKeys({ openSpek: "p", openWalkthrough: "p", toString: "x" });
+  expect(got.own).toEqual({ openWalkthrough: "p" });
   expect(got.problems).toHaveLength(2);
   expect(got.problems[0]).toStartWith("tui.keys.openSpek isn't an action name");
   expect(got.problems[0]).toContain("switchLifecycle");
   // These were actions, and a config may still set them.
-  for (const gone of ["quit", "changeModel"]) {
+  for (const gone of ["quit", "changeModel", "openSpec"]) {
     expect(names as string[]).not.toContain(gone);
-    const old = readKeys({ [gone]: "z", openSpec: "p" });
-    expect(old.own).toEqual({ openSpec: "p" });
+    const old = readKeys({ [gone]: "z", openWalkthrough: "p" });
+    expect(old.own).toEqual({ openWalkthrough: "p" });
     expect(old.problems).toHaveLength(1);
     expect(old.problems[0]).toStartWith(`tui.keys.${gone} isn't an action name, so it's skipped.`);
   }
@@ -118,4 +118,9 @@ test("a capital and shift with its letter are one key, and hints say the capital
   expect(joinKeys(["x", "ctrl+u"])).toBe("x/ctrl+u");
   expect(joinKeys(["ctrl+shift+d", "ctrl+u"])).toBe("ctrl+shift+d/ctrl+u");
   expect(joinKeys(["tab", "shift+tab"])).toBe("(shift+)tab");
+});
+
+test("openReview works only on Orbit, so a thread's action may have its key", () => {
+  expect(ACTIONS.openReview.places).toEqual(["orbit"]);
+  expect(readKeys({ toggleQuiet: "o" })).toEqual({ own: { toggleQuiet: "o" }, problems: [] });
 });
