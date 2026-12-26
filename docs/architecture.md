@@ -103,6 +103,12 @@ A stage session's skills come from three places. `skillsFor` gives the ones the 
 
 Last come the skills bundled with the session's model, from `models` in the config (ADR 0051). `openSession` reads both files through `loadModelRules` and matches `opts.agent` and `opts.model`, which already reflect a pick, an escalation or a fallback. These go on the list whatever the agent, so `startAgent` refuses to start one that can't limit skills. `modelSkillsLine` adds their own line to the instructions, worded so `instructionSkills` never reads it back. `pickFor` refuses a change to such an agent and model before anything changes. Setting the model on a live session changes neither its skills nor its instructions.
 
+Reviewers look for one of these that the worker skipped:
+
+1. **What it had.** When a worker's session starts, `openSession` saves its bundled skills as `given` in the task's `worker-skills.json`. A session with none clears the last one's.
+2. **What it opened.** `session.ts` puts `skill` on the `tool` event that completes a skill call. A failed call has none. `meter` adds the name to `opened` in the same file, which covers all the task's worker sessions. It's a file of its own because `step.json` isn't read after a full restart.
+3. **What reviewers get.** `runReviewers` adds a section before the diff, in the full prompt and the re-review prompt (`workerSkillsText` in `review.ts`). It gives each skill's name, whether it was opened, its description and the path to its `SKILL.md`, so a reviewer on any agent can read it. With nothing in `given`, there's no section.
+
 A prompt is plain text that the engine writes. It carries all the agent needs:
 
 - the task's **Brief** and **Spec**, and its **Owned paths**

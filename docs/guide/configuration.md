@@ -291,6 +291,7 @@ Every stage session on Claude's Haiku then gets both skills, on top of the ones 
 - The skills follow the model. After a model change, an escalation or a handover to a fallback reviewer, the next session gets the new model's skills. A session that switches model while it's open keeps the skills it started with.
 - Orbit reads both files each time a session starts. Entries merge by agent and model, and your personal file's entry wins. Give it `"skills": []` to turn a team entry off.
 - The skills must be in `~/.claude/skills` or the repo's `.claude/skills`, as above.
+- Reviewers check for skipped skills. Each reviewer is told which of these skills Orbit saw the worker open. A skipped one is a finding only when it left a real problem in the change, and the worker fixes it like any other finding.
 - Codex can't limit skills, so a session on a Codex model with an entry doesn't start. Changing a task to that model is refused, and `orbit doctor` fails its Skills line.
 - An entry with no `agent` or `model`, or with `skills` that isn't a list, is skipped with a warning. `orbit config --verbose` shows each entry and the file it came from.
 

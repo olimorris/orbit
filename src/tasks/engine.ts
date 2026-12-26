@@ -18,7 +18,7 @@ import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
-import { combine, trim, verdictText, checksText, latestVerdicts, stageFile, VERDICTS, type StageReview, type Verdict } from "./review.ts";
+import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
@@ -2118,13 +2118,18 @@ export class Engine {
     throw new Error(`The ${who} is read-only, but it moved the branch from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Look at the branch in ${watch.cwd}, then retry.`);
   }
 
-  /** Remembers which agent a session runs, and whether its turn reported tokens. */
+  /** Remembers which agent a session runs, whether its turn reported tokens, and the skills a worker opened. */
   private meter(grant: Grant, agent: AgentKind, onEvent: (e: AgentEvent) => void, stage = grant.role as string): (e: AgentEvent) => void {
     this.agents.set(grant, agent);
     const loop: Loop = { watch: new RepeatWatch((title) => isChecksCall(title) && this.checkRuns.waited(grant.task)), stage };
     this.loops.set(grant, loop);
     return (e) => {
       if (e.kind === "tokens") this.metered.add(grant);
+      if (e.kind === "tool" && e.skill && grant.role === "implement") {
+        const skill = e.skill;
+        try { saveWorkerSkills(this.store.dir(grant.task), ({ opened }) => ({ opened: [...new Set([...opened, skill])] })); }
+        catch (err) { logError("engine", "worker_skill", err, grant.task); }
+      }
       const hit = loop.watch.feed(e);
       if (hit && !loop.stop) {
         if (hit.act === "stop") loop.stop = hit; else loop.nudge ??= hit;
@@ -3235,10 +3240,12 @@ export class Engine {
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
     const shots = readShots(join(this.store.dir(task.id), "shots"));
     const shotsText = shots.length ? shots.map((s) => `- ${shotLabel(s)}: ${s.path}`).join("\n") : "None were handed in.";
+    // A worker runs in its worktree, so the repo's own skills are the ones there.
+    const skills = workerSkillsText(workerSkills(this.store.dir(task.id)), skillFolders(task.worktree!));
     const runs = reviewerSeats(stages, stage).map(async ({ name, ref: r }) => {
       const judged = saved?.done[name];
       if (judged) return judged;
-      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
+      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}${skills}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
       const slot = `${task.id} ${name}`;
       const spare = stage.fallback;
       const spareName = spare && refName(spare);
@@ -3282,7 +3289,7 @@ export class Engine {
           seat.task = task;
           const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
           prompt = since === undefined ? full
-            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}${skills}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
           log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
         } else {
           const holder = { task, stage: stage.name } as Reviewer;
@@ -3697,6 +3704,8 @@ export class Engine {
       // The caller doesn't hold the session yet, so a failed save has to close it here.
       // What it runs, with the real model name when the agent gives one. Saved on the task so the thread's header follows it.
       if (!this.moves.retired(task)) {
+        // For the reviewers. A worker with none clears the last one's.
+        if (role === "implement") saveWorkerSkills(this.store.dir(task.id), () => ({ given: bundled }));
         const name = liveModelName(opts.agent, session.options);
         const runs: Running = { stage, agent: opts.agent, ...(opts.model ? { model: opts.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(name ? { name } : {}) };
         this.store.patchModels(task.id, (m) => { (m.running ??= {})[label] = runs; });

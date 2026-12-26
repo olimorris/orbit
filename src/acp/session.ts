@@ -13,7 +13,7 @@ import pkg from "../../package.json";
 
 export type AgentEvent =
   | { kind: "text"; text: string }
-  | { kind: "tool"; id: string; title: string; status?: string; detail?: string; /** The ACP tool kind, such as "edit". */ toolKind?: string; /** What the agent sent as the call's input (ACP rawInput), when it sends one. */ input?: unknown; locations?: { path: string; line?: number | null }[] }
+  | { kind: "tool"; id: string; title: string; status?: string; detail?: string; /** The ACP tool kind, such as "edit". */ toolKind?: string; /** What the agent sent as the call's input (ACP rawInput), when it sends one. */ input?: unknown; locations?: { path: string; line?: number | null }[]; /** The skill this call opened. Set only on the update that completes it. */ skill?: string }
   /** The tokens in the context now, and the context window's size. size is 0 when the agent gives none. */
   | { kind: "usage"; used: number; size: number }
   /** Tokens one turn used, from the agent's reply to a prompt. Cache reads are kept apart: they don't count against budgets. */
@@ -44,11 +44,23 @@ export const filtersSkills = (kind: AgentKind) => isAgent(kind) && !!spec(kind).
 /** Where a stage session on an agent that limits skills finds them: the user's skills folder, then the repo's. */
 export const skillFolders = (repo: string, user = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")) => [join(user, "skills"), join(repo, ".claude/skills")];
 
-/** Whether a skills folder has this skill. Claude's `skills` option matches the folder's name or the `name` in its SKILL.md. */
-function hasSkill(dir: string, name: string): boolean {
+/** The skill a tool call's title says it opens. Claude's adapter titles its Skill tool this way once it has the call's input. */
+const openedSkill = (title?: string) => /^Load skill: (.+)$/.exec(title ?? "")?.[1];
+
+/** The SKILL.md of this skill, from the first folder that has it. Undefined when none does. */
+export function skillFile(name: string, folders: string[]): string | undefined {
+  for (const dir of folders) {
+    const entry = skillEntry(dir, name);
+    if (entry !== undefined) return join(dir, entry, "SKILL.md");
+  }
+  return undefined;
+}
+
+/** This skill's own folder in a skills folder. Claude's `skills` option matches the folder's name or the `name` in its SKILL.md. */
+function skillEntry(dir: string, name: string): string | undefined {
   let entries: string[] = [];
-  try { entries = readdirSync(dir); } catch { return false; }
-  return entries.some((entry) => {
+  try { entries = readdirSync(dir); } catch { return undefined; }
+  return entries.find((entry) => {
     try {
       const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(join(dir, entry, "SKILL.md"), "utf8"))?.[1] ?? "";
       return entry === name || /^name:[ \t]*(.*?)[ \t\r]*$/m.exec(front)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") === name;
@@ -62,7 +74,7 @@ function hasSkill(dir: string, name: string): boolean {
  */
 export function skillProblem(name: string, agents: AgentKind[], folders: string[]): string | undefined {
   if (name.includes(":")) return "it comes from a plugin, and stage agents start with plugins off";
-  if (!agents.some(filtersSkills) || folders.some((dir) => hasSkill(dir, name))) return undefined;
+  if (!agents.some(filtersSkills) || skillFile(name, folders)) return undefined;
   return `it isn't in ${folders.join(" or ")}`;
 }
 
@@ -720,8 +732,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         seen.add(u.toolCallId);
         if (u.title) titles.set(u.toolCallId, u.title);
         const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
+        const skill = u.status === "completed" && filtersSkills(kind) ? openedSkill(titles.get(u.toolCallId)) : undefined;
         note(first ? "tool_call" : "tool_update", { id: u.toolCallId, name: u.title, status: u.status, ...(detail ? { detail } : {}) });
-        emit({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}) });
+        emit({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}), ...(skill ? { skill } : {}) });
       }
       else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); emit({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
       else if (u.sessionUpdate === "available_commands_update") commands(u.availableCommands);
