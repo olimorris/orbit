@@ -416,7 +416,7 @@ At `hands-off` two things change:
 
 These come to you at once at every level:
 
-- A block no move can clear: a spent task budget, a usage limit, an outside error past its retries, a failed `worktreeSetup` or no send-backs left.
+- A block no move can clear: a spent task budget, a usage limit with no reset time Orbit can read, an outside error past its retries, a failed `worktreeSetup` or no send-backs left.
 - The orchestrator's question, or a plan question.
 - A stage you approve, or a spec that reaches you.
 - A warning that your uncommitted edits were [left in a git stash](merging.md#your-local-branch-after-a-merge) after a merge.
@@ -496,7 +496,16 @@ stages:
     checkRetries: 1    # reruns of a failed check before it goes back to the worker. The default is 1
 ```
 
-`stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default, and then a reviewer that hits its usage limit or quota blocks the task. With it set, Orbit opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Later reviews of that task stay on the fallback until Orbit restarts. If the fallback hits a limit too, the task blocks, and a retry starts with the reviewer again. Only reviewers have a fallback.
+`stages.review.fallback` names one agent, with an optional `model` and `effort`, the same as a reviewer. It's unset by default. With it set, when a reviewer hits its usage limit or quota, Orbit opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex`. Only reviewers have a fallback.
+
+Orbit reads the reset time in the limit message, such as `Resets in 1h8m14s` or `resets 11pm (Europe/London)`. It remembers it for every task, for that agent and model alone, in `.orbit/state/limits.json`:
+
+- **Until the reset**, every review by that agent and model goes straight to the fallback. After it, reviews go back to the reviewer.
+- **With no fallback, or with the fallback limited too**, the task waits, and says so: `Antigravity is out of quota until 19:54`. It holds no worker. Orbit runs the review again when the first of the two is due back. If several reviewers are held up, it waits until all of them have an agent to go to.
+- **While it waits**, it's in Needs you, with no signal while other work runs. Retry to try the reviewer now, change its model with `/model`, or drop the task.
+- **With no time in the message**, the task's later reviews stay on the fallback until Orbit restarts. With no fallback to go to either, the task blocks, and a retry starts with the reviewer again.
+
+The fallback can be one of the stage's reviewers. It then judges twice, in two separate sessions, and both verdicts are saved. Both come from the same model, so you lose the second opinion.
 
 When a `done.checks` command fails after a worker's build, Orbit first finds out whether the task broke it. It reruns the command up to `done.checkRetries` times (default 1). If it still fails, Orbit runs it on a clean checkout of the commit the task started from, set up with your `worktreeSetup` commands, and removes the checkout afterwards. There are three outcomes:
 

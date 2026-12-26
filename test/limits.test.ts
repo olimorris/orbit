@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { limitError, limitOf, usageLimit, UsageLimitError } from "../src/acp/limits.ts";
+import { limitError, limitOf, resetTime, usageLimit, UsageLimitError } from "../src/acp/limits.ts";
 
 test("spots Claude's usage limit message", () => {
   expect(usageLimit("You've hit your 5-hour limit · resets 12:40pm (Europe/London)")).toBe("You've hit your 5-hour limit · resets 12:40pm (Europe/London)");
@@ -64,4 +64,50 @@ test("spots the other ways Claude and Codex say the plan is used up, as a reply 
     expect(limitError(`Internal error: ${said}`)).toBe(true);
     expect(usageLimit(`I added a test for "${said}"`)).toBeUndefined();
   }
+});
+
+const at = (iso: string) => Date.parse(iso);
+const NOW = at("2026-12-26T18:46:00Z");
+
+test("reads a reset time given as a wait", () => {
+  expect(resetTime(QUOTA, NOW)).toBe(NOW + ((60 + 8) * 60 + 14) * 1000);
+  expect(resetTime("Individual quota reached. Resets in 45s", NOW)).toBe(NOW + 45_000);
+  expect(resetTime("Individual quota reached. Resets in 2d 3h.", NOW)).toBe(NOW + 51 * 3_600_000);
+});
+
+test("reads a reset time given as a clock time, in the named zone", () => {
+  const read = (when: string, now = NOW) => resetTime(`You've hit your 5-hour limit · resets ${when}`, now);
+  expect(read("11pm (Europe/London)")).toBe(at("2026-12-26T23:00:00Z"));
+  expect(read("11pm (America/New_York)")).toBe(at("2026-12-27T04:00:00Z"));
+  expect(read("12:40pm (Europe/London)")).toBe(at("2026-12-27T12:40:00Z"));
+  expect(read("12am (UTC)")).toBe(at("2026-12-27T00:00:00Z"));
+  // Summer time starts in between: 9am there is an hour earlier in UTC than the day before.
+  expect(read("9am (Europe/London)", at("2026-03-28T20:00:00Z"))).toBe(at("2026-03-29T08:00:00Z"));
+});
+
+test("reads a clock time with no zone as local time", () => {
+  const now = new Date(2026, 11, 26, 9, 0).getTime();
+  expect(resetTime("You've hit your 5-hour limit · resets 12:40pm", now)).toBe(new Date(2026, 11, 26, 12, 40).getTime());
+});
+
+test("a clock time that passed less than 5 minutes ago means now, not tomorrow", () => {
+  const read = (now: string, when = "12:40pm") => resetTime(`You've hit your 5-hour limit · resets ${when} (UTC)`, at(now));
+  expect(read("2026-12-26T12:44:59Z")).toBe(at("2026-12-26T12:44:59Z"));
+  expect(read("2026-12-26T12:45:00Z")).toBe(at("2026-12-27T12:40:00Z"));
+  expect(read("2026-12-27T00:01:00Z", "11:59pm")).toBe(at("2026-12-27T00:01:00Z"));
+});
+
+test("a message with no time, or one that isn't sure, gives none", () => {
+  for (const said of [
+    "Quota exceeded. Check your plan and billing details.",
+    "You've hit your 5-hour limit",
+    "You've reached your weekly limit · resets Mon 9am",
+    "You've reached your weekly limit · resets Dec 29, 9am",
+    "You've reached your weekly limit · resets 9am on Dec 29",
+    "You've reached your weekly limit · resets 9am, Dec 29",
+    "You've hit your 5-hour limit · resets 13:40pm",
+    "You've hit your 5-hour limit · resets 11pm (Mars/Olympus)",
+    "Individual quota reached. Resets in 3 weeks",
+    "Individual quota reached. Resets in 2d or so",
+  ]) expect([said, resetTime(said, NOW)]).toEqual([said, undefined]);
 });

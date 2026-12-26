@@ -9,7 +9,8 @@ import { BOT_FILE, parseBotRecord } from "../merge/bot.ts";
 import { parseWaivers } from "./spec.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
-import type { GateEvidence, Task, TaskStore } from "./store.ts";
+import { AGENTS } from "../acp/agents.ts";
+import type { GateEvidence, Limited, Task, TaskStore } from "./store.ts";
 
 /** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
 export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question" | "warning";
@@ -80,6 +81,13 @@ export function movesText(task: Task): string {
  * ADR's. A task it neither moves nor asks about goes to the user as the card it would have been.
  */
 export const DECIDES = `This one comes to you first, and you decide it for the user. It's routine when a move you have answers it, the answer stays inside the approved spec and brief, and it can be undone before merge. Then make the move. If it isn't routine, call ask_user. If you do neither, it goes to the user.`;
+
+/** Why a review waits, in your local time. A time on another day names the day. */
+export function limitedNote({ agent, until }: Limited, now = Date.now()): string {
+  const at = new Date(until);
+  const day = at.toDateString() === new Date(now).toDateString() ? "" : at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + " ";
+  return `${AGENTS[agent].label} is out of quota until ${day}${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+}
 
 /**
  * Whether nothing is working or able to start. A task that's blocked or waiting on the user isn't busy, and nor is one
@@ -171,6 +179,12 @@ export class Moves {
     if (saved && !("owned" in patch)) task.owned = saved.owned;
     // A task can be prioritised while its spec agent drafts, so an older copy never loses its place in line.
     if (saved && !("priority" in patch)) task.priority = saved.priority;
+    // Your retry or a model change can end a wait while the queue holds an older copy.
+    if (saved && !("limited" in patch)) task.limited = saved.limited;
+    if (saved && !("tryLimited" in patch)) task.tryLimited = saved.tryLimited;
+    // The wait ends when the task starts or stops. What takes over from its card is the caller's, except a start.
+    const waited = !!task.limited && patch.status !== undefined && patch.status !== "queued";
+    if (waited) patch = { ...patch, limited: undefined };
     // A spec review can be asked for while the spec agent drafts, and nothing takes it back.
     if (saved?.reviewSpec) task.reviewSpec = true;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
@@ -187,6 +201,7 @@ export class Moves {
     if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
     this.d.on.task({ ...task });
     if (closed) this.d.on.answered?.(task.id, "Orbit moved the task on, so the question is closed.", "orbit");
+    if (waited && task.status === "working") this.d.on.answered?.(task.id, "Orbit is trying the review again", "orbit", false);
     this.saved({ ...task });
     return true;
   }
@@ -237,6 +252,19 @@ export class Moves {
     };
     this.stopped(task, post, `${task.id} is blocked at ${task.stage}: ${note}`, o.wake ?? true, o.final);
     return true;
+  }
+
+  /**
+   * The review waits for a usage limit to reset: the task is queued, and Orbit starts it when it's due (ADR 0056). Its card
+   * is for a retry before then, or a drop. Nothing stopped, so the orchestrator isn't woken.
+   */
+  async waitForQuota(task: Task, limited: Limited) {
+    const note = limitedNote(limited);
+    if (!(await this.update(task, { stage: "review", status: "queued", limited, note }))) return;
+    log("engine", "waiting_for_quota", { ...limited }, task.id);
+    this.d.on.thread?.(task.id, note, task.stage);
+    this.quotaCard(task, note);
+    this.d.on.notice(`${task.id}'s review waits: ${note}.`);
   }
 
   /**
@@ -333,7 +361,7 @@ export class Moves {
 
   /**
    * Posts again what a stopped task waits with, as cards aren't saved: its open question, else its warning, else the
-   * card of a task that was blocked or waiting on you. A spec card is the caller's. A halted task has no card of its own. A restored block
+   * card of a task that was blocked, waiting on you or waiting for a usage limit. A spec card is the caller's. A halted task has no card of its own. A restored block
    * counts as told.
    */
   async restore(task: Task) {
@@ -342,7 +370,9 @@ export class Moves {
     const warning = this.d.store.warning(task.id);
     if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text, true);
     else if (warning !== undefined) this.warningCard(task, warning, true);
-    else if (task.status === "blocked") {
+    else if (task.status === "queued") {
+      if (task.limited) this.quotaCard(task, limitedNote(task.limited), true);
+    } else if (task.status === "blocked") {
       if (!task.halted) this.blockedCard(task, false, true);
     } else if (task.status === "needs-you" && task.stage === "merge" && task.pr) {
       this.heldCard(task, await this.heldMessage(task), true);
@@ -425,6 +455,12 @@ export class Moves {
   private blockedCard(task: Task, again: boolean, restored = false) {
     this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
       summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] }, restored);
+  }
+
+  /** It sends no signal while other work runs: Orbit retries by itself. */
+  private quotaCard(task: Task, note: string, restored = false) {
+    this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - out of quota`,
+      summary: `${note}.\n\nOrbit then tries the review again by itself. Retry to try it now. Or drop the task.`, actions: ["retry", "drop"], waits: true }, restored);
   }
 
   private reviewCard(task: Task, stage: Stage, title: string, summary: string, restored = false) {

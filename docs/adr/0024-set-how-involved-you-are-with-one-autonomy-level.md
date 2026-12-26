@@ -3,7 +3,7 @@ date: 2026-12-11
 topics: ["orchestrator", "config", "merging"]
 paths: ["src/config/autonomy.ts", "src/config/workflow.ts", "src/merge/gate.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/runtime.ts", "src/commands/config.ts", "src/tui/recipient.ts", "prompts/orchestrator.md"]
 amends: [10, 22]
-amended_by: [29, 31, 32, 34, 40, 46]
+amended_by: [29, 31, 32, 34, 40, 46, 56]
 ---
 # Set how involved you are with one autonomy level
 
@@ -116,7 +116,7 @@ At every level:
 - A plan question.
 - A spec or stage whose `advance` is `approve`.
 - A spec or task question that isn't routine.
-- A block no move can clear: a spent budget, a usage limit, an outside error past its retries, a failed `worktreeSetup`, or no send-backs left.
+- A block no move can clear: a spent budget, a usage limit, an outside error past its retries, a failed `worktreeSetup`, or no send-backs left. [ADR 0056](0056-wait-out-a-reviewers-usage-limit.md) changes this for a reviewer's usage limit: when its reset time is known, the task waits and retries by itself.
 - What stops the whole run: the run budget, a halt, a config that won't load.
 
 #### How you see what was decided

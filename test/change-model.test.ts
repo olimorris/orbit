@@ -304,7 +304,7 @@ test("a reviewer at its usage limit still goes to the fallback, and a newer pick
   // The older pick doesn't pull it back to the agent that hit its limit.
   await until(() => spare.prompts.length === 2);
   await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "sonnet" });
-  // The fallback's own limit would block the task. The pick that waits reviews instead.
+  // The fallback's own limit would make the task wait. The pick that waits reviews instead.
   a.end(spare, limit());
   expect((await a.turn("claude/opus", 3)).o.model).toBe("sonnet");
   expect(h.thread.filter((l) => l.includes("usage limit"))).toHaveLength(1);
@@ -527,7 +527,7 @@ function limitedStart(a: ReturnType<typeof agents>, model: string, before: () =>
   return started;
 }
 
-for (const fallback of [true, false]) test(`a picked reviewer that hits its usage limit while starting is started once, then ${fallback ? "goes to the fallback" : "blocks with no fallback"}`, async () => {
+for (const fallback of [true, false]) test(`a picked reviewer that hits its usage limit while starting is started once, then ${fallback ? "goes to the fallback" : "waits with no fallback"}`, async () => {
   const a = agents(), started = limitedStart(a, "haiku");
   const h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }], ...(fallback ? { reviewFallback: { agent: "codex", model: "spare" } } : {}) });
   await make(h);
@@ -539,8 +539,8 @@ for (const fallback of [true, false]) test(`a picked reviewer that hits its usag
     await until(() => worker.prompts.length === 2);
     expect(worker.prompts[1]).toContain("claude/opus: ok");
   } else {
-    await until(() => h.tasks.get("T1")?.status === "blocked");
-    expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+    await until(() => h.tasks.get("T1")?.limited);
+    expect(h.tasks.get("T1")).toMatchObject({ stage: "review", status: "queued", note: expect.stringContaining("Claude is out of quota until ") });
   }
   expect(started).toEqual(fallback ? ["haiku", "spare"] : ["haiku"]);
 });
