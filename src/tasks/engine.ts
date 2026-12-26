@@ -3225,6 +3225,21 @@ export class Engine {
       const key = reviewerKey(stage.name, name);
       /** A pick waits for this reviewer's next session. One on the fallback stays there: only a new pick moves it. */
       const owed = () => !this.fallen.has(slot) && this.owesPick(task.id, key, name);
+      /**
+       * Whether a usage limit leaves this review another agent to go to, without using up a try. The limit was the old
+       * model's, so a pick that waits comes first. Otherwise the first limit hands the review to the fallback. The
+       * fallback's own limit blocks the task, and a retry starts with the reviewer again.
+       */
+      const movesOn = (limit: string | undefined, waiting: boolean) => {
+        if (this.reload.closing || limit === undefined) return false;
+        if (waiting) return true;
+        if (!spare || this.fallen.delete(slot)) return false;
+        this.fallen.add(slot);
+        log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, limit }, task.id);
+        this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
+        this.threadLine(task, `Review by ${name}: ${handed}`);
+        return true;
+      };
       const first = open.get(name)?.seat;
       for (let attempt = first?.join ? (first.flow as ReviewFlow).attempt : 0; attempt < 2; attempt++) {
         let seat = open.get(name);
@@ -3247,10 +3262,21 @@ export class Engine {
           const holder = { task, stage: stage.name } as Reviewer;
           holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
           if (spare) await this.store.write(task.id, FALLBACKS, JSON.stringify(this.fallenOf(task.id)));
-          const opened = await this.openSession(task, stage.name, "review", name, {
-            cwd: task.worktree!, ...this.role((this.fallen.has(slot) && spare) || this.store.models(task.id).picks?.[key] || r, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), agentsRule(task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
+          const pick = () => this.store.models(task.id).picks?.[key];
+          const ref = (this.fallen.has(slot) && spare) || pick() || r;
+          let opened: Awaited<ReturnType<Engine["openSession"]>>;
+          try { opened = await this.openSession(task, stage.name, "review", name, {
+            cwd: task.worktree!, ...this.role(ref, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), agentsRule(task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
             onEvent: this.reviewEvents(holder),
-          });
+          }); }
+          catch (e) {
+            // An agent can hit its limit before its first prompt, as it proves its guard. What it runs is saved only once
+            // it has started, so owed() would count the pick that just failed. Only one made since then waits.
+            const picked = pick();
+            if (!movesOn(limitOf(e), !this.fallen.has(slot) && !!picked && !sameRun(ref, picked))) throw e;
+            attempt--;
+            continue;
+          }
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
           seat = holder;
           open.set(name, seat);
@@ -3264,18 +3290,7 @@ export class Engine {
           if (this.reload.handedOver(e)) throw e;
           open.delete(name); seat.seat.session.close();
           const limit = limitOf(e);
-          // The limit was the old model's, and a pick is waiting: it reviews instead, without using up a try.
-          if (!this.reload.closing && limit !== undefined && owed()) { attempt--; continue; }
-          // The first limit hands the review to the fallback, without using up a try. The fallback's own limit blocks the
-          // task, and a retry starts with the reviewer again.
-          if (!this.reload.closing && limit !== undefined && spare && !this.fallen.delete(slot)) {
-            this.fallen.add(slot);
-            log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, limit }, task.id);
-            this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${handed}`, status: "in_progress" });
-            this.threadLine(task, `Review by ${name}: ${handed}`);
-            attempt--;
-            continue;
-          }
+          if (movesOn(limit, owed())) { attempt--; continue; }
           // A usage limit and a spent budget aren't the reviewer's failure, and quitting isn't one either.
           if (this.reload.closing || limit !== undefined || e instanceof BudgetError || e instanceof Paused) throw e;
           failure = String(e instanceof Error ? e.message : e);

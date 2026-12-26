@@ -451,6 +451,49 @@ test("switching the task's lifecycle clears its picks", async () => {
   await until(() => h.cards.length === 2);
 });
 
+/** Reviewer sessions on `model` hit their usage limit as they start, once `before` has run. Any past the 5th fail another way, so a loop ends. */
+function limitedStart(a: ReturnType<typeof agents>, model: string, before: () => Promise<unknown> = async () => {}) {
+  const start = a.start, started: (string | undefined)[] = [];
+  a.start = async (o) => {
+    if (o.role !== "review") return start(o);
+    started.push(o.model);
+    if (started.length > 5) throw new Error("started too often");
+    if (o.model !== model) return start(o);
+    await before();
+    throw new UsageLimitError("claude", "You've hit your 5-hour limit · resets 12:40pm");
+  };
+  return started;
+}
+
+for (const fallback of [true, false]) test(`a picked reviewer that hits its usage limit while starting is started once, then ${fallback ? "goes to the fallback" : "blocks with no fallback"}`, async () => {
+  const a = agents(), started = limitedStart(a, "haiku");
+  const h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }], ...(fallback ? { reviewFallback: { agent: "codex", model: "spare" } } : {}) });
+  await make(h);
+  const worker = await a.turn("worker");
+  await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "haiku" });
+  await a.build(worker);
+  if (fallback) {
+    await a.judge(await a.turn("claude/opus"), "changes");
+    await until(() => worker.prompts.length === 2);
+    expect(worker.prompts[1]).toContain("claude/opus: ok");
+  } else {
+    await until(() => h.tasks.get("T1")?.status === "blocked");
+    expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  }
+  expect(started).toEqual(fallback ? ["haiku", "spare"] : ["haiku"]);
+});
+
+test("a pick made while a reviewer starts reviews instead, when that start hits its usage limit", async () => {
+  const a = agents();
+  const started = limitedStart(a, "opus", () => h.engine.changeModel("T1", OPUS, { agent: "claude", model: "sonnet" }));
+  const h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }], reviewFallback: { agent: "codex", model: "spare" } });
+  await make(h);
+  await a.build(await a.turn("worker"));
+  expect((await a.turn("claude/opus")).o.model).toBe("sonnet");
+  expect(started).toEqual(["opus", "sonnet"]);
+  expect(h.thread.filter((l) => l.includes("usage limit"))).toEqual([]);
+});
+
 test("a reviewer that fails twice points to /model, not to a new task, and can be changed then", async () => {
   const a = agents(), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }] });
   await make(h);

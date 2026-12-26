@@ -811,6 +811,68 @@ test("with no fallback, a reviewer on its usage limit blocks the task", async ()
   expect(opened).toHaveLength(1);
 });
 
+/** Reviewers on claude fail as their session starts, before any prompt. So does the fallback, codex, when spareLimited is set. */
+function limitedStarts(error: () => Error = () => new UsageLimitError("claude", "You've hit your 5-hour limit · resets 12:40pm"), spareLimited = false) {
+  const base = fakeAgents({ write: ["src/a.ts"] });
+  const started: (string | undefined)[] = [], prompted: (string | undefined)[] = [];
+  const agents: StartAgent = async (o) => {
+    if (o.role !== "review") return base(o);
+    started.push(o.agent);
+    if (o.agent === "claude") throw error();
+    if (spareLimited) throw new UsageLimitError("codex", "Quota exceeded.");
+    const real = await base(o);
+    return { ...real, async prompt(text: string) { prompted.push(o.agent); return real.prompt(text); } };
+  };
+  return { agents, started, prompted };
+}
+
+// The supervisor passes a start's error on as plain text, so both forms count.
+for (const [form, error] of [["", undefined], [", as the supervisor's plain text", () => new Error("Claude usage limit: You've hit your 5-hour limit")]] as const) test(`a reviewer that hits its usage limit while starting is handed to the fallback${form}`, async () => {
+  const { agents, started, prompted } = limitedStarts(error);
+  const thread: string[] = [];
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, thread, withFallback);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "done");
+  expect(started).toEqual(["claude", "codex"]);
+  expect(prompted).toEqual(["codex"]);
+  expect(thread.filter((l) => l.includes("usage limit"))).toEqual(["T1: Review by claude/opus: usage limit, handed to codex"]);
+  expect(JSON.parse((await h.store.read("T1", "review.json"))!)).toMatchObject([{ reviewer: "claude/opus", verdict: "approve" }]);
+});
+
+test("a fallback that hits its usage limit while starting blocks the task with that limit", async () => {
+  const { agents, started } = limitedStarts(undefined, true);
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], withFallback);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "blocked");
+  expect(h.tasks.get("T1")?.note).toBe("Codex usage limit: Quota exceeded.");
+  expect(started).toEqual(["claude", "codex"]);
+});
+
+test("with no fallback, a reviewer that hits its usage limit while starting blocks the task", async () => {
+  const { agents, started } = limitedStarts();
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, [], { reviewers: withFallback.reviewers });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "blocked");
+  expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  expect(started).toEqual(["claude"]);
+});
+
+test("a reviewer that can't start for another reason blocks the task with it, and never goes to the fallback", async () => {
+  const { agents, started, prompted } = limitedStarts(() => new Error("The guard didn't block the test write."));
+  const thread: string[] = [];
+  const h = harness(await tempRepo(), agents, 3, undefined, {}, offline, thread, withFallback);
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await h.reach("T1", "blocked");
+  expect(h.tasks.get("T1")?.note).toContain("The guard didn't block the test write.");
+  expect(started).toEqual(["claude"]);
+  expect(prompted).toEqual([]);
+  expect(thread.filter((l) => l.includes("handed to"))).toEqual([]);
+});
+
 test("a handed-in step goes through when the reply mentions a limit", async () => {
   const base = fakeAgents({ write: ["src/a.ts"] });
   const agents: StartAgent = async (o) => {
