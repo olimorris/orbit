@@ -20,7 +20,7 @@ Hand a coding agent a long job and it decides for itself when it's done. You fin
 
 - :factory: Drives every task from spec to merge
 - :vertical_traffic_light: Moves a task on only when checks run by code pass
-- :robot: Mixes agents across roles - build with Claude, design with Codex, review with Antigravity
+- :robot: Mixes agents over the [Agent Client Protocol](https://agentclientprotocol.com) - build with Claude, design with Codex, review with Antigravity
 - :lock: Keeps each worker to the paths it owns
 - :raising_hand: Brings you the decisions that need you
 - :jigsaw: Lets each repo set its own stages, reviewers, and merge rules
@@ -66,7 +66,7 @@ See the whole run in the Orbit tab, with each task on the ring for its stage:
 
 ## :mag: How it works
 
-Orbit is a terminal app, built with Bun and TypeScript, that runs your agents over the [Agent Client Protocol](https://agentclientprotocol.com). You plan with one agent, the orchestrator, and it splits the plan into tasks. For each task, a spec agent writes the acceptance criteria, a worker builds it in its own git worktree, and reviewers judge the change. Only Orbit's code commits, pushes, and merges, and by default no PR merges until you approve it. Orbit keeps its state in plain files in your repo's `.orbit` folder.
+Orbit is a terminal app, built with Bun and TypeScript, that runs your agents. You plan with one agent, the orchestrator, and it splits the plan into tasks. For each task, a spec agent writes the acceptance criteria, a worker builds it in its own git worktree, and reviewers judge the change. Only Orbit's code commits, pushes, and merges, and by default no PR merges until you approve it. Orbit keeps its state in plain files in your repo's `.orbit` folder.
 
 To run Orbit from source or work on it, read the [development guide](docs/development.md).
 
