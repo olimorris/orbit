@@ -970,6 +970,22 @@ test("a state check that fails changes nothing, and the next asks again", async 
   await h.check(() => h.done("T1"));
 });
 
+test("no second state check starts while one runs", async () => {
+  const h = await watched([]);
+  await h.wait(1);
+  let calls = 0;
+  const answer = Promise.withResolvers<void>();
+  h.forge.states = async (_c, prs) => { calls++; await answer.promise; return new Map(prs.map((pr) => [pr, { state: "OPEN" }])); };
+  const stop = h.stage.watchStates(5, () => true);
+  await settle(() => calls === 1);
+  await Bun.sleep(100);
+  stop();
+  answer.resolve();
+  // Batches run one at a time, so a second check would only have queued one. Any that did has run once this settles.
+  await (h.stage as unknown as { finishing: Promise<unknown> }).finishing;
+  expect(calls).toBe(1);
+});
+
 test("a state check asks nothing with no PR waiting, under a halt or while draining", async () => {
   const none = await watched([1]);
   await none.wait(1, "working");

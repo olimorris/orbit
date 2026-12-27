@@ -231,6 +231,49 @@ test("a result on an older head is never used", async () => {
   expect(stuck.result).toMatchObject({ merged: false, reasons: [{ why: "bot-silent", state: "missing" }] });
 });
 
+/** One merge attempt after pushing `new`. Each reading of the PR is the next of `views`, and the last one repeats. */
+async function afterPush(views: { sha?: string; bot: State }[], wait: { total: number; every: number }) {
+  let n = 0;
+  const slept: number[] = [], merged: string[] = [], asked: string[] = [];
+  const forge: Forge = {
+    open: async () => PR, required: async () => ["ci"], close: async () => undefined, merge: async (_c, _p, sha) => { merged.push(sha); return undefined; },
+    view: async () => {
+      const v = views[Math.min(n++, views.length - 1)]!;
+      return { state: "OPEN", sha: v.sha, base: "main", checks: [{ name: "ci", state: "pass" }, ...(v.bot === "missing" ? [] : [{ name: "Bot Review", state: v.bot }])] };
+    },
+  };
+  const result = await attemptMerge({
+    repo: await tmp(), task: "T1", pr: PR, merge: { ...defaultMerge, maxRisk: "high", reviewBot: bot }, forge, risk: "low", reviewed: true, changes: async () => [], runStart: 0, head: "new",
+    wait, sleep: async (ms) => { slept.push(ms); }, botFailed: async (head) => { asked.push(head); return { send: [finding] }; },
+  });
+  return { result, merged, asked, slept: slept.reduce((a, b) => a + b, 0) };
+}
+
+for (const [how, before] of [
+  ["after GitHub showed the pushed head", [{ sha: "new", bot: "pending" }]],
+  ["after GitHub showed the old head, then the pushed one", [{ sha: "old", bot: "pass" }, { sha: "new", bot: "pending" }]],
+  ["when GitHub never showed the pushed head", [{ sha: "old", bot: "pass" }]],
+] as [string, { sha: string; bot: State }[]][]) {
+  test(`the bot's result on a newer push is used, ${how}`, async () => {
+    const wait = { total: 50, every: 1 };
+    const passed = await afterPush([...before, { sha: "newer", bot: "pending" }, { sha: "newer", bot: "pass" }], wait);
+    expect(passed).toMatchObject({ result: { merged: true, sha: "newer" }, merged: ["newer"], asked: [], slept: before.length + 1 });
+    const failed = await afterPush([...before, { sha: "newer", bot: "pending" }, { sha: "newer", bot: "fail" }], wait);
+    expect(failed).toMatchObject({ result: { findings: [finding], head: "newer" }, merged: [], asked: ["newer"], slept: before.length + 1 });
+  });
+}
+
+test("a first reading with no head doesn't make the old head look like a newer push", async () => {
+  const r = await afterPush([{ bot: "missing" }, { sha: "old", bot: "pass" }], { total: 5, every: 1 });
+  expect(r).toMatchObject({ result: { merged: false, reasons: [{ why: "bot-silent", state: "missing" }] }, merged: [], slept: 5 });
+});
+
+test("the waits for the pushed head and for the bot share one limit", async () => {
+  const old = { sha: "old", bot: "pass" as const };
+  const r = await afterPush([old, old, old, old, { sha: "new", bot: "pending" }], { total: 100, every: 10 });
+  expect(r).toMatchObject({ result: { merged: false, reasons: [{ why: "bot-silent", state: "pending" }] }, merged: [], slept: 100 });
+});
+
 test("only the configured login's comments count, whatever its case", () => {
   expect(botComments(bot, [finding, human, lookalike])).toEqual([finding]);
   expect(botComments({ ...bot, login: "Some-Bot[bot]" }, [finding])).toEqual([finding]);
