@@ -12,6 +12,7 @@ Look before you ask. Read:
 - The git history: how many people commit, and how they word commit messages.
 - Any Orbit config: `.orbit/workflow.yaml`, `.orbit/config.json` and the user's personal `~/.config/orbit/config.json`. The personal file wins over the repo's.
 - The skills in {{skill-folders}}. Each skill is a folder with a `SKILL.md`. Its description is enough to judge it by. A folder may not exist.
+- The skills in the user's installed Claude Code plugins. Run `claude plugin list --json`. Each entry has an `id`, such as `plugin@marketplace`, and its folder in `readFromFolder` or `installPath`. Judge its skills by their descriptions too. Skip an entry with no folder, or with a `projectPath` outside this repo: it can't be used here. If the command fails, suggest no plugin skills.
 
 ## 2. Read the options
 
@@ -50,10 +51,19 @@ Start from it. Suggest only what should change, say why, and keep the rest, comm
 ### Skills
 
 - Keep the list short, and give a reason for each skill. Each one costs tokens in every session that gets it. None is a good answer.
-- Suggest only skills you found in the two folders above. Never suggest one that comes from a plugin: stage agents don't get those.
+- Suggest only skills you found in the two folders above, or in an installed plugin that can be used in this repo.
 - Give none to a role that can run on Codex, because its session then won't start. Check every agent the role can use, its `escalate` or `fallback` agent included. An entry in `skills` with no `roles` reaches every stage role, so check them all.
 - Put skills a team should share in the stage's `instructions.skills` in `.orbit/workflow.yaml`. Put personal ones in `skills` in `.orbit/config.json`.
 - When a shared skill is only in the user's own folder, say so: teammates won't have it. Suggest they commit it to the repo's folder.
+
+A plugin's skill needs its plugin turned on. Plugins are off for stage agents unless the config names them.
+
+- Suggest a plugin only for the roles that need its skill, and turn it on only once the user agrees.
+- Tell the user what they're agreeing to: the whole plugin loads, not only that skill. All its skills are on, and its hooks run code as the user, which Orbit doesn't control.
+- Give no plugin to a role that can run on any agent other than Claude, because its session then won't start. Check every agent the role can use, as above.
+- The entry goes in `plugins` in `.orbit/config.json`: `"plugins": [{ "name": "plugin@marketplace", "roles": ["worker"] }]`. Always write `roles` out. Without it, all four roles get the plugin: `spec`, `report`, `worker` and `reviewer`.
+- The entry turns on all the plugin's skills, so they need no `skills` entry. If you do name one in `skills`, as `plugin:skill`, put both entries in the same `update_config` proposal, so the user confirms one diff.
+- Never put a plugin's skill in `.orbit/workflow.yaml`. That file can't turn the plugin on, so sessions would stop for teammates who don't have it on.
 
 ## 5. Propose the files
 

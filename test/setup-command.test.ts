@@ -91,6 +91,18 @@ test("/setup shows as your message and sends the guidance in that turn only", as
   expect(JSON.stringify(r.model.state.items)).not.toContain("Plan this repo's Orbit config");
 });
 
+test("/setup tells the orchestrator how to suggest a plugin's skill", async () => {
+  const o = orchestrator();
+  const r = await open(await repo(), await temp(), o.start);
+  await r.say("/setup");
+  const said = o.prompts[0]!;
+  expect(said).toContain("`claude plugin list --json`");
+  expect(said).toContain('`"plugins": [{ "name": "plugin@marketplace", "roles": ["worker"] }]`');
+  expect(said).toContain("turn it on only once the user agrees");
+  expect(said).toContain("Never put a plugin's skill in `.orbit/workflow.yaml`");
+  expect(said).not.toContain("Never suggest one that comes from a plugin");
+});
+
 test("/setup leaves an open plan question open, and says so", async () => {
   const o = orchestrator();
   const r = await open(await repo(), await temp(), o.start);

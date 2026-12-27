@@ -26,11 +26,13 @@ Commit only `workflow.yaml`. `orbit init` adds `.orbit/config.json` and `.orbit/
 
 `orbit init` writes the same starting files in every repo. `/setup` fits them to yours. It works without `orbit init` too.
 
-1. The orchestrator reads the repo: its language, tests, CI, contributor rules, any Orbit config and your skills.
+1. The orchestrator reads the repo: its language, tests, CI, contributor rules, any Orbit config, your skills and the skills in your installed Claude Code plugins.
 2. It asks what it couldn't work out, one question at a time, such as whether you work alone.
 3. It suggests a config in the chat, with a reason for each choice. Push back until you're happy with it.
 4. It proposes each file as a diff. Orbit writes the file only when you pick yes.
 5. It says what takes effect now and what needs `/reload`. Commit `workflow.yaml` yourself.
+
+It may suggest a [plugin](configuration.md#plugins) when one of its skills fits a stage. The whole plugin loads, hooks included, so it goes on only if you agree, and only for the roles that need it.
 
 Run `/setup` again whenever you want to rethink the config. It starts from the one you have, and suggests only what should change.
 
