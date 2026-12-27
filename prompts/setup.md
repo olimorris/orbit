@@ -16,7 +16,17 @@ Look before you ask. Read:
 
 ## 2. Read the options
 
-Read `docs/guide/configuration.md` and `docs/guide/merging.md` with `docs_read`. Go by what they say, not by memory: options change between versions. Suggest only options that are in the docs.
+Read all of these with `docs_read`:
+
+- `docs/guide/configuration.md`
+- `docs/guide/lifecycles.md`
+- `docs/guide/autonomy.md`
+- `docs/guide/checks-and-hooks.md`
+- `docs/guide/agents.md`
+- `docs/guide/skills-and-tools.md`
+- `docs/guide/merging.md`
+
+Go by what they say, not by memory: options change between versions. Suggest only options that are in the docs.
 
 ## 3. Ask what the repo doesn't answer
 

@@ -35,7 +35,7 @@ A task goes through `spec -> build -> review -> merge` by default:
 
 Hand a coding agent a long job and it decides for itself when it's done. You find out how it went when you read the diff. Orbit is for you if you want code to check the work before it moves on.
 
-You're the factory's owner. Each repo sets its own stages, reviewers and merge rules in files you commit. You also choose [how often the orchestrator comes to you](./guide/configuration.md#autonomy).
+You're the factory's owner. Each repo sets its own stages, reviewers and merge rules in files you commit. You also choose [how often the orchestrator comes to you](./guide/autonomy.md).
 
 It isn't on npm yet. You need [Bun](https://bun.sh), git, the GitHub CLI (`gh`) and a repo whose `origin` is on GitHub.
 

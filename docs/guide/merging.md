@@ -55,7 +55,7 @@ You can merge a waiting PR on GitHub instead. While Orbit is open, its task show
 
 ## Your local branch after a merge
 
-After Orbit merges a PR it fast-forwards your local copy of the base branch, such as main, and puts your uncommitted changes back. This is the default [`postMerge` hook](configuration.md#hooks). When some of your changes clash with what was merged:
+After Orbit merges a PR it fast-forwards your local copy of the base branch, such as main, and puts your uncommitted changes back. This is the default [`postMerge` hook](checks-and-hooks.md#hooks). When some of your changes clash with what was merged:
 
 - **A file that clashes** is left as main has it, and your version stays in a stash. The other files come back as usual.
 - **The merged task moves to Needs you** with a warning from Orbit, though it stays done. The warning names the files and the stash, gives one `git diff ... | git apply --3way` command that brings them back and says how to drop the stash.
@@ -122,9 +122,40 @@ When a task with an open PR comes back to merge, such as after a send-back, Orbi
 
 Orbit rewrites only the description it last wrote. If anyone edited it, their text stays and only the Screenshots section changes. Line endings and trailing space don't count as edits. A PR opened before Orbit kept this record counts as edited. A merged PR's description never changes, and neither does a PR's title.
 
+## Commit messages
+
+`commits` sets the format of Orbit's commit messages and PR titles. Code fills it in. No model writes it.
+
+- `conventional`, the default and what a missing `commits` means, is the format `{type}({scope}): {subject}` with the types `feat fix chore docs refactor test perf build ci style` and any scope. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`, and "Add truncate(s, n)" as `feat: add truncate(s, n)`.
+- `plain` is `{title}`: the title as written.
+- A block sets all three:
+
+```yaml
+commits:
+  format: "{type}({scope}): {subject}"
+  types: [feat, fix, docs, refactor, test, chore]
+  scopes: [tui, engine, config]   # optional. Empty or missing allows any scope
+```
+
+Placeholders:
+
+| Placeholder | Is |
+|---|---|
+| `{type}` | The task's type |
+| `{scope}` | The task's scope, empty when it has none |
+| `{subject}` | The title without a series prefix like "Lifecycles 5: ". The first letter is lowercased, unless the first word has another capital in it, like README or OpenTUI |
+| `{id}` | The task ID, like `T195` |
+| `{title}` | The title as written |
+
+An empty placeholder drops with its brackets and the spacing around it: `{type}({scope}): {subject}` with no scope gives `feat: x`. A title already in conventional form, like `fix(x): ...`, is used as it is with the conventional format.
+
+The orchestrator sets `type` and `scope` when it creates or recreates a task. Orbit refuses a type not in `types`, or a scope not in a non-empty `scopes`, and names the allowed values. Without a `type`, Orbit picks one from the title: `fix`, `refactor`, `test`, `docs`, else `feat`. If your `types` lacks that one, the first of `types` is used. Without a `scope`, the scope is empty. The spec approval shows the message the task will get as `Commit:`. To change it, reject the spec or ask the orchestrator to recreate the task with another type or scope. A commit or PR that exists isn't rewritten.
+
+Orbit won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `orbit doctor` names the problem, and with a valid `commits` it prints a sample message.
+
 ## Merge policy
 
-These sit under `stages.merge`.
+These sit under `stages.merge`. A top-level `merge:` block is also read. `stages.merge` wins when both are set.
 
 | Key | A PR waits for you when | Default |
 | --- | --- | --- |

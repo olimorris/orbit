@@ -49,3 +49,32 @@ test("the docs root is decoded, so an install path with a space still works", as
   const { rootOf } = await import("../src/docs.ts");
   expect(rootOf("file:///Users/a%20b/orbit/src/docs.ts")).toBe("/Users/a b/orbit/");
 });
+
+/** Every doc with its text in lower case, as the search reads it. */
+const lowerDocs = async () => Promise.all((await listDocs()).map(async (name) => ({ name, text: (await readDoc(name))!.toLowerCase() })));
+const names = async (query: string) => (await searchDocs(query)).map((h) => h.name).sort();
+
+test("a word in every doc finds every doc", async () => {
+  expect(await names("orbit")).toEqual((await listDocs()).sort());
+});
+
+test("a doc with every word beats the docs with only some of them", async () => {
+  const words = ["review", "fallback", "usage", "limit"];
+  const docs = await lowerDocs();
+  const full = docs.filter((d) => words.every((w) => d.text.includes(w))).map((d) => d.name).sort();
+  const some = docs.filter((d) => words.some((w) => d.text.includes(w)));
+  expect(full).toContain("docs/guide/agents.md");
+  expect(some.length).toBeGreaterThan(full.length);
+  expect(await names("review fallback usage limit")).toEqual(full);
+});
+
+test("words that are only in different docs find the docs with the most of them", async () => {
+  // Words found by reading the guides, so a rewrite of one doesn't break the test.
+  const docs = (await lowerDocs()).filter((d) => d.name.startsWith("docs/guide/"));
+  const all = await lowerDocs();
+  const own = docs.map((d) => ({ name: d.name, words: [...new Set(d.text.match(/[a-z]{6,}/g))].filter((w) => all.every((o) => o.name === d.name || !o.text.includes(w))) }));
+  const [a, b] = own.filter((d) => d.words.length > 1);
+  expect(await names(`${a!.words[0]} ${b!.words[0]}`)).toEqual([a!.name, b!.name].sort());
+  expect(await names(`${b!.words[0]} ${a!.words[0]} ${a!.words[1]}`)).toEqual([a!.name]);
+  expect(text(await call("docs_search", { query: "zzqxnonsense qqzznothing" }))).toBe("Nothing found.");
+});

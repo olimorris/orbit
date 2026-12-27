@@ -48,6 +48,6 @@ Test it with `test/fixtures/fake-agent-v1.ts`.
 ## Live headless test
 
 1. `bun run scaffold --new $TMPDIR/t`, then add a `workflow.yaml` whose stage names `agent: <name>`.
-2. Run `orbit serve` in it and drive it with `orbit say`, `status` and `wait` (see [Headless](headless.md)).
+2. Run `orbit serve` in it and drive it with `orbit say`, `status` and `wait` (see [Headless](guide/headless.md)).
 3. Read `.orbit/state/log.jsonl` for the session, its permission decisions and the verdict.
 4. Write what you found, and what you skipped, in `docs/findings.md`.
