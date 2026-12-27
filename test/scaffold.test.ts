@@ -51,3 +51,12 @@ test("--new builds a repo and a bare origin beside it, and refuses an existing p
   expect(existsSync(join(repo, ".orbit/config.json"))).toBe(true);
   await expect(scaffoldNew(repo)).rejects.toThrow("already exists");
 });
+
+test("without ORBIT_TEST_DIR it exits non-zero with one line saying to set it", () => {
+  const env = { ...process.env };
+  delete env.ORBIT_TEST_DIR;
+  const p = Bun.spawnSync([process.execPath, join(import.meta.dir, "../scripts/scaffold.ts")], { env, stdout: "pipe", stderr: "pipe" });
+  expect(p.exitCode).not.toBe(0);
+  expect(p.stdout.toString()).toBe("");
+  expect(p.stderr.toString()).toBe("Set ORBIT_TEST_DIR to a test repo, or use `bun run scaffold --new <dir>`.\n");
+});

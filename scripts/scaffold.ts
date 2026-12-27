@@ -8,7 +8,6 @@ import { dirname, join, resolve } from "node:path";
  * branches Orbit made (orbit/<id>-<title>, see src/tasks/git.ts) and the two config files. It never pushes,
  * deletes a remote branch or closes a PR.
  */
-export const DEFAULT_DIR = "/Users/Oli/Code/Try/orbit-test";
 const ROOT = resolve(import.meta.dir, "..");
 
 async function git(cwd: string, ...args: string[]) {
@@ -82,7 +81,11 @@ if (import.meta.main) {
     if (args[0] === "--new") {
       if (!args[1]) throw new Error("Usage: bun run scaffold --new <path> [fixture]");
       console.log((await scaffoldNew(args[1], args[2] ?? "full")).join("\n"));
-    } else console.log((await scaffold(process.env.ORBIT_TEST_DIR || DEFAULT_DIR, args[0] ?? "full")).join("\n"));
+    } else {
+      const dir = process.env.ORBIT_TEST_DIR;
+      if (!dir) throw new Error("Set ORBIT_TEST_DIR to a test repo, or use `bun run scaffold --new <dir>`.");
+      console.log((await scaffold(dir, args[0] ?? "full")).join("\n"));
+    }
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));
     process.exit(1);
