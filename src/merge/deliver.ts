@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { log } from "../log.ts";
 import { defaultBranch } from "../tasks/git.ts";
 import { haltRefusal } from "../halt/state.ts";
-import { botState, type BotFailure } from "./bot.ts";
+import { botState, type BotFailure, type ReviewBot } from "./bot.ts";
 import { isConflict, type Forge, type PrView, type ThreadComment } from "./forge.ts";
 import { mergeGate, reasonText, type Change, type Check, type GateInput, type MergeConfig, type Reason, type Risk } from "./gate.ts";
 import { loadWorkflow } from "../config/workflow.ts";
@@ -79,10 +79,16 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   });
   const sleep = o.sleep ?? Bun.sleep;
   const wait = o.wait ?? { total: 15 * 60_000, every: 20_000 };
-  // Just after the branch changes, GitHub can still answer with the old head.
-  for (let waited = 0; o.head && view.sha !== o.head && waited < wait.total; waited += wait.every) {
+  // Just after the branch changes, GitHub can still answer with the old head. So a first head that isn't the pushed
+  // one is old, and any other head is the pushed one or a newer push.
+  let firstHead = view.sha;
+  const current = (v: PrView) => !o.head || v.sha === o.head || (!!firstHead && !!v.sha && v.sha !== firstHead);
+  // The waits for the head, the review bot and the other checks share this one limit. Your approval's checks have their own.
+  let waited = 0;
+  for (; !current(view) && waited < wait.total; waited += wait.every) {
     await sleep(wait.every);
     view = (await read()) ?? view;
+    firstHead ??= view.sha;
   }
   if (conflicts(view)) return conflicted(o, view);
   if (o.byUser) {
@@ -108,12 +114,14 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
     ...(o.overruled ? [{ why: "overruled" as const, note: o.overruled }] : []),
     ...(o.reviewed ? [] : [{ why: "no-review" as const }]),
   ]);
-  // The review bot comes before any hold. This wait and the one for the other checks below share one limit.
-  let waited = 0;
+  // The review bot comes before any hold.
   const bot = merge.reviewBot;
-  const silent = (v: PrView) => !!bot && ["missing", "pending"].includes(botState(bot, v, o.head));
-  for (; view.state === "OPEN" && silent(view) && waited < wait.total; waited += wait.every) {
-    if (!waited) log("engine", "bot_wait", { pr: o.pr, check: bot!.check }, o.task);
+  /** The bot's check on a current head. An old head's counts as missing. */
+  const stateOf = (b: ReviewBot, v: PrView) => botState(b, v, current(v) ? v.sha : o.head);
+  const silent = (v: PrView) => !!bot && ["missing", "pending"].includes(stateOf(bot, v));
+  for (let asked = false; view.state === "OPEN" && silent(view) && waited < wait.total; waited += wait.every) {
+    if (!asked) log("engine", "bot_wait", { pr: o.pr, check: bot!.check }, o.task);
+    asked = true;
     await sleep(wait.every);
     view = (await read()) ?? view;
     if (view.state === "OPEN" && conflicts(view)) return conflicted(o, view);
@@ -125,7 +133,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   let judged: { head: string; failure: BotFailure } | undefined;
   const askBot = async (v: PrView): Promise<{ sent?: Attempt; bot?: GateInput["bot"] }> => {
     if (!bot) return {};
-    const state = botState(bot, v, o.head);
+    const state = stateOf(bot, v);
     if (state === "pass") return {};
     if (state !== "fail") return { bot: { why: "bot-silent", check: bot.check, state } };
     const head = v.sha!;
