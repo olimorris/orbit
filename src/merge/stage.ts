@@ -48,6 +48,8 @@ export type MergeWork = {
   sendBackForBot(task: Task, head: string, comments: ThreadComment[], bot: ReviewBot): Promise<void>;
   /** The task can't go on without you. */
   block(task: Task, note: string): Promise<void>;
+  /** The error is the worker's usage limit, and the task now waits for its reset. False when it isn't, or it can't wait. */
+  waits(task: Task, error: unknown): Promise<boolean>;
   /** The task gives up its worker slot. */
   release(taskId: string): void;
   createTask(input: { title: string; brief: string; owned: string[] }, mark: Partial<Task>): Promise<Task>;
@@ -81,8 +83,8 @@ export type MergeDeps = {
 /** How often the waiting PRs' states are asked for. */
 export const STATE_CHECK_EVERY_MS = 15_000;
 
-/** A task with a PR that waits at merge. A halted one isn't waiting: it carries on when the halt is lifted. */
-const waitsAtMerge = (t: Task) => t.stage === "merge" && !!t.pr && (t.status === "needs-you" || (t.status === "blocked" && !t.halted));
+/** A task with a PR that waits at merge, for you or for a usage limit. A halted one isn't waiting: it carries on when the halt is lifted. */
+const waitsAtMerge = (t: Task) => t.stage === "merge" && !!t.pr && (t.status === "needs-you" || (t.status === "blocked" && !t.halted) || (t.status === "queued" && !!t.limited));
 
 /** A reading's checks, counted for the task list. None to show counts as undefined. */
 const countChecks = (checks: PrState["checks"] = []): PrChecks | undefined => {
@@ -503,10 +505,11 @@ export class MergeStage {
     return task.stage === "merge" && task.status === "needs-you" && !this.taken(task.id);
   }
 
-  /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit. Any other error blocks it. */
+  /** Runs one way into the merge for a task. A reload's pause leaves it for the next Orbit, and a worker's usage limit makes it wait. Any other error blocks it. */
   private async guard(task: Task, event: string, note: (message: string) => string, run: () => Promise<unknown>) {
     try { await run(); } catch (e) {
       if (this.d.reload.paused(e)) return void log("engine", "paused_for_reload", { stage: "merge" }, task.id);
+      if (await this.d.work.waits(task, e)) return;
       logError("engine", event, e, task.id);
       await this.d.work.block(task, note(message(e)));
     }
@@ -518,12 +521,13 @@ export class MergeStage {
   }
 
   /**
-   * Rebases a PR that conflicts with its base. Returns its new head, if any. A failure blocks the task and returns
-   * undefined. A reload's pause is thrown on.
+   * Rebases a PR that conflicts with its base. Returns its new head, if any. A failure blocks the task, or makes it wait
+   * for a usage limit, and returns undefined. A reload's pause is thrown on.
    */
   private async rebased(task: Task, base: string | undefined, event: string, note: string, joined?: Joined): Promise<{ head?: string } | undefined> {
     try { return { head: await this.unconflict(task, base, joined) }; } catch (e) {
       if (this.d.reload.paused(e)) throw e;
+      if (await this.d.work.waits(task, e)) return undefined;
       logError("engine", event, e, task.id);
       await this.d.work.block(task, note + message(e));
       return undefined;

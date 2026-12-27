@@ -4,6 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { UsageLimitError } from "../src/acp/limits.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { Forge, PrView } from "../src/merge/forge.ts";
@@ -27,8 +28,11 @@ const until = async (f: () => boolean, ms = 45_000) => {
 };
 const remote = async (repo: string, branch: string) => (await $`git ls-remote --heads origin ${branch}`.cwd(repo).text()).split("\t")[0]!;
 
-/** T1 and T2 both held at merge. Approving T1 merges it on a fake forge, which moves main and says what T2's PR is. */
-async function two(mergeable: string[], heldEvery?: number) {
+/**
+ * T1 and T2 both held at merge. Approving T1 merges it on a fake forge, which moves main and says what T2's PR is.
+ * limits: what the worker says instead of resolving a rebase's conflict, one message a try.
+ */
+async function two(mergeable: string[], heldEvery?: number, limits: string[] = []) {
   const repo = await tmp();
   const origin = await tmp();
   await $`git init -q --bare -b main`.cwd(origin).quiet();
@@ -38,6 +42,8 @@ async function two(mergeable: string[], heldEvery?: number) {
 
   const branches = new Map<string, { cwd: string; branch: string }>();
   let moved = false;
+  const pr2 = "https://example.test/pr/2";
+  let merged = "";
   const asked: string[] = [];
   const rebased: { sha?: string } = {};
   const merges: string[] = [];
@@ -60,7 +66,7 @@ async function two(mergeable: string[], heldEvery?: number) {
       // After T1's merge, T2's PR reads each answer in turn, then the last one for good.
       // Once T2's branch has been rebased, it merges cleanly.
       const m = pr.endsWith("/2") && moved && sha === rebased.sha ? mergeable[Math.min(asked.length - 1, mergeable.length - 1)] : "MERGEABLE";
-      return { state: "OPEN", sha, base: "main", mergeable: m, checks: [{ name: "ci", state: "pass" }] };
+      return { state: pr === merged ? "MERGED" : "OPEN", sha, base: "main", mergeable: m, checks: [{ name: "ci", state: "pass" }] };
     },
     async required() { return ["ci"]; },
     async merge(_cwd, pr, sha) {
@@ -83,6 +89,7 @@ async function two(mergeable: string[], heldEvery?: number) {
       else if (a.instructions?.includes("You are a reviewer")) await callTool(a, "submit_verdict", verdictArgs("approve"));
       else {
         prompts.push(text);
+        if (text.includes("Orbit is rebasing") && limits.length) throw new UsageLimitError("claude", limits.shift()!);
         await Bun.write(join(a.cwd, "README.md"), text.includes("Orbit is rebasing") ? "both\n" : "task\n");
         await callTool(a, "submit_build", { summary: "Done." });
       }
@@ -92,11 +99,21 @@ async function two(mergeable: string[], heldEvery?: number) {
     close() {},
   });
   const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
-  const engine = new Engine(repo, withStages(workflow), store, agents,
+  /** An Orbit on this repo. A second one is what a restart starts. */
+  const start = () => new Engine(repo, withStages(workflow), store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n), thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: 2, checkWait: { total: 3, every: 1 }, heldEvery }, forge);
+    { workers: 2, checkWait: { total: 3, every: 1 }, heldEvery, limitGap: 0 }, forge);
+  const engine = start();
   servers.push(serveMcp(engine, store));
+  const again = async () => {
+    const next = start();
+    servers.push(serveMcp(next, store));
+    await next.resume();
+    return { engine: next, store };
+  };
+  /** T2's PR was merged on GitHub. */
+  const close = (sha: string) => { forge.states = async (_cwd, prs) => new Map(prs.map((pr) => [pr, { state: pr.endsWith("/2") ? "MERGED" : "OPEN", sha }])); merged = pr2; };
   await engine.createTask({ title: "Add a", brief: "a", owned: ["README.md"] });
   await engine.createTask({ title: "Add b", brief: "b", owned: ["README.md"] });
   await until(() => cards.some((c) => c.id.startsWith("T1-merge-")) && cards.some((c) => c.id.startsWith("T2-merge-")));
@@ -106,7 +123,7 @@ async function two(mergeable: string[], heldEvery?: number) {
     await engine.decide(cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
     await until(() => tasks.get("T1")?.status === "done");
   };
-  return { engine, answered, notices, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow, views, moveMain };
+  return { engine, answered, notices, repo, store, cards, tasks, thread, prompts, merges, asked, t2, before, mergeT1, workflow, views, moveMain, again, close };
 }
 
 test("a held PR that a merge makes conflict is rebased, resolved by the worker and sent through the gate", async () => {
@@ -226,4 +243,73 @@ test("the chat says an approval waits for the rebase, and says it's merging only
   expect(await s.store.load("T2")).toMatchObject({ note: "Merged by Orbit, as you approved." });
   expect(s.merges.filter((m) => m.includes("/2@"))).toEqual([`https://example.test/pr/2@${await remote(s.repo, s.t2.branch!)}`]);
   expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(1);
+});
+
+const LIMIT = "Individual quota reached. Resets in 2s.";
+const waits = (s: Awaited<ReturnType<typeof two>>) => s.engine.moves.next("T2", (t) => !!t.limited);
+
+test("a worker's usage limit in a merge's rebase makes the task wait at merge, then the rebase runs again by itself", async () => {
+  const s = await two(["CONFLICTING"], undefined, [LIMIT]);
+  const waiting = waits(s);
+  await s.mergeT1();
+  const t = await waiting;
+  expect(t).toMatchObject({ stage: "merge", status: "queued", note: expect.stringMatching(/^Claude is out of quota until /) });
+  // The rebase was aborted, and the task's commits are kept.
+  expect(await git.rebasing(t.worktree!)).toBe(false);
+  expect(await git.headSha(t.worktree!)).toBe(s.before);
+  await until(() => s.cards.some((c) => c.taskId === "T2" && c.title.includes("out of quota")));
+  expect(s.cards.find((c) => c.title.includes("out of quota"))).toMatchObject({ stage: "merge", waits: true, summary: expect.stringContaining("Orbit then tries the merge again") });
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(2);
+  expect(await remote(s.repo, s.t2.branch!)).not.toBe(s.before);
+  const end = (await s.store.load("T2"))!;
+  expect(end).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect([end.rounds ?? 0, end.sentBack ?? 0, end.reviews]).toEqual([0, 0, s.t2.reviews]);
+  expect(s.answered).toContain("T2: Orbit is trying the merge again");
+});
+
+test("your retry of a merge that waits for a worker's usage limit runs its rebase at once", async () => {
+  const s = await two(["CONFLICTING"], undefined, ["Individual quota reached. Resets in 3h."]);
+  const waiting = waits(s);
+  await s.mergeT1(); await waiting;
+  await until(() => s.cards.some((c) => c.title.includes("out of quota")));
+  await s.engine.decide(s.cards.find((c) => c.title.includes("out of quota"))!.id, "approve");
+  await until(() => s.cards.filter((c) => c.id.startsWith("T2-merge-")).length === 2);
+  expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(2);
+});
+
+test("a PR merged on GitHub while its task waits for a usage limit is finished without waiting for the reset", async () => {
+  const s = await two(["CONFLICTING"], undefined, ["Individual quota reached. Resets in 3h."]);
+  const waiting = waits(s);
+  await s.mergeT1(); await waiting;
+  s.close(await remote(s.repo, s.t2.branch!));
+  await s.engine.resume();
+  await until(() => s.tasks.get("T2")?.status === "done");
+  expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(1);
+});
+
+test("a usage limit with no reset time in a merge's rebase blocks the task as before", async () => {
+  const s = await two(["CONFLICTING"], undefined, ["Quota exceeded."]);
+  const blocked = s.engine.moves.next("T2", (t) => t.status === "blocked");
+  await s.mergeT1();
+  expect((await blocked).note).toBe("Couldn't rebase the PR after another merge. Claude usage limit: Quota exceeded.");
+});
+
+for (const restarts of [false, true]) test(`a worker's usage limit in a sent back build's rebase makes the build wait, and the rebase and the note both come again${restarts ? " after a restart" : ""}`, async () => {
+  const s = await two(["CONFLICTING"], undefined, [LIMIT]);
+  await s.store.save({ ...s.t2, stage: "build", step: "build", status: "blocked", note: "Stuck" });
+  await s.moveMain("moved");
+  const waiting = waits(s);
+  await s.engine.sendBack("T2", "Make it blue.");
+  expect(await waiting).toMatchObject({ stage: "build", status: "queued", sentBack: 1 });
+  let store = s.store;
+  if (restarts) { s.engine.closeAll(); store = (await s.again()).store; }
+  const at = s.prompts.length;
+  await until(() => s.prompts.length >= at + 2);
+  expect(s.prompts[at]).toContain("Orbit is rebasing your branch onto origin/main before you carry on");
+  expect(s.prompts[at + 1]).toContain("## From the orchestrator\nMake it blue.");
+  await until(() => s.tasks.get("T2")?.status === "needs-you");
+  const end = (await store.load("T2"))!;
+  expect([end.stage, end.sentBack, end.rounds ?? 0]).toEqual(["merge", 1, 0]);
+  expect(end.base).not.toBe(s.t2.base);
 });

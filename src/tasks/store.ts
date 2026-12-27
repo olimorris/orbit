@@ -83,9 +83,9 @@ export type Task = {
   approved?: boolean;
   /** orbit halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */
   halted?: boolean;
-  /** Its review waits for a usage limit to reset, queued. Cleared when the task moves on. */
+  /** Its stage waits for a usage limit to reset, queued. Cleared when the task moves on. */
   limited?: Limited;
-  /** You retried it while it waited, so its next review tries the reviewers even though their limits are still on record. */
+  /** You retried it while it waited, so the worker or reviewers it waited for are tried even though their limits are still on record. */
   tryLimited?: boolean;
   /** Orbit reloaded while the task was working. The new Orbit picks it up where it was, with no retry from you. */
   parked?: boolean;
@@ -123,7 +123,7 @@ export type Task = {
   prChecks?: PrChecks;
 };
 
-/** The agent a waiting review can go to first, and when it's due back, in ms. */
+/** The agent a waiting task can go to first, and when it's due back, in ms. */
 export type Limited = { agent: AgentRef["agent"]; until: number };
 
 /** A PR's checks, counted. Whatever hasn't passed or failed is still running. */

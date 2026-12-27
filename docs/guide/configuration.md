@@ -416,7 +416,7 @@ At `hands-off` two things change:
 
 These come to you at once at every level:
 
-- A block no move can clear: a spent task budget, a usage limit with no reset time Orbit can read, an outside error past its retries, a failed `worktreeSetup` or no send-backs left.
+- A block no move can clear: a spent task budget, a usage limit with no reset time Orbit can read or in a research or design stage, an outside error past its retries, a failed `worktreeSetup` or no send-backs left.
 - The orchestrator's question, or a plan question.
 - A stage you approve, or a spec that reaches you.
 - A warning that your uncommitted edits were [left in a git stash](merging.md#your-local-branch-after-a-merge) after a merge.
@@ -506,11 +506,11 @@ A usage limit and a failed guard check hand over at once. A network or agent err
 
 Orbit opens a new read-only session on the fallback, sends it the full review, and counts its verdict as that reviewer's. The task's thread says so, such as `Review by claude/opus: usage limit, handed to codex` or `Review by claude/opus: failed twice, handed to codex: <reason>`.
 
-The fallback gets two tries. If it fails too, the task blocks and says what went wrong with each agent. Only reviewers have a fallback.
+The fallback gets two tries. If it fails too, the task blocks and says what went wrong with each agent. Only reviewers have a fallback. A worker or spec agent that hits its limit [waits for the reset](tui.md#restarts-and-outside-errors).
 
 After two failed tries or a failed guard check, later reviews of that task stay on the fallback until Orbit restarts, you pick the reviewer a new model with `/model`, or the task blocks. A retry then starts with the reviewer again.
 
-For a usage limit, Orbit reads the reset time in the message, such as `Resets in 1h8m14s` or `resets 11pm (Europe/London)`. It remembers it for every task, for that agent and model alone, in `.orbit/state/limits.json`:
+For a usage limit, Orbit reads the reset time in the message, such as `Resets in 1h8m14s` or `resets 11pm (Europe/London)`. It remembers it for every task, for that agent and model alone, in `.orbit/state/limits.json`. A limit a worker or spec agent hits counts for reviews too, and the other way round. For a review:
 
 - **Until the reset**, every review by that agent and model goes straight to the fallback. After it, those reviews go back to the reviewer.
 - **With no fallback, or with the fallback limited too**, the task waits, and says so: `Antigravity is out of quota until 19:54`. It holds no worker. Orbit runs the review again when the first of the two is due back. If several reviewers are held up, it waits until all of them have an agent to go to.

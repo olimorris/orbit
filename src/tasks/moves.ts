@@ -82,12 +82,15 @@ export function movesText(task: Task): string {
  */
 export const DECIDES = `This one comes to you first, and you decide it for the user. It's routine when a move you have answers it, the answer stays inside the approved spec and brief, and it can be undone before merge. Then make the move. If it isn't routine, call ask_user. If you do neither, it goes to the user.`;
 
-/** Why a review waits, in your local time. A time on another day names the day. */
+/** Why a task waits for a usage limit, in your local time. A time on another day names the day. */
 export function limitedNote({ agent, until }: Limited, now = Date.now()): string {
   const at = new Date(until);
   const day = at.toDateString() === new Date(now).toDateString() ? "" : at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + " ";
   return `${AGENTS[agent].label} is out of quota until ${day}${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 }
+
+/** Whether a queued task needs no worker slot: it waits only for a usage limit, not for the tasks it builds on or for paths. */
+export const slotless = (task: Task) => task.stage === "spec" || task.stage === "merge";
 
 /**
  * Whether nothing is working or able to start. A task that's blocked or waiting on the user isn't busy, and nor is one
@@ -99,7 +102,7 @@ export function runIsIdle(all: Task[]): boolean {
   const busy = (t: Task, behind: string[] = []): boolean => {
     // Tasks that wait on each other never start.
     if (behind.includes(t.id)) return false;
-    const waitsFor = t.status === "queued" ? (t.after ?? []) : t.status === "working" && t.heldBy ? [t.heldBy] : [];
+    const waitsFor = t.status === "queued" ? (slotless(t) ? [] : t.after ?? []) : t.status === "working" && t.heldBy ? [t.heldBy] : [];
     if (t.status === "queued" || t.status === "working") return waitsFor.flatMap(open).every((d) => busy(d, [...behind, t.id]));
     return t.status === "blocked" && !!t.halted;
   };
@@ -185,6 +188,7 @@ export class Moves {
     // The wait ends when the task starts or stops. What takes over from its card is the caller's, except a start.
     const waited = !!task.limited && patch.status !== undefined && patch.status !== "queued";
     if (waited) patch = { ...patch, limited: undefined };
+    const waitedAt = task.stage;
     // A spec review can be asked for while the spec agent drafts, and nothing takes it back.
     if (saved?.reviewSpec) task.reviewSpec = true;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
@@ -201,9 +205,14 @@ export class Moves {
     if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
     this.d.on.task({ ...task });
     if (closed) this.d.on.answered?.(task.id, "Orbit moved the task on, so the question is closed.", "orbit");
-    if (waited && task.status === "working") this.d.on.answered?.(task.id, "Orbit is trying the review again", "orbit", false);
+    if (waited && task.status === "working") this.tryingAgain(task.id, waitedAt);
     this.saved({ ...task });
     return true;
+  }
+
+  /** Closes the card of a task that waited for a usage limit: its stage is starting again. */
+  tryingAgain(id: string, stage: Stage) {
+    this.d.on.answered?.(id, `Orbit is trying the ${stage} again`, "orbit", false);
   }
 
   /** Drop: the task ends without merging. Orbit frees what it holds, closes its open PR and deletes its remote branch. */
@@ -255,16 +264,16 @@ export class Moves {
   }
 
   /**
-   * The review waits for a usage limit to reset: the task is queued, and Orbit starts it when it's due (ADR 0056). Its card
-   * is for a retry before then, or a drop. Nothing stopped, so the orchestrator isn't woken.
+   * The task waits at its stage for a usage limit to reset: it's queued, and Orbit starts it when it's due (ADR 0056, ADR
+   * 0058). Its card is for a retry before then, or a drop. Nothing stopped, so the orchestrator isn't woken.
    */
   async waitForQuota(task: Task, limited: Limited) {
     const note = limitedNote(limited);
-    if (!(await this.update(task, { stage: "review", status: "queued", limited, note }))) return;
-    log("engine", "waiting_for_quota", { ...limited }, task.id);
+    if (!(await this.update(task, { status: "queued", limited, note }))) return;
+    log("engine", "waiting_for_quota", { stage: task.stage, ...limited }, task.id);
     this.d.on.thread?.(task.id, note, task.stage);
     this.quotaCard(task, note);
-    this.d.on.notice(`${task.id}'s review waits: ${note}.`);
+    this.d.on.notice(`${task.id}'s ${task.stage} waits: ${note}.`);
   }
 
   /**
@@ -460,7 +469,7 @@ export class Moves {
   /** It sends no signal while other work runs: Orbit retries by itself. */
   private quotaCard(task: Task, note: string, restored = false) {
     this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - out of quota`,
-      summary: `${note}.\n\nOrbit then tries the review again by itself. Retry to try it now. Or drop the task.`, actions: ["retry", "drop"], waits: true }, restored);
+      summary: `${note}.\n\nOrbit then tries the ${task.stage} again by itself. Retry to try it now. Or drop the task.`, actions: ["retry", "drop"], waits: true }, restored);
   }
 
   private reviewCard(task: Task, stage: Stage, title: string, summary: string, restored = false) {

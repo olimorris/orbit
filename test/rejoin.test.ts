@@ -735,3 +735,46 @@ for (const theirs of [true, false]) {
     expect(sup.held.filter((h) => h.meta.role === "implement")).toHaveLength(2);
   });
 }
+
+const LIMITED = "Claude usage limit: Individual quota reached. Resets in 3h.";
+
+test("a fix round that outlived a reload and then hit a usage limit waits with its findings", async () => {
+  const repo = await tempRepo();
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (h.meta.role === "implement" && h.prompts.length === 1) { await build(h); return true; }
+    if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs("changes")); return true; }
+    return false;
+  });
+  const old = engineOn(repo, sup.start);
+  await old.engine.createTask(task);
+  await until(() => sup.of("worker")?.prompts.length === 2);
+  const worker = sup.of("worker");
+  const next = await reload(repo, old, sup);
+  sup.end(worker, LIMITED);
+  const t = await next.engine.moves.next("T1", (x) => !!x.limited);
+  expect(t).toMatchObject({ stage: "build", step: "review", status: "queued", rounds: 1 });
+  await until(() => next.cards.length === 1);
+  await next.engine.decide(next.cards[0]!.id, "approve");
+  await until(() => sup.of("worker")?.prompts.length === 1);
+  expect(sup.of("worker").prompts[0]).toContain("The reviewers asked for changes.");
+});
+
+test("a spec revision that outlived a reload and then hit a usage limit is given your words again", async () => {
+  const repo = await tempRepo();
+  const workflow = { spec: { ...defaultWorkflow.spec } };
+  const sup = supervisor(async (h, text) => h.prompts.length === 1 && specsOnly(h, text));
+  const old = engineOn(repo, sup.start, workflow);
+  await old.engine.createTask(task);
+  await until(() => old.cards.length === 1);
+  await old.engine.replySpec("T1", "Shorter");
+  const spec = sup.of("spec agent");
+  await until(() => spec.prompts.length === 2);
+  const next = await reload(repo, old, sup, workflow);
+  sup.end(spec, LIMITED);
+  expect(await next.engine.moves.next("T1", (x) => !!x.limited)).toMatchObject({ stage: "spec", status: "queued" });
+  await until(() => next.cards.length === 1);
+  await next.engine.decide(next.cards[0]!.id, "approve");
+  await until(() => spec.prompts.length === 3);
+  expect(spec.prompts[2]).toContain("The user replied:\n\nShorter");
+});

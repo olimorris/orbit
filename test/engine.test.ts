@@ -739,14 +739,13 @@ test("a task carried on after a reload is queued again, with no notice", async (
   expect(h.notices.filter((n) => n.includes("T2"))).toEqual([]);
 });
 
-test("a worker that hits the usage limit blocks the task and says why", async () => {
+test("a worker that hits the usage limit waits for its reset and says why", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [], limited: true }));
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
-  await h.reach("T1", "blocked");
-  expect(h.tasks.get("T1")?.note).toBe("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
-  expect(h.cards.at(-1)?.title).toContain("blocked");
+  expect(await waiting(h)).toMatchObject({ stage: "build", status: "queued", note: expect.stringMatching(/^Claude is out of quota until .*\d\d:\d\d$/) });
+  await until(() => !!h.cards.at(-1)?.title.includes("out of quota"));
 });
 
 test("a quota stop blocks the task as a usage limit, naming the agent, with no reminder", async () => {

@@ -120,6 +120,7 @@ async function setup(o: Setup = {}) {
     },
     sendBackForBot: async (t, head) => { asked.push(`sendBackForBot ${t.id} ${head}`); },
     block: async (t, note) => { asked.push(`block ${t.id}`); await moves.block(t, note); },
+    waits: async () => false,
     release: (id) => { asked.push(`release ${id}`); },
     createTask: async (input, mark) => {
       const t: Task = { id: `T${++made}`, title: input.title, stage: "spec", status: "working", owned: input.owned, ...mark };
