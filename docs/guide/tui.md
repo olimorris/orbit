@@ -188,7 +188,7 @@ Put code between two lines of three backticks, and the chat draws it as a code b
 
 Name the language after the first backticks, such as ```` ```ts ````, and the block gets syntax colours once they're ready. TypeScript, TSX, JavaScript, Markdown and Zig work from the start. [More syntax colours](configuration.md#more-syntax-colours) adds others. A block with no language stays dim.
 
-A long line wraps, and copies as one line. A block of more than 8 lines shows its first 6 and counts the rest. `ctrl+o` opens the newest one in full in the chat, and `c` copies it there.
+A long line wraps, and copies as one line. A block of more than 8 lines shows its first 6 and counts the rest. `ctrl+o` opens the newest one in full in the chat, with long lines wrapped, and `c` copies it there.
 
 ### Long blocks in a plan question
 

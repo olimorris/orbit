@@ -944,18 +944,24 @@ type CodeShown = { lines: string[]; lang?: string; growing?: boolean } | { block
 /** The code view's text width. */
 const codeInner = (width: number) => Math.min(HELP_WIDTH, width) - 4;
 
-/** A row of the code view. marks: its syntax, once that's ready. cut: it ends with the … of a longer line. */
-type CodeViewRow = ViewRow & { marks?: Mark[]; cut?: boolean };
+/** A row of the code view. marks: its syntax, once that's ready. */
+type CodeViewRow = ViewRow & { marks?: Mark[] };
 
-/** The view's rows. A chat block's line is one row, cut with …. A plan question's wraps, since you approve what it shows. */
+/** The view's rows. A long line wraps, so all of it can be read. */
 function viewRows(shown: CodeShown, width: number): CodeViewRow[] {
   if ("blocks" in shown) return blockRows(shown.blocks, codeInner(width));
   const syntax = codeSyntax(shown.lang, shown.lines, shown.growing);
-  return shown.lines.map((l, i) => {
-    const code = drawnCode(l) || " ";
-    const text = clip(code, codeInner(width));
-    const kind = shown.lang === "diff" ? diffKind(text) : "ctx";
-    return { text, kind: kind === "add" || kind === "del" ? kind : "code", marks: syntax?.[i], cut: text !== code };
+  return shown.lines.flatMap((l, i) => {
+    const code = drawnCode(l);
+    const diff = shown.lang === "diff" ? diffKind(code) : "ctx";
+    const kind = diff === "add" || diff === "del" ? diff : "code";
+    // The pieces join back to the line, so each one's marks start where the one before it ended.
+    let from = 0;
+    return Bun.wrapAnsi(code, Math.max(1, codeInner(width)), { hard: true, trim: false }).split("\n").map((piece): CodeViewRow => {
+      const start = from, end = (from += piece.length);
+      const marks = syntax?.[i]?.filter(([a, b]) => b > start && a < end).map(([a, b, group]): Mark => [Math.max(0, a - start), b - start, group]);
+      return { text: piece || " ", kind, marks };
+    });
   });
 }
 
@@ -969,7 +975,7 @@ function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; 
   const shown = () => props.rows.slice(top(), top() + fit().visible);
   const inks = createMemo(() => shown().flatMap((r, i): (Ink & { attributes?: number })[] => [
     ...(i ? [{ text: "\n" }] : []),
-    ...(r.marks ? codeInks(r.text, r.marks, !!r.cut) : [{ text: r.text, fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }]),
+    ...(r.marks ? codeInks(r.text, r.marks, false) : [{ text: r.text, fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }]),
   ]));
   const boxWidth = () => Math.min(HELP_WIDTH, props.width);
   const inner = () => codeInner(props.width);
