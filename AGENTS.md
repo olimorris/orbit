@@ -42,7 +42,7 @@ The core model:
 
 ## Before you change anything
 
-- **README.md** says what the user does and sees. Change it in the same piece of work as that behaviour.
+- **docs/guide/** says what the user does and sees. When you change that behaviour, change the guide that covers it in the same piece of work. **README.md** sells Orbit and gets a reader started, so change it only when something it says does (ADR 0059).
 - **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Orbit waits. Read it before changing how the engine, the MCP tools or the supervisor talk to each other, and update it in the same piece of work.
 - **docs/GLOSSARY.md** holds the canonical terms. Use them in code, comments, docs and the UI, and add a term when one settles.
 - **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
@@ -90,7 +90,7 @@ Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 
 - No overlay may run past the terminal's last row. Add each new one to `src/tui/overlays.ts` and `test/overlays.test.tsx` (docs/design-system.md, Overflow).
 - Orbit logs every session, prompt, tool call, state change, check and git command to `.orbit/state/log.jsonl`. Read it after a manual test. `bun run scaffold [fixture]` resets the test repo to a clean start before one. It requires `ORBIT_TEST_DIR`.
 - A worker runs live tests in its own temp folder, never in `ORBIT_TEST_DIR`: `bun run scaffold --new $TMPDIR/t` builds a fresh test repo there with a local bare origin beside it (`$TMPDIR/t.origin.git`). The guard lets a worker run any git command, commit and push included, in a repo inside its own `$TMPDIR` whose remotes are all local paths in that folder. Use absolute paths and a short directory name, because unix socket paths are short. Orbit's pushes go to the local origin. Opening the PR needs GitHub, so live tests reach as far as the PR and stop there.
-- An agent can run a live test with no TUI: scaffold first, then `orbit serve` in the test repo, and drive it with `orbit say`, `status`, `decide`, `reply` and `wait` (README.md, Headless).
+- An agent can run a live test with no TUI: scaffold first, then `orbit serve` in the test repo, and drive it with `orbit say`, `status`, `decide`, `reply` and `wait` (docs/guide/headless.md).
 - After a TUI change, screenshot it and look before you hand it to the user, as docs/design-system.md's "Verifying a UI change" says.
 - Agent sessions are tested with fakes. Say plainly what hasn't been checked against a live agent.
 

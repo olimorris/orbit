@@ -758,6 +758,12 @@ How it runs:
 - With no `review` stage, there's no verdict, so you merge every PR.
 - A task keeps the stage list it started with, so a change reaches only new tasks. The merge policy is read as it is now.
 
+### What no lifecycle can turn off
+
+- Agents hand in through a tool. Orbit never reads a result out of what they say.
+- Only Orbit's code commits, pushes and merges.
+- Nothing merges by itself without a reviewer's verdict, unless a project sets [`merge.withoutReview`](merging.md#merge-policy) for a lifecycle with no review stage.
+
 ## Several lifecycles
 
 A bug fix and a big feature don't want the same stages. Name more than one lifecycle under `lifecycles:`, and each task runs one. `orbit init --lifecycles` writes a starting file with `feature` and `bugfix`.
