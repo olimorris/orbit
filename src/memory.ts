@@ -24,10 +24,13 @@ function read(path: string): string {
   catch (e) { if (missing(e)) return ""; throw e; }
 }
 
-/** A file's text, trimmed. Empty with no file, and when it can't be read: the orchestrator still starts. */
+/** Stands in for the text of a file that can't be read, so the orchestrator doesn't take its preferences for gone. */
+const UNREADABLE = "This file couldn't be read. Anything you were given from it before still holds.";
+
+/** A file's text, trimmed. Empty with no file. One that can't be read gives a note instead: the orchestrator still starts. */
 function readTrimmed(path: string): string {
   try { return read(path).trim(); }
-  catch (e) { logError("engine", "read_memory", e); return ""; }
+  catch (e) { logError("engine", "read_memory", e); return UNREADABLE; }
 }
 
 /** Both levels, each under its label. A level with nothing saved is left out, so it's empty when neither has anything. */
@@ -47,12 +50,24 @@ export const memoryInstructions = (memory: string) =>
 
 /** What goes in front of a live session's prompt when it needs the memory again. */
 export const memoryUpdate = (memory: string) =>
-  "[Orbit memory]\n" + (memory ? `What the user asked you to remember, as it is now. It replaces any memory you were given before. Follow it. ${WINS}\n\n${memory}` : "Nothing is remembered now. Any memory you were given before no longer applies.");
+  "[Orbit memory]\n" + (memory ? `What the user asked you to remember, as it is now. It replaces any memory you were given before, except from a file that couldn't be read. Follow it. ${WINS}\n\n${memory}` : "Nothing is remembered now. Any memory you were given before no longer applies.");
 
 /** A preference as the text of one bullet: one line, with no marker. */
 const oneBullet = (text = "") => text.replace(/\s*[\r\n]+\s*/g, " ").trim().replace(/^-\s+/, "");
 
-const bulletText = (line: string) => (line.startsWith("- ") ? line.slice(2).trim() : undefined);
+/** A line that carries on the bullet above it: indented, not blank, and not a list item of its own. */
+const wrapped = (line: string) => /^[ \t]+\S/.test(line) && !/^[ \t]+([-*+]|\d+[.)])(\s|$)/.test(line);
+
+/** Each preference in the file: its first line's index, how many lines it takes up, and its text as one line. */
+function preferences(lines: string[]): { at: number; count: number; text: string }[] {
+  return lines.flatMap((line, at) => {
+    if (!line.startsWith("- ")) return [];
+    let end = at + 1;
+    while (end < lines.length && wrapped(lines[end]!)) end++;
+    const text = [line.slice(2), ...lines.slice(at + 1, end)].map((l) => l.trim()).filter(Boolean).join(" ");
+    return [{ at, count: end - at, text }];
+  });
+}
 
 /** The file a path stands for, so writing it leaves a symlink in place, even one whose file doesn't exist yet. */
 function target(path: string): string {
@@ -85,18 +100,20 @@ export function changeMemory(change: { add?: string; remove?: string; level?: st
   const lines = before.split("\n");
   if (before === "" || before.endsWith("\n")) lines.pop();
   const eol = before.includes("\r\n") ? "\r" : "";
-  const saved = lines.map(bulletText);
-  const at = remove ? saved.indexOf(remove) : -1;
-  if (remove && at < 0) {
-    const list = saved.filter((s) => s !== undefined).map((s) => `- ${s}`);
+  const saved = preferences(lines);
+  const old = remove ? saved.find((p) => p.text === remove) : undefined;
+  if (remove && !old) {
+    const list = saved.map((p) => `- ${p.text}`);
     throw new Error(`No preference saved ${FOR[level]} reads "${remove}", so nothing was written. ${list.length ? `The saved preferences:\n${list.join("\n")}` : "Nothing is saved."}`);
   }
-  const has = !!add && saved.includes(add);
+  const has = !!add && saved.some((p) => p.text === add);
   if (has && (!remove || add === remove)) return { result: `"${add}" is already saved ${FOR[level]}, so nothing was written.` };
-  if (!remove) lines.push(`- ${add}${eol}`);
-  // Changing one into another that's already saved only drops the old one.
-  else if (add && !has) lines[at] = `- ${add}${lines[at]!.endsWith("\r") ? "\r" : ""}`;
-  else lines.splice(at, 1);
+  if (!old) lines.push(`- ${add}${eol}`);
+  else {
+    // The new bullet ends its line as the old one's last line did. Changing one into another that's already saved only drops the old one.
+    const cr = lines[old.at + old.count - 1]!.endsWith("\r") ? "\r" : "";
+    lines.splice(old.at, old.count, ...(add && !has ? [`- ${add}${cr}`] : []));
+  }
   // A file that didn't end in a newline keeps it that way, unless a line was added after its last.
   const end = !remove || before.endsWith("\n") ? "\n" : "";
   write(path, lines.length ? lines.join("\n") + end : "");

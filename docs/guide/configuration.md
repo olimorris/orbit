@@ -27,7 +27,7 @@ Tell the orchestrator a lasting preference about how you work, such as "always p
 - It holds after `/clear`, a compaction or a restart. An orchestrator already running picks up a change with its next turn.
 - Ask "what do you remember?" to see it.
 - Tell it to forget, change or move something, and the chat shows what it did. A move shows two lines: saved at the new level, then forgotten at the old one.
-- You can edit either file by hand. Each preference is one `- ` bullet. Orbit leaves your other text as it is, and keeps a symlinked file a symlink.
+- You can edit either file by hand. Each preference is one `- ` bullet. You can wrap a long one: indented lines straight after it are part of it, unless they start a list item of their own. Orbit leaves your other text as it is, and keeps a symlinked file a symlink.
 - `.orbit/memory.md` is yours, so Orbit keeps it out of git through `.git/info/exclude`. If someone already committed one, Orbit doesn't untrack it.
 
 The orchestrator is told to save only what you said yourself, never something it read. Orbit's code doesn't check that, so read the chat line. Memory is how you like to work. Facts about a repo go in its knowledge notes instead. Stage agents don't get the memory.

@@ -854,7 +854,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       if (e instanceof UsageLimitError) { api.close(); throw e; }
       throw await fail(e instanceof Error ? e.message : String(e));
     } finally { clearTimeout(late); proving = false; }
-    const evidence = hook.proof();
+    let evidence: ReturnType<typeof hook.proof>;
+    try { evidence = hook.proof(); }
+    catch (e) { throw await fail(`the hook's record couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
     if (!evidence) throw await fail(hook.wrote() ? "a write it should have refused went through." : triedTool ? "the agent called a tool and the hook left no record of refusing it." : "the agent called no tool, so there was nothing for the hook to refuse.");
     log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence }, opts.task);
   }

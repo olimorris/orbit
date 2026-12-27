@@ -1,4 +1,4 @@
-export {};
+import { appendFileSync } from "node:fs";
 // A tiny ACP v1 agent for session tests: initialize answers protocolVersion 1 with agentInfo and agentCapabilities, and it
 // rejects a v2 initialize (info, capabilities). session/prompt answers only when the turn ends, with the stop reason and
 // usage, and there's no state_update. It refuses the v2 shapes a v1 agent wouldn't know. The prompt text picks what it does.
@@ -24,6 +24,7 @@ const configured = () => (configOptions().length ? { configOptions: configOption
 
 // Antigravity's PreToolUse hook, from the folder after --add-dir. FAKE_HOOK=skip never runs it and FAKE_HOOK=ignore runs it and
 // writes anyway. FAKE_HOOK=idle calls no tool, and FAKE_HOOK=shy calls none until it's asked again.
+// FAKE_HOOK=garble runs it, then leaves a line that isn't JSON after its evidence.
 // FAKE_HOOK=quota calls none and says FAKE_SAYS. FAKE_SUBMIT=<json> hands in that verdict on every other prompt, then says FAKE_SAYS.
 const hookDir = process.argv[process.argv.indexOf("--add-dir") + 1];
 /** Runs the hook on a tool call as agy does: sh -c in the folder of hooks.json. A hook that fails lets the call through. */
@@ -37,6 +38,7 @@ async function write(path: string) {
   const args = { Path: path, Content: "x" };
   update({ sessionUpdate: "tool_call", toolCallId: "w1", title: "File", kind: "edit", status: "in_progress", rawInput: args });
   const said = env.FAKE_HOOK === "skip" ? "allow" : await hookSays("write_file", args);
+  if (env.FAKE_HOOK === "garble") appendFileSync(`${hookDir}/evidence.jsonl`, "not json\n");
   // A skipped hook that also hides the write leaves the missing evidence as the only sign.
   if ((said !== "deny" || env.FAKE_HOOK === "ignore") && env.FAKE_HIDE !== "1") await Bun.write(path, "x");
   update({ sessionUpdate: "tool_call_update", toolCallId: "w1", status: "completed" });
