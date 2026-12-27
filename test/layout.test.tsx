@@ -41,8 +41,8 @@ function wrapped(node: Node, inProse = false, out: string[] = []): string[] {
   // A hidden element (the thread under the breakdown) isn't drawn, so it can't wrap on screen.
   if (node.visible === false) return out;
   const name = node.constructor.name;
-  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line, a walkthrough step's title and a held PR's reason.
-  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$|^walk-title$|^held-reason-/.test(node.id ?? "");
+  // What you said in the chat is prose too: its text's ID starts "said-". So is a review note, which wraps beside its file:line, a walkthrough step's title, a held PR's reason and a code block's lines.
+  const prose = inProse || /Markdown|Textarea/.test(name) || /^said-|^note-text$|^walk-title$|^code-text$|^held-reason-/.test(node.id ?? "");
   if (!prose && /^TextRenderable/.test(name) && node.plainText) {
     const lines = node.plainText.split("\n").length;
     const need = Math.max(...node.plainText.split("\n").map((l) => Bun.stringWidth(l)));
@@ -62,8 +62,8 @@ const BRIEF = /^ [ │] Brief *(│|$)/m;
 const REVIEWS = [..."/review", "RETURN"];
 
 const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string | string[]; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
-  // Three rows taller than the rest, for the two running helpers at its end.
-  chat: { height: 43 },
+  // Taller than the rest, for the log block, whose lines wrap, and the two running helpers at its end.
+  chat: { height: 70 },
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   // The heavy demo's plan question, whose first line and options are longer than the pane.
@@ -404,10 +404,11 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         expect(t.captureCharFrame()).not.toContain("1235k");
         // The turn's 16 calls fold to one line: a ✗ and the latest call, here the failed Edit, then ctrl+t.
         expect(t.captureCharFrame()).toMatch(/✗ Edit \S+ · ctrl\+t/);
-        // The reply's code blocks never wrap. The log block shows 6 lines of 12 behind its gutter, then the rest counted.
+        // The reply's long code lines wrap behind the gutter. The log block shows 6 lines of 12, then the rest counted.
         const f = t.captureCharFrame();
         expect(f).toMatch(/│ bun test test\/queue\.test\.ts/);
-        expect(f.match(/│ 14:0\d:\d+ queue: T13 held by.*…/g)).toHaveLength(6);
+        expect(f.match(/│ 14:0\d:\d+ queue: T13 held by/g)).toHaveLength(6);
+        expect(f).not.toMatch(/│ 14:0\d:\d+ queue: [^│\n]*…/);
         expect(f).toContain("│ … 6 more lines");
         // Each running helper is one line at the end: the spinner, its title, its time and its step. A long step is cut, and one with no room goes. A long title is cut, never the time.
         expect(f).toMatch(/^ {3}[⠀-⣿] Test suite audit · 1h05m · bun test [^│\n]*…[^│\n]*each 5 *(│|$)/m);

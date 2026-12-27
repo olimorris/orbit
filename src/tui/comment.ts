@@ -1,6 +1,6 @@
 // Commenting on one line of a spec or walkthrough: the rows each view draws while you pick, and the text that's sent.
 import { log } from "../log.ts";
-import { FOLD_AFTER, mdBlocks, trimmedCode } from "./tools.ts";
+import { mdBlocks, trimmedCode } from "./tools.ts";
 import type { WalkthroughBlock, WalkthroughStep } from "../tasks/walkthrough.ts";
 import type { SpecItem } from "./thread.tsx";
 
@@ -18,8 +18,8 @@ export type Pickable = {
 export type Mark = "added" | "removed" | "none";
 
 /** One row of a view while you pick. gap: a blank row above it. A row with no pick can't be commented on. */
-/** folds: a folded block's first row, and how many rows longer it is whole. table: a table's first row, and its rows. */
-export type Row = { gap?: boolean; pick?: Pickable; folds?: number; table?: number } & (
+/** block: a table's or code block's first row, and how many rows it has here. */
+export type Row = { gap?: boolean; pick?: Pickable; block?: number } & (
   | { kind: "note" | "head" | "title" | "file" | "diff" | "code"; text: string }
   /** A line of prose, drawn as Markdown, indented as written. */
   | { kind: "prose"; text: string; indent: number }
@@ -45,12 +45,8 @@ export const proseSections = (text: string) => text.split(/^(?=#{1,6} )/m).map((
 /** The line under a table's header. */
 const DIVIDER = /^\s*\|[\s:|-]+\|\s*$/;
 
-/** The rows a folded code block shows: its first 6 lines and the count of the rest. */
-export const FOLDED_ROWS = 7;
-
 /**
  * Markdown as rows, a source line each, spaced as Markdown draws it. A code block's lines are code rows, all of them.
- * folds on a block's first row says how many rows longer it is than the folded one.
  */
 function proseRows(text: string, source: string): Draft[] {
   const out: Draft[] = [];
@@ -59,7 +55,7 @@ function proseRows(text: string, source: string): Draft[] {
     let gap = i > 0;
     if (block.kind === "code") {
       const lines = trimmedCode(block.lines);
-      lines.forEach((line, k) => out.push({ kind: "code", text: line, gap: k === 0 && gap, from: pickable(line.trimEnd()), ...(k === 0 && lines.length > FOLD_AFTER ? { folds: lines.length - FOLDED_ROWS } : {}) }));
+      lines.forEach((line, k) => out.push({ kind: "code", text: line, gap: k === 0 && gap, from: pickable(line.trimEnd()), ...(k === 0 ? { block: lines.length } : {}) }));
       return;
     }
     // A fence indented under a list item isn't a block of its own, so it's handled here.
@@ -78,8 +74,8 @@ function proseRows(text: string, source: string): Draft[] {
       // A table's divider says nothing, so it can't be picked.
       else if (DIVIDER.test(quote)) out.push({ kind: "raw", text: quote, gap });
       else out.push({ kind: "prose", text: quote.trimStart(), indent: quote.length - quote.trimStart().length, gap, from });
-      if (table) table.table!++;
-      else if (!fenced && head === undefined && DIVIDER.test(lines[k + 1]?.trimEnd() ?? "")) (table = out.at(-1)!).table = 1;
+      if (table) table.block!++;
+      else if (!fenced && head === undefined && DIVIDER.test(lines[k + 1]?.trimEnd() ?? "")) (table = out.at(-1)!).block = 1;
       gap = false;
       written = true;
     }
@@ -250,22 +246,24 @@ export const pickId = (n: number) => "pick-" + n;
 /** The element of a walkthrough block's diff lines, while you aren't picking. */
 export const diffId = (step: number, block: number) => `diff-${step}-${block}`;
 
+/** A criterion's element, whether or not you're picking. */
+export const CRITERION_ID = "criterion";
+
 /** The element of a row. */
 export const rowId = (row: Row, index: number) => (row.pick ? pickId(row.pick.n) : "row-" + index);
 
 /**
- * How far to scroll on so the line at the top stays there once the rows replace what was drawn, where folded code and
- * tables were other heights. top is the old scroll position, at is where each row is now, by index, and tables holds the
- * height each table had. Only what ended above the view moves it.
+ * How far to scroll on so the line at the top stays there once the rows replace what was drawn, where code blocks
+ * and tables were other heights. top is the old scroll position, at is where each row is now, by index, and heights holds
+ * the height each block had, in order. Only what ended above the view moves it.
  */
-export function regrown(rows: Row[], at: (index: number) => { top: number; height: number } | undefined, top: number, tables: number[]): number {
-  let shift = 0, table = 0;
+export function regrown(rows: Row[], at: (index: number) => { top: number; height: number } | undefined, top: number, heights: number[]): number {
+  let shift = 0, block = 0;
   rows.forEach((r, i) => {
-    if (!r.folds && !r.table) return;
-    const was = r.table ? tables[table++] : FOLDED_ROWS;
-    const first = at(i), last = r.table ? at(i + r.table - 1) : undefined;
-    if (was === undefined || !first || first.top - shift + was > top) return;
-    shift += r.table ? (last ? last.top + last.height - first.top - was : 0) : r.folds!;
+    if (!r.block) return;
+    const was = heights[block++], first = at(i), last = at(i + r.block - 1);
+    if (was === undefined || !first || !last || first.top - shift + was > top) return;
+    shift += last.top + last.height - first.top - was;
   });
   return shift;
 }

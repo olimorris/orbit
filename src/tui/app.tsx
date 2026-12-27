@@ -26,7 +26,7 @@ import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
-import { commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
+import { CRITERION_ID, commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import { blockRows, blockText, collapsedBlocks, collapsedSummary, type CollapsedBlock, type ViewRow, clip, earlierText, foldSpans, foldedCode, helperText, drawnCode, markLinks, mdParts, typedBlocks, namedLine, prLinks, prParts, type Part, codeRows, diffKind, toolLine, toolState, TOOLS_SHOWN, type ToolRef } from "./tools.ts";
 import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
@@ -193,64 +193,65 @@ const diffFg = (line: string) => { const k = diffKind(line); return k === "add" 
  * A code block's rows: dim, a diff's each in its line's colour, or in the syntax colours `ink` gives a row. It's one text
  * whichever it is, so when syntax colours arrive only the colours change.
  */
-function CodeText(props: { rows: string[]; diff?: boolean; ink?: (row: string, i: number) => Ink[] | undefined; flexGrow?: number; wrap?: boolean }) {
+function CodeText(props: { rows: string[]; diff?: boolean; ink?: (row: string, i: number) => Ink[] | undefined; wrap: "word" | "char" }) {
   const inks = createMemo((): Ink[] => {
     const { rows, diff, ink } = props;
     if (!diff && !ink) return [{ text: rows.join("\n"), fg: colour.dim }];
     return rows.flatMap((r, i) => [...(i ? [{ text: "\n" }] : []), ...(ink?.(r, i) ?? [{ text: r, fg: diff ? diffFg(r) : colour.dim }])]);
   });
   return (
-    <text fg={colour.dim} wrapMode={props.wrap ? "word" : "none"} flexGrow={props.flexGrow}>
+    <text id="code-text" fg={colour.dim} wrapMode={props.wrap}>
       <For each={inks()}>{(k) => <span style={{ fg: k.fg }}>{k.text}</span>}</For>
     </text>
   );
 }
 
+/** Every code block a spec or walkthrough draws, by its box, so what `n` replaces can be measured. */
+const codeBlocks = new WeakSet<Renderable>();
+
 /**
- * A fenced code block: dim, behind a `│` gutter. It never wraps. Each line is cut with …, and past 8 lines it shows 6
- * and counts the rest, unless it's `whole`, as a picked line of a spec's is. Two kinds wrap, show every line and copy unbroken: a `command` block, one you have
- * to run, and a block with `wrap`, as a plan question's are, since you approve what it shows.
+ * A fenced code block: dim, behind a `│` gutter that runs down every row. Long lines wrap and copy unbroken. Past 8 lines
+ * it shows 6 and counts the rest, unless it's `whole`, as a picked line of a spec's is. Two kinds never fold and wrap at
+ * words: a `command` block, one you have to run, and a block with `wrap`, as a plan question's are, since you approve
+ * what it shows.
  * With `syntax`, one that folds and names a language takes the walkthrough's syntax colours once they're ready.
  */
-export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped. */ wrap?: boolean; syntax?: boolean; /** More of it may still stream in, so it's not highlighted yet. */ growing?: boolean }) {
+export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped at words, with no syntax colours. */ wrap?: boolean; syntax?: boolean; /** More of it may still stream in, so it's not highlighted yet. */ growing?: boolean }) {
+  const shown = createMemo(() => (props.whole ? { rows: props.lines.map(drawnCode), more: 0 } : codeRows(props.lines)));
   const rows = createMemo(() => {
-    if (props.whole) return props.lines.map((l) => clip(drawnCode(l), props.width - 2));
-    const { rows, more } = codeRows(props.lines, props.width - 2);
+    const { rows, more } = shown();
     return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? ` · ${keyOf("openCode")} open` : ""), props.width - 2)] : rows;
   });
   const ink = createMemo(() => {
     const marks = props.syntax ? codeSyntax(props.lang, props.lines, props.growing) : undefined;
     if (!marks) return undefined;
-    const lines = props.lines;
     // The row that counts the rest isn't code.
-    const code = foldedCode(lines) ? rows().length - 1 : rows().length;
-    return (row: string, i: number) => (i < code ? codeInks(row, marks[i] ?? [], row !== drawnCode(lines[i]!)) : undefined);
+    const code = shown().rows.length;
+    return (row: string, i: number) => (i < code ? codeInks(row, marks[i] ?? [], false) : undefined);
   });
-  // A border is the gutter here, so it runs down every row the wrapping makes.
   if (props.wrap && props.lang !== "command") return (
     <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
-      <CodeText rows={props.lines.map(drawnCode)} diff={props.lang === "diff"} wrap />
+      <CodeText rows={props.lines.map(drawnCode)} diff={props.lang === "diff"} wrap="word" />
     </box>
   );
   if (props.lang === "command") return (
-    <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
+    <box ref={(el: Renderable) => { if (rows().length) codeBlocks.add(el); }} border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
       <text fg={colour.dim} wrapMode="word">{props.lines.join("\n")}</text>
     </box>
   );
-  // The gutter is a column of its own that copies as nothing. It stays selectable, so a drag can start on it. The code is
-  // one text, since a copy skips an empty one, which would lose the blank lines.
+  // A border isn't copied, but a drag can't start on one until the box says so. The code is one text, since a copy skips
+  // an empty one, which would lose the blank lines. It wraps at the last column, not at words, so mdRows can count it.
   return (
     <Show when={rows().length}>
-      <box flexDirection="row" marginTop={props.marginTop}>
-        <text ref={(el: TextRenderable) => { el.getSelectedText = () => ""; }} fg={colour.dim} wrapMode="none" flexShrink={0}>{rows().map(() => "│ ").join("\n")}</text>
-        <CodeText rows={rows()} diff={props.lang === "diff"} ink={ink()} flexGrow={1} />
+      <box ref={(el: Renderable) => { codeBlocks.add(el); el.selectable = true; el.shouldStartSelection = () => true; }} border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
+        <CodeText rows={rows()} diff={props.lang === "diff"} ink={ink()} wrap="char" />
       </box>
     </Show>
   );
 }
 
 /**
- * Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock, which `wrap` shows every line of, wrapped.
+ * Markdown. Prose wraps in `width`. A fenced code block is drawn by CodeBlock, which `wrap` shows every line of.
  * With `collapse`, as a plan question has, a long block is one line instead, ending with `collapse`.
  * With `syntax`, as an agent's words have, code has syntax colours. `growing` says more words may still join these, so a
  * block whose fence hasn't closed waits for them.
@@ -1809,8 +1810,12 @@ export function App(props: AppProps) {
     if (!box || !s.comment || s.comment.at < 0) return;
     box.afterLayout(() => { if (s.comment && !box.isDestroyed) box.scrollChildIntoView(pickId(s.comment.at)); });
   };
-  /** The height of each table drawn under node, top to bottom. */
-  const tableHeights = (node: Renderable): number[] => (node.constructor.name === "TextTableRenderable" ? [node.height] : node.getChildren().flatMap((c) => tableHeights(c as Renderable)));
+  /** The height of each table and code block drawn under node, top to bottom. A criterion's stay as they are while you pick, so they're left out. */
+  const blockHeights = (node: Renderable): number[] => {
+    if (node.id === CRITERION_ID) return [];
+    if (codeBlocks.has(node) || node.constructor.name === "TextTableRenderable") return [node.height];
+    return node.getChildren().flatMap((c) => blockHeights(c as Renderable));
+  };
   /** The open spec `n` comments on: the marked one when it's in view, else the topmost in view. */
   const specInView = () => {
     const box = threadScroll, id = openedTask()?.id;
@@ -1829,16 +1834,16 @@ export function App(props: AppProps) {
     /** What the rows are drawn in. A spec starts partway down its thread. */
     const body = () => (spec ? box.content.findDescendantById(bodyId(stops().find((x) => x.key === spec.key)?.index ?? -1)) : undefined) ?? box.content;
     const was = box.scrollTop, from = body().y - box.content.y;
-    const tables = tableHeights(body() as unknown as Renderable);
+    const heights = blockHeights(body() as unknown as Renderable);
     m.startComment(spec?.item.kind === "spec" ? { version: spec.item.version } : { steps: walkSteps() });
     box.afterLayout(() => {
       if (!s.comment || box.isDestroyed) return;
-      // Folded code and tables are other heights now, so scroll on by what that added above the view.
+      // Code blocks and tables can be other heights now, so scroll on by what that added above the view.
       const el = body();
       const shift = regrown(pickRows(), (i) => {
         const row = el.findDescendantById(rowId(pickRows()[i]!, i));
         return row && { top: row.y - el.y, height: row.height };
-      }, was - from, tables);
+      }, was - from, heights);
       // Also from the thread's end, which it would follow down as the spec grows.
       if (box.scrollTop !== was + shift) box.scrollTo(was + shift);
       const top = box.viewport.y;
