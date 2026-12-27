@@ -8,7 +8,7 @@ import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { CliRenderEvents, RGBA, TextAttributes, TreeSitterClient, getTreeSitterClient } from "@opentui/core";
 import type { JSX } from "solid-js";
-import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
 import { KeyCodes } from "@opentui/core/testing";
@@ -3209,22 +3209,20 @@ test("markdown splits at fenced code blocks, and a block shows 8 lines, or 6 and
   expect(mdBlocks("go\n```\nx")).toEqual([{ kind: "prose", text: "go" }, { kind: "code", lines: ["x"] }]);
   expect(mdBlocks("no code here")).toEqual([{ kind: "prose", text: "no code here" }]);
   const lines = (n: number) => Array.from({ length: n }, (_, i) => "line " + i + " " + "x".repeat(50));
-  const eight = codeRows(lines(8), 20);
-  expect(eight.rows).toHaveLength(8);
-  expect(eight.more).toBe(0);
-  expect(eight.rows.every((r) => r.endsWith("…") && Bun.stringWidth(r) === 20)).toBe(true);
-  const nine = codeRows(lines(9), 80);
-  expect(nine.rows).toHaveLength(6);
-  expect(nine.more).toBe(3);
-  expect(codeRows(["a", "", ""], 10)).toEqual({ rows: ["a"], more: 0 });
+  // However long, a line counts once and is whole.
+  expect(codeRows(lines(8))).toEqual({ rows: lines(8), more: 0 });
+  expect(codeRows(lines(9))).toEqual({ rows: lines(6), more: 3 });
+  expect(codeRows(["a", "", ""])).toEqual({ rows: ["a"], more: 0 });
 });
 
-test("a code block in the orchestrator's reply never wraps and shows 6 lines of a long one", async () => {
+test("a code block in the orchestrator's reply wraps its lines and shows 6 of a long one", async () => {
   const t = await setup(80, 40);
   t.model.stream("Look:\n\n```\n" + Array.from({ length: 12 }, (_, i) => "row " + i + " " + "y".repeat(120)).join("\n") + "\n```\n\nDone.");
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f.match(/│ row \d y+…/g)).toHaveLength(6);
+  expect(f.match(/│ row \d y+/g)).toHaveLength(6);
+  expect(f.match(/y/g)!.length).toBeGreaterThanOrEqual(6 * 120);
+  expect(f).not.toContain("y…");
   expect(f).toContain("│ … 6 more lines");
   expect(f).toContain("Done.");
 });
@@ -4648,6 +4646,24 @@ test("+ N more lines counts the rows the expanded Markdown lead shows, not plain
   t.renderer.destroy();
 });
 
+test.each([60, 120])("+ N more lines counts the rows a long code line wraps to at %i columns", async (width) => {
+  const lead = "The worker stopped because of this:\n\n```\n" + "bun test --only some/long/path.ts ".repeat(8) + "\n\n日本語 " + "日本語".repeat(30) + "\n```\n\nBefore it goes on.";
+  const model = createModel({ quiet: false });
+  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
+  model.message({ id: "T3-note-a", taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - needs a look", summary: lead });
+  model.openThread("T3");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width, height: 60 });
+  await settle(t);
+  const rows = () => t.captureCharFrame().split("\n");
+  const n = Number(/\+ (\d+) more lines · x expand/.exec(rows().join("\n"))![1]);
+  t.mockInput.pressKey("x");
+  await settle(t);
+  const start = rows().findLastIndex((l) => l.includes("The worker stopped"));
+  const end = rows().findIndex((l) => l.includes("x fold"));
+  expect(end - start).toBe(3 + n);
+  t.renderer.destroy();
+});
+
 test("a speaker's run keeps one heading across the unread marker, and the lines after it keep their bar", async () => {
   const { speakerGroups } = await import("../src/tui/thread.tsx");
   const kinds = ["move", "orchestrator", "new", "orchestrator", "you"];
@@ -5703,7 +5719,7 @@ async function codeChat(width = 100, height = 60) {
   const t = await testRender(() => <App model={model} onSubmit={(x) => { sent.push(x); model.say(x); }} onQuit={() => {}} onCopy={(x) => copied.push(x)} />, { width, height });
   const rows = () => still(t.captureCharFrame()).split("\n").map((l) => l.trimEnd());
   const keyword = hexInk(theme.syntaxColour.keyword!);
-  return { ...t, model, copied, sent, rows, keyword, calls: (code: string) => spy.mock.calls.filter(([c]) => c.includes(code)).length,
+  return { ...t, model, copied, sent, rows, keyword, theme, calls: (code: string) => spy.mock.calls.filter(([c]) => c.includes(code)).length,
     coloured: (line: string, word = "const") => renderUntil(t, () => codeInk(t, line, word) === keyword) };
 }
 
@@ -5727,14 +5743,16 @@ test("a fenced block in your message is a code block, the rest shows as typed, a
   await t.coloured("const mine");
   const rows = t.rows();
   const from = rows.findIndex((l) => l.includes("# Not a heading"));
-  expect(rows.slice(from, from + 14).map((l) => l.slice(3))).toEqual([
+  expect(rows.slice(from, from + 15).map((l) => l.slice(3))).toEqual([
     "# Not a heading", "**bold** and `ticks`", "", "- one", "", "- two", "",
-    "│ const mine = 1;", "│", expect.stringMatching(/^│   return mine; \/\/ y+…$/), "",
+    "│ const mine = 1;", "│", expect.stringMatching(/^│   return mine; \/\/ y+$/), expect.stringMatching(/^│ y+$/), "",
     "after", "```npm test``` stays", "",
   ]);
   expect(codeInk(t, "**bold**", "bold")).toBe(hexInk(colour.text!));
   expect(codeInk(t, "const mine", "mine")).toBe(hexInk(colour.text!));
-  expect(codeInk(t, "return mine", "…")).toBe(hexInk(colour.dim));
+  // The comment's colour runs on to the wrapped row.
+  expect(codeInk(t, "return mine", "yyy")).toBe(hexInk(t.theme.syntaxColour.comment!));
+  expect(codeInk(t, "│ yyy", "yyy")).toBe(hexInk(t.theme.syntaxColour.comment!));
 });
 
 test("ts, js and typescript blocks take syntax colours in the chat and in a thread, whoever wrote them, and only colours change", async () => {
@@ -5816,6 +5834,64 @@ test("copying from a coloured block gives its lines without the gutter", async (
   const plain = lines.join("\n").replace("\t", "  ");
   await t.coloured("const copy");
   expect(await drag()).toBe(plain);
+});
+
+/** The rows of the wrapped line that starts with `start`, without the gutter, and where they are. Each has the gutter. */
+function wrappedLine(rows: string[], start: string) {
+  const top = rows.findIndex((l) => l.includes("│ " + start));
+  const left = rows[top]!.indexOf("│ " + start);
+  const inner: string[] = [];
+  for (let i = top; rows[i]?.[left] === "│"; i++) inner.push(rows[i]!.slice(left + 2));
+  return { top, left, inner };
+}
+
+describe.each([60, 120])("a long code line at %i columns", (width) => {
+  const long = (tag: string) => `const ${tag} = "` + Array.from({ length: 24 }, (_, i) => `word${i}`).join(" ") + `";`;
+  for (const where of ["your message", "a reply", "a thread's reply", "your message in a thread"] as const) {
+    test(`wraps in ${where}, keeps its colours on every row and copies unbroken`, async () => {
+      const t = await codeChat(width, 40);
+      const line = long("wide"), text = "Look:\n\n```ts\n" + line + "\n```\n\nEnd.";
+      if (where.includes("thread")) {
+        t.model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "working", owned: [] });
+        t.model.addThread("T1", { kind: "say", from: where.startsWith("your") ? "you" : "worker", text });
+        t.model.openThread("T1");
+      } else if (where === "your message") t.model.say(text);
+      else t.model.stream(text);
+      await settle(t);
+      await t.coloured("const wide");
+      const { top, left, inner } = wrappedLine(t.rows(), "const wide");
+      expect(inner.length).toBeGreaterThan(1);
+      // A space at the end of a row isn't in the trimmed frame.
+      expect(inner.join("").replace(/ /g, "")).toBe(line.replace(/ /g, ""));
+      const string = hexInk(t.theme.syntaxColour.string!);
+      for (const row of inner.slice(1)) expect(codeInk(t, "│ " + row, row.trim().slice(0, 4))).toBe(string);
+      // From the first row's gutter, and from its first character.
+      for (const from of [left, left + 2]) {
+        await t.mockMouse.drag(from, top, left + 2 + inner.at(-1)!.length, top + inner.length - 1);
+        await settle(t);
+        expect(t.copied.pop()).toBe(line);
+      }
+    });
+  }
+});
+
+test("the fold counts a block's lines, not the rows they wrap to", async () => {
+  const t = await codeChat(60, 60);
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `+row${i} ` + "z".repeat(100) + "!");
+  const block = (n: number) => "```diff\n" + lines(n).join("\n") + "\n```";
+  t.model.stream(block(8));
+  await settle(t);
+  expect(t.rows().join("\n").match(/!/g)).toHaveLength(8);
+  expect(t.captureCharFrame()).not.toContain("more lines");
+  const { stageColour } = await import("../src/tui/theme.ts");
+  expect(codeInk(t, "│ zzz", "zzz")).toBe(hexInk(stageColour.merge));
+
+  const nine = await codeChat(60, 60);
+  nine.model.stream(block(9));
+  await settle(nine);
+  const { inner } = wrappedLine(nine.rows(), "+row0");
+  expect(inner.at(-1)).toBe("… 3 more lines · ctrl+o open");
+  expect(inner.slice(0, -1).join("")).toBe(lines(6).join("").replace(/\s+$/, ""));
 });
 
 test("a block in a streaming reply is highlighted once, when its fence closes, and never again", async () => {
@@ -6237,6 +6313,28 @@ test("n keeps your place in a spec with a table and folded code above the view",
   expect(view()).toEqual(before);
   // Without the unread bar, which the band leaves alone.
   expect(t.band()).toEqual([before[0]!.replace("│", "").trim()]);
+});
+
+test.each([60, 120])("n keeps your place under blocks whose lines wrap, and wraps them as you pick, at %i columns", async (width) => {
+  const t = await commenting("T3", "spec", width, 24);
+  const wide = (tag: string, n: number) => Array.from({ length: n }, (_, i) => (i === 2 ? "" : `${tag} ${i} ` + "w".repeat(150) + "!")).join("\n");
+  const list = Array.from({ length: 30 }, (_, i) => "- item " + i).join("\n");
+  // One that folds, a short one, a table, and a command, which never folds. A criterion's own block is drawn the same either way.
+  t.model.addThread("T3", { kind: "result", stage: "spec", role: "spec", text: `## Acceptance criteria\n1. Run this:\n   \`\`\`\n   ${"c".repeat(150)}\n   \`\`\`\n\n## What to build\n\n\`\`\`\n${wide("fold", 12)}\n\`\`\`\n\nThen:\n\n\`\`\`\n${wide("short", 3)}\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`command\n${wide("cmd", 10)}\n\`\`\`\n\n## Notes\n\n${list}\n` });
+  await landOnSpec(t);
+  const view = () => t.captureCharFrame().split("\n").slice(4, 16).map((l) => l.trimEnd());
+  for (let i = 0; i < 30 && !/item \d/.test(view()[0]!); i++) await t.press("\x04");
+  const before = view();
+  expect(before[0]).toMatch(/item \d/);
+  await t.press("n");
+  await settle(t);
+  expect(view()).toEqual(before);
+  // Up to the command's last line: one pick, on every row it wraps to, with nothing cut.
+  for (let i = 0; i < 40 && !t.band()[0]!.includes("cmd 9"); i++) await t.press("k");
+  const band = t.band();
+  expect(band.length).toBeGreaterThan(1);
+  expect(band.every((l) => l.startsWith("│"))).toBe(true);
+  expect(band.map((l) => l.slice(2)).join("")).toBe("cmd 9 " + "w".repeat(150) + "!");
 });
 
 /** A thread with two spec versions and two review rounds, the second with two reviewers. */

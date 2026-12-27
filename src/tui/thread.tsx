@@ -15,7 +15,7 @@ import { timed } from "../log.ts";
 import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
-import { diffId, NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
+import { CRITERION_ID, diffId, NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
 import { DiffBlock, DiffLine } from "./diff.tsx";
 import { isQuestion, resultLabel, skillsGiven } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
@@ -920,7 +920,7 @@ const marks = {
 /** A criterion in its gutter: the mark, the number, then the text, which wraps under itself. */
 function CriterionRow(props: { item: Criterion; gutter: Gutter; labelWidth: number; width: number }) {
   return (
-    <box flexDirection="row">
+    <box id={CRITERION_ID} flexDirection="row">
       <text fg={props.gutter.fg} wrapMode="none" flexShrink={0}>{props.gutter.text}</text>
       <text fg={colour.dim} wrapMode="none" flexShrink={0}>{props.item.label.padEnd(props.labelWidth) + " "}</text>
       <box flexGrow={1} flexShrink={1} minWidth={0}><Md text={props.item.text} width={props.width - 2 - props.labelWidth - 1} /></box>
@@ -1233,6 +1233,28 @@ export function speakerGroups(groups: { activity: boolean; items: number[] }[], 
 /** Inline Markdown as the chat draws it: the marks are concealed. */
 const concealed = (text: string) => text.replace(/(\*\*|__|~~|`|\*|_)(?=\S)([^\n]*?\S)\1/g, "$2").replace(/^(\s*)#{1,6}\s+/gm, "$1");
 
+const graphemes = new Intl.Segmenter();
+
+/** A line of code wrapped at `width` columns, wherever that falls, as CodeBlock draws it. */
+function wrapCode(line: string, width: number): string[] {
+  const out = [""];
+  let at = 0;
+  for (const { segment } of graphemes.segment(line)) {
+    const w = Bun.stringWidth(segment);
+    if (at && at + w > width) { out.push(""); at = 0; }
+    out[out.length - 1] += segment;
+    at += w;
+  }
+  return out;
+}
+
+/** A code block's rows, as CodeBlock draws them. A `command` block never folds and wraps at words. */
+function codeBlockRows(b: { lines: string[]; lang?: string }, width: number): string[] {
+  if (b.lang === "command") return b.lines.flatMap((l) => Bun.wrapAnsi(l, Math.max(1, width), { hard: true, trim: false }).split("\n"));
+  const { rows, more } = codeRows(b.lines);
+  return [...rows.flatMap((r) => wrapCode(r, width)), ...(more ? [`… ${more} more lines`] : [])];
+}
+
 /**
  * The rows a lead takes drawn as Markdown, as the expanded lead shows it: marks concealed, each source line kept and
  * wrapped, a blank row between blocks, and a code block's lines as the chat draws them.
@@ -1241,10 +1263,8 @@ export function mdRows(lead: string, width: number): string[] {
   const out: string[] = [];
   for (const b of mdBlocks(lead)) {
     if (out.length) out.push("");
-    if (b.kind === "code") {
-      const { rows, more } = codeRows(b.lines, width - 2);
-      out.push(...rows.map((r) => "│ " + r), ...(more ? ["│ … " + more + " more lines"] : []));
-    } else out.push(...wrapAll(concealed(b.text.replace(/^(\s*\n)+/, "")), width));
+    if (b.kind === "code") out.push(...codeBlockRows(b, width - 2).map((r) => "│ " + r));
+    else out.push(...wrapAll(concealed(b.text.replace(/^(\s*\n)+/, "")), width));
   }
   while (out.length && !out.at(-1)) out.pop();
   return out;

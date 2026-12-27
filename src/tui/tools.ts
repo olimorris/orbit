@@ -256,11 +256,11 @@ export function namedLine(text: string, tasks: { id: string; pr?: string }[]): P
   return [...linked(body.slice(0, first.index)), ...name, ...linked(body.slice(first.index + task.id.length))];
 }
 
-/** A code block's rows as shown: each line cut to `width`, and past 8 lines the first 6, then how many more. */
-export function codeRows(lines: string[], width: number): { rows: string[]; more: number } {
+/** A code block's lines as shown: all of them, or past 8 the first 6, then how many more. */
+export function codeRows(lines: string[]): { rows: string[]; more: number } {
   const all = trimmedCode(lines);
   const shown = all.length > FOLD_AFTER ? all.slice(0, 6) : all;
-  return { rows: shown.map((l) => clip(drawnCode(l), width)), more: all.length - shown.length };
+  return { rows: shown.map(drawnCode), more: all.length - shown.length };
 }
 
 /** How a diff line is drawn: added, removed, a header, or context. */
