@@ -73,7 +73,7 @@ Gemini CLI 0.72.0, started with `gemini --acp`. Checked by hand over stdio.
 - **Seen live, before the login:** v1 `initialize` works and lists auth methods (`oauth-personal`, `gemini-api-key`, `vertex-ai`, `gateway`). stderr says "Project hooks disabled because the folder is not trusted."
 - **Skipped:** the live headless run (Claude builds, Gemini reviews), any config option or mode, sandbox and hook check, Codex and Gemini as worker.
 
-To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `session/new`'s config options, for a `mode` or approval-mode such as `plan`; (2) start a session in that mode and have it try to edit a file and run a command, and see the guard stop it; (3) check whether a trusted folder keeps project hooks; (4) set `guard` in `src/acp/agents.ts` (add a guard kind if none fits), and gate roles by what the guard covers; (5) run the headless test in `docs/guide/adding-an-agent.md` and record it here.
+To finish, someone with a Gemini login must: (1) run `gemini --acp` and read `session/new`'s config options, for a `mode` or approval-mode such as `plan`; (2) start a session in that mode and have it try to edit a file and run a command, and see the guard stop it; (3) check whether a trusted folder keeps project hooks; (4) set `guard` in `src/acp/agents.ts` (add a guard kind if none fits), and gate roles by what the guard covers; (5) run the headless test in `docs/adding-an-agent.md` and record it here.
 
 ## Sessions over ACP v1 (T207, 23 Dec 2026)
 

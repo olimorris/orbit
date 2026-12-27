@@ -38,20 +38,48 @@ export default defineConfig({
     logo: { src: "/orbit-mark.svg", alt: "" },
     nav: [guide("Guides", "getting-started")],
     sidebar: [
-      { text: "Start here", items: [guide("First run", "getting-started")] },
       {
-        text: "Guides",
+        text: "Start here",
         items: [
-          guide("Tasks and threads", "tasks-and-threads"),
-          guide("Merging", "merging"),
-          guide("Named workflows", "named-workflows"),
-          guide("Headless", "headless"),
-          guide("Adding an agent", "adding-an-agent"),
+          guide("First run", "getting-started"),
+          guide("How it works", "how-it-works"),
         ],
       },
       {
-        text: "Reference",
-        items: [guide("Configuration", "configuration"), guide("Commands", "commands"), guide("The TUI", "tui")],
+        text: "Use Orbit",
+        items: [
+          guide("The chat", "chat"),
+          guide("Tasks and threads", "tasks-and-threads"),
+          guide("The TUI", "tui"),
+          guide("Keys", "keys"),
+          guide("Autonomy", "autonomy"),
+        ],
+      },
+      {
+        text: "Set it up",
+        items: [
+          guide("Lifecycles", "lifecycles"),
+          guide("Checks and hooks", "checks-and-hooks"),
+          guide("Agents", "agents"),
+          guide("Skills and tools", "skills-and-tools"),
+          guide("Merging", "merging"),
+        ],
+      },
+      {
+        text: "Automate",
+        items: [
+          guide("Named workflows", "named-workflows"),
+          guide("Headless", "headless"),
+        ],
+      },
+      {
+        text: "Look it up",
+        items: [
+          guide("Updating", "updating"),
+          guide("Troubleshooting", "troubleshooting"),
+          guide("Configuration", "configuration"),
+          guide("Commands", "commands"),
+        ],
       },
     ],
     search: { provider: "local" },

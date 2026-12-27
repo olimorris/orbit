@@ -128,7 +128,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
       if (refused) problems.push(refused);
     } else {
       kept = "nothing";
-      refused = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (docs/guide/adding-an-agent.md).`;
+      refused = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (https://github.com/olimorris/orbit/blob/main/docs/adding-an-agent.md).`;
       problems.push(refused);
     }
     const models = values("model");

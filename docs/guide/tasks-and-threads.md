@@ -6,7 +6,7 @@ A thread's header is the task's ID and title, then its ladder of stages. Once th
 
 Threads show **quiet** by default: one line per stage and no tool calls. `f` switches to full. Either way a long brief, spec, build summary or review shows its first three lines, then `▸ 12 more lines`. [Press `space` or click to open one](#opening-a-long-item). When the thread is taller than the screen, a row above it says where you are, such as `Spec v1 · lines 1–26 of 52`. Scroll with `ctrl+d`, `ctrl+u`, page up and down, `home` and `end`.
 
-Press `/` in a thread to pick a command for its task from a list, such as `/model`, `/spec` or `/cost`. See [a task's commands](tui.md#a-tasks-commands).
+Press `/` in a thread to pick a command for its task from a list, such as `/model`, `/spec` or `/cost`. See [a task's commands](#task-commands).
 
 ## How a finished task got there
 
@@ -21,16 +21,6 @@ spec → build → review ✗ → build → review ✓ → merge
 A review has `✓` when every reviewer passed it, and `✗` when any didn't. Under the path is a line for each time the task went back to build, saying why: the failed check, the orchestrator's note or the review's first finding. A return with no saved reason has no line.
 
 Click a line that starts with `↗` to go to the review that sent the task back, open in the thread. Tasks that finished before Orbit had this show it too.
-
-## A task's skills
-
-Ask for a skill in the chat, such as "use the pdf skill for this", and the orchestrator gives it to that task. With `orchestrator.useRelevantSkills` on, it can also pick one itself when it clearly fits. It's off by default. The worker gets it unless the orchestrator names other roles. The thread says who got what, under the brief:
-
-```
-Skills: pdf (worker), code-review (reviewer)
-```
-
-The line shows and hides with the brief, so press `f` if the quiet view hides it. A task with no skills of its own has no line. A recreated task keeps its skills. A plugin's skill, such as `engineering:tdd`, works when [the plugin is on](configuration.md#plugins) for that role. If it's off, no task is created and the orchestrator is told which entry turns it on. [Configuration](configuration.md) says which skills an agent can load.
 
 ## Opening a long item
 
@@ -70,7 +60,7 @@ With a question open, `space` on `Write your own…` types a space. On any other
 
 When a PR waits for your approval, the key row in its thread shows `w walkthrough`. Press `w` to read the change as about 3 to 5 numbered steps. Each has a title, a plain explanation of what changed and why, and its key lines as diffs, under their file's path. It scrolls like a thread. `w` or `esc` goes back.
 
-Each diff line has its line number and its `+` or `-`. A removed line shows the old file's number, and the others the new file's. Added lines are on green and removed lines on red. Where one line replaces another, the words that differ are brighter. TypeScript, TSX, JavaScript, Markdown and Zig are syntax coloured. With [`tui.downloadParsers`](configuration.md#more-syntax-colours) on, so are Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML. All the colours come from your terminal's palette. A walkthrough made before line numbers were added shows none.
+Each diff line has its line number and its `+` or `-`. A removed line shows the old file's number, and the others the new file's. Added lines are on green and removed lines on red. Where one line replaces another, the words that differ are brighter. TypeScript, TSX, JavaScript, Markdown and Zig are syntax coloured. With [`tui.downloadParsers`](tui.md#more-syntax-colours) on, so are Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML. All the colours come from your terminal's palette. A walkthrough made before line numbers were added shows none.
 
 The worker writes the steps when it hands in. The lines come from git. If a later commit changes the PR and brings no new walkthrough, `w` disappears. A clean rebase keeps it. A commit pushed to GitHub while the PR already waits is noticed only when Orbit next runs it through the merge gate.
 
@@ -101,7 +91,7 @@ Press `E` in a task's thread to open every file it changed in your own editor, w
 
 It's for reading: Orbit doesn't pick up edits made there, and a line on the input's rule says so. The files are the ones the task's agents work on, so an edit you save can still end up in their way.
 
-With no worktree, or no changed file to open, one line says why and no editor starts. [Your editor](configuration.md#your-editor) says how to pick the editor.
+With no worktree, or no changed file to open, one line says why and no editor starts. [Your editor](tui.md#your-editor) says how to pick the editor.
 
 ## Waiting messages
 
@@ -127,12 +117,57 @@ A retry starts the task's rounds, reviews and send-backs again. A stage gets 2 f
 
 ## Messaging a worker
 
-At `hands-on` [autonomy](configuration.md#autonomy), your reply on a build stage goes straight to the task's worker, unless the orchestrator has a question open on the task. Orbit's code sends it, so the orchestrator isn't woken. It reads your words in its next updates.
+At `hands-on` [autonomy](autonomy.md), your reply on a build stage goes straight to the task's worker, unless the orchestrator has a question open on the task. Orbit's code sends it, so the orchestrator isn't woken. It reads your words in its next updates.
 
 - A worker mid-turn gets the message when its turn ends, and has to hand in again.
 - A task stopped at build gets a turn for it. If the worker changes no files, the task stays as it was. If it does, the checks run as usual.
 - Reviewers and the held-PR message include what you told the worker.
 - A message changes no owned path or acceptance criterion.
+
+## Task commands
+
+In a task's thread, press `/`. The reply input opens with a list of what you can do to that task. Typing `/` at the start of an empty reply shows it too.
+
+| Command | What it does | Key | Listed when |
+| --- | --- | --- | --- |
+| `/model` | [Change the model](#changing-the-model-for-a-task) of a worker or reviewer | | The task isn't done, dropped or at merge |
+| `/spec` | Go to the latest spec in the thread, open | | The task has a spec |
+| `/walkthrough` | Open the PR's walkthrough | `w` | The PR is held for you and has one |
+| `/review` | Go to the newest round's reviews in the thread, open | | The thread has a review |
+| `/cost` | Show tokens and models by stage | `c` | Always |
+| `/lifecycle` | Switch the task's lifecycle | `s` | The task is at spec, in a repo with another lifecycle |
+| `/checks` | Run the checks again | `e` | The open message offers it |
+
+The list works like the chat's: type to filter, `↑`/`↓` to move, `tab` to complete and `enter` to run. The first `esc` closes the list and the next leaves the reply.
+
+- A command is never sent as a reply. Type one that can't run now and the line above the input says so.
+- Commands take no arguments, so `/model is too slow` is a reply. So is `/src/app.ts is wrong`.
+- `/` in a line comment or in a question's `Write your own…` row is plain text.
+- Approve and reject are keys only, so a slip in the list can't decide anything.
+- A reply you haven't sent stays in the input when you press `/`. Clear it with `ctrl+c` to see the list.
+
+## Changing the model for a task
+
+Say a worker is stuck on a model that's too small for the job. Open its task, type `/model` and press `enter`.
+
+1. Pick the worker or a reviewer. Only those that still have work are listed, each with what it runs now.
+2. Pick a model. `tab` changes the effort, and `←` goes back to the other agents.
+3. `enter` applies it. `esc` closes the picker and changes nothing.
+
+It works while the orchestrator is busy, and while the worker is mid-turn.
+
+- If the session can switch, it does so at once and carries on.
+- If it can't, or you picked another agent, the turn in hand finishes on the old model. The next turn starts a new session on your pick. A new worker gets the spec, and a new reviewer gets the full review prompt.
+
+One line in the thread says which happened. The thread's header shows the model that's really running, so it stays on the old one while a pick waits.
+
+The pick is for this task only and no config file changes. It survives a reload and a restart. A stage that hasn't started runs your pick from its first session. Switching the task's lifecycle clears its picks.
+
+The branch, worktree, spec and verdicts stay, and so do the other reviewers. A reviewer keeps the name it started with. A worker is listed until the task reaches a later build stage or merge, and a reviewer until the task moves past its stage.
+
+A worker you picked isn't replaced by `escalate` in its stage. A reviewer you picked still goes to the review stage's `fallback` when it [can't give a verdict](agents.md#review-fallback). If its task waits for the limit to reset, picking a model with no known limit starts the review at once. The same goes for a worker.
+
+An agent that can't take the role shows why and can't be opened. Antigravity can review but never build, for example. When nothing on the task has work left, `/model` says so on the line above the input.
 
 ## Branches and rebases
 
@@ -140,37 +175,12 @@ A task starts from the default branch on `origin`, so you don't need to pull. A 
 
 When a task stopped at build is sent back or you retry it, Orbit first rebases its branch onto the base on origin, so the worker sees what has landed since. The worker resolves any conflicts, then carries on. If the rebase fails, the task blocks and says why. A task built on one unmerged task's branch isn't rebased.
 
-## Owned paths
-
-A worker can only edit the paths its task owns. When it needs another file, the task blocks. The orchestrator can add the path and send the task back. It can also widen the paths of a task waiting on you. Your message stays open. Reviewers are told about each added path and the reason for it. When a file is renamed on main, open tasks' owned paths follow the rename, and the task's thread says so.
-
 ## Order, notes and waivers
 
 Queued tasks start in ID order, as workers come free. A task that shares owned paths with a running one lets the tasks that share none go first. It then starts if a worker would otherwise sit idle. With [`workers.sharePaths`](configuration.md#settings) off, it waits for its paths instead.
 
 Ask the orchestrator to run a queued task first, and it goes ahead of the others. It still waits for the tasks it builds on and a free worker. If it shares paths with a running task, tasks that share none still start before it. It then gets the next free worker ahead of any other task that shares paths, or waits for its paths with `workers.sharePaths` off.
 
-Agents share notes about the repo, such as findings and decisions, in `.orbit/state/knowledge/`. Orbit ships a skill that tells them what belongs there, what goes in the orchestrator's [memory](configuration.md#memory) and what not to save. There's nothing to install. A `research` stage's report is saved there too.
+Agents share notes about the repo, such as findings and decisions, in `.orbit/state/knowledge/`. Orbit ships a skill that tells them what belongs there, what goes in the orchestrator's [memory](chat.md#memory) and what not to save. There's nothing to install. A `research` stage's report is saved there too.
 
 The orchestrator can also waive one of a spec's acceptance criteria, with a reason. It's recorded in the task's spec and thread. Reviewers then don't ask for that work, and if the PR is held for you, the message lists it under **Waivers**.
-
-## Reviewing one task's spec
-
-Specs can go straight to build (`advance: auto`) or to the orchestrator first (`advance: delegate`). To review one yourself, tell the orchestrator in the chat, such as "I want to review the spec". Say it when you ask for the task, or any time before its spec moves on.
-
-That spec then waits in the task's thread for you to approve, reject or reply. This beats `auto` and `delegate`, and a revised spec waits for you too. Other tasks carry on as your config says. Once a task is past its spec, it's too late to ask.
-
-## The spec agent and your checkout
-
-The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Orbit leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Orbit reloads during the turn.
-
-## An agent stuck in a loop
-
-Orbit watches each stage agent's tool calls. If an agent makes the same call (same tool, same input) a 4th time, Orbit interrupts its turn and tells it to try something else. At the 8th, Orbit stops the stage and blocks the task. The thread says which call repeated and how often, such as `The reviewer ran "bun test" 8 times with the same input, so Orbit stopped the review stage.` Retry the task once you've seen why. A file edit resets the counts, so running tests again after a change never trips it.
-
-## An agent that hangs or stops
-
-- A start that takes more than 2 minutes fails.
-- A turn where the agent sends nothing for 30 minutes is stopped, and the task blocks with that reason.
-- A turn that ends with `refusal`, `max_tokens` or `max_turn_requests` fails and names the reason.
-- When an agent crashes, the error carries the end of its stderr. `.orbit/state/log.jsonl` has it too.

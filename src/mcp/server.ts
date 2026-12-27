@@ -483,7 +483,7 @@ function docsTools(): Tool[] {
   return [
     {
       name: "docs_search",
-      description: "Search Orbit's own docs (README and the guides) for how to use or configure Orbit. Every word of the query must appear. Returns doc names with a matching line; read one with docs_read.",
+      description: "Search Orbit's own docs (README and the guides) for how to use or configure Orbit. Finds the docs that have every word of the query, or, when none does, the ones that have the most of them. Returns doc names with a matching line; read one with docs_read.",
       properties: { query: { type: "string", description: "Words to look for, like 'merge checks' or 'review stage'" } },
       required: ["query"],
       async run(args) {
