@@ -56,7 +56,8 @@ export const AGENTS = {
     label: "Gemini", command: ["gemini", "--acp"], protocol: 1, guard: "none", effortId: "effort",
     echoesPrompt: false, keepsMcp: false, login: "gemini",
   },
-  // Only a PreToolUse hook stops its edit tool, and it can't hold a shell to owned paths (docs/research/antigravity-guard.md).
+  // Only a PreToolUse hook stops its edit tool, and it can't hold a shell to owned paths
+  // (docs/findings.md, "Antigravity as a reviewer (T208)").
   antigravity: {
     label: "Antigravity", command: ["agy", "acp"], protocol: 1, guard: "read-only-hook", effortId: "thought_level",
     echoesPrompt: false, keepsMcp: false, limitInReply: true, login: "antigravity",

@@ -9,7 +9,7 @@ amended_by: [36]
 
 ## Status
 
-Reconnecting mid-turn is checked live with Claude (`scripts/spike/`). The Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
+Reconnecting mid-turn is checked live with Claude, in a throwaway spike that's now only in git history. The Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
 
 ## Context
 
@@ -146,7 +146,7 @@ None is superseded.
 
 In order. Tasks 1 to 6 add code that nothing uses yet, or keep today's behaviour. Task 7 switches over.
 
-Before relying on the design for Codex, run `bun scripts/spike/run.ts` with a key that has quota. The Codex mid-turn kill is unchecked.
+The mid-turn kill was checked with a throwaway spike, now only in git history. For Codex it's still unchecked. Check it with a key that has quota before relying on the design for Codex.
 
 1. **Wire protocol:** message types, framing with `drain`, and the protocol number. `src/supervisor/wire.ts`, `test/wire.test.ts`
 2. **Supervisor sessions:** hold sessions, answer permissions, buffer, replay, refuse a second client, with fake agents. `src/supervisor/sessions.ts`, `test/supervisor.test.ts`

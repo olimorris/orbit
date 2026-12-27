@@ -13,7 +13,7 @@ Changes [ADR 0014](0014-run-every-stage-on-any-agent.md): its "every role honour
 
 ## Context
 
-Antigravity (`agy acp`) speaks ACP v1, so Orbit can run its sessions (ADR 0039). Its guard is the problem. In live tests ([the research](../research/antigravity-guard.md)):
+Antigravity (`agy acp`) speaks ACP v1, so Orbit can run its sessions (ADR 0039). Its guard is the problem. In live tests ([the findings](../findings.md#antigravity-as-a-reviewer-t208-23-dec-2026)):
 
 - No mode, `--sandbox`, setting or refused permission stopped its edit tool. A `PreToolUse` hook did.
 - A hook can't hold a shell command to a worker's owned paths.
