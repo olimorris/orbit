@@ -26,6 +26,7 @@ const own = [
   "The spec agent is read-only, but HEAD in your checkout moved from abc1234 to def5678 during its turn. This may be your own commit or pull, or a hook. Check it, then retry.",
   "The worker can't go on: I need src/net.ts, which handles ECONNRESET and isn't mine.",
   "Reviewer codex failed twice, so the task wasn't judged. Internal error Fix the reviewer in .orbit/workflow.yaml (the model may not exist), then retry.",
+  "Reviewer codex and its fallback claude both failed, so the task wasn't judged.\n\n- codex failed twice: fetch failed\n- claude couldn't start: read ECONNRESET",
   "The spec's checks still fail after 2 rounds:\n`bun test` failed:\nTypeError: fetch failed",
   "Couldn't update the PR. Checks still fail after rebasing orbit/t1 and 2 fix rounds:\n`bun test` failed:\nread ECONNRESET",
   "The worker ended its turn without calling submit_build, even after a reminder. It said: \"Internal Server Error\"",

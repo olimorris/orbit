@@ -33,6 +33,9 @@ export type AgentCommand = { name: string; desc: string };
 
 export type { AgentKind };
 
+/** The agent didn't show that its guard hook works, so its session was refused. The supervisor's socket carries it as a marker. */
+export class GuardError extends Error {}
+
 /** Whether this agent can keep its own MCP servers in a session Orbit starts. */
 export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).keepsMcp;
 
@@ -839,7 +842,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     const fail = async (why: string) => {
       log("acp", "guard_unproven", { ...who, sessionId: session.sessionId, why }, opts.task);
       api.close();
-      return new Error(withStderr(`Orbit couldn't prove that ${agent.label}'s guard hook is running, so it won't start the session: ${why}`, await stderr.settled()));
+      return new GuardError(withStderr(`Orbit couldn't prove that ${agent.label}'s guard hook is running, so it won't start the session: ${why}`, await stderr.settled()));
     };
     proving = true;
     let late: ReturnType<typeof setTimeout> | undefined;

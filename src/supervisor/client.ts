@@ -1,5 +1,5 @@
 // The reloadable part's end of the supervisor's socket (ADR 0019).
-import type { AgentEvent, AgentSession, OfferedOption, SessionOptions } from "../acp/session.ts";
+import { GuardError, type AgentEvent, type AgentSession, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { logError } from "../log.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import { PROTOCOL, receiver, sender, type ClientMessage, type SessionMeta, type SupervisorMessage } from "./wire.ts";
@@ -123,7 +123,7 @@ export async function connect(path: string): Promise<SupervisorClient> {
         const waiting = requests.get(m.req);
         requests.delete(m.req);
         if (m.kind === "ok") waiting?.resolve(m);
-        else waiting?.reject(new Error(m.error));
+        else waiting?.reject(m.guard ? new GuardError(m.error) : new Error(m.error));
         return;
       }
       case "event":

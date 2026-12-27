@@ -259,6 +259,35 @@ test("two reviewers, one done and one mid-turn, then a review fix across a reloa
   expect((await third.store.load("T1"))!.reviews).toBe(2);
 });
 
+test("a fallback's turn that outlives a reload is still the fallback's: its failures block the task with both reasons", async () => {
+  const repo = await tempRepo();
+  const workflow: Partial<Workflow> = { reviewers: [{ agent: "claude", model: "one" }], reviewFallback: { agent: "codex" } };
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (h.meta.role === "implement") { await build(h); return true; }
+    return false;
+  });
+  const running = async (n: number) => { const all = () => sup.held.filter((h) => h.meta.role === "review"); await until(() => all().length === n && !!all().at(-1)!.running); return all().at(-1)!; };
+  const old = engineOn(repo, sup.start, workflow);
+  await old.engine.createTask(task);
+  sup.end(await running(1), "boom");
+  sup.end(await running(2), "boom");
+  const spare = await running(3);
+  expect(spare.o.agent).toBe("codex");
+  const next = await reload(repo, old, sup, workflow);
+  expect(spare.closed).toBe(false);
+  sup.end(spare, "fetch failed");
+  const second = await running(4);
+  expect(second.o.agent).toBe("codex");
+  sup.end(second, "fetch failed");
+  await until(() => next.status("T1") === "blocked");
+  const note = (await next.store.load("T1"))!.note!;
+  expect(note).toContain("- claude/one failed twice: boom\n- codex failed twice: fetch failed");
+  expect(sup.held.filter((h) => h.meta.role === "review")).toHaveLength(4);
+  // The block took the review off the fallback, on disk too.
+  expect(await next.store.read("T1", "fallback.json")).toBe("{}");
+});
+
 test("a read-only turn is checked against the snapshot taken before it", async () => {
   const repo = await tempRepo();
   const workflow: Partial<Workflow> = { research: { agent: "claude", model: "haiku", checks: [] } };

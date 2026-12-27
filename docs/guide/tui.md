@@ -95,7 +95,7 @@ The pick is for this task only and no config file changes. It survives a reload 
 
 The branch, worktree, spec and verdicts stay, and so do the other reviewers. A reviewer keeps the name it started with. A worker is listed until the task reaches a later build stage or merge, and a reviewer until the task moves past its stage.
 
-A worker you picked isn't replaced by `escalate` in its stage. A reviewer that hits its usage limit still goes to the review stage's `fallback`. If its task waits for the limit to reset, picking a model with no known limit starts the review at once.
+A worker you picked isn't replaced by `escalate` in its stage. A reviewer you picked still goes to the review stage's `fallback` when it [can't give a verdict](configuration.md#workflowyaml). If its task waits for the limit to reset, picking a model with no known limit starts the review at once.
 
 An agent that can't take the role shows why and can't be opened. Antigravity can review but never build, for example. When nothing on the task has work left, `/model` says so on the line above the input.
 
@@ -268,7 +268,7 @@ A change to the supervisor's own code takes effect only after a full restart: ru
 
 Quit Orbit, or lose it to a crash, and the next start carries on every task that was running, from the stage it was at. A spec is drafted again, a build or review is queued again, with a new worker in the same worktree, and a merge runs again. The task's thread says it carried on.
 
-A network, agent or GitHub error doesn't block a task at once. Orbit runs the stage again after 30 seconds, then 60, then 120. The task's thread gets a line each time, such as `GitHub error, trying again in 30s (1 of 3): <message>`. These retries use no send-back, fix round or review. If the last one fails, the task blocks and says how often Orbit tried. A halt or a drop stops the retries. A task's own failures, such as failed checks, a merge conflict or a spent budget, aren't retried.
+A network, agent or GitHub error doesn't block a task at once. Orbit runs the stage again after 30 seconds, then 60, then 120. The task's thread gets a line each time, such as `GitHub error, trying again in 30s (1 of 3): <message>`. These retries use no send-back, fix round or review. If the last one fails, the task blocks and says how often Orbit tried. A reviewer that still can't start goes to the review stage's `fallback` instead, when one is set. An error during a review turn isn't waited out: it's a failed try, and the reviewer gets one more. A halt or a drop stops the retries. A task's own failures, such as failed checks, a merge conflict or a spent budget, aren't retried.
 
 A reviewer's usage limit is retried when it resets, if its message gives a time. With no [fallback](configuration.md) free, the task is queued and says `Antigravity is out of quota until 19:54`. It's in Needs you, so you can retry it sooner or drop it. The wait survives a reload and a restart. A usage limit with no time, or one a worker hits, blocks the task.
 

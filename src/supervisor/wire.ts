@@ -67,7 +67,8 @@ export type SupervisorMessage =
   | { kind: "refused"; reason: string }
   /** images answers session.start: whether the agent takes images in a prompt. */
   | { kind: "ok"; req: number; images?: boolean; options?: OfferedOption[]; sessionId?: string; resumed?: boolean; resumeFailed?: string }
-  | { kind: "failed"; req: number; error: string }
+  /** guard: the session was refused because its guard check failed. A supervisor from before this field never sends it. */
+  | { kind: "failed"; req: number; error: string; guard?: true }
   /** No turn: the agent said it between turns, such as its commands at the start. */
   | (Buffered & { kind: "event"; turn?: string; event: AgentEvent })
   | (Buffered & { kind: "turn.end"; turn: string; error?: string })

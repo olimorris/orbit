@@ -1,6 +1,6 @@
 // The supervisor's session store (ADR 0019): it holds the agent sessions, drives them for one client at a time, and keeps
 // what they say until a client acks it, so a client that reconnects misses nothing.
-import { startAgent, type AgentCommand, type AgentEvent, type AgentSession, type SessionOptions } from "../acp/session.ts";
+import { GuardError, startAgent, type AgentCommand, type AgentEvent, type AgentSession, type SessionOptions } from "../acp/session.ts";
 import { logError } from "../log.ts";
 import { PROTOCOL, type ClientMessage, type SessionMeta, type SupervisorMessage } from "./wire.ts";
 
@@ -198,7 +198,7 @@ export function sessionStore(opts: {
           throw new Error(`The supervisor can't do "${m.kind}" yet.`);
       }
     } catch (e) {
-      reply({ kind: "failed", req: m.req, error: e instanceof Error ? e.message : String(e) });
+      reply({ kind: "failed", req: m.req, error: e instanceof Error ? e.message : String(e), ...(e instanceof GuardError ? { guard: true } : {}) });
     }
   }
 
