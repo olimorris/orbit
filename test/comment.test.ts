@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { expect, onTestFinished, test } from "bun:test";
-import { commentText, lineNumber, quoted, specRows, walkRows, type Row } from "../src/tui/comment.ts";
+import { commentText, lineNumber, proseSections, quoted, regrown, specRows, walkRows, type Row } from "../src/tui/comment.ts";
 import { diffSpec, parseSpec } from "../src/tui/spec.ts";
 import type { SpecItem } from "../src/tui/thread.tsx";
 import { pickLines, type WalkthroughStep } from "../src/tasks/walkthrough.ts";
@@ -38,6 +38,37 @@ test("every heading, line of prose, criterion and owned path of a spec can be pi
     [", Owned paths", "## Owned paths"],
     [", Owned paths", "src/new.ts"],
   ]);
+});
+
+/** Each pickable line of a spec with this Markdown, with its section. */
+const sourced = (lines: string[]) =>
+  picks(specRows({ kind: "spec", version: 1, latest: true, label: "Spec v1", spec: parseSpec(lines.join("\n")), checks: [] })).map((p) => [p.source.replace(/^Spec v1(, )?/, ""), p.quote]);
+
+for (const fence of ["```", "~~~"]) test(`a # line inside a ${fence} fence starts no section`, () => {
+  expect(sourced(["## Setup", "Run this:", fence + "sh", "# install", "bun install", fence, "Then wait.", "## Next", "Go."])).toEqual([
+    ["Setup", "## Setup"], ["Setup", "Run this:"], ["Setup", "# install"], ["Setup", "bun install"], ["Setup", "Then wait."],
+    ["Next", "## Next"], ["Next", "Go."],
+  ]);
+});
+
+test("a fence ends only at a matching one, and what only looks like a fence hides no heading", () => {
+  const heads = (...lines: string[]) => proseSections(lines.join("\n")).map((s) => s.head);
+  expect(heads("# A", "````md", "```", "# no", "```", "# no", "````", "# B")).toEqual(["A", "B"]);
+  expect(heads("# A", "~~~", "```", "# no", "~~~", "# B")).toEqual(["A", "B"]);
+  // Fences in a list item, on its first line or under it.
+  expect(heads("# A", "- ```sh", "  # no", "  ```", "# B")).toEqual(["A", "B"]);
+  expect(heads("# A", "1. Run:", "    ```sh", "# no", "    ```", "# B")).toEqual(["A", "B"]);
+  // Code on one line isn't a fence.
+  expect(heads("# A", "```npm test```", "# B")).toEqual(["A", "B"]);
+  expect(heads("before", "# A", "", "###### B")).toEqual(["", "A", "B"]);
+});
+
+test("a command block, drawn whole before and after n, moves nothing, and a folded block of the same length does", () => {
+  const rows = (lang: string) => walkRows([{ title: "T", why: ["```" + lang, ...Array.from({ length: 12 }, (_, i) => "line " + i), "```", "", "After."].join("\n"), blocks: [] }]);
+  // Scrolled past the block, with the height it was drawn at before.
+  const at = (i: number) => ({ top: i, height: 1 });
+  expect(regrown(rows("command"), at, 13, [12])).toBe(0);
+  expect(regrown(rows("sh"), at, 13, [7])).toBe(5);
 });
 
 test("a spec's removed lines and checks are drawn but can't be picked", () => {
