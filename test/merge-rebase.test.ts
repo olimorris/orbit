@@ -288,6 +288,36 @@ test("a PR merged on GitHub while its task waits for a usage limit is finished w
   expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(1);
 });
 
+test("a merge whose wait ends just as its PR is found merged on GitHub is taken once, and finished once", async () => {
+  const s = await two(["CONFLICTING"], undefined, [LIMIT]);
+  const waiting = waits(s);
+  await s.mergeT1(); await waiting;
+  s.close(await remote(s.repo, s.t2.branch!));
+  const stage = (s.engine as unknown as { mergeStage: { run(t: Task): Promise<void>; finishMerged(): Promise<Task | undefined> } }).mergeStage;
+  const runs = spyOn(stage, "run");
+  // The merge is held just before it's saved as working, so its file still says it waits.
+  const taking = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  const update = s.engine.moves.update.bind(s.engine.moves);
+  const held = spyOn(s.engine.moves, "update").mockImplementation(async (task, change) => {
+    if (task.id === "T2" && change?.stage === "merge" && change.status === "working") { taking.resolve(); await go.promise; }
+    return update(task, change);
+  });
+  try {
+    await taking.promise;
+    expect(await s.store.load("T2")).toMatchObject({ stage: "merge", status: "queued", limited: expect.anything() });
+    expect(await stage.finishMerged()).toBeUndefined();
+    expect((await s.store.load("T2"))!.status).toBe("queued");
+    go.resolve();
+    expect(runs).toHaveBeenCalledTimes(1);
+    await runs.mock.results[0]!.value;
+  } finally { go.resolve(); held.mockRestore(); runs.mockRestore(); }
+  // The next check finds nothing left to finish.
+  expect(await stage.finishMerged()).toBeUndefined();
+  expect(await s.store.load("T2")).toMatchObject({ stage: "merge", status: "done", note: "The PR was merged outside Orbit." });
+  expect(s.notices.filter((n) => n.startsWith("T2 done:"))).toHaveLength(1);
+  expect(s.merges.filter((m) => m.includes("/2@"))).toEqual([]);
+});
+
 test("a usage limit with no reset time in a merge's rebase blocks the task as before", async () => {
   const s = await two(["CONFLICTING"], undefined, ["Quota exceeded."]);
   const blocked = s.engine.moves.next("T2", (t) => t.status === "blocked");

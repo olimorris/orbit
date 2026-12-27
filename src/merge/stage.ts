@@ -117,7 +117,7 @@ export class MergeStage {
   private merging: Promise<unknown> = Promise.resolve();
   /** Each held PR's base branch, with origin's sha for it at the last check. */
   private bases = new Map<string, string>();
-  /** Waiting tasks a check or your approval has in hand, so two can't take the same one. */
+  /** Tasks a check, your approval or a starting merge has in hand, so two can't take the same one. */
   private claimed = new Set<string>();
   /** Held PRs being checked or rebased. Each stays until the gate after its rebase ends, so an approval waits its turn. */
   private heldChecks = new Map<string, HeldCheck>();
@@ -332,15 +332,19 @@ export class MergeStage {
   /** given: the verdicts the caller has. Without them, every review stage's latest. */
   private async deliver(task: Task, given?: Verdict[], joined?: Joined) {
     const { reload, work, moves, rebase } = this.d;
-    // A check found its PR merged and is finishing it, such as just as you retried it.
+    // A check found its PR merged and is finishing it, such as just as you retried it. Or another run is taking it.
     if (this.claimed.has(task.id) || this.finished.has(task.id)) return;
     const opened = reload.begin("opening", task.id);
     reload.atMerge(task.id);
     try {
       await this.guard(task, "open_pr", (m) => `Couldn't ${task.pr ? "update the" : "open a"} PR. ` + m, async () => {
-        // A push during the build replaced the commit its checks are for.
-        await this.pushed(task);
-        await moves.update(task, { stage: "merge", status: "working" });
+        // Until it's saved as working it still looks like it waits, so a check of merged PRs could take it too.
+        this.claimed.add(task.id);
+        try {
+          // A push during the build replaced the commit its checks are for.
+          await this.pushed(task);
+          await moves.update(task, { stage: "merge", status: "working" });
+        } finally { this.claimed.delete(task.id); }
         const verdicts = given ?? (await latestVerdicts(this.d.store, task.id));
         const spec = (await this.d.store.read(task.id, "spec.md")) ?? "";
         const deps = await Promise.all((task.after ?? []).map((d) => this.d.store.load(d)));

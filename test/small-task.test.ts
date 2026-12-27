@@ -127,7 +127,8 @@ test("a written lifecycle's spec stage takes smallTasks, and rejects a non-boole
   expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec": smallTasks must be true or false/);
 });
 
-test("a lifecycle switch while a small task brief checks run: the new spec agent gets the brief, the old run adds no line or card", async () => {
+/** A small task switched to another lifecycle while its brief's checks are held. The new spec agent's card is up. Writing `gate` lets the checks end. */
+async function switched() {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
   const gate = join(await mkdtemp(join(tmpdir(), "orbit-gate-")), "go");
@@ -136,6 +137,8 @@ test("a lifecycle switch while a small task brief checks run: the new spec agent
   const feature = [stage({ checks: [`while [ ! -f ${gate} ]; do sleep 0.05; done`], advance: "approve" }), ...rest];
   const bugfix = [stage({ smallTasks: false, advance: "approve" }), ...rest];
   const workflow: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles: { feature: { when: "New.", stages: feature }, bugfix: { when: "Fix.", stages: bugfix } } };
+  logs.set(repo, join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl"));
+  initLog(repo, {}, logs.get(repo));
   const store = new TaskStore(repo);
   const thread: string[] = [], cards: Card[] = [], prompts: string[] = [];
   const agents: StartAgent = async (o) => ({
@@ -154,8 +157,13 @@ test("a lifecycle switch while a small task brief checks run: the new spec agent
   // The brief is on disk and its check is held.
   await until(() => !!(Bun.file(join(repo, ".orbit/state/tasks/T1/spec.md")).size));
   await engine.switchLifecycle("T1", "bugfix");
-  // The new spec agent drafts while the old checks are still held, then the old run finishes.
+  // The new spec agent drafts while the old checks are still held.
   await until(() => prompts.length === 1 && cards.length === 1);
+  return { repo, gate, store, thread, cards, prompts, engine, brief };
+}
+
+test("a lifecycle switch while a small task brief checks run: the new spec agent gets the brief, the old run adds no line or card", async () => {
+  const { gate, store, thread, cards, prompts, brief } = await switched();
   await Bun.write(gate, "");
   await Bun.sleep(500);
   expect(prompts[0]).toContain(`## Spec so far\n${brief.trim()}`);
@@ -163,5 +171,19 @@ test("a lifecycle switch while a small task brief checks run: the new spec agent
   expect(cards.length).toBe(1);
   expect(cards[0]!.summary).toContain("DRAFTED");
   // The retired run leaves spec.md alone, so it still holds the new agent draft.
+  expect(await store.read("T1", "spec.md")).toContain("DRAFTED");
+});
+
+test("a reload that stops a small task's brief checks after a lifecycle switch: the old run is retired, not paused", async () => {
+  const { repo, store, engine, thread, cards } = await switched();
+  // Waits for the old run to end. Its checks can only be stopped, as nothing opens their gate.
+  await engine.handOver();
+  // The log is being written, so what it lacks counts.
+  expect(await logged(repo, "hand_over")).toBe(true);
+  expect(await logged(repo, "paused_for_reload")).toBe(false);
+  // Not left for the next Orbit to try again.
+  expect(await store.read("T1", "brief-check")).toBeFalsy();
+  expect(thread.some((l) => l.includes("brief"))).toBe(false);
+  expect(cards.length).toBe(1);
   expect(await store.read("T1", "spec.md")).toContain("DRAFTED");
 });

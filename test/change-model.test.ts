@@ -596,6 +596,35 @@ test("a pick made while a reviewer starts reviews instead, when that start hits 
   expect(h.thread.filter((l) => l.includes("usage limit"))).toEqual([]);
 });
 
+test("a pick made while a reviewer starts, already out of quota, waits, and the first model picked again reviews in a new session", async () => {
+  const a = agents(), start = a.start;
+  let picked = false;
+  a.start = async (o) => {
+    if (o.role === "review" && !picked) {
+      picked = true;
+      await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "haiku" });
+    }
+    return start(o);
+  };
+  const h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }] });
+  h.store.saveLimit({ agent: "claude", model: "haiku" }, Date.now() + 3_600_000);
+  await make(h);
+  await a.build(await a.turn("worker"));
+  await until(() => h.tasks.get("T1")?.limited);
+  expect(h.tasks.get("T1")).toMatchObject({ stage: "review", status: "queued", note: expect.stringContaining("Claude is out of quota until ") });
+  expect(a.of("claude/opus").map((x) => [x.o.model, x.closed, x.prompts.length])).toEqual([["opus", true, 0]]);
+
+  await h.engine.changeModel("T1", OPUS, { agent: "claude", model: "opus" });
+  const again = await a.turn("claude/opus", 2);
+  expect([again.o.model, again.prompts.length]).toEqual(["opus", 1]);
+  expect(again.prompts[0]).toStartWith("# Task T1: ");
+  expect(again.prompts[0]).toContain("## Diff\n");
+  await a.judge(again);
+  await until(() => h.tasks.get("T1")?.stage === "merge");
+  expect(h.tasks.get("T1")!.reviews).toBe(1);
+  expect(a.of("claude/opus")).toHaveLength(2);
+});
+
 test("a reviewer that fails twice points to /model, not to a new task, and can be changed then", async () => {
   const a = agents(), h = engineOn(await tempRepo(), a, { reviewers: [{ agent: "claude", model: "opus" }] });
   await make(h);
