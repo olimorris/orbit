@@ -210,10 +210,14 @@ export function foldedCode(lines: string[]): string[] | undefined {
   return all.length > FOLD_AFTER ? all : undefined;
 }
 
-/** Puts the link icon and a space before each Markdown link, like the rail's PR link. It goes outside the link, so only the link's text is underlined. Inline code, images and a link already marked are left as they are. Fenced code never gets here. */
+/** Where Markdown would read an icon that starts a line as a heading, a list or a quote: before its #, -, *, + or >, or after its number. */
+const BLOCK_MARK = /(?<=^\s*)(?=(?:#{1,6}|[-*+])\s|>)|(?<=^\s*\d)(?=[.)]\s)/;
+
+/** Puts the link icon and a space before each Markdown link, like the rail's PR link. It goes outside the link, so only the link's text is underlined. Inline code, images and a link already marked are left as they are. An icon that's also a Markdown mark is escaped, and OpenTUI hides the backslash. Fenced code never gets here. */
 export function markLinks(text: string): string {
-  const mark = icons.link + " ";
-  const link = new RegExp(`(?<!!|${escape(mark)})\\[(?!${escape(mark)})(?=[^\\]\\n]+\\]\\()`, "g");
+  const drawn = icons.link + " ";
+  const mark = drawn.replace(BLOCK_MARK, "\\");
+  const link = new RegExp(`(?<!!|${escape(mark)})\\[(?!${escape(mark)}|${escape(drawn)})(?=[^\\]\\n]+\\]\\()`, "g");
   return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(link, () => mark + "["))).join("");
 }
 

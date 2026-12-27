@@ -35,15 +35,17 @@ const REDRAW_CAP_MS = 5000;
 /**
  * A frame that can't be drawn is logged and drawn again a little later, and the last good frame stays up. Listening is
  * what stops OpenTUI opening its console over the chat. It doesn't always draw again by itself, so Orbit asks. While a
- * redraw is waiting, more failures (a spinner asks for frames too) add nothing to the log.
+ * redraw is waiting, more frames can fail (a spinner asks for them too). Each different message is logged once in that wait.
  */
 export function handleRenderErrors(renderer: Pick<CliRenderer, "on" | "requestRender">) {
   let wait = REDRAW_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The messages logged since the last redraw. */
+  const logged = new Set<string>();
   renderer.on(CliRenderEvents.RENDER_ERROR, ({ error }: { error: Error }) => {
+    if (!logged.has(error.message)) { logged.add(error.message); logError("tui", "render", error); }
     if (timer) return;
-    logError("tui", "render", error);
-    timer = setTimeout(() => { timer = undefined; renderer.requestRender(); }, wait);
+    timer = setTimeout(() => { timer = undefined; logged.clear(); renderer.requestRender(); }, wait);
     timer.unref?.();
     wait = Math.min(wait * 2, REDRAW_CAP_MS);
   });
