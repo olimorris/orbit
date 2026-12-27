@@ -1,5 +1,32 @@
 # First run
 
+## Install
+
+Orbit isn't on npm yet, so you install it by cloning. You need:
+
+- [Bun](https://bun.sh) and git
+- The [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`
+- Claude Code or Codex, signed in. See [Agents and logins](#agents-and-logins)
+
+```sh
+git clone https://github.com/olimorris/orbit.git
+cd orbit
+bun install
+ln -s "$PWD/bin/orbit" ~/.local/bin/orbit
+```
+
+`~/.local/bin` has to exist and be on your PATH. The link points into the clone, so keep the clone where it is.
+
+Each repo you use Orbit in needs a remote named `origin` that's on GitHub. Without it, Orbit refuses to start tasks. Check your setup from inside the repo:
+
+```sh
+orbit doctor
+```
+
+Doctor prints one line when all is well. Otherwise it prints only the warnings and failures, each with its fix. To move to a newer version later, see [Upgrade](#upgrade).
+
+## Start in a repo
+
 In the repo you want to work on:
 
 ```sh
@@ -65,3 +92,39 @@ Orbit never signs you in. It uses the login each agent already has:
 **Antigravity** can read files and hand in its verdict, with no edits and no shell. Before each review Orbit makes it prove that its guard blocks a write, which takes one short prompt. Without that proof its session doesn't start, and the review goes to the review stage's `fallback` when one is set. With none, the task blocks. Name it in any other role and `orbit doctor` fails the role and Orbit won't start it.
 
 **Gemini CLI** is known to Orbit but can run no role yet. No guard for it has been checked live, so `orbit doctor` fails any role that names it. [Findings](../findings.md) has the details, and [Adding an agent](adding-an-agent.md) says what a guard needs.
+
+## Who does what
+
+Orbit is a factory, and you're its owner. By default, each task goes through `spec -> build -> review -> merge`.
+
+- **You** bring the vision. You plan with the orchestrator and answer what's under "Needs you".
+- **The orchestrator** is your floor manager. It splits the plan into tasks, gets them going and reports back.
+- **A spec agent** writes each task's spec: its acceptance criteria and the paths it owns. By default, you approve it. A small task can skip the spec agent.
+- **A worker** builds it in its own git worktree. It can only edit its owned paths.
+- **Reviewers** judge the change side by side. What they find goes back to a worker.
+- **Code** runs your checks. A stage passes only when they do.
+- **The merge gate** is code too. It merges a PR only when it meets your [merge policy](merging.md#merge-policy). Otherwise the PR waits for you. By default, you merge every PR.
+
+## Upgrade
+
+In your clone of Orbit:
+
+```sh
+git pull
+bun install
+```
+
+The `orbit` command runs the code in the clone, so there's nothing to link again. If Orbit is open, type `/restart` in the chat to run the new version. It waits for running agent turns to end first. `orbit --version` prints the commit you're on.
+
+Orbit tells you when it's [behind origin](tui.md#behind-origin). It never pulls for you.
+
+## All the guides
+
+- [Tasks and threads](tasks-and-threads.md)
+- [Merging](merging.md) and the merge policy
+- [The TUI](tui.md): keys, chat, reload and tokens
+- [Configuration](configuration.md): settings, `workflow.yaml`, hooks and your own lifecycle
+- [Named workflows](named-workflows.md) and `orbit run`
+- [Headless](headless.md) and `orbit serve`
+- [Commands](commands.md)
+- [Adding an agent](adding-an-agent.md)

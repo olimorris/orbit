@@ -169,6 +169,8 @@ A new plan question scrolls into view with all its options, and stays there, eve
 
 While an open plan question is scrolled out of view, the top line of the chat shows `◆` and the question, cut to fit. Click it to go back to the question, with its options in view and the input ready for your answer. A draft stays in the input. The line goes once any of the question is in view, and when it's answered or closed.
 
+The orchestrator can read Orbit's README and guides, so ask it how to configure something.
+
 ### Helpers
 
 Ask for something that takes a lot of reading and changes no code: an audit, some research or the cause of a bug. For example, "review the architecture" or "audit the tests with the worthwhile-tests skill". The orchestrator starts a helper for it, and you carry on chatting.

@@ -2,6 +2,7 @@
 date: 2026-12-08
 topics: ["agents"]
 paths: ["README.md", "AGENTS.md", "docs/GLOSSARY.md"]
+amended_by: [59]
 ---
 # Drop SPEC.md
 
