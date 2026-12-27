@@ -9,6 +9,13 @@
 
 Hand a coding agent a long job and it decides for itself when it's done. You find out how it went when you read the diff. Orbit is for developers who want code to check an agent's work before it moves on.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat.png">
+    <img src="docs/images/chat-light.png" alt="Orbit's Chat tab. The orchestrator has split a request into tasks, and a task panel lists what needs you, what's running, and what's queued" width="900">
+  </picture>
+</p>
+
 ## :sparkles: Features
 
 - :robot: Mixes agents across roles - build with Claude, design with Codex, review with Antigravity
@@ -58,6 +65,13 @@ orbit           # open the terminal UI
 4. Walk away. Orbit builds and reviews each approved task, then opens a PR.
 5. Answer what's under **Needs you**. When a PR waits for you, press `w` in its thread to walk through the change, then `a` to merge it.
 6. Run `orbit summary` in the morning. It lists the PRs in review order, what's blocked, and the tokens spent.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks.png">
+    <img src="docs/images/tasks-light.png" alt="A task's thread in the Tasks tab. Two reviewers have passed the change, and it waits for you to approve or reject it" width="900">
+  </picture>
+</p>
 
 The empty chat points to `/setup` until the repo is set up: you've run it, or the repo has a config file that isn't just what `orbit init` writes.
 
@@ -155,6 +169,15 @@ That's a factory, and you're its owner:
 
 Each task runs through a lifecycle, `spec -> build -> review -> merge` by default. It has its own [thread](docs/guide/tasks-and-threads.md), which holds each version of its spec, every review, and your messages. Long specs and reviews show their first three lines, and `space` or a click [opens one in place](docs/guide/tasks-and-threads.md#opening-a-long-item).
 
+The Orbit tab shows the whole run, with a ring for each stage and each task on the ring it's reached:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/orbit.png">
+    <img src="docs/images/orbit-light.png" alt="The Orbit tab. Rings for spec, research, design, build, review, and merge, with tasks placed on them and the selected task's status below" width="900">
+  </picture>
+</p>
+
 ### Guarantees
 
 No lifecycle can turn off the guarantees:
@@ -168,6 +191,8 @@ The guard covers an agent's built-in tools. It doesn't cover MCP servers you add
 ### Agents
 
 Claude Code and Codex can run any role. Antigravity (`agy`) can run as a reviewer only. Gemini CLI can't run a role yet, because nobody has checked a guard for it live. See [adding an agent](docs/guide/adding-an-agent.md).
+
+When a worker, spec agent, or reviewer hits its usage limit, its task [waits for the reset](docs/guide/tui.md#restarts-and-outside-errors) and carries on by itself. That needs a reset time in the limit message. You can also name a [fallback reviewer](docs/guide/configuration.md#workflowyaml). It takes over from a reviewer that can't give a verdict.
 
 ### Cost
 
