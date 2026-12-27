@@ -122,7 +122,7 @@ Every task, in one place, the same in the chat and in Tasks. One list replaced t
 
 ### Orbit
 
-ADRs 0026, 0027 and 0054. The whole run as rings around the orchestrator, as the third tab. The build brief is `docs/research/orbit.md`.
+ADRs 0026, 0027 and 0054. The whole run as rings around the orchestrator, as the third tab.
 
 - Tabs: Chat, Tasks, Orbit. `tab` cycles them, `shift+tab` cycles them the other way, `l` jumps to Orbit and a click opens it. The tab takes the whole window below the header. No rail. The input stays at the bottom and talks to the orchestrator, as on Chat.
 - Keys start on the orbit. `i`, or a click on the input, types. `esc` goes back to the orbit keys from the input, and to Chat from the orbit. `tab` and `shift+tab` leave Orbit too. `l` does not: on Orbit it moves right.
@@ -130,7 +130,7 @@ ADRs 0026, 0027 and 0054. The whole run as rings around the orchestrator, as the
 - A stage kind the default lacks gets one added ring while a waiting or running task's saved stages have it. It's named for the kind, sits before the first ring of a later kind and is drawn like any other.
 - The centre is `◉` alone. The ring area holds only `◉`, the rings, the ring tasks and the done tasks drifting out. Queued tasks aren't drawn: the rail already shows them.
 - A task is its mark and ID on a ring of its stage's kind: a spinner frame (`⠋ T4`, the shared braille frames) in the stage's colour for a running task, `◆ T3` yellow, `■ T6` red. The spinner turns at its own rate while positions move once a second. The ID is bold. On a task that needs you or is blocked, the ID takes the mark's colour, as in the rail.
-- Its angle is its time on the step, clockwise from 12 o'clock. A working task trails a short tail along its ring. A task that's waiting has none.
+- Its angle is its time on the step, clockwise from 12 o'clock. It runs from 30° towards 330° and never laps. A working task trails a short tail along its ring. A task that's waiting has none.
 - Done tasks leave past the outer ring on a short spiral for about 5 seconds, then disappear.
 - `h`/`j`/`k`/`l` move to the nearest task left, down, up and right, by where the orbit draws it (a label on its ring), from the orbit's own layout. Queued tasks can't be selected here, and opening Orbit with one selected picks the first task on the rings. `↑`/`↓` work like `k`/`j`. With none that way, the selection stays. The selected one sits on the band. Under the rings is a card for it, taking only the rows it uses: its ID (bold) and title, then `stage · step · time` (`build · implement · 4m`) dim, led by the task's lifecycle in a repo with `lifecycles:` (`secure · build · 4m`), then, only for a `◆` or `■` task, what it needs from you in the ask's colour, with the ask's mark, as the rail's ask line. With no ask there is no third row: the rings take it. `enter` opens its thread in Tasks.
 - One line under the card counts what's there with its glyphs: `◆ 1 needs you · ■ 1 blocked`. Running and queued counts aren't here. With none of these there are no counts. Words go first, then the counts are cut.

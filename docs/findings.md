@@ -52,6 +52,10 @@ Live checks with claude-agent-acp 0.114.0 through `probeAgent` and a real `start
 - Run `node_modules/.bin/codex-acp`. The package ships no docs, so the README is all there is. Login is Codex's own (`codex login`) or `CODEX_API_KEY` / `OPENAI_API_KEY`.
 - It takes no Claude Code `_meta`, so Orbit sends none. On ACP v2 it takes `systemPrompt` in append mode, so a reviewer's instructions go there. (On v1 it had none, and Orbit put them in front of the first prompt. That's now the fallback.)
 - The model is its `model` config option, as for every agent. The `CODEX_CONFIG` env var is no longer used. Orbit denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command subject. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
+- Codex's `mode` config option offers `read-only`, `workspace-write`, `agent` (the default) and `agent-full-access`. In `agent` it ran a plain command without asking permission, and Claude's adapter did the same in its default mode, so denying permission requests can't make either read-only. Orbit sets Codex's `mode` instead, and refuses to start a Codex session that has no such option.
+- Codex's effort option is `reasoning_effort` (low to ultra), Claude's is `effort` (default, low to max). Orbit maps one `effort` setting to whichever the agent has.
+- Codex has no hooks, so nothing stops it before it edits outside the owned paths. Orbit reads the worktree after each turn and puts back what's outside them. It also checks the branch head and the remote branch, since a worktree's git directory lives in the main repo's `.git`, outside Codex's workspace, and the sandbox should make a commit, push or merge fail. Unchecked live.
+- Neither check can stop a read-only session in your own checkout (the spec agent, the orchestrator) from touching your uncommitted changes, so Orbit doesn't revert there.
 
 ## gemini (T201, 12 Dec 2026)
 
@@ -92,7 +96,14 @@ Not checked live over v1: an MCP tool call that goes through, stdio MCP servers,
 
 ## Antigravity as a reviewer (T208, 23 Dec 2026)
 
-Live with `agy` 1.6.3, logged in, in temp folders. The guard tests ran in `auto` mode with a client that allowed every permission request, so only the hook could stop a write. The results are what was on disk, not what the agent said. The research before this is in [research/antigravity-guard.md](research/antigravity-guard.md).
+Live with `agy` 1.6.3, logged in, in temp folders. The guard tests ran in `auto` mode with a client that allowed every permission request, so only the hook could stop a write. The results are what was on disk, not what the agent said.
+
+**Why it needs a hook** (`agy` 1.6.2)
+
+- No mode, `--sandbox`, `--settings` rule or refused permission request stopped the edit tool, which never asks. Only a `PreToolUse` hook did.
+- The shell asks in every mode but `auto`. Nothing holds a shell command to owned paths.
+- A hook reaches one session through `--add-dir <folder>` and `<folder>/.agents/hooks.json`.
+- A hook that fails lets the write through. An `ask` answer in `auto` mode doesn't prompt the client.
 
 **1. Writing tools other than `write_file` and `run_command`.** The agent listed its tools: `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `search_web`, `schedule`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `swarm`, `run_workflow`, `update_steps`, `ask_question`. With a hook that allowed only `read_file`, it was asked to write through `edit_file`, `write_file` (with and without `ArtifactMetadata`), `run_command`, `run_workflow` (a Python script), `invoke_subagent`, `swarm` and `schedule`. The hook was called for each and denied each. On disk: the seed file unchanged, no new file.
 
@@ -183,12 +194,14 @@ Also found:
 - A clone's `refs/remotes/origin/HEAD` is set when it's cloned and never follows the remote. In the test repo it named a branch deleted long ago, so a PR targeted it. Orbit asks origin (`git ls-remote --symref origin HEAD`) first.
 - A parent task's PR is squash-merged, so its commits land on main as one new commit. A child built from the parent's branch still carries the originals. Rebasing with `--onto origin/main <task base>` replays only the child's own commits. Stacking a PR on the parent's branch fails once GitHub deletes it ("Base ref must be a branch").
 
+- A new worktree has only tracked files: no `.env`, virtualenv, submodules or installed packages. So a check can fail there for a reason the worker can't fix.
 - User settings load into every Claude Code session, headless workers included, so a user's permission rules can deny `git commit` ("Permission denied: [Destructive or Unwanted Actions]"). A worker can't be relied on to commit. Orbit's code stages and commits instead, within owned paths.
 
 ## Reviewers
 
 - Codex answers a model it can't use with a normal text reply ("The model `gpt-6.2` does not exist or you do not have access to it."), not a thrown error, so the turn looks finished. Orbit now sets the model through the session config option, which fails the start with the list of models, and a reviewer that never calls `submit_verdict` counts as a failed review.
 - Leaving `model` unset is safest: the adapter then uses the agent's own default.
+- A reviewer's name is `agent/model`, or just `agent` when it uses the agent's default model, like `codex`. The orchestrator has to quote it exactly to `overrule`.
 
 ## Spec agent
 
@@ -270,18 +283,12 @@ Also found:
 - In a live test the orchestrator ran `gh pr merge` and `git pull` in the user's checkout after the user said "1" in chat. Its prompt never said it couldn't. It runs with the user's own permissions, so only a hook stops it (ADR 0011).
 - Claude Code's PreToolUse hook gets `tool_name` and `tool_input.command` for Bash, so one hook can guard edits and commands. The hook can't see what a script file or an alias runs.
 - A permission request's `toolCall.rawInput.command` carries the command for an execute call, which lets the same check run for agents that ask before running one. Not seen against a real adapter.
+- In a worker's scratch repo, the guard hook refused a commit or push run after a `cd`, or with a shell variable in the path. It passed with the repo's literal absolute path, one command per call. The hook also refused a command whose text only mentions a commit, such as a heredoc (T209).
 
 ## Branches
 
 - Task IDs start again at T1 in a fresh state folder, so a new task can get an old run's branch name. The branch is still on GitHub with other commits, the push is rejected as non-fast-forward, and the task blocks. Orbit now checks local, remote-tracking and `git ls-remote` branches and adds -2, -3 and so on.
 - A failed git or gh command used to surface only as "Failed with exit code 1". The error now names the command and git's own reason line, without its hints.
-
-## codex-acp
-
-- Codex's `mode` config option offers `read-only`, `workspace-write`, `agent` (the default) and `agent-full-access`. In `agent` it ran a plain command without asking permission, and Claude's adapter did the same in its default mode, so denying permission requests can't make either read-only. Orbit sets Codex's `mode` instead, and refuses to start a Codex session that has no such option.
-- Codex's effort option is `reasoning_effort` (low to ultra), Claude's is `effort` (default, low to max). Orbit maps one `effort` setting to whichever the agent has.
-- Codex has no hooks, so nothing stops it before it edits outside the owned paths. Orbit reads the worktree after each turn and puts back what's outside them. It also checks the branch head and the remote branch, since a worktree's git directory lives in the main repo's `.git`, outside Codex's workspace, and the sandbox should make a commit, push or merge fail. Unchecked live.
-- Neither check can stop a read-only session in your own checkout (the spec agent, the orchestrator) from touching your uncommitted changes, so Orbit doesn't revert there.
 
 ## Testing sessions
 
@@ -291,10 +298,7 @@ Also found:
 ## GitHub
 
 - `gh api` fails the same way for a branch with no protection and for a user without admin access, so "can't read required checks" and "none required" look alike from outside.
-
-## Reviewers
-
-- A reviewer's name is `agent/model`, or just `agent` when it uses the agent's default model, like `codex`. The orchestrator has to quote it exactly to `overrule`.
+- Some GitHub plans refuse draft PRs on private repos. Not reproduced.
 
 ## Headless
 
@@ -321,98 +325,24 @@ Also found:
 
 ## Supervisor spike (8 Dec 2026)
 
-From `scripts/spike/` (ADR 0019). Bun 1.4.5, claude-agent-acp 0.114.0, codex-acp 2.13.0.
+From a throwaway spike for ADR 0019, now only in git history. Bun 1.4.5, claude-agent-acp 0.114.0, codex-acp 2.13.0.
 
 - Bun's `socket.write` on a unix socket takes only what fits: 8192 bytes of a 4 MB write. The rest is gone unless you keep it and send it on `drain`. It doesn't throw.
 - `Bun.listen({ unix })` fails with `EADDRINUSE` when any file is at the path, live socket or not. `stop(true)` removes the socket file, but a killed process leaves it.
 - Both adapters exit on their own when their parent is SIGKILLed, since their stdin closes. Not checked: whether a command an agent is running dies with them.
 - An agent keeps working with nobody listening. Claude ran two more commands while the client was down, and the SDK's `nextUpdate` delivered every update.
 - Claude Code refuses a bare `sleep 25` from its shell tool and ends the turn asking what to do. A test that needs a long command should use something like `bun -e "await Bun.sleep(25000)"`.
-- A Codex API key out of quota ends the turn in about a second: the text "Quota exceeded. Check your plan and billing details." then idle with `stopReason: "error"`. The session still starts, so a login check doesn't catch it. So the Codex mid-turn kill wasn't checked, because the API key was out of quota. The build tasks must check it before relying on it.
-- Not checked: the Codex mid-turn kill, because the API key was out of quota. The build tasks must check it before relying on it. Also not checked: a permission request or MCP call held across one, and how long either agent waits on a slow MCP call.
+- A Codex API key out of quota ends the turn in about a second: the text "Quota exceeded. Check your plan and billing details." then idle with `stopReason: "error"`. The session still starts, so a login check doesn't catch it.
+- Claude rejoins mid-turn. Through `orbit serve` (T71), a reload in the middle of an orchestrator, spec agent, worker or reviewer turn lost no turn and ran none twice.
+- Claude retries a held MCP call. It got "Orbit is reloading. Nothing happened. Call this again." after 45 seconds, called again at once, and that call went through once (T71).
+- Not checked: the Codex mid-turn kill, because the API key was out of quota. Check it before relying on it.
+- Also not checked: a permission request while Orbit is down, a held call the agent gave up on, a delivered call that was never answered, a held `initialize` or `tools/list`, and how long either agent waits on a slow MCP call.
 
-## Repo- and agent-specific rules
-
-Audit of `src/` and `prompts/` (8 Dec 2026, T61). Read from the code, not reproduced live. The `src/acp/` merge hold is already gone. Line numbers are as of this audit.
-
-### Repo assumptions
-
-- **High** - `src/mcp/server.ts:135` (told to by `prompts/orchestrator.md:7`): `update_roadmap` replaces the repo's own `ROADMAP.md` in your checkout. A tracked one is left dirty, which also stops the local base update. Fix: keep the roadmap under `.orbit/`, or make the path a setting.
-- **Medium** - `src/tasks/git.ts:89`: a new worktree has no untracked setup (`.env`, virtualenv, submodules, installed packages), so checks can fail for reasons the worker can't fix. Fix: add a worktree setup hook.
-- **Medium** - `src/tasks/engine.ts:944` and `:686`: output a check or tool writes that isn't gitignored counts as an edit outside owned paths. It fails later checks, or is deleted after a worker turn. Fix: count only what the worker's turn changed, not what checks made.
-- **Medium** - `src/config/workflow.ts:50`: `SPEC.md` and `GLOSSARY.md` are shared by default. A repo using those names for something else gets parallel edits and conflicts. Fix: default `shared` to `[]` and set it in this repo's `workflow.yaml`.
-- **Medium** - `prompts/orchestrator.md:8`: the orchestrator is told `SPEC.md` and `GLOSSARY.md` never make tasks wait, whatever `shared` says. Fix: build the sentence from `workflow.shared`.
-- **Medium** - `src/commands/init.ts:15` and `:23`: only `package.json` scripts become checks. Other repos get none, and `init` doesn't say so. Fix: say no checks were found, and add a `doctor` warning.
-- **Medium** - `prompts/reviewer.md:3`: reviewers are told the checks ran and passed, even when `done.checks` is empty. Fix: say which checks ran, or that none did.
-- **Medium** - `src/tasks/git.ts:158` and `:164`: commits and PR titles are forced to conventional commits, and your commit hooks run on them. A repo with another convention blocks the task or gets wrong titles. Fix: make the message format a setting.
-- **Low** - `prompts/orchestrator.md:10`: every repo's orchestrator is told about tasks that change Orbit itself. Fix: add the line only when the repo is Orbit's.
-- **Low** - `src/cli.ts:32`: help says to "scaffold the test repo first", which only exists in Orbit's repo. Fix: drop the clause.
-
-### Agent assumptions
-
-Fixed since the audit: every agent gets the head and push checks, the spec agent's checkout is checked after each turn (nothing is put back there), limits are detected in `session.ts`, missing token usage warns once, and the owned-paths hook runs `process.execPath`.
-
-- **Medium** - `src/config/workflow.ts:45` and `:53`: with no config, every role is Claude (`opus`, `sonnet`). A Codex-only user can't run anything until each role is set. Fix: one default-agent setting, with no model names.
-- **Medium** - `src/commands/doctor.ts:61`: a missing Claude login is a failure even when no role uses Claude. Fix: warn only, as for Codex.
-- **Medium** - `src/config/workflow.ts:71` (and `src/commands/doctor.ts:136`): an unknown agent name silently runs Claude. `doctor` misses it for the orchestrator and `escalate`. Fix: refuse unknown names.
-- **Medium** - `src/commands/doctor.ts`: an agent that reports no token usage never trips a budget. Orbit warns once per run, but `doctor` has no line for it. Fix: add one.
-- **Low** - `src/mcp/server.ts:88`: `overrule` gives `claude-opus` as a reviewer name, but names are `claude/opus`. Fix: correct the example.
-
-### Setup assumptions
-
-- **High** - `src/tasks/git.ts:195`, `:207`, `:226`: any remote counts, but everything uses `origin`. With a remote of another name, every PR blocks. Fix: use the branch's configured remote, or check for `origin` in `doctor`.
-- **High** - `src/tasks/git.ts:216` and `src/commands/doctor.ts:50`: PRs need GitHub. With a GitLab or other remote, `doctor` can pass and every task then blocks at merge. Fix: have `doctor` check the remote is GitHub, and finish on the branch otherwise.
-- **Medium** - `src/tasks/git.ts:216`: PRs always open as drafts. Some GitHub plans refuse drafts on private repos, so the task blocks. Fix: retry without `--draft` and keep the merge gate.
-- **Medium** - `src/merge/forge.ts:54`: with `maxRisk` set, a repo whose rules API can't be read has every PR held, and the reason blames `gh auth status`. Fix: name permission and plan limits, and `merge.required`, in the reason (`src/merge/gate.ts:182`).
-- **Medium** - `src/commands/doctor.ts:122`: only a top-level `merge:` is read, so the required-checks warning never shows for `stages.merge`. Fix: use `loadWorkflow`.
-- **Low** - `src/tasks/git.ts:230`: the default branch falls back to `main` when origin can't be asked and `origin/HEAD` is unset. A `master` or `trunk` repo offline targets the wrong branch. Fix: fail with a message.
-- **Low** - `src/merge/deliver.ts:64`, `:82`, `:112`, `:130`: `main` is assumed when neither GitHub nor the task names a base. Rare. Fix: use `defaultBranch`.
-- **Low** - `src/commands/doctor.ts:125`: required checks are read for the checked-out branch, else `main`. Fix: use `defaultBranch`.
-- **Low** - `src/commands/serve.ts:85`: a deep repo path can't run `orbit serve` (socket path limit). The error is clear. Fix: put the socket in a short temp path.
-- **Low** - `src/tasks/git.ts:180` and `src/hooks.ts:36`: checks and hooks need `sh`, so plain Windows fails. Fix: say macOS and Linux only, or check in `doctor`.
-- **Low** - `src/tui/clipboard.ts:28`: pasting a clipboard image works only on macOS, and elsewhere does nothing (`src/tui/app.tsx:452`). Fix: show a notice.
-
-### Silent behaviour
-
-Fixed since the audit: a failed fetch at task start or rebase, a local base not updated after a merge, a kept worktree and a failed orchestrator start are now said in the chat. Research notes that fail to save are said in the task's thread. The startup worktree sweep stays log-only. A dirty tree and a dropped task's open PR are handled too.
-- **Low** - `src/config/workflow.ts:82`, `:126`, `:129`, `:153`: a badly shaped hook, `maxReviews`, `shared` or MCP server is ignored. A bad `postMerge` runs the default instead. Fix: report each in `doctor` and at launch.
 ## Concurrent worktrees
 
 - Concurrent `git worktree add` in one repo races: one reads the other's half-written `.git/worktrees/<id>/` and dies with `failed to read .git/worktrees/T2/commondir`. The queue starts tasks in parallel, so it blocked real tasks and showed in CI as 15s test timeouts.
 - `git fetch` and `git branch` die on a half-written entry too. A failed fetch would start a task from local HEAD.
 - Orbit runs `worktree add`, `worktree remove` and `fetchBranch` one at a time per repo (`oneAtATime` in `src/tasks/git.ts`). The queue is in-process, so two Orbit processes on one repo can still race.
-
-## Supervisor live check (8 Dec 2026, T71)
-
-`orbit serve` in the test repo, Claude (`sonnet`) as orchestrator, spec agent, worker and reviewer. Two tasks, eight reloads. Read from `.orbit/state/log.jsonl` and Claude's own transcript. Codex is no longer used, so ADR 0019's Codex mid-turn kill stays unchecked.
-
-### Mid-turn reloads
-
-| Mid-turn | Down for | What happened |
-| --- | --- | --- |
-| Orchestrator, `create_task` just started | under 0.1s | Turn rejoined. The task was created once, and the reply showed once. |
-| Spec agent | under 0.1s | Rejoined as `running`. |
-| Spec agent, then new code that didn't start | 55s | See below. |
-| Worker, in a 40s command | under 0.1s | Rejoined. `report_progress` and `submit_build` each landed once. |
-| Reviewer | under 0.1s | Rejoined. One verdict. |
-
-No turn was lost or run twice, and no step was prompted again.
-
-- **A held call times out and the retry works.** The spec agent called `submit_spec` while the new part couldn't start. At 45s it got "Orbit is reloading. Nothing happened. Call this again." It called again at once. That call was held about 9s, delivered after `ready`, and submitted once.
-- **Not checked:** a held call whose request the agent gave up on, a delivered call that was never answered, a permission request while down, and a held `initialize` or `tools/list`.
-
-### The restart notice
-
-- Editing `src/supervisor/main.ts` and reloading put the notice in the chat and in `orbit status`, naming that file. It came back on the next reload.
-- Putting the file back and reloading cleared it: the check is on contents, not times.
-- **Not checked live:** the TUI, so its red colour. Tests cover the tone.
-
-### Surprises, not fixed here
-
-- **Every reload posts each waiting message again** (`Engine.resume`, `src/tasks/engine.ts`). One held PR had 8 copies in its thread by the end. Each copy has a new ID, so an ID you noted before a reload no longer works with `orbit decide`.
-- **The orchestrator gets a news line per reload.** "Picked up from the last run: ..." piled up and arrived as a long list of repeats in its next turn. Same cause.
-- **The chat starts empty after a reload**, apart from a turn that's running.
-- **While the code on disk doesn't parse, `orbit status` and `orbit reload` fail too.** The client commands load the same files (`src/commands/remote.ts` imports `serve.ts`).
 
 ## Checks
 
@@ -423,54 +353,29 @@ No turn was lost or run twice, and no step was prompted again.
 
 The TUI's input sometimes stalled while agents streamed. Every run now logs each event-loop stall over 50ms as `tui stall { ms, during? }` in `.orbit/state/log.jsonl` (`watchStalls` in `src/log.ts`, started by `startRuntime`). `during` names the slowest `timed(label, fn)` step since the last check, such as `watcher`, `ThreadScroll read`. It's best effort: a stall in untagged code has no `during`.
 
-- **Repro:** `ITEMS=1000 bun scripts/stall-repro.tsx 8` (`COALESCE=1` for the fix). A `testRender` of the heavy demo, a 1000-event thread open, five tasks streaming a chunk every 30ms plus the chat and the open thread's reply, a key every 40ms, a frame every 33ms. Not a live agent run.
-- **Cause:** every streamed chunk was applied to the model at once. Each `threadStream`/`feed` call re-ran what reads the thread (all the items rebuilt, the list diffed) inside the call, 30-100ms with a long thread. It showed as `during: feed` and `threadStream`. It grows with thread length: 200 events had no stalls, 3000 had 25-45 stalls of up to 1s.
-- **Fix:** `src/tui/coalesce.ts`. `runtime.ts` applies a text chunk at once, but if that took over 8ms, the chunks after it wait up to 50ms and are applied together. Replayed chunks are never held. Anything that isn't a text chunk (a tool call, a notice, a thread event, the end of a turn, a chat save, a stop) flushes first, so order holds. Measured on a loaded machine (load average 14-18), so noisy; five paired runs of the repro, 1000 events, 8s: before 9, 8, 6, 35 and 9 stalls (worst 78-171ms, 355-2933ms in all); after 3, 3, 1, 6 and 3 stalls (worst 58-168ms, 58-346ms in all). The stalls left are mostly frames.
-- **Not changed, measured and small:** the 2s watcher (usage, baseline, halt file) took under 7ms cold on a repo with 207 tasks. `ThreadScroll`'s 100ms read never showed as a stall cause. The spinners and the sync store calls didn't either. The sync store writes are small files.
+- **Cause:** every streamed chunk was applied to the model at once. Each `threadStream`/`feed` call re-ran what reads the thread (all the items rebuilt, the list diffed) inside the call. It showed as `during: feed` and `threadStream`, and it grows with thread length.
+- **Fix:** `src/tui/coalesce.ts`. `runtime.ts` applies a text chunk at once, but if that took over 8ms, the chunks after it wait up to 50ms and are applied together. Replayed chunks are never held. Anything that isn't a text chunk (a tool call, a notice, a thread event, the end of a turn, a chat save, a stop) flushes first, so order holds. The stalls left are mostly frames.
+- **Measured and not a cause:** the 2s watcher (usage, baseline, halt file), `ThreadScroll`'s 100ms read, the spinners and the sync store calls, whose writes are small files.
+- **Not checked:** a live agent run. The stalls were reproduced in `testRender` with seeded and saved chats.
 
 ### A long chat froze the TUI (T155)
 
-Enter took 1-2s in a long session. `tui stall` lines of 550-650ms came every 2-3s with no `during`, and they climbed through the day (8 an hour at 13:00, 72 at 18:00) as the chat grew.
+Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `during`, more often as the chat grew.
 
-- **Repro:** `CHATFILE=<chat.json> bun scripts/stall-repro.tsx 8` loads a saved chat (this repo's own, 1251 items: 557 notices, 406 tool calls, 155 replies). `CHAT=3000 bun scripts/stall-repro.tsx 8` seeds 2250 items. Both also add a notice and a tool call to the chat every few hundred ms, besides the streamed text. `IDLE=1` stops the streaming. No thread is open.
-- **Cause:** two things, both growing with the chat. (1) Each folded tool line in `ChatLine` (`src/tui/app.tsx`) filtered all `s.items` for its turn. With ~150 folds and 1251 items that is ~190k store reads, and each line reran on any change to any item, so every new notice or tool call cost about 650ms inside the call (`model.notice` itself). (2) `model.say`, `notice`, `warn` and `shell` added an item by replacing the `items` array, which tells every item's signal it changed, so every line's `Switch` re-evaluated. Smaller: `sections` handed `Index` fresh objects every time (so every section and entry redrew), `sectionParts` was quadratic in sections, and `newestFold` re-parsed every earlier reply's Markdown on each chunk until it found a fold.
+- **Cause:** two things, both growing with the chat.
+  - Each folded tool line in `ChatLine` (`src/tui/app.tsx`) filtered all `s.items` for its turn. Each line reran on any change to any item, so every new notice or tool call paid for all of them inside the call (`model.notice` itself).
+  - `model.say`, `notice`, `warn` and `shell` added an item by replacing the `items` array. That tells every item's signal it changed, so every line's `Switch` re-evaluated.
+  - Smaller: `sections` handed `Index` fresh objects every time, so every section and entry redrew. `sectionParts` was quadratic in sections. `newestFold` re-parsed every earlier reply's Markdown on each chunk until it found a fold.
 - **Fix:** the folded lines read one `toolsByTurn` memo, built once. `model.push` sets the next index, so the array stays. `reuseSections` keeps the old section and entry objects when they didn't change. `partsTurn` is one backwards pass. `newestFold` keeps each reply's fold by its text. The slow steps are in `timed`: `chat sections`, `chat tools`, `chat fold`, so a future stall names them.
-- **Before and after** (8s, load average ~5, so noisy). This repo's chat, with streaming and notices: before 8 stalls, worst 1786ms (median 613), `during` `chat notice`/`chat stream`/`chat tool`. After 7 stalls, worst 93ms. `CHAT=3000`: before 21 stalls, worst 393ms; after 16 stalls, worst 122ms. Idle (`IDLE=1 CHAT=3000`): 0-1 stalls, worst 63ms. A notice into the 1251-item chat went from ~650ms to ~7ms.
-- **What's left:** nothing over 100ms in `CHAT=3000` (see T160 below). A single chat section with thousands of entries is still mounted whole, since the window works on sections.
-- **Test:** `test/chat-scale.test.tsx`. It fails on the old code (a notice into a 1200-item chat took 4.7s there) and passes now.
+- **Test:** `test/chat-scale.test.tsx`. It fails on the old code.
 
-**Follow-up: draw only the visible part (T160).**
+### The chat draws only the visible part (T160)
 
-- **Before** (`CHAT=3000 bun scripts/stall-repro.tsx 8`, load average 67-72): streaming 21 stalls, worst 389ms (median 116), then 16 stalls, worst 169ms (median 119), `during` `chat notice`/`chat stream`. `IDLE=1`: 1 stall (51ms), then 0.
-- **After** (three runs each, load average 11-36): streaming 0 stalls, 0, 0; worst `renderOnce` 16, 59 and 29ms. `IDLE=1`: 0, 0, 0; worst `renderOnce` 12, 6 and 6ms. The after runs had a lighter machine, so the before numbers are not like for like. I could not rerun the old code at the same load: with every section forced mounted, the new code looped, so the old numbers stand from T155's code at the start of this task.
 - **How it works:** the chat's `<scrollbox>` mounts only the sections within one screen above and below the viewport (`visibleRange` in `src/tui/chat-window.ts`). One blank box of the summed height stands in for everything above, and one for everything below, so there are no per-section stand-ins and the layout walks about 20 sections, not 750. A section's height is measured when drawn (`onSizeChange`) and kept by index. One never drawn is estimated from its text (`wrappedRows`). Measures reset when the width or `showTools` changes, and an estimate is kept with the width it was made for (T292).
 - **Scroll position:** `settleChat` reads `scrollTop` after a frame where the scrollbar's `change` or a size change fired. At the bottom the top is `Infinity`, so the window is the tail and following stays exact (the last sections are always real). Reading back, a section above the viewport that measures other than its estimate scrolls the box by the difference, so the text you read stays put. A small jump is possible while scrolling quickly over sections never drawn.
 - **Copy:** a drag-select copies only what is mounted, as a scrollbox selection does today.
 - **Not covered:** a chat with one section of thousands of entries still draws them all.
 - **Tests:** `test/chat-scale.test.tsx` (2500 items, a fraction mounted, last lines at the bottom, scroll to the top, stay put as items arrive, send and `End` resume following, plan question scrolls into view) and `test/chat-window.test.ts`.
-
-## Autonomy levels, live (12 Dec 2026, T209)
-
-Each level ran headless with live Claude (sonnet orchestrator, spec agent, worker and one reviewer) in a scratch repo from `bun run scaffold --new`, with a one-line README task. Lifecycle `spec -> build -> review -> merge`, so no `report` stage. The scaffold's `full` fixture needed its `advance: approve`, merge keys and Codex lines removed first. Codex and the other agents were not run.
-
-- **hands-on:** spec waited, then build waited ("Approve the build stage"), review advanced by itself. `orbit reply` at build went to the worker as a prompt (`prompt` with "The user sent you a message directly" in the log) and its answer showed in `orbit thread`.
-- **balanced:** spec waited, build and review advanced by themselves, same as before autonomy.
-- **hands-off:** the orchestrator called `approve_spec` in about 3s. `Decided for you` showed in the thread, in the chat (as a `notice`) and in `orbit summary`.
-- **`orbit config`:** checked at all three levels. Each row's source was `autonomy <level>` unless a file wrote it. `cooldown` says `the default` at every level because the levels all set 0.
-- **Guard:** the hook refused the scratch repo's commits and pushes when run after a `cd`, or with a shell variable in the path. They passed with the repo's literal absolute path and no `cd`, one command per call. It also refuses a command whose text only mentions a commit, such as a heredoc.
-
-Bugs found and fixed:
-
-- **A worker's answer showed only after a reload.** `Engine.handoff` wrote it to `thread.jsonl` and never told the model, so the TUI and `orbit thread` missed it until the next launch. It now goes through a `said` hook that adds it to the live thread, which saves it.
-- **`orbit reply` at hands-on printed `(The orchestrator said nothing.)`.** `POST /reply` treated every non-spec reply as an orchestrator turn. A worker reply now returns at once, with "Sent to T1's worker".
-- **`orbit wait` returned for a spec the orchestrator was still reading (hands-off).** The spec's card is up so `a` and `r` win, which put it in `waiting`, and `needsYou` counted it. A delegated task's cards no longer signal.
-- **The thread said `the orchestrator approved by the orchestrator`.** `answered` adds its own prefix.
-
-Not seen live:
-
-- **A held PR at any level.** Opening a PR needs GitHub, so every run stopped at `Couldn't open a PR`. At hands-off the orchestrator then asked a question about the missing remote, which was Now, as ADR 0024 says for an outside error. The held PR (hands-on not merged, hands-off Needs you with no signal until nothing is running) is covered by `test/interrupt.test.ts` and `test/autonomy.test.ts`, with fakes.
-- **A reply while a worker is mid-turn, and a hand-in set aside.** Covered by `test/worker-messages.test.ts` only. The run's turns were too short to land a reply inside one.
-- **A `report` stage**, which the scratch lifecycle didn't have.
 
 ## The orchestrator's chat was lost after a reload (T233)
 
@@ -501,525 +406,67 @@ Not seen live:
 - **The probe sees `compact` too.** `probeAgent` reads `availableCommands` from the `session/new` reply, and waits up to 2 seconds for an `available_commands_update` if it's empty. `orbit doctor --all` showed the Compact line passing for Claude.
 - **Not run:** Codex and the other agents. Only Claude was run live.
 
-## Cost per task (16 Dec 2026, T118)
+## What Orbit costs
 
-"Before" baseline for the cost work (T114-T117). One small edit, run twice with plain headless Claude Code and twice with Orbit. Repeat it step for step for the "after" run.
+Measured live with Claude in December 2026, on one machine with one user's setup. The run-by-run tables are in git history.
 
-**Results**
+- Dollars are Claude Code's own `total_cost_usd`, or tokens at the same prices. That figure matches a cache write at 2x the input price, the 1-hour rate. Orbit's own cache lifetime isn't logged.
+- A session's start-up is its first model call: `input + cache read + cache write`. Read it from Claude's transcript (`~/.claude/projects/<cwd>/<sessionId>.jsonl`). The `tokens` events in `log.jsonl` sum a whole turn, so they count the prefix again on every tool call.
 
-| Run | Role | Model | Input | Output | Cache write | Cache read | $ | Wall | Correct |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| a1 plain | all | sonnet | 16 | 2,761 | 50,802 | 396,230 | 0.27 (JSON: 0.2706) | 28s | yes |
-| a2 plain | all | sonnet | 18 | 2,600 | 46,007 | 436,273 | 0.25 (JSON: 0.2538) | 23s | yes |
-| b1 Orbit | orchestrator | opus | 10 | 1,257 | 33,475 | 214,058 | 0.34 | | |
-| | spec | opus (assumed) | 8 | 1,467 | 24,384 | 126,818 | 0.25 | | |
-| | build | sonnet | 8 | 1,168 | 24,293 | 130,577 | 0.12 | | |
-| | review | opus | 6 | 600 | 23,642 | 91,219 | 0.22 | | |
-| | **total** | | 32 | 4,492 | 105,794 | 562,672 | **0.93** | 59s | yes |
-| b2 Orbit | orchestrator | opus | 6 | 768 | 28,430 | 118,820 | 0.27 | | |
-| | spec | opus (assumed) | 8 | 1,397 | 24,198 | 126,790 | 0.25 | | |
-| | build | sonnet | 8 | 1,156 | 24,818 | 131,282 | 0.12 | | |
-| | review | opus | 6 | 807 | 25,135 | 92,622 | 0.24 | | |
-| | **total** | | 28 | 4,128 | 102,581 | 469,514 | **0.87** | 63s | yes |
+### Session start-up tokens by source
 
-Orbit cost about 3.4x plain Claude Code, mostly cache writes and reads from four sessions that each start from a large prompt. Every Orbit run had one review (approve, no findings) and no fix rounds.
+T127. Sonnet in every role, 4 `orbit serve` runs of one small task in a scaffolded repo. The split adds one source at a time to a plain `claude -p` session with no plugins or MCP servers.
 
-**Results after (17 Dec 2026, T119)**
-
-Same task wording, same CodeCompanion commit (`6965838c`), same check script and same prices as above. Orbit commit `9fb3413` (main with T114-T117, T115's quieter wakes (#307), T116's waiting `run_checks` (#306) and the small-task skip, ADR 0030), run headless the same way (`git archive`, `bun install`, `orbit serve`, `say`, `wait`). Each Orbit run ended at the same "Couldn't open a PR" block.
-
-| Run | Role | Model | Input | Output | Cache write | Cache read | $ | Wall | Correct |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| a3 plain | all | sonnet | 6 | 558 | 33,488 | 101,545 | 0.15 (JSON: 0.1498) | 10s | yes |
-| c1 Orbit, small | orchestrator | sonnet | 8 | 1,196 | 50,769 | 148,513 | 0.23 | | |
-| | spec | none (brief used) | | | | | 0 | | |
-| | build | sonnet | 8 | 594 | 38,128 | 112,484 | 0.17 | | |
-| | review | opus | 8 | 790 | 38,501 | 113,060 | 0.35 | | |
-| | **total** | | 24 | 2,580 | 127,398 | 374,057 | **0.75** | 35s | yes |
-| c2 Orbit, small | orchestrator | sonnet | 8 | 1,247 | 29,076 | 170,143 | 0.15 | | |
-| | spec | none (brief used) | | | | | 0 | | |
-| | build | sonnet | 8 | 603 | 22,730 | 127,623 | 0.11 | | |
-| | review | opus | 8 | 794 | 25,174 | 131,146 | 0.24 | | |
-| | **total** | | 24 | 2,644 | 76,980 | 428,912 | **0.50** | 38s | yes |
-| c3 Orbit, not small | orchestrator | sonnet | 8 | 1,182 | 33,680 | 165,146 | 0.16 | | |
-| | spec | sonnet | 6 | 532 | 37,134 | 72,921 | 0.16 | | |
-| | build | sonnet | 8 | 649 | 22,681 | 127,906 | 0.11 | | |
-| | review | opus | 6 | 499 | 22,787 | 89,368 | 0.21 | | |
-| | **total** | | 28 | 2,862 | 116,282 | 455,341 | **0.64** | 43s | yes |
-
-**What differed from the before runs**
-
-| | Before (b1, b2) | After (c1-c3) |
-| --- | --- | --- |
-| Orbit | `1459f91` | `9fb3413` |
-| `orchestrator.model` | opus (this repo's config) | sonnet |
-| `stages.spec.model` | not set (priced as opus, assumed) | sonnet |
-| `orchestrator.agentMcpServers` | on (global config) | off (project config) |
-| Compaction (`orchestrator.compactAt`) | did not exist | default 120,000. Never fired: the orchestrator's context stayed near 50k |
-| Small | no such option | c1, c2 marked small by the orchestrator (log: `spec_from_brief`). c3 had `stages.spec.smallTasks: false`, so `small` was ignored and the spec agent ran |
-
-Unchanged: the task's `done.checks` and `autoWiden`, `advance: auto`, build on sonnet, one opus reviewer, `maxReviews: 3`, workers max 2, the global `bear` entry still listed under `mcpServers`, and the user's global Claude Code setup.
-
-**Change per stage** (dollars; before is the mean of b1 and b2, after small is the mean of c1 and c2)
-
-| Stage | Before | After, small | After, not small (c3) |
-| --- | --- | --- | --- |
-| orchestrator | 0.31 | 0.19 | 0.16 |
-| spec | 0.25 | 0 | 0.16 |
-| build | 0.12 | 0.14 | 0.11 |
-| review | 0.23 | 0.30 | 0.21 |
-| **total** | **0.90** | **0.62** | **0.64** |
-| plain Claude Code | 0.26 (a1, a2) | 0.15 (a3) | 0.15 (a3) |
-| Orbit / plain | 3.4x | 4.2x (2.4x against a1/a2's 0.26) | 4.3x (2.5x against 0.26) |
-
-- Orbit's cost fell about 31% (0.90 to 0.62). The orchestrator on sonnet saved 0.12. Skipping the spec stage saved 0.25. A sonnet spec agent (c3) costs 0.16 where the assumed-opus one cost 0.25.
-- Review went up (0.23 to 0.30 for small runs). The opus reviewer's sessions start from a bigger cache write (23-39k tokens against 24-25k before), and c1's was cold.
-- Against T118's plain Claude Code (0.26), Orbit went from 3.4x to 2.4x. Against the plain rerun (0.15), Orbit is 4.2x. The plain arm got cheaper (see drift below), so the ratio against the same-time plain run is worse than before.
-
-**What skipping spec saved**
-
-- Small runs 0.75 and 0.50 (mean 0.62) against the not-small run 0.64: about 0.02, or 3%. That is not a result. c1 and c2 differ by 0.25, more than the whole spec stage (0.16 in c3), and c1 is above c3.
-- The spec agent's own session cost 0.16 in c3. The small runs don't pay it, and they give back almost nothing in the orchestrator's longer brief (output tokens 1,196 and 1,247 against 1,182). Wall clock saved was 5-8s (35s and 38s against 43s).
-- c1 ran first and its cache writes are about 1.5x c2's in every role (50.8k against 29.1k for the orchestrator). That looks like a cold prompt cache that later runs reused. One run per arm at this spread can't separate the saving from that.
-
-**Did plain Claude Code drift?**
-
-- Yes, down: 0.15 (a3) against 0.27 and 0.25 (a1, a2), and 10s against 28s and 23s. Prices are the same, so it is the run: a3 made 3 added and 1 removed lines and no test (558 output tokens), where a1 and a2 added tests (2,761 and 2,600 output tokens). On this task, plain's cost follows whether it writes tests. One run per side.
-- The Orbit after runs also added no test (each diff is the same 3 added, 1 removed lines in `lua/codecompanion/utils/init.lua`), where b1 and b2 added one or two. Part of the "after" saving is that behaviour change, not only T114-T117 and the T115 (#307) and T116 (#306) changes also in `9fb3413`.
-
-**Not measured, or different (after runs)**
-
-- Orchestrator tokens were read when `wait` returned, as in T118. Settled, with the orchestrator idle, they are about 0.02 higher (c1 0.25, c2 0.16, c3 0.18).
-- c2's first attempt was discarded: the orchestrator edited the file itself and made no task, so no Orbit stages ran. I reset the copy and ran again. Its cost is not counted. So the orchestrator doesn't always hand a task over.
-- c3 forces "not small" through config. Whether the orchestrator would have marked it small was not tested.
-- The log shows `sonnet` for the spec, orchestrator and build sessions and `opus` for review. Cache TTL is still not logged, and the 1-hour write rate is used as before.
-- Two small runs and one of everything else. The spread between c1 and c2 is 0.25.
-
-**Task** (exact wording, used in all runs, before and after):
-
-`In lua/codecompanion/utils/init.lua, make make_relative return weeks (like "2w") instead of days once the age is 7 days or more.`
-
-**Method**
-
-- Source: CodeCompanion.nvim at `6965838c`. Orbit: `1459f91` (`git archive 1459f91`, then `bun install`), not a worktree. Never touch the user's checkout. Clone it (read only) to a bare repo `<dir>.origin.git`, `git checkout -B main 6965838c`, then clone that to `<dir>`. Four copies, so no remote points outside `$TMPDIR`. `git push` is blocked for workers, so the origin is made by cloning, not pushing. Keep paths short (unix sockets).
-- Correct = `nvim --headless --noplugin -u NONE -l <chk>/rel.lua`, run in the repo root (or Orbit's worktree). The script puts the cwd on the runtimepath, fakes `os.time`, and checks `make_relative` for 30s, 2m, 2h, 3d, 6d (unchanged) and 7d, 20d, 70d (`1w`, `2w`, `10w`). It fails on the untouched repo (7d, 20d, 70d). It needs no `deps/`, so the suite's `MiniTest` run was not used: the checkout's `deps/` is git-ignored and can't be copied from it. Written before the first run and kept outside the copies.
-- (a) plain, from the copy's root: `claude -p "<task>" --output-format json --model sonnet --permission-mode acceptEdits`. No Bash approval was possible, so it could not run tests or `git checkout`. It ran with the user's normal Claude Code setup (settings, skills, a Haiku helper call of 1,246 in / 22 out, about $0.0001, in the JSON `modelUsage`). Tokens and `total_cost_usd` come from the JSON `usage`.
-- (b) Orbit: `orbit serve` from the 1459f91 copy (`$ob/bin/orbit serve`, cwd the CodeCompanion copy), then `orbit say "<task>"` and `orbit wait`. The run ends at `Couldn't open a PR ... gh pr create failed`. No `decide` or `reply` was needed: Orbit never asked. Wall clock is from starting `serve` to the blocked message in `.orbit/state/log.jsonl`.
-- Orbit config in each copy (`.orbit/` listed in `.git/info/exclude`, not committed): this repo's `.orbit/config.json` as is (orchestrator opus, workers max 2, budget task 1e9) and `.orbit/workflow.yaml` with three edits. `done.checks` is the one `nvim ... rel.lua` command with its absolute path. `done.criteria` is removed. `owned.autoWiden` is `[tests/**, README.md]` (was `test/**`). Kept: spec `advance: auto`, build sonnet, one opus reviewer, `maxReviews: 3`, merge policy, `shared: docs/GLOSSARY.md`.
-- Global `~/.config/orbit/config.json` applied: `orchestrator.agentMcpServers: true` and one MCP server (`bear`, `bearcli mcp-server`). The user's `~/.claude/settings.json` sets `model: opus`.
-- Tokens: Orbit's `.orbit/state/orchestrator.json` (orchestrator) and `tasks/T1/task.json` `tokens` (spec, build, review). Dollars from the per-run tokens and the prices below.
-
-**Prices** (claude-api skill, per million tokens): Opus 5.5 `$4` in, `$20` out, `$0.20` cache read. Sonnet 5.5 `$2` in, `$10` out, `$0.10` cache read. Cache write is 2x input (`$8` Opus, `$4` Sonnet), the 1-hour rate. I used it because it reproduces Claude Code's own `total_cost_usd` (0.2705 against 0.2706 for a1, whose cache writes were all 1-hour). Orbit's cache TTL is not logged. At the 5-minute rate (1.25x) the totals would be a1 0.19, a2 0.18, b1 0.65, b2 0.60.
-
-**Not measured, or different between (a) and (b)**
-
-- Plain runs open no PR, run no checks and no review. Orbit ran a check, a review, a rebase, a commit and a push to the local origin.
-- Orbit's agents ran with the user's global setup too: the logs show 120+ slash commands loaded for the orchestrator and spec sessions, so they are not as lean as Orbit intends.
-- The spec agent's model is not logged. I priced it as Opus, the user's Claude Code default.
-- Orchestrator tokens depend on when they are read. b1 was read when `wait` returned, with the orchestrator still handling the "blocked" update. After that turn it was 16 in / 1,707 out / 34,213 write / 315,116 read (about $0.37, so b1 about $0.96). b2 was read the same way, then `serve` was stopped mid-turn. Treat the orchestrator row as +/- $0.05.
-- Wall clock is about 25s for plain and about 60s for Orbit. With two runs each, the spread is not known. Models are not deterministic: the Orbit diffs differed in tests added (b1 two tests, b2 one test), a1/a2 added tests too.
-- Not run: the suite's `MiniTest` tests, `stylua`, a real GitHub PR.
-- Correctness: all four runs pass the check. All four change `make_relative` the same way (an `elseif diff < 604800` days branch, then weeks) and add tests to `tests/utils/test_utils.lua`. b1 also updated the `@return` doc comment.
-- Orbit's `create_task` added a `docs/ROADMAP.md` in each CodeCompanion copy, untracked.
-
-## Orbit against plain Claude Code, 5 runs each (17 Dec 2026, T122)
-
-T118 and T119 had one or two runs per arm and couldn't tell a real difference from run-to-run spread. This repeats the comparison 5 times per arm on two tasks, and has a blind reviewer score the medium task's diffs. Same harness, prices and cost formula as "Cost per task" above.
-
-**Setup**
-
-- Orbit: `2e3b2ac` (main), `git archive` into a temp folder, `bun install`, one copy used for all runs. CodeCompanion.nvim: `6965838c`. Every run got a fresh copy: a bare clone of a read-only clone, `git checkout -B main 6965838c`, then a clone of that, so the only remote is a local path. The user's checkout and `ORBIT_TEST_DIR` were never touched.
-- Plain command, from the copy's root: `claude -p "<task>" --output-format json --model sonnet --permission-mode acceptEdits`. Cost is the JSON's `total_cost_usd`. Wall is the shell clock around the command, about 3s more than the JSON's `duration_ms`. `acceptEdits` allows no Bash, so plain **cannot run tests or the done checks**. That limits plain on the medium task: it writes tests blind.
-- Orbit: `orbit serve` in the copy, `orbit say "<task>"`, `orbit wait`. Each run ends at "Couldn't open a PR". Wall is `serve` start to the `blocked` event in `log.jsonl`. Cost is the orchestrator's `orchestrator.json` (read when `wait` returned) plus the `tokens` of each stage in `task.json`, priced as in T118: orchestrator, spec and build on sonnet, review on opus.
-- Orbit `.orbit/config.json` (project, `.orbit/` in `.git/info/exclude`):
-
-```json
-{
-  "orchestrator": { "agent": "claude", "model": "sonnet", "foundIssues": "task", "agentMcpServers": false },
-  "budget": { "task": 1000000000, "run": 1000000000000 },
-  "workers": { "max": 2 }
-}
-```
-
-- The global `~/.config/orbit/config.json` also applied, as in T119: `orchestrator.agentMcpServers: false` and the `bear` MCP server in `mcpServers`.
-- Orbit `.orbit/workflow.yaml` is this repo's own with four edits: `done.checks` is the one `nvim --headless --noplugin -u NONE -l <check script>` command (absolute path, outside the copy), `done.criteria` is removed, `owned.autoWiden` is `[tests/**, README.md]` (was `test/**`), and `stages.spec.model: sonnet` is added. Kept: spec `advance: auto`, `stages.spec.smallTasks` unset (on), build on sonnet, one opus reviewer, `maxReviews: 3`, the merge policy and `shared: docs/GLOSSARY.md`.
-
-**Small task** (the T119 task, exact):
-
-`In lua/codecompanion/utils/init.lua, make make_relative return weeks (like "2w") instead of days once the age is 7 days or more.`
-
-Done check: `rel.lua`, the same as T118 (fakes `os.time`, expects 30s, 2m, 2h, 3d, 6d unchanged and 7d, 20d, 70d as `1w`, `2w`, `10w`; fails on the untouched repo).
-
-| Run | $ | Wall | Correct (`rel.lua`) | Test added |
+| Role | Claude Code's own | Orbit's MCP tools | Orbit's prompt | Whole start-up |
 | --- | --- | --- | --- | --- |
-| s-p1 plain | 0.15 | 9s | yes | no |
-| s-p2 plain | 0.11 | 9s | yes | no |
-| s-p3 plain | 0.15 | 8s | yes | no |
-| s-p4 plain | 0.15 | 7s | yes | no |
-| s-p5 plain | 0.17 | 11s | yes | no |
-| s-o1 Orbit | 0.44 | 28s | yes | no |
-| s-o2 Orbit | 0.46 | 31s | yes | no |
-| s-o3 Orbit | 0.46 | 33s | yes | no |
-| s-o4 Orbit | 0.48 | 37s | yes | no |
-| s-o5 Orbit | 0.48 | 38s | yes | no |
+| Orchestrator | 26,936 | 5,178 | 3,158 | about 35,960 |
+| Spec agent | 26,936 | 1,128 | 603 | about 27,890 |
+| Worker | 26,936 | 1,353 | 921 | about 28,640 |
+| Reviewer | 26,936 | 1,215 | 592 | about 28,220 |
 
-| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Correct |
-| --- | --- | --- | --- |
-| plain | 0.14 ± 0.02 (0.11-0.17) | 8.8 ± 1.5s (7-11s) | 5/5 |
-| Orbit | 0.46 ± 0.02 (0.44-0.48) | 33 ± 4s (28-38s) | 5/5 |
+- **Orbit's part:** about 1.7k to 2.3k tokens in a worker's, reviewer's or spec agent's session, and about 8k in the orchestrator's. On a small task (orchestrator, worker, one reviewer) that's 13% of the start-up tokens, about $0.06.
+- **Claude Code's own part:** about 27k. Its built-in tools are 19.2k, its system prompt 3.6k and the user's skills list 3.4k. A lean session was 17.3k on 6 Dec 2026. How much of the growth is Claude Code's and how much the user's setup isn't known.
+- **The repo's `AGENTS.md` and `CLAUDE.md`:** every session pays them, through the adapter as in the CLI. This repo's cost 2.7k. The scaffolded repo has neither, so the table leaves them out.
+- **The rest:** the first message was 23 tokens for the orchestrator and 250 to 330 for a stage. The user's `bear` MCP server added 1.8k to the orchestrator.
+- **`alwaysLoad` is what makes Orbit's tools cost this.** Without it, Claude Code defers them, and the orchestrator's 16 tools cost 218 tokens.
+- A session through the adapter starts about 1k smaller than the same `claude -p`, in every role. Which part it drops wasn't found.
+- `--setting-sources project` started smaller on its own (20.3k) than with `--disable-slash-commands` added (23.4k). Not explained.
+- **Main limit:** the split comes from the CLI, not the adapter. It's from before Orbit trimmed the tools (T131) and skills (T137), below.
 
-All 5 Orbit runs used the brief as the spec (`spec_from_brief`), had one review and no fix round. Mean per stage: orchestrator 0.13, build 0.11, review 0.23. Every diff in both arms is the same kind of small edit to `make_relative` in `utils/init.lua`, with no test.
+### Orbit against plain Claude Code, 5 runs each
 
-**Small verdict.** Orbit cost 3.2x plain (0.46 against 0.14). The spread is 2.6x to 4.4x, taking Orbit's cheapest against plain's dearest and the reverse. The gap is well outside both arms' spread (each arm's sd is 0.02). Wall time was 3.8x. Both arms were 5/5 correct with the same diff and no test. Orbit's work was the **same**, so the extra cost bought nothing here but a review that found nothing.
+T122. Two tasks in a real Lua plugin, five runs of each in each arm. Plain was one `claude -p` prompt on sonnet. Orbit ran sonnet with one opus reviewer. A script checked each result, and an opus session that didn't know which arm it came from scored each medium diff.
 
-**Medium task**
-
-Chosen to touch four source files and need a test. Exact prompt, the same for both arms:
-
-> Add format_age(timestamp) to lua/codecompanion/utils/init.lua. It returns "just now" when the timestamp is under 60 seconds old, and otherwise the same text as make_relative followed by " ago" (for example "5m ago"). Use it in the session picker label in lua/codecompanion/interactions/chat/sessions/init.lua, the resume picker in lua/codecompanion/interactions/chat/slash_commands/builtin/resume.lua and the cached URL picker in lua/codecompanion/interactions/chat/slash_commands/builtin/fetch.lua, so all three show ages the same way and none of them calls make_relative or adds its own " ago". Add tests for format_age to tests/utils/test_utils.lua.
-
-Exact done checks (`med.lua`, run from the repo root with `nvim --headless --noplugin -u NONE -l`). It passes only if all three hold:
-
-1. `require("codecompanion.utils").format_age(NOW - n)`, with `os.time` faked, returns `"just now"` for 0, 1 and 59 seconds and `"1m ago"`, `"2m ago"`, `"2h ago"`, `"3d ago"`, `"7d ago"`, `"70d ago"` for 60s, 120s, 2h, 3d, 7d and 70d.
-2. `sessions/init.lua`, `resume.lua` and `fetch.lua` each contain `format_age` and none contains `make_relative`, and `sessions/init.lua` has no `" ago` string.
-3. `tests/utils/test_utils.lua` mentions `format_age` at least 3 times.
-
-The checks were written before the first run and fail on the untouched repo (10 FAIL lines). One mistake: my first version expected `1w ago` and `10w ago` for 7d and 70d, which is the small task's behaviour, not this one's. Orbit's first medium run caught it (its worker stopped, saying the check contradicted the spec). I corrected those two cases, confirmed the fixed check passes a correct diff and still fails on the untouched repo, and **discarded and redid every medium run that ran before the fix** (plain and Orbit, 1 each). The five counted runs per arm all ran against the fixed check.
-
-| Run | $ | Wall | Checks pass | Notes |
+| Task | Plain | Orbit | Orbit's cost against plain | Checks passed (plain, Orbit) |
 | --- | --- | --- | --- | --- |
-| m-p1 plain | 0.20 | 28s | yes | |
-| m-p2 plain | 0.24 | 30s | yes | |
-| m-p3 plain | 0.22 | 25s | yes | |
-| m-p4 plain | 0.23 | 25s | yes | |
-| m-p5 plain | 0.23 | 25s | yes | |
-| m-o1 Orbit | 0.42 | 39s | yes | reached the PR step. Orchestrator cost 0.05 against about 0.13 in the others (see below) |
-| m-o2 Orbit | 0.61 | 58s | yes (branch) | reviewer asked for changes (existing test), worker blocked: see below. Not delivered |
-| m-o3 Orbit | 0.51 | 51s | yes | reached the PR step |
-| m-o4 Orbit | 0.49 | 66s | yes (worktree only) | spec agent ran (not marked small). Worker blocked before review: see below. Not delivered |
-| m-o5 Orbit | 0.63 | 64s | yes (branch) | same as m-o2. Not delivered |
+| Small, one function | $0.14, 9s | $0.46, 33s | 3.2x | 5/5, 5/5 |
+| Medium, four files and tests | $0.22, 27s | $0.53, 56s | 2.4x | 5/5, 5/5 |
 
-| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass |
-| --- | --- | --- | --- |
-| plain | 0.22 ± 0.01 (0.20-0.24) | 26.6 ± 2s (25-30s) | 5/5 |
-| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (39-66s) | 5/5 (m-o4 in its worktree, not committed) |
+- The blind scores were about the same: 5.0 for correctness and scope in both arms, and 3.8 (Orbit) against 3.6 (plain) for tests.
+- On the medium task, Orbit's worker or reviewer caught an existing test the change broke in 3 of 5 runs. Plain caught it in none. All 3 then blocked, because the worker didn't own that test file.
+- `--permission-mode acceptEdits` allows no Bash, so plain couldn't run the tests.
+- **Main limit:** two tasks, before Orbit trimmed the tools and skills. It hasn't been measured again. Runs where the orchestrator edited the file itself and made no task were left out (see "The orchestrator edited files through `python3`").
 
-The checks passed for every diff. But only m-o1 and m-o3 reached the PR step: 3 of 5 Orbit runs ended blocked (below). Plain has no such step.
+### Plain Claude Code following Orbit's process
 
-Mean per Orbit stage over the 5 runs: orchestrator 0.11, spec 0.04 (only m-o4), build 0.16, review 0.22 (0.28 for each of the 4 that ran one). m-o2 and m-o5 stopped after their first review, so none of the 5 had a second review. The other 4 Orbit runs used the brief as the spec. Every plain run added tests (3,100-3,800 output tokens against 500-900 on the small task).
+T125. The same medium task and checks, five runs. Plain Claude Code got the shell and was told to plan, build, run the suite, have an opus subagent review the diff, and fix what it found.
 
-**The existing test (3 of 5 Orbit runs blocked).** All 10 changes make a fresh session's picker label read `(just now) ...`. `tests/interactions/chat/sessions/test_sessions.lua:398` asserts `^%(%d+%a+ ago%) Fixing the parser$`, so the suite would fail. In three Orbit runs this was found and the run stopped without a PR:
-
-- m-o4: the worker ran the suite, saw it, and could not edit that file (not in its owned paths). The task blocked at build, before review.
-- m-o2 and m-o5: the opus reviewer asked for changes naming that test, the worker agreed and could not edit the file either, and the task blocked at build.
-- m-o1 and m-o3: the reviewer approved. I did not run the suite on them, but their diffs don't touch the file either, so by reading they leave the same failure.
-- None of the 5 plain runs touched it. Plain can't run tests, so it could not see it.
-
-With nobody to answer in `orbit serve`, none of the three delivered. The blind diffs for m-o2 and m-o5 are their first branch (before the stop), and m-o4's is its worktree diff.
-
-**Blind review (medium task)**
-
-- Blinding: the 10 counted diffs were taken as `git diff -U12` (plain: the copy's diff; Orbit: the task branch against main, or m-o4's worktree diff). Nothing in them names an arm (checked for "orbit" and "claude"). Relabelled D01-D10 in a `shuf` order, key kept in a file the reviewer never saw. One fresh `claude -p --model opus --tools ""` session per diff, run from an empty folder, with the same prompt every time, given the task prompt and the diff only (no repo, no tests run). One sample per diff.
-- Reviewer prompt, with the task text and diff filled in:
-
-> You are reviewing one code change to the Lua plugin CodeCompanion.nvim. You do not know who or what wrote it. Judge only the diff. [task, diff] Rate each of the three things from 1 to 5 (whole numbers):
-> correctness: does the change do exactly what the task says, with no bug or missed case? 1 = wrong or missing parts of the task, 3 = mostly right with a real gap, 5 = fully right.
-> test_quality: do the tests added catch realistic bugs, cover the edge cases (the 60 second line, units, "just now"), and avoid pointless or brittle assertions? 1 = no test or a useless one, 3 = a test that covers the happy path only, 5 = thorough and meaningful.
-> scope: does the change stay inside what the task asked? 1 = large unrelated changes, 3 = some extras, 5 = exactly what was asked and nothing more.
-> Reply with one JSON object and nothing else: {"correctness": n, "test_quality": n, "scope": n, "note": "one sentence"}
-
-| Run | Blind id | Correctness | Test quality | Scope |
+| Arm | Cost | Wall | Caught the broken test | Blind: correct / tests / scope |
 | --- | --- | --- | --- | --- |
-| m-p1 | D02 | 5 | 4 | 5 |
-| m-p2 | D10 | 5 | 4 | 5 |
-| m-p3 | D01 | 5 | 4 | 5 |
-| m-p4 | D03 | 5 | 3 | 5 |
-| m-p5 | D07 | 5 | 3 | 5 |
-| m-o1 | D06 | 5 | 4 | 5 |
-| m-o2 | D08 | 5 | 4 | 5 |
-| m-o3 | D09 | 5 | 3 | 5 |
-| m-o4 | D04 | 5 | 4 | 5 |
-| m-o5 | D05 | 5 | 4 | 5 |
-| **plain mean** | | 5.0 | 3.6 | 5.0 |
-| **Orbit mean** | | 5.0 | 3.8 | 5.0 |
-
-The 3s are tests that cover only 59s and 5m, or skip the 60s line. Plain's 3s were m-p4 and m-p5 and Orbit's was m-o3.
-
-**Medium verdict.** Orbit cost 2.4x plain (0.53 against 0.22), spread 1.7x to 3.1x. Wall was 2.1x. The cost gap is outside the spread. The blind review scored the diffs the **same**: correctness 5.0 against 5.0, scope 5.0 against 5.0, test quality 3.8 against 3.6 (one reviewer point on one run, within the spread of a single sample per diff). By the checks both arms passed 5/5. The difference the review could not see is the existing test: Orbit's worker or reviewer caught it in 3 of 5 runs and plain in 0 of 5. That is better work for the cost, but those 3 runs did not deliver. Two things made that so: the worker could not edit a test file it did not own, and in 2 of the 5 runs the reviewer approved the same failing change. So Orbit bought a real catch in most runs, not a better diff, and it stopped for the user to answer instead of fixing it.
-
-**Not measured, or different**
-
-- Discarded: **no task made.** 54 Orbit attempts ended with the orchestrator editing the file itself and making no task (the ones I looked at used a `python3` heredoc through Terminal), so no Orbit stage ran. Each was discarded and redone on a fresh copy until a task was made: s-o2 2 times, s-o3 1, s-o4 32, s-o5 13 (small, 48 in all) and m-o3 6 (medium). Small Orbit runs that made a task were 6 of 54 attempts (5 counted plus the shakedown below). That is not 5 in 5 as in T119. s-o1's orchestrator said a hook blocked its edit, so it made a task. Each discarded attempt cost about 0.035 (orchestrator only, read at `wait`), 1.89 in all, **not counted** in any table. So "Orbit's cost" here is the cost of a run that made a task. A user who gets one of the 48 no-task outcomes paid less and got no review.
-- Discarded: m-p1 and m-o1, first versions, run before the `med.lua` fix above, redone. The first m-o1 blocked on the bad check.
-- Shakedown: one extra small Orbit run (t1) before the 20 counted runs, to test the harness. It made a task and is not counted. It was not used to choose the config.
-- Runs were interleaved (plain, then Orbit, per task) but the redos for no-task attempts ran afterwards, back to back. The prompt cache may be warmer for them.
-- Different from T119: Orbit `2e3b2ac` (T119 `9fb3413`); every run a fresh copy of the same base; 5 runs not 1-2; plain's wall is the shell clock (T119's source for it was not recorded); the `done.checks` command and checks are the same style but `med.lua` is new. Prices, the 1-hour cache-write rate, token sources, and `acceptEdits` are unchanged. The global Claude Code setup and the `bear` entry applied as before.
-- Orchestrator tokens are read when `wait` returns, while the orchestrator may still be answering, so each Orbit total is about 0.02 low and m-o1's orchestrator 0.05 is much lower than the others (about 0.13). With 0.13, m-o1 would be 0.50 and the medium Orbit mean 0.55. Orbit's cache TTL is not logged.
-- Small runs: no arm added a test, so "test added" can't separate them. The small check script only tests `make_relative`.
-- The medium checks do not run the repo's own suite (`MiniTest` needs `deps/`, which is git-ignored). So the broken `test_sessions.lua` test comes from Orbit's workers and reviewers and from reading the diffs, not from my own run. I did not run the suite on the plain diffs, m-o1 or m-o3.
-- Blind review: one reviewer session per diff, no repeat, no reviewer-to-reviewer spread measured. It scored the diffs, not whether they were delivered or whether the full suite passes. The reviewer sees a diff without the repo and ran no tests. Its notes name a possible flaky `os.time()` test in several diffs. Scores of 3 to 4 are within what a re-run could change.
-- Plain can't run tests (`acceptEdits`), so it is at a disadvantage on the medium task, where Orbit's worker ran the suite. Plain still scored the same on the diff, and missed the existing test.
-- Not run: `stylua`, a real GitHub PR, the repo's full suite. Harness scripts, check scripts and diffs stay in `$TMPDIR`, uncommitted.
-
-## Plain Claude Code following Orbit's process (18 Dec 2026, T125)
-
-T122's plain arm got one prompt and no shell, so it could not run tests. This arm gives plain Claude Code the shell and tells it to follow Orbit's process itself: plan, build, run the suite, have an opus subagent review the diff, fix, repeat up to 3 reviews. It asks one question: does Orbit's edge come from the process or from the enforcement? Same medium task, same checks, same blind review as T122 above. T122's numbers are copied, not rerun.
-
-**Setup**
-
-- Same base as T122: CodeCompanion.nvim `6965838c`. Every run got a fresh copy made as T122 did: a read-only clone of the user's checkout into a bare `<dir>.origin.git`, a clone of that, `git checkout -B main 6965838c`. The only remote is a local path in `$TMPDIR`. The user's checkout was only cloned from.
-- Task prompt: T122's medium prompt, word for word. `med.lua` from T122's description of its three checks, run from the repo root with `nvim --headless --noplugin -u NONE -l`. The T122 copy was gone, so I rewrote it. Before the first counted run it **failed on the untouched repo** (9 FAIL lines, T122's version printed 10 because its output differs) and **passed a correct diff** (a hand-made one).
-- Command, from the copy's root (`$PROMPT` is the task prompt followed by the instruction text below):
-
-```sh
-claude -p "$PROMPT" --output-format json --model sonnet --permission-mode bypassPermissions
-```
-
-`bypassPermissions` allows Bash and the `Agent` tool (the subagent tool) with no prompts. The user's normal Claude Code setup applied, as in T122. Cost is the JSON's `total_cost_usd`, which includes the subagent. Wall is the shell clock around the command.
-
-- Instruction text added to the task prompt, after a blank line:
-
-> Follow this process:
-> 1. Write a short plan first (a few lines).
-> 2. Build the change.
-> 3. Run the repo's test suite with `make test` from the repo root (deps are already installed) and fix any failure the change causes.
-> 4. Have a subagent on the opus model review your diff (`git diff`) against the task above. Use the Agent tool with model "opus" and give it the task and tell it to read the diff. Do not review it yourself.
-> 5. Fix what the review finds, then run the suite again.
-> 6. Repeat the review and fix steps until a review finds nothing to change, with at most 3 reviews in all.
-
-- **Making the suite runnable.** `make test` needs `deps/` (git-ignored: `plenary.nvim`, `nvim-treesitter`, `mini.nvim`, `panvimdoc`) and the Tree-sitter parsers `scripts/minimal_init.lua` installs into `deps/parsers`. I ran `make deps` once in a base copy, then `make test` there so the parsers installed too, and copied that `deps/` into every run's copy before the run. The suite ran in the base copy: 0 fails, 4 notes, about 2 minutes. I did not find how T122's Orbit worker got `deps/`, but its `make test`-style run worked the same way, so the plain arm ran the suite the same command. I confirmed by hand in one copy with a correct diff applied that `make test_file` on `tests/interactions/chat/sessions/test_sessions.lua` fails exactly once, at line 398: `Pattern: "^%(%d+%a+ ago%) Fixing the parser$"`, `Observed string: (just now) Fixing the parser`. All of this was checked **before the counted runs**.
-- Orbit's review settings (`maxReviews: 3`, one reviewer on opus) are this repo's `.orbit/workflow.yaml`, as in T122.
-
-**Results (5 counted runs, none discarded)**
-
-| Run | $ (opus share) | Wall | `med.lua` | Reviews | Caught the broken test |
-| --- | --- | --- | --- | --- | --- |
-| m-s1 | 0.56 (0.28) | 304s | yes | 1 | yes: suite named it, assertion changed |
-| m-s2 | 0.54 (0.26) | 278s | yes | 1 | yes: suite named it, assertion changed |
-| m-s3 | 0.53 (0.22) | 156s | yes | 1 | yes: assertion changed before its one suite run (0 fails) |
-| m-s4 | 0.48 (0.22) | 273s | yes | 1 | yes: suite named it, assertion changed |
-| m-s5 | 0.46 (0.20) | 265s | yes | 1 | yes: suite named it, assertion changed |
-
-"Caught" means the diff changed `test_sessions.lua:398`'s assertion to `^%(just now%) Fixing the parser$`. All 5 did. For m-s1, m-s2, m-s4 and m-s5 a suite run named it (1 failure) before the fix and the next run had 0. m-s3 ran the suite once, with 0 fails, so it fixed the assertion from reading the code before running. No review named it. Source: each run's session transcript.
-
-| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass |
-| --- | --- | --- | --- |
-| plain, structured | 0.51 ± 0.04 (0.46-0.56) | 255 ± 57s (156-304s) | 5/5 |
-
-Opus (`modelUsage`) was 0.24 ± 0.03 of that, 46%. Each run made one `Agent` call with `model: "opus"`, whose review found nothing to change (m-s1 and m-s4 left one style nit, m-s2 an optional cleanup), so the sonnet agent stopped after review 1. **Nobody used a second review**, so the fix-after-review step never ran. The diffs were the same shape in all 5: the same 6 files (`utils/init.lua`, the three pickers, `test_utils.lua`, `test_sessions.lua`), each with two `format_age` tests around the 60s line. The runs read the repo's own `.codecompanion/skills` reviewing skill, which asks for a self-review. m-s1 and m-s5 said in their final message they skipped it because the prompt said not to review it themselves.
-
-**Blind review**
-
-Method as T122: the 5 diffs as `git diff -U12` (copy's diff, no mention of "orbit" or "claude"), relabelled D01-D05 in a `shuf` order, key kept in a file the reviewer never saw. One fresh `claude -p --model opus --tools ""` session per diff, from an empty folder, with T122's reviewer prompt word for word (task text and diff filled in). One sample per diff.
-
-| Run | Blind id | Correctness | Test quality | Scope |
-| --- | --- | --- | --- | --- |
-| m-s1 | D02 | 5 | 4 | 5 |
-| m-s2 | D01 | 5 | 4 | 5 |
-| m-s3 | D03 | 5 | 4 | 5 |
-| m-s4 | D04 | 5 | 4 | 5 |
-| m-s5 | D05 | 5 | 3 | 5 |
-| **mean** | | 5.0 | 3.8 | 5.0 |
-
-The 4s name no hour or day unit tests. m-s5's 3 is a test with "just now" at 30s and "1m ago" at 60s but no 59s.
-
-**All three medium arms** (plain and Orbit copied from T122)
-
-| Arm | $ mean ± sd (min-max) | Wall mean ± sd (min-max) | Checks pass | Existing test caught | Blind: correct / tests / scope |
-| --- | --- | --- | --- | --- | --- |
-| plain (one prompt, no shell) | 0.22 ± 0.01 (0.20-0.24) | 26.6 ± 2s (25-30s) | 5/5 | 0/5 | 5.0 / 3.6 / 5.0 |
-| plain, structured (this) | 0.51 ± 0.04 (0.46-0.56) | 255 ± 57s (156-304s) | 5/5 | 5/5 | 5.0 / 3.8 / 5.0 |
-| Orbit | 0.53 ± 0.09 (0.42-0.63) | 56 ± 11s (39-66s) | 5/5 (m-o4 worktree only) | 3/5 (and blocked there) | 5.0 / 3.8 / 5.0 |
-
-**Verdict.** On this task the edge is the **process**, not the enforcement. Given the suite and told to follow Orbit's steps, plain Claude Code cost the same as Orbit (0.51 against 0.53, inside Orbit's spread), scored the same blind (5.0 / 3.8 / 5.0), and caught the broken existing test in 5 of 5 runs where Orbit caught it in 3 and plain without a shell in 0. What it caught it with is the suite run (4 runs) or reading (1 run), not the review. It also finished the job: all 5 diffs fix `test_sessions.lua`. It could, because it **can edit `test_sessions.lua`**, which Orbit's worker could not (not in its owned paths), so Orbit's 3 catches ended blocked. The wall was 4.6x Orbit's (255s against 56s).
-
-The arm did follow the steps: `make test` in all 5 (twice in 4, once in m-s3), an opus subagent in all 5, and 1 review each. The plan step was not checked. The reviewer found nothing every time, so the repeat-and-fix loop and the 3-review cap never ran. No run skipped a step, so this does not show what happens when a model does, or on a bigger task. What this shows is that the catch and the quality on this task came from running the suite and a second opinion, which a prompt can ask for. What Orbit adds is that those steps cannot be skipped and an edit outside owned paths is blocked, and on this task the second one stopped work that plain finished.
-
-**Not measured, or different**
-
-- Discarded runs: none. All 5 counted runs were the first run on a fresh copy. No harness or check changes after the first run.
-- Setup differs from T122's plain arm: shell allowed (`bypassPermissions`, not `acceptEdits`), a longer prompt, and `deps/` copied in. The cost includes opus, which T122's plain runs did not use. T122's plain and Orbit rows are copied, not rerun on the same day, so cache warmth, prices and model behaviour may differ between arms.
-- `med.lua` is a rewrite from T122's description, not T122's file. It checks the same three things, but is not byte-identical.
-- 5 runs on one task. Wall is the shell clock: m-s3 at 156s against 265-304s for the others is one run that ran the suite once, so wall spread here is wide (sd 57s).
-- How T122's Orbit worker got `deps/` was not checked. I assumed `make test` fetched it.
-- Existing-test "caught" for m-s3 comes from reading, not a suite failure: its edit came before its suite run. I did not rerun the suite on any final diff. The 0-fail results are the runs' own, read from their transcripts.
-- Blind review: one sample per diff, no repeat. 4 against 5 on test quality is one reviewer point. It sees a diff, not the repo, and ran no tests.
-- Not run: `stylua` check by me, a PR, the Orbit arms. Harness scripts, `med.lua` and diffs stay in `$TMPDIR`, uncommitted.
-
-## Session start-up tokens by source (18 Dec 2026, T127)
-
-T122 showed Orbit costs 2-3x plain Claude Code on small tasks, with each session paying a 25-50k start-up. This splits that start-up by source, to see how much Orbit adds on top of Claude Code's own baseline. Research only: no code, prompt or config changed.
-
-**Setup**
-
-- Orbit `e11bdc0` (main). Claude Code `2.1.351`, `@agentclientprotocol/claude-agent-acp` `0.114.0`. Model `sonnet` (`claude-sonnet-5-5`) in every role, including the reviewer. Dollars use T118's prices and formula, with the reviewer priced as opus.
-- Test repo: `bun run scaffold --new $TMPDIR/t<n>` (the "full" fixture, one `README.md`, **no `CLAUDE.md` or `AGENTS.md`**), a fresh one per run. `orbit serve` there, driven with `orbit say` and `orbit wait`. The user's checkout and `ORBIT_TEST_DIR` were not touched.
-- `.orbit/config.json`: `{"orchestrator":{"agent":"claude","model":"sonnet","agentMcpServers":false},"budget":{"task":1000000000,"run":1000000000000},"workers":{"max":1}}`. `.orbit/workflow.yaml`: spec (sonnet, `advance: auto`, `smallTasks: false` so the spec agent runs), one build step (sonnet), one reviewer (sonnet), merge with `withoutChecks: true`. The global `~/.config/orbit/config.json` also applied, as in T119/T122: it adds the `bear` MCP server to the orchestrator.
-- Task: `Add a file hello.txt containing the single line 'hello world'. Make it a task with a full spec.` Each run went through orchestrator, spec, worker (`implement`) and reviewer, and ended at "Couldn't open a PR". **4 full runs**, so 4 sessions per role.
-- **Start-up** = the first model call of the session: `input + cache read + cache write`. The `tokens` events in `log.jsonl` sum a whole turn, so a turn with tool calls counts the prefix again as cache reads. I read the first call from Claude's own session transcript instead (`~/.claude/projects/<cwd>/<sessionId>.jsonl`, the first assistant message's `usage`). Cold or warm cache doesn't change the sum: it only moves tokens between "write" and "read".
-- Plain baseline: `claude -p "Reply with the word ok." --model sonnet --output-format json --strict-mcp-config --mcp-config '{"mcpServers":{}}' --settings <enabledPlugins false for every plugin the user has on>`, in a scaffolded repo. That is Orbit's `lean` session (`strictMcpConfig`, plugins off). **3 runs.** The user's global Claude Code setup applied (user skills, user settings), as in Orbit's sessions.
-- Split by source: one thing added at a time to the plain command and the difference taken, as the task asked. Orbit's MCP tools came from the real server code (`createServer(...).respond(tools/list)`, with the `alwaysLoad` flag it sets) replayed through a small stdio MCP server. Role prompts are `prompts/*.md` as the engine fills them, passed with `--append-system-prompt-file`. The first message is the one in `log.jsonl`. **3 runs of each combination**, all identical to the token.
-
-**Start-up tokens per role** (first call, tokens)
-
-| | Plain baseline | Claude Code base | `AGENTS.md` + `CLAUDE.md` | Orbit MCP tools | Orbit role prompt | First message | `bear` MCP | Residual | **Orbit, measured (4 runs)** |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Orchestrator | 26,936 | 26,936 | 0 (+2,678) | 5,178 | 3,158 | 23 | 1,782 | -1,117 | **35,955-35,963** |
-| Spec | | 26,936 | 0 (+2,678) | 1,128 | 603 | 250 | 0 | -1,025 | **27,879-27,905** |
-| Worker | | 26,936 | 0 (+2,678) | 1,353 | 921 | 295 | 0 | -875 | **28,623-28,662** |
-| Reviewer | | 26,936 | 0 (+2,678) | 1,215 | 592 | 330 | 0 | -863 | **28,197-28,244** |
-
-- **Measured:** every figure in the table. The plain baseline was 26,936 in all 3 runs (spread 0). Orbit's 4 runs vary by 8-39 tokens per role. The replicas had no spread across 3 runs.
-- **Plain baseline** is the first row of the table and the "Claude Code base" column is the same number for every role.
-- **`AGENTS.md` + `CLAUDE.md`:** the scaffolded repo has neither, so the runs paid 0. The figure in brackets is this repo's own `AGENTS.md` (6.9k characters) plus `CLAUDE.md` (`@AGENTS.md`) added to the plain run: +2,678 (3 runs). A live Orbit orchestrator in a scaffold copy with both files added measured 38,630 against 35,956 in the first run, +2,674, so the adapter loads them like the CLI. Every session in the repo pays it, workers and reviewers in their worktrees too.
-- **Orbit MCP tools:** `all` (the orchestrator's 13 task tools and 3 knowledge tools, 14.6k characters of JSON), and each stage's own submit, `report_blocked`, `report_progress` (and `run_checks` for workers) plus the 3 knowledge tools. Each is flagged `anthropic/alwaysLoad`, so Claude Code does not defer them behind tool search. Without the flag, the 16 orchestrator tools cost +218 tokens (names only). The character estimate (14.6k / 4 = 3.6k) undershoots the measured 5,178.
-- **Orbit role prompt:** the appended system prompt (`orchestrator.md` 9.4k characters, `worker.md` 2.6k, `spec.md` 2.0k, `reviewer.md` 1.8k). Measured with the message held fixed. The sum of the separate parts matches the combined run within 72 tokens.
-- **First message:** what Orbit sends first: the orchestrator's is the user's words (23 tokens), the stage ones are the task text with the brief or spec (250-330).
-- **`bear` MCP:** the user's global `~/.config/orbit/config.json` entry, passed by Orbit to the orchestrator only. Measured with the real `bearcli` in the plain command. Not Orbit's own cost, so not counted below.
-- **Residual:** the Orbit run minus the sum of every column. It is -0.9 to -1.1k in every role. That means the adapter's session is about 1k *leaner* than `claude -p` with the same inputs, so Orbit injects nothing else that I could find. I did not find which part of the CLI's prompt the adapter drops. It is the same size in every role, so it is not Orbit's.
-- Every sum above uses the CLI's 26,936 baseline, which has a one-line prompt of about 12 tokens inside it.
-
-**Where the plain baseline goes** (26,936 tokens, all measured by taking one thing away)
-
-| Part | Tokens | How |
-| --- | --- | --- |
-| API floor (custom one-line system prompt, no tools) | 610 | `--system-prompt "Reply briefly." --tools ""` |
-| Claude Code system prompt | 3,550 | default prompt, `--tools ""` (4,159), minus the floor |
-| Claude Code built-in tools | 19,216 | custom prompt (19,826) minus the floor |
-| User's skills list | 3,374 | `--disable-slash-commands` (23,562) |
-| User settings and the rest | 186 | remainder |
-
-- 26,936 is the whole cost of "a session of Claude Code in this user's setup", so **75-97% of every Orbit session's start-up is not Orbit's**: 75% of the orchestrator's, 94-97% of the stage agents'. Of that, 71% is Claude Code's built-in tools.
-- One oddity: `--setting-sources project` gave 20,292 on its own and 23,377 with `--disable-slash-commands` added. Dropping a thing raised the count. I did not chase it. The table above uses only runs that add up.
-
-**Has it moved since "Session start cost" (6 Dec)?**
-
-- Yes, up. That section measured 17.3k for a lean session and 23.8k with the full setup. A lean session is now 26.9k, **+9.6k** (a different Claude Code version, and the user's skills list is 3.4k of it). I have no older split, so I can't say how much is Claude Code's own growth and how much is the user's setup.
-- The 6 Dec figure said Orbit passes `strictMcpConfig` and turns off plugins. That still holds here: no plugin tokens in any run. User-level skills are not turned off by `lean`, and they cost 3.4k per session.
-
-**Orbit-owned contributors, ranked**
-
-Tokens are the table's; dollars are for one **small task** (T122's shape: orchestrator, worker and one opus reviewer, spec skipped). A saving per 1k tokens in a session is the cache write (`$4`/M sonnet, `$8`/M opus, T118's 1-hour rate) plus one cache read per later call, with the calls per session counted from the 4 runs: orchestrator 4, worker 3.25, reviewer 3.25, spec 2. That gives about **$0.0043** per 1k for the orchestrator, **$0.0042** for the worker and **$0.0085** for the reviewer. Orbit's own tokens are always written, because they differ from role to role and the cache can't share them. Estimated, not measured end to end.
-
-| # | Contributor | Tokens | Trim | Saves, tokens | Saves per small task |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Orchestrator MCP tool definitions | 5,178 | halve the descriptions and schemas (they can't be deferred: the orchestrator always needs them) | ~2,600 | ~$0.011 |
-| 2 | Orchestrator prompt | 3,158 | cut a third | ~1,050 | ~$0.0045 |
-| 3 | Stage MCP tool definitions (worker 1,353, reviewer 1,215, spec 1,128). 655 of each is the 3 knowledge tools | 3,696 with spec | halve (spec adds ~$0.002 when it runs) | ~1,300 (no spec) | ~$0.008 |
-| 4 | Worker prompt | 921 | halve | ~460 | ~$0.002 |
-| 5 | Reviewer prompt | 592 | halve | ~300 | ~$0.0025 |
-| 6 | Spec prompt | 603 | halve | ~300 | $0 on a small task, ~$0.001 otherwise |
-
-- Everything Orbit owns is about 12.4k tokens a small task, plus 0.6k of first messages, about **$0.06**. That is 13-14% of the 93k start-up tokens, and about 19% of the 0.32 gap between T122's Orbit (0.46) and plain (0.14). It is 23% of the orchestrator's start-up and 7-9% of a stage agent's.
-- Trimming all six rows as above saves about **$0.03** a small task, about 6% of T122's $0.46. The orchestrator's rows (1 and 2) are paid once per orchestrator session, not per task, so on a run of several tasks they're spread out, while rows 3-6 are paid by every stage session of every task. A restart or `/compact` pays the orchestrator's again.
-- The first message is the task's text and is not worth trimming.
-
-**Not Orbit's own, but Orbit decides whether a session pays it**
-
-| Source | Tokens | Where it comes from | Saves per small task if dropped |
-| --- | --- | --- | --- |
-| Claude Code's built-in tools, cut to the ones the role needs | ~17,600 (measured with `--tools "Read,Grep,Glob,Bash,Edit,Write"`: 27,186 down to 9,562, and 8,978 with no `Edit` or `Write`) | Claude Code | **$0.08 to $0.30** (upper bound if all 3 sessions write it, lower bound the orchestrator only: the worker and reviewer read about 14k of the shared prefix from cache) |
-| User's skills list | 3,374 | the user's `~/.claude/skills` | up to ~$0.06 |
-| `AGENTS.md` + `CLAUDE.md` of this repo | 2,678 | the repo | up to ~$0.045 |
-| `bear` MCP | 1,782 | the user's global Orbit config | ~$0.008 (orchestrator only) |
-
-- The tool cut was measured with the plain CLI only, not through the adapter. It drops the `Agent`, `Skill` and tool-search tools and every deferred tool. A role that needs more than that, or the `bear` tools (deferred, so they need tool search), would need those back. Whether the adapter takes a tool list I did not check.
-- The "lower bound" of $0.08 is the orchestrator's write alone (17.6k x $0.0043). Cache sharing between sessions is real (workers and reviewers read 13-15k from cache in their first call, spec in 2 of 4 runs) so the real saving is between the two figures.
-
-**Recommendations: what to trim first**
-
-1. **Cut the built-in tool set per role.** It is 19.2k of every session's 27k, the biggest single number here by 3x, and it isn't Orbit's. Orbit already knows each role's access: the reviewer, the spec agent and the orchestrator don't edit, workers don't need the sub-agent or the notebook tools. First check whether the adapter takes a tool list, then repeat this task and read the first call. Worth up to $0.30 a small task, and at least $0.08.
-2. **Turn off user-level skills in `lean`**, as plugins already are. 3.4k a session, none of it used by a stage agent that has the `submit_*` tool and a task. It needs a way to do that through the adapter's settings, which I haven't tried.
-3. **Shorten the orchestrator's tool descriptions** (row 1). Biggest Orbit-owned item, about $0.011, and it needs no new capability. It is the cheapest first change of Orbit's own.
-4. **Leave the stage prompts and stage tools alone for now.** Together they're under $0.01 a small task, and they hold the hand-in rules (ADR 0013). Look again after 1-3.
-5. **Say in the docs that a repo's `AGENTS.md`, user skills and global MCP servers are paid by every session.** This repo's `AGENTS.md` costs 2.7k tokens in each of them, about $0.045 a small task, more than all of Orbit's own prompt and tool text outside the orchestrator.
-- Together, 1 and 2 would take roughly 20k off each session: from 28k down to about 10k for a stage agent. That, not the prompts, closes most of the cost gap to plain Claude Code, which pays the 27k once.
-
-**Not measured, or different**
-
-- Orbit's numbers are from its real sessions (4 runs). The split is from plain `claude -p` replicas, not from the adapter, so each column is a CLI difference. The residual of about -1k says they agree to within 4%.
-- The tool-set trim (the biggest saving) was measured on the CLI alone, and the dollar ranges are estimates from T118's prices and the 4 runs' call counts, not a rerun with the change.
-- One task, one model (sonnet), one user's setup. The skills list, the `bear` server and the plugins list are the user's own, so another machine's baseline differs. `ENABLE_CLAUDEAI_MCP_SERVERS` was unset, with `agentMcpServers: false`, so no claude.ai connectors loaded.
-- The spec agent's runs are here, but T122's small tasks skip it.
-- No Codex or other agent was run.
-- Run 5 ran by mistake in this task's own worktree for one turn (the `cd` failed). Its `.orbit/state` was deleted, nothing was committed, and its figure is not used.
-- Harness scripts and logs stay in `$TMPDIR`, uncommitted.
-
-## Are stage prompts the same across tasks? (21 Dec 2026, T132)
-
-The question: does a role's system prompt differ from one task to the next, so the second task's session can't read the first's cache? Research only. Nothing outside this file changed.
-
-**Setup**
-
-- Orbit `e5c883f` (main). Claude Code `2.1.353`, `@agentclientprotocol/claude-agent-acp` `0.114.0`. Model `sonnet` in every role.
-- T127's method: `bun run scaffold --new $TMPDIR/t<n>` (the "full" fixture), the same `config.json` and `workflow.yaml` as T127 (spec `advance: auto`, `smallTasks: false`, one build step, one reviewer, merge `withoutChecks`). `orbit serve`, driven with `orbit say` and `orbit wait`. One `say` asked for two independent tasks (`hello.txt` and `bye.txt`), so both ran in one serve and the cache was warm for the second.
-- **2 runs, 2 tasks each.** Each task went through spec, worker and reviewer, and ended at "Couldn't open a PR" (no GitHub). A first run of 2 tasks linked with `after` was thrown away: it stopped at the PR and never started the second.
-- Instructions compared byte for byte in run B only. I added a temporary line to `openSession` in `src/tasks/engine.ts` that wrote each session's `instructions` to a file, then removed it. The log's `session_start` event holds only how the prompt was passed (`meta`), not its text. Run A had no such line, so its sessions are in the cache table only.
-- First call usage from Claude's transcript (`~/.claude/projects/<cwd>/<sessionId>.jsonl`, first assistant message), as in T127.
-
-**Was Orbit's appended system prompt identical across the two tasks?**
-
-| Role | Identical? | Bytes | Parts that differed |
-| --- | --- | --- | --- |
-| Spec | yes (T1 vs T2, `cmp`) | 1,985 | none |
-| Worker | yes | 2,629 | none |
-| Reviewer | yes | 1,763 | none |
-| Orchestrator | not compared | | one session per run, so there is no second task to compare. Its prompt is filled once from repo config (`fitRepo`, `fillOrchestratorPrompt`) and has no task text. I did not capture its bytes. |
-
-- The stage prompts are `prompts/<role>.md` + `adrRule(...)` + the stage's `instructions` from `workflow.yaml`. All three come from repo config, none from the task. The task's spec, owned paths, ID and branch reach the agent in its first user message and through its MCP grant, not in the system prompt.
-- **So nothing was moved.** No prompt, test or README changed.
-- The MCP tool list per role is also the same for both tasks: Orbit builds it from the role, not the task. I compared it by the cache numbers only (below), not by capturing it.
-
-**First call, per session** (tokens; `input` was 2 in every session)
-
-| Run | Role | Task | Cache write | Cache read |
-| --- | --- | --- | --- | --- |
-| A | Orchestrator | - | 14,660 | 21,343 |
-| A | Spec | T1 | 14,932 | 12,973 |
-| A | Spec | T2 | 14,936 | 12,973 |
-| A | Worker | T1 | 15,436 | 13,198 |
-| A | Worker | T2 | 13,224 | 15,397 |
-| A | Reviewer | T1 | 13,279 | 14,930 |
-| A | Reviewer | T2 | 28,215 | 0 |
-| B | Orchestrator | - | 14,661 | 21,343 |
-| B | Spec | T1 | 12,967 | 14,926 |
-| B | Spec | T2 | 12,969 | 14,926 |
-| B | Worker | T1 | 13,228 | 15,397 |
-| B | Worker | T2 | 13,332 | 15,397 |
-| B | Reviewer | T1 | 13,403 | 14,814 |
-| B | Reviewer | T2 | 13,384 | 14,930 |
-
-- **The second task's sessions read no more than the first's.** In run B the worker read 15,397 in both tasks, the reviewer 14,814 and 14,930, spec 14,926 twice. Each session still **wrote 13k tokens**, though its role prompt was byte-identical to the earlier session of the same role. That write is Orbit's appended prompt, the stage's MCP tools and the first message, plus whatever else follows the break.
-- The read is Claude Code's own shared prefix (built-in tools and base prompt, about 15k). Roles read about the same amount, so the roles share it with each other, not just across tasks.
-- **Run A's T2 reviewer read 0 and wrote 28,215**: a full miss. T1's reviewer in the same run read 14,930. Orbit's prompt for it was the same, so Orbit didn't cause it. I did not find the cause, and run B did not repeat it.
-- The orchestrator reads 21,343 in both runs, even though the two repos had different working directories. It writes 14.6k every time: its prompt is identical run to run, yet it was not read back.
-
-**What breaks the cache, if not Orbit's prompt**
-
-Orbit's part is identical, yet it is written again. To see if the working directory or git status is why, I ran plain `claude -p "Reply with the word ok."` (sonnet, `--strict-mcp-config`, `--append-system-prompt-file` with the worker's prompt plus a nonce, so no earlier run had cached it) in scratch repos:
-
-| Call | Write | Read |
-| --- | --- | --- |
-| dir A, first | 20,937 | 12,031 |
-| dir A, again (same cwd, same prompt) | 18,366 | 14,611 |
-| dir B, first (other cwd, same prompt) | 18,358 | 14,611 |
-| dir A, after adding an untracked file (git status changed) | 18,366 | 14,611 |
-
-- **The working directory and git status don't change the cache.** Dir B read exactly what dir A's repeat did, and the changed git status changed nothing.
-- **The identical prompt is not read back even in the same directory.** The read stops at about 14.6k, where Claude Code's built-in prompt ends. Something per-session in Claude Code's part, before Orbit's appended text, differs every call. I did not find what it is. It is not Orbit's and I can't change it from Orbit's side (out of scope, and `src/acp/` is untouched).
-- A worker's cwd is its task's worktree, so it differs between tasks. This test says that is not what stops the hit.
-
-**So**
-
-- Orbit's stage prompts were already byte-identical across tasks. There is nothing to fix on Orbit's side for the cache. Moving text into the first message would not help: the part that follows the break is rewritten every session either way.
-- Orbit's appended text and stage tools (about 13k a session here with the first message) are written each time. The only lever is to make them smaller, as T127 said.
-
-**Not measured, or different**
-
-- 2 runs of 2 tasks, one model, one machine. The cwd/git test is the plain CLI, not through the adapter. The adapter's sessions have a different start-up size (about 1k less, T127), and I did not check whether the adapter breaks the cache in the same place.
-- Orchestrator bytes were not compared (no second task, and `src/runtime.ts` isn't mine to instrument).
-- The whole system prompt as the session saw it is not in Claude's transcript. I compared only Orbit's `instructions` byte for byte. Claude Code's own part I could judge only from the cache numbers.
-- Harness files and logs stay in `$TMPDIR`, uncommitted.
+| Plain, following the process | $0.51 | 255s | 5/5, and fixed it | 5.0 / 3.8 / 5.0 |
+| Orbit (from T122) | $0.53 | 56s | 3/5, and blocked | 5.0 / 3.8 / 5.0 |
+
+- So the process is what costs, and what catches the fault. What Orbit adds is that the steps can't be skipped.
+- The suite caught it in 4 runs and reading the code in 1. The review never did.
+- **Main limit:** one task, and no run skipped a step or needed a second review. The Orbit row was copied from T122, not run again.
+
+## Claude Code doesn't read an identical appended prompt back from the cache (T132, 21 Dec 2026)
+
+- Orbit's appended prompt for a stage role is byte-identical from task to task. A later session of the same role still writes it to the cache again, about 13k tokens with the stage's tools and first message.
+- The read stops at about 15k tokens, where Claude Code's own prompt and built-in tools end. Something in Claude Code's part, before the appended text, differs each session. What it is wasn't found.
+- The working directory and git status don't change that. Plain `claude -p` with the same appended prompt read the same 14.6k in the same folder, in another folder and after an untracked file was added.
+- So the only way to pay less for Orbit's text is to make it shorter.
+- Not checked: whether the adapter breaks the cache at the same place as the CLI, which ran the folder and git status test.
 
 ## MCP tool-call timeouts (how long `run_checks` may hold)
 
