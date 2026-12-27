@@ -3720,8 +3720,9 @@ export class Engine {
           holder.seat.session = opened.session; holder.seat.grant = opened.grant;
           seat = holder;
           open.set(name, seat);
-          // Picked while this session was starting, and it hasn't been prompted.
-          if (owed()) { attempt--; continue; }
+          // Picked while this session was starting. It hasn't been prompted, so it closes now: the pick may have to wait
+          // for a usage limit, and a later review must not take this session for one that has judged.
+          if (owed()) { open.delete(name); seat.seat.session.close(); attempt--; continue; }
         }
         let got: Handoff;
         seat.seat.flow = { attempt };
