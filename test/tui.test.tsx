@@ -5971,6 +5971,52 @@ test("ctrl+o opens the newest folded block in your message too, in its syntax co
   expect(f.match(/ctrl\+o open/g)).toHaveLength(1);
 });
 
+test.each([60, 120])("ctrl+o wraps a chat block's long lines at %i columns, scrolls by the row and copies them unbroken", async (width) => {
+  const height = 20;
+  const t = await codeChat(width, height);
+  const lines = Array.from({ length: 12 }, (_, i) => `const v${i} = "${"word ".repeat(30)}end${i}";`);
+  t.model.stream("```ts\n" + lines.join("\n") + "\n```");
+  await settle(t);
+  t.mockInput.pressKey("o", { ctrl: true });
+  await renderUntil(t, (f) => f.includes("c copy"));
+  await t.coloured("const v0");
+
+  const box = Math.min(84, width), inner = box - 4, left = Math.floor((width - box) / 2) + 2;
+  const all = lines.flatMap((l) => Bun.wrapAnsi(l, inner, { hard: true, trim: false }).split("\n").map((r) => r.trimEnd()));
+  const visible = 11, max = all.length - visible;
+  const more = (n: number) => `${n} more line${n === 1 ? "" : "s"}`;
+  const check = (top: number) => {
+    const screen = t.captureCharFrame().split("\n");
+    expect(screen.slice(5, 5 + visible + 3).map((r) => r.slice(left, left + inner).trimEnd())).toEqual([
+      top ? `↑ ${more(top)}` : "",
+      ...all.slice(top, top + visible),
+      top < max ? `↓ ${more(max - top)}` : "",
+      "c copy · ↑/↓ scroll · esc close",
+    ]);
+    // The box's bottom border is on screen, at the terminal's last row.
+    expect(screen[height - 1]).toContain("└");
+  };
+  check(0);
+  // A wrapped row keeps the colours of the string it's part of.
+  const { syntaxColour } = await import("../src/tui/theme.ts");
+  expect(codeInk(t, all[1]!, "word")).toBe(hexInk(syntaxColour.string!));
+  for (let top = 1; top <= max; top++) {
+    t.mockInput.pressKey("j");
+    await settle(t);
+    check(top);
+  }
+  t.mockInput.pressKey("j");
+  await settle(t);
+  check(max);
+  t.mockInput.pressKey("k");
+  await settle(t);
+  check(max - 1);
+  t.mockInput.pressKey("c");
+  await settle(t);
+  expect(t.copied).toEqual([lines.join("\n")]);
+  t.renderer.destroy();
+});
+
 test("copying from a coloured block gives its lines without the gutter", async () => {
   const t = await codeChat(80, 30);
   const lines = ["const copy = `a", "  │ b`;", "", "\treturn copy;"];
