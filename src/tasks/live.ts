@@ -39,8 +39,17 @@ export type RebaseFlow =
   | { then: "conflict"; onto: string; files: string[]; dirty: string[]; round: number }
   | { then: "rebaseCheck"; round: number };
 
+/**
+ * What a turn was for, which its task's saved files don't say: your reply or the orchestrator's note on a spec, a
+ * send-back's note, or a fix round. A stage that starts again gives its agent this again.
+ */
+export type Job = SpecReply | { note: string } | { fix: string; then: "build" | "review" };
+export type SpecReply = { reply: string; images?: Image[]; byOrchestrator?: boolean };
+
 /** What Orbit compares against after a worker's turn. */
 export type TurnMarks = {
+  /** What the turn is for, so one that outlives a reload and then hits a usage limit can be given it again. */
+  job?: Job;
   /** The turn is the one reminder after Orbit put out-of-bounds edits back. */
   putBack?: boolean;
   /** A Codex worker's branch before the turn. */
@@ -52,7 +61,8 @@ export type TurnMarks = {
 /** Which turn a worker is on, and what Orbit compares against after it. A rebase's turn also says how its merge got there. */
 export type WorkerFlow = ({ then: "build" } | { then: "review" } | (RebaseFlow & { merge: MergeFlow })) & TurnMarks;
 
-export type SpecFlow = { round: number; revised: boolean };
+/** said: the words the spec agent is revising the spec for. */
+export type SpecFlow = { round: number; revised: boolean; said?: SpecReply };
 export type StepFlow = { round: number };
 export type ReviewFlow = { attempt: number };
 

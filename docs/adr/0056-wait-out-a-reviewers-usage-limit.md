@@ -3,13 +3,14 @@ date: 2026-12-26
 topics: ["orchestrator"]
 paths: ["src/acp/limits.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/tasks/store.ts"]
 amends: [24]
+amended_by: [58]
 ---
 
 # Wait out a reviewer's usage limit
 
 ## Status
 
-Changes one point of [0024](0024-set-how-involved-you-are-with-one-autonomy-level.md), which lists a usage limit as a block no move can clear. A reviewer's limit with a reset time is now a wait, not a block. A limit with no time is still that block, and so is one a worker, a spec agent or the orchestrator hits.
+Changes one point of [0024](0024-set-how-involved-you-are-with-one-autonomy-level.md), which lists a usage limit as a block no move can clear. A reviewer's limit with a reset time is now a wait, not a block. A limit with no time is still that block, and so is one the orchestrator hits. [0058](0058-wait-out-a-workers-or-spec-agents-usage-limit.md) later made a worker's or spec agent's limit a wait too.
 
 ## Context
 
@@ -23,7 +24,7 @@ The messages say little. Antigravity's names no group or model, though its docs 
 
 - Until then, a review by that agent and model goes straight to the stage's `fallback`. After it, reviews go back to the reviewer, in a new session.
 - Orbit reads a time only when the message is one it knows in full. A reset with a date, or any other wording, counts as no time.
-- Only a reviewer's limit is saved.
+- ~~Only a reviewer's limit is saved.~~ Superseded by [0058](0058-wait-out-a-workers-or-spec-agents-usage-limit.md): a worker's and a spec agent's are saved too.
 
 **With nobody to go to, the task waits.** It's saved as `queued` at `review`, with the time and the agent in `limited`.
 

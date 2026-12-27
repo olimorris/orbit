@@ -383,3 +383,19 @@ test("a wait for a usage limit wakes nobody, survives an older copy's save, and 
   expect((await h.store.load("T1"))!.limited).toBeUndefined();
   expect(h.answered).toEqual(["T1 Orbit is trying the review again"]);
 });
+
+for (const stage of ["spec", "build", "merge"]) test(`a wait for a usage limit at ${stage} stays there, and its words name it`, async () => {
+  const h = await setup();
+  const t = task({ stage });
+  await h.moves.waitForQuota(t, { agent: "claude", until: Date.now() + 60_000 });
+  expect(await h.store.load("T1")).toMatchObject({ stage, status: "queued" });
+  expect(h.cards).toMatchObject([{ stage, title: expect.stringContaining("out of quota"), actions: ["retry", "drop"], summary: expect.stringContaining(`Orbit then tries the ${stage} again by itself.`) }]);
+  await h.moves.update(t, { stage: stage === "spec" ? "spec" : "build", status: "working" });
+  expect(h.answered).toEqual([`T1 Orbit is trying the ${stage} again`]);
+});
+
+test("a spec or a merge that waits for a usage limit is busy, though a task it builds on is blocked", () => {
+  const dep = task({ id: "T1", stage: "build", status: "blocked" });
+  const next = (stage: string) => runIsIdle([dep, task({ id: "T2", stage, status: "queued", after: ["T1"] })]);
+  expect([next("spec"), next("merge"), next("build")]).toEqual([false, false, true]);
+});

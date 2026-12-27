@@ -55,6 +55,8 @@ A reviewer's name is its key for sessions, verdicts, overrules and the fallback.
 
 A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. `Engine.judgeFor` makes that choice before each of a reviewer's turns: the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all, and `resetTime` in `src/acp/limits.ts` reads the time ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). A reviewer that fails twice or fails its guard check goes to `fallback` too (ADR 0057), and no reset time brings it back. The engine keeps each handover's cause and error in the task's `fallback.json`, which a reload reads back and a block or a restart clears. A failed guard check reaches the engine as a `GuardError`: the supervisor's `failed` message carries `guard: true` beside the text, and `client.ts` rebuilds the error. Switching the lifecycle clears the picks.
 
+A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `waited.json`, and the stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
+
 ## What survives a reload
 
 | What | Where it's kept |
@@ -67,8 +69,8 @@ A worker's pick beats `escalate` in its stage. A reviewer that hits its usage li
 | Tasks and Threads | `.orbit/state/tasks/` |
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
 | A task's model picks, one that waits too | `models.json` in the task's folder. A full restart keeps it as well |
-| The usage limits reviewers met, and when each resets | `.orbit/state/limits.json`, by agent and model. A full restart keeps it as well |
-| A review's wait for a usage limit | `limited` in the task's `task.json`. A full restart keeps it as well |
+| The usage limits workers, spec agents and reviewers met, and when each resets | `.orbit/state/limits.json`, by agent and model. A full restart keeps it as well |
+| A task's wait for a usage limit | `limited` in the task's `task.json`, and what its worker or spec agent was on in `waited.json`. A full restart keeps both as well |
 | How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
 
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
@@ -293,7 +295,7 @@ When the run goes idle, the orchestrator gets one Wake-up, at every autonomy lev
 
 While the run is halted or `budget.run` is spent, the record is kept and no prompt says the run is idle. Lifting a halt pumps the queue. A raised or reset budget is seen by the runtime's 2-second watcher (`Engine.carryOnIfFree`), which pumps it too. A drain skips the pump, so the next Orbit judges the record when it resumes.
 
-At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, usage limit, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
+At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The runtime hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, a usage limit that isn't waited out, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
 
 ### Helpers
 
@@ -333,7 +335,7 @@ At `hands-on`, a reply in a thread whose task is on a `build` stage goes to the 
 
 The worker's reply is shown in the thread and never read as a result. The worker still ends with `submit_build` or `report_blocked`. Reviewers, later workers and the held PR's message include what you told the worker. A message uses no send-back and counts no round.
 
-A held PR at `hands-off`, or a review waiting for a usage limit at any level, is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
+A held PR at `hands-off`, or a task waiting for a usage limit at any level, is a card with `waits` set. It's in `model.waiting()` at once, but `programStatus` (OSC 7501) and `status().needsYou` count it only when no task is being worked and the orchestrator is idle.
 
 Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handle, and Claude Code woke the orchestrator when it completed. ADR 0012 replaced them: they worked only in Claude Code with one adapter's environment variable, and they started turns Orbit couldn't see begin or end.
 
@@ -350,7 +352,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
-| A review whose agents are out of quota | The task is `queued` at `review`, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
+| A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
 | A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. Agent turns and checks aren't waited for. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
 
