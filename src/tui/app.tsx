@@ -1,4 +1,4 @@
-import { batch, For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
+import { batch, For, Index, Match, Show, Switch, createComputed, createContext, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext, type Accessor } from "solid-js";
 import { CliRenderEvents, SyntaxStyle, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type TextRenderable, type KeyBinding, type MouseEvent } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
@@ -1461,6 +1461,8 @@ export function App(props: AppProps) {
   const under = () => (s.screen === "orbit" ? s.orbitFrom : s.screen);
   /** Under 60 columns or 16 rows nothing fits, so the screen says so. The app keeps running under it. */
   const tooSmall = () => dims().width < MIN_COLUMNS || dims().height < MIN_ROWS;
+  /** The chat is on screen, not under another tab or the too-small screen. */
+  const chatShown = createMemo(() => s.screen === "chat" && !tooSmall());
   // Every task is done and Done is folded: nothing in the list to pick.
   const allDone = () => !s.showDone && s.tasks.length > 0 && !groups().waiting.length && !groups().running.length && !groups().queued.length;
   /** The Tasks tab shows the full-width list, not a thread. */
@@ -1469,35 +1471,48 @@ export function App(props: AppProps) {
   createEffect(() => { if (!narrow() && s.listed) m.unlist(); });
   const showPanel = () => rail() > 0 && s.screen !== "orbit";
   const chatWidth = () => dims().width - (showPanel() ? rail() : 0) - 2;
+  /** The width the chat's lines are drawn at. Orbit has no rail and covers the chat, so the chat keeps the width it has beside the rail: a visit there rewraps nothing. */
+  const linesWidth = () => dims().width - rail() - 2;
   // Only the sections near the viewport are mounted (T160). Each one's height is measured when it is drawn and kept, and
   // a section that isn't drawn gets a blank box of that height, or of an estimate from its text, so the scroll length
   // and position hold. Heights are lines, and a section's include the blank line above it.
   let measured: (number | undefined)[] = [];
   let measuredFor = "";
-  const estimates = new WeakMap<ChatSection, number>();
+  let measuredWidth = 0;
+  const estimates = new WeakMap<ChatSection, { width: number; rows: number }>();
   const [measureTick, setMeasureTick] = createSignal(0);
   const estimate = (sec: ChatSection, width: number) => {
-    let h = estimates.get(sec);
-    if (h === undefined) {
-      let rows = 2;
+    const made = estimates.get(sec);
+    let rows = made?.rows ?? 2;
+    if (made?.width !== width) {
+      rows = 2;
       untrack(() => { for (const e of sec.entries) { const it = s.items[e.at] as { text?: string; output?: string } | undefined; rows += e.folded || e.earlier ? 1 : wrappedRows((it?.text ?? "") + (it?.output ? "\n" + shellTail(it.output) : ""), width) + (e.kind === "orchestrator" ? 1 : 0); } });
-      h = rows;
-      estimates.set(sec, h);
+      estimates.set(sec, { width, rows });
     }
-    return h;
+    return rows;
   };
   /** Each section's height as the scroll length counts it: measured, else estimated. */
   const heights = createMemo(() => {
     measureTick();
     const all = sections();
-    const width = chatWidth() - 2;
+    const width = linesWidth() - 2;
     const key = width + ":" + s.showTools;
+    // At a new width the rows above your line change, so it's noted here, before the window is worked out from them.
+    if (measuredWidth && width !== measuredWidth) untrack(holdPlace);
+    measuredWidth = width;
     if (key !== measuredFor) { measuredFor = key; measured = []; }
     return all.map((sec, i) => measured[i] ?? estimate(sec, width));
   });
   const chatLayout = createMemo(() => layoutOf(heights()));
   const [scrolled, setScrolled] = createSignal({ top: Infinity, view: 40 });
-  const mounted = createMemo(() => visibleRange(chatLayout(), heights(), scrolled().top, Math.max(scrolled().view, dims().height), Math.max(scrolled().view, dims().height)), undefined, { equals: (a, b) => a.from === b.from && a.to === b.to });
+  /** Where the chat was when it was hidden or its width changed, until it's back there. Only sections near the view are mounted, so this keeps the ones around that line mounted, whatever the heights do meanwhile. */
+  const [place, setPlace] = createSignal<ChatPlace | "end">();
+  const windowTop = () => {
+    const p = place();
+    if (!p) return scrolled().top;
+    return p === "end" ? Infinity : (chatLayout().tops[p.section] ?? 0) + Math.min(p.into, heights()[p.section] ?? 0);
+  };
+  const mounted = createMemo(() => visibleRange(chatLayout(), heights(), windowTop(), Math.max(scrolled().view, dims().height), Math.max(scrolled().view, dims().height)), undefined, { equals: (a, b) => a.from === b.from && a.to === b.to });
   /** The sections drawn, by index. The ones before and after are two blank boxes of their height, not a box each. */
   const mountedIndexes = createMemo(() => { const { from, to } = mounted(); return Array.from({ length: to - from }, (_, k) => from + k); });
   const rowsAbove = createMemo(() => chatLayout().tops[mounted().from] ?? 0);
@@ -1507,13 +1522,17 @@ export function App(props: AppProps) {
   // height was read, which moved it back, until the frame failed (T201). So the hooks only note what they saw, and
   // settleChat applies it once, after the frame. Every mounted section is then measured, so the next frame agrees.
   const drawn = new Map<number, number>();
+  /** Each drawn section's index, by its box. */
+  const sectionOf = new WeakMap<Renderable, number>();
+  /** The chat was just scrolled back to its place, so the next settle lets go of it. */
+  let returned = false;
   let settling = false;
   const settleLater = () => {
     if (settling) return;
     settling = true;
     queueMicrotask(settleChat);
   };
-  const measure = (i: number, box: { height: number; isDestroyed?: boolean }) => {
+  const measure = (i: number, box: Renderable) => {
     if (box.isDestroyed) return;
     drawn.set(i, box.height + 1);
     settleLater();
@@ -1524,7 +1543,8 @@ export function App(props: AppProps) {
     const found = [...drawn];
     drawn.clear();
     const box = chat;
-    if (!box || box.isDestroyed) return;
+    // Hidden, nothing has a height and the scroll position is the top's. The place holds both until it shows again.
+    if (!box || box.isDestroyed || !untrack(chatShown)) return;
     const view = box.height || untrack(dims).height;
     const atEnd = box.scrollTop + view >= box.scrollHeight - 1;
     const top = atEnd ? Infinity : box.scrollTop;
@@ -1533,8 +1553,9 @@ export function App(props: AppProps) {
     // A section above the viewport that comes out another height than counted moves everything below it: scroll by the
     // same, so what you read stays put. Above means above where the view was before the frame. A frame that moved the view
     // itself, to show a new plan question or hold your line through a resize, already put it in the right place.
+    const back = untrack(place);
     const before = untrack(scrolled).top;
-    const held = before === top && top !== Infinity;
+    const held = !back && before === top && top !== Infinity;
     let shift = 0;
     let changed = false;
     for (const [i, h] of found) {
@@ -1545,7 +1566,9 @@ export function App(props: AppProps) {
       changed = true;
     }
     batch(() => {
-      setScrolled((was) => (was.top === top && was.view === view ? was : { top, view }));
+      // On the way back to its place, the chat isn't where you left it yet.
+      if (!back || returned) { setScrolled((was) => (was.top === top && was.view === view ? was : { top, view })); setPlace(undefined); }
+      returned = false;
       if (changed) setMeasureTick((n) => n + 1);
     });
     if (shift) box.scrollTo(box.scrollTop + shift);
@@ -1617,24 +1640,67 @@ export function App(props: AppProps) {
   let followed: string | undefined;
   createEffect(on(sentCount, () => {
     if (!chat) return;
+    if (place()) setPlace("end");
     if (s.plan) { followed = s.plan.id; chat.stickyScroll = true; }
     chat.scrollTo(Infinity);
   }, { defer: true }));
-  // A resize, or the rail showing or hiding, rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
-  // anchored through the resize and released after its layout. At the bottom, sticky scroll already follows.
-  createEffect(on(() => [chatWidth(), dims().height], () => {
-    const box = chat;
-    if (!box || box.isDestroyed) return;
-    if (box.scrollTop + box.viewport.height >= box.scrollHeight - 1) return;
+  /**
+   * The line at the top of the chat's view: its section, how far into it the view starts, and the boxes the line is in,
+   * innermost first, each with its height and how many of its rows are above the view.
+   */
+  type ChatPlace = { section: number; into: number; boxes: { el: Renderable; above: number; height: number }[] };
+  const atBottom = (box: ScrollBoxRenderable) => box.scrollTop + box.viewport.height >= box.scrollHeight - 1;
+  const chatPlace = (box: ScrollBoxRenderable): ChatPlace | undefined => {
+    const view = box.viewport.y;
     const topOf = (n: Renderable): Renderable => {
-      const kids = n.getChildren().filter((k) => k.height > 0);
-      const hit = kids.find((k) => k.y + k.height > box.viewport.y);
-      return hit && hit.getChildrenCount() ? topOf(hit) : hit ?? n;
+      const hit = n.getChildren().find((k) => k.height > 0 && k.y + k.height > view);
+      return hit ? topOf(hit) : n;
     };
-    const node = topOf(box);
-    if (node === box) return;
-    const release = box.anchor(node);
-    box.afterLayout(release);
+    const lines: ChatPlace["boxes"] = [];
+    for (let el: Renderable | null = topOf(box); el && el !== box; el = el.parent) {
+      lines.push({ el, above: view - el.y, height: el.height });
+      const section = sectionOf.get(el);
+      if (section !== undefined) return { section, into: Math.max(0, view - el.y), boxes: lines };
+    }
+    return undefined;
+  };
+  /** Notes the chat's place from the last layout, when you've scrolled up. One already held still stands: the chat isn't back there yet. */
+  function holdPlace() {
+    if (!chat || chat.isDestroyed || place() || !chat.viewport.height || atBottom(chat)) return;
+    setPlace(chatPlace(chat));
+  }
+  /** Scrolls the chat back to a place, after a layout. A line that wraps to another height is cut at the same share of it, so it's still the one at the top. */
+  const scrollToPlace = (box: ScrollBoxRenderable, p: ChatPlace) => {
+    // A redraw at a new width can replace the inner boxes, so the first one still there says where the line is.
+    const at = p.boxes.find((x) => !x.el.isDestroyed && x.el.height > 0);
+    if (!at) return;
+    const { el, height } = at;
+    const above = at.above <= 0 || el.height === height ? at.above : Math.min(el.height - 1, Math.round((at.above * el.height) / height));
+    const by = el.y + above - box.viewport.y;
+    if (by) box.scrollTo(box.scrollTop + by);
+  };
+  // A resize, or the rail showing or hiding, rewraps the chat, so the same scrollTop would show other lines. Read back, the line at the top of the view is
+  // anchored through the resize and released after its layout. At the bottom, sticky scroll already follows. A chat that's
+  // hidden, or only just shown again, is put back further down.
+  let shows = 0;
+  let showing = false;
+  createEffect(on(() => [linesWidth(), dims().height], () => {
+    const box = chat;
+    if (!box || box.isDestroyed || !chatShown() || showing) return;
+    holdPlace();
+    const p = place();
+    if (!p || p === "end") return;
+    returned = false;
+    const show = shows;
+    const line = p.boxes.find((x) => !x.el.isDestroyed);
+    const release = line && box.anchor(line.el);
+    box.afterLayout(() => {
+      release?.();
+      if (place() !== p || show !== shows) return;
+      scrollToPlace(box, p);
+      returned = true;
+      settleLater();
+    });
   }, { defer: true }));
 
   // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
@@ -1662,27 +1728,32 @@ export function App(props: AppProps) {
     const a = s.screen === "chat" && s.plan ? askedOf(s.plan.text) : undefined;
     return a && { key: s.plan!.id, where: "chat", asked: a };
   }, undefined, { equals: (a, b) => a?.key === b?.key && a?.asked.body === b?.asked.body });
-  // Hiding the chat (the Tasks tab) shrinks its box to nothing, which clamps its scroll to the top. So the place is read as
-  // the box is hidden: undefined at the bottom, else the row at the top, and put back when it shows again.
-  let kept: number | undefined;
-  let wasShown = true;
-  const chatShown = () => {
-    const shown = under() === "chat";
+  // Hiding the chat (another tab, or a terminal too small) shrinks its box to nothing, which clamps its scroll to the top.
+  // So its place is read as it hides, before the layout, and put back when it shows again. The place is a line, not a
+  // row number: the width can change in between.
+  createComputed(on(chatShown, (shown) => {
     const box = chat;
-    if (box && !box.isDestroyed && shown !== wasShown) {
-      if (!shown) kept = box.scrollTop + box.viewport.height >= box.scrollHeight - 1 ? undefined : box.scrollTop;
-      else if (kept !== undefined) {
-        // The first layout after showing still has the old range, which undoes a scroll made in it, so wait for the second.
-        const top = kept;
-        box.afterLayout(() => box.afterLayout(() => box.scrollTo(top)));
-      }
-    }
-    wasShown = shown;
-    return shown;
-  };
+    if (!box || box.isDestroyed) return;
+    const show = ++shows;
+    showing = shown;
+    returned = false;
+    if (!shown) { if (!place() && atBottom(box)) setPlace("end"); else holdPlace(); return; }
+    // The first layout after showing still has the old range, which undoes a scroll made in it, so wait for the second.
+    box.afterLayout(() => box.afterLayout(() => {
+      if (show !== shows) return;
+      showing = false;
+      const p = place();
+      if (!p) return;
+      if (p === "end") box.scrollTo(Infinity);
+      else scrollToPlace(box, p);
+      returned = true;
+      settleLater();
+    }));
+  }, { defer: true }));
   // A new plan question scrolls into view and takes focus. Until you send something, the chat stops following, so later
   // output can't push it off screen. Closed, the chat sticks to the bottom again.
-  let openPlan: string | undefined;
+  // One already open at launch, as after a restart, counts as seen.
+  let openPlan = untrack(() => (asked()?.where === "chat" ? asked()!.key : undefined));
   createEffect(on(() => (asked()?.where === "chat" ? asked()!.key : undefined), (key) => {
     const box = chat;
     if (!box || box.isDestroyed) return;
@@ -1694,6 +1765,7 @@ export function App(props: AppProps) {
     if (!key) { box.stickyScroll = true; if (answered) box.scrollTo(Infinity); return; }
     box.stickyScroll = key === followed;
     if (again) return;
+    setPlace(undefined);
     box.scrollTo(Infinity);
     box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
     if (s.focus !== "input") m.setFocus("input");
@@ -2439,17 +2511,17 @@ export function App(props: AppProps) {
               </Show>
             </Show>
           </Show>
-            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={chatShown()} verticalScrollbarOptions={{ visible: false }}>
-              <Show when={s.items.length === 0}><Welcome width={chatWidth()} setupHint={s.setupHint} /></Show>
+            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={under() === "chat"} verticalScrollbarOptions={{ visible: false }}>
+              <Show when={s.items.length === 0}><Welcome width={linesWidth()} setupHint={s.setupHint} /></Show>
               <box flexShrink={0} height={rowsAbove()} />
               <For each={mountedIndexes()}>
                 {(i) => {
                   const sec = createMemo(() => sections()[i]!);
                   return (
-                    <box flexDirection="column" flexShrink={0} marginTop={1} ref={(el: { height: number; isDestroyed?: boolean; onSizeChange?: () => void }) => { el.onSizeChange = () => measure(i, el); }}>
-                      <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={chatWidth()} first />
+                    <box flexDirection="column" flexShrink={0} marginTop={1} ref={(el: Renderable) => { sectionOf.set(el, i); el.onSizeChange = () => measure(i, el); }}>
+                      <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={linesWidth()} first />
                       <box paddingLeft={2} flexDirection="column">
-                        <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={chatWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} questionHint={newestFold()?.at === e().at} />}</Index>
+                        <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={linesWidth() - 2} pick={pickView()} hint={newestFold()?.at === e().at ? newestFold()!.block : undefined} questionHint={newestFold()?.at === e().at} />}</Index>
                         <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
                       </box>
                     </box>
@@ -2459,7 +2531,7 @@ export function App(props: AppProps) {
               <box flexShrink={0} height={rowsBelow()} />
               <Show when={s.helpers.length}>
                 <box flexDirection="column" flexShrink={0} marginTop={1} paddingLeft={2}>
-                  <For each={s.helpers}>{(h) => <HelperLine helper={h} width={chatWidth() - 2} />}</For>
+                  <For each={s.helpers}>{(h) => <HelperLine helper={h} width={linesWidth() - 2} />}</For>
                 </box>
               </Show>
             </scrollbox>

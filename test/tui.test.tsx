@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
-import { CliRenderEvents, RGBA, TextAttributes, TreeSitterClient, getTreeSitterClient } from "@opentui/core";
+import { CliRenderEvents, RGBA, ScrollBoxRenderable, TextAttributes, TreeSitterClient, getTreeSitterClient } from "@opentui/core";
 import type { JSX } from "solid-js";
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
@@ -5417,6 +5417,157 @@ test("a chat scrolled up with a plan question open stays put when you visit the 
   await settle(t);
   await settle(t);
   expect(rows(t.captureCharFrame())).toEqual(read);
+});
+
+/** A long chat of turns whose every word names its turn, so any row says which line it's part of. It wraps differently at each width. */
+async function longApp(width: number, choice: RailChoice = {}, turns = 60, words = 40) {
+  const t = await railApp(width, choice);
+  for (let i = 0; i < turns; i++) {
+    t.model.say("ask" + i);
+    t.model.setBusy(true);
+    t.model.stream(Array.from({ length: words }, (_, j) => "m" + i + "w" + (j % 10)).join(" "));
+    t.model.setBusy(false);
+  }
+  await settle(t);
+  /** The first line of the chat in view: "ask12" or "m12". */
+  const top = () => t.captureCharFrame().split("\n").slice(1).map((l) => l.match(/\b(ask\d+|m\d+)(?:w\d)?\b/)?.[1]).find(Boolean);
+  const up = async (n: number) => { for (let i = 0; i < n; i++) await t.mockMouse.scroll(20, 8, "up"); await settle(t); await settle(t); };
+  const go = async (tab: "chat" | "tasks" | "orbit") => { t.model.openTab(tab); await settle(t); await settle(t); };
+  return { ...t, top, up, go };
+}
+
+/** The chat's rows after each of the next frames, joined, so a view that moves by itself shows as more than one. */
+async function framesOf(t: { renderOnce(): Promise<void>; captureCharFrame(): string }, n = 4) {
+  const seen = new Set<string>();
+  for (let i = 0; i < n; i++) { await t.renderOnce(); seen.add(t.captureCharFrame().split("\n").slice(1, 20).map((l) => l.trimEnd()).join("\n")); await Bun.sleep(2); }
+  return seen;
+}
+
+test("after a resize, reading back over turns not drawn at the new width doesn't jump", async () => {
+  for (const [from, to] of [[130, 80], [80, 130]] as const) {
+    const t = await railApp(from, { wide: false });
+    // One word longer than the chat is wide fills each row, so the estimate is exact at the width it's made for.
+    for (let i = 0; i < 60; i++) { t.model.say(("m" + i + "-").repeat(80).slice(0, 300)); t.model.notice("n" + i); }
+    await settle(t);
+    for (let i = 0; i < 8; i++) await t.mockMouse.scroll(20, 8, "up");
+    await settle(t);
+    t.resize(to, 30);
+    await settle(t);
+    await settle(t);
+    for (let i = 0; i < 25; i++) {
+      await t.mockMouse.scroll(20, 8, "up");
+      expect((await framesOf(t)).size).toBe(1);
+    }
+  }
+});
+
+test("a chat scrolled up into a long message keeps that message at the top through a resize", async () => {
+  const t = await longApp(100, {}, 40, 150);
+  for (const n of [6, 3]) {
+    await t.up(n);
+    const at = t.top();
+    for (const w of [150, 100, 70, 100]) {
+      t.resize(w, 30);
+      await settle(t);
+      await settle(t);
+      expect(t.top()).toBe(at);
+    }
+  }
+});
+
+test("a chat scrolled up is on the same line after Tasks, whatever width it comes back at", async () => {
+  const t = await longApp(130);
+  for (const n of [6, 25, 13]) {
+    await t.up(n);
+    const at = t.top();
+    // ctrl+r on Tasks hides the rail, then shows it.
+    for (let i = 0; i < 2; i++) {
+      await t.go("tasks");
+      await t.press();
+      await t.go("chat");
+      expect(t.top()).toBe(at);
+    }
+    for (const w of [170, 130]) {
+      await t.go("tasks");
+      t.resize(w, 30);
+      await settle(t);
+      await t.go("chat");
+      expect(t.top()).toBe(at);
+    }
+  }
+});
+
+test("a chat left at the bottom is still there after Tasks, whatever width it comes back at", async () => {
+  const t = await longApp(130);
+  for (let i = 0; i < 2; i++) {
+    await t.go("tasks");
+    await t.press();
+    t.model.notice("said while away " + i);
+    await t.go("chat");
+    expect(t.captureCharFrame()).toContain("said while away " + i);
+  }
+  t.model.notice("said after");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("said after");
+});
+
+test("a chat scrolled up doesn't move for a visit to Orbit with the task panel shown, and isn't anchored for it", async () => {
+  const t = await longApp(130);
+  expect(t.shown()).toBe(true);
+  const anchor = spyOn(ScrollBoxRenderable.prototype, "anchor");
+  onTestFinished(() => anchor.mockRestore());
+  for (const n of [6, 25]) {
+    await t.up(n);
+    const before = still(t.captureCharFrame());
+    await t.go("orbit");
+    await t.go("chat");
+    expect(still(t.captureCharFrame())).toBe(before);
+  }
+  expect(anchor).not.toHaveBeenCalled();
+  const at = t.top();
+  await t.go("orbit");
+  t.resize(170, 30);
+  await settle(t);
+  await t.go("chat");
+  expect(t.top()).toBe(at);
+});
+
+test("a message sent from Orbit takes a chat scrolled up back to the bottom", async () => {
+  const t = await longApp(130);
+  await t.up(13);
+  await t.go("orbit");
+  t.model.say("sent from orbit");
+  await t.go("chat");
+  expect(t.captureCharFrame()).toContain("sent from orbit");
+});
+
+test("a chat scrolled up keeps its line when the terminal gets too small to draw and grows again", async () => {
+  const t = await longApp(130);
+  await t.up(13);
+  const at = t.top();
+  t.resize(50, 10);
+  await settle(t);
+  t.resize(130, 30);
+  await settle(t);
+  await settle(t);
+  expect(t.top()).toBe(at);
+});
+
+test("a chat left at the bottom with a plan question open comes back at the bottom", async () => {
+  const t = await withPlan();
+  for (let i = 0; i < 40; i++) t.model.notice("row " + i);
+  await settle(t);
+  for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 5, "down");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("row 39");
+  for (const tab of ["tasks", "orbit"] as const) {
+    t.model.openTab(tab);
+    await settle(t);
+    t.model.openTab("chat");
+    await settle(t);
+    await settle(t);
+    expect(t.captureCharFrame()).toContain("row 39");
+  }
 });
 
 test("a held PR offers w, which opens its walkthrough in the thread's place until w or esc", async () => {
