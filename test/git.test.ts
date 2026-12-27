@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { chmod, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { getPriority, platform, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { readdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { initLog, stopLog } from "../src/log.ts";
 import { deleteTrackingRef, reason } from "../src/tasks/git.ts";
 import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
@@ -735,6 +735,23 @@ test("two deletes of one temp folder at once both succeed", async () => {
 test("a temp folder delete that didn't finish is picked up by the next one", async () => {
   const { repo, tmp } = await scratch();
   renameSync(tmp, `${tmp}.old-left`);
+  await removeTaskTmp(repo, "T1");
+  expect(renamed(tmp)).toEqual([]);
+});
+
+test("a renamed temp folder that can't be deleted doesn't keep the others", async () => {
+  const { repo, tmp } = await scratch();
+  const stuck = `${tmp}.old-stuck`;
+  // Folders are listed in no set order, so there are enough others for some to come after the stuck one.
+  for (let i = 0; i < 20; i++) mkdirSync(`${tmp}.old-${i}`);
+  mkdirSync(stuck);
+  writeFileSync(join(stuck, "kept"), "x");
+  chmodSync(stuck, 0o500);
+  try {
+    const e = await removeTaskTmp(repo, "T1").then(() => undefined, (e) => e);
+    expect(e).toBeInstanceOf(Error);
+    expect(renamed(tmp)).toEqual([stuck]);
+  } finally { chmodSync(stuck, 0o700); }
   await removeTaskTmp(repo, "T1");
   expect(renamed(tmp)).toEqual([]);
 });

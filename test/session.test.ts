@@ -1146,6 +1146,24 @@ test("antigravity: with no proof the start fails, says so and stops the process"
   }));
 });
 
+test("antigravity: a line in the hook's evidence that isn't JSON fails the start like a missing proof", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  initLog(dir, {}, join(dir, "log.jsonl"));
+  onTestFinished(stopLog);
+  const { command, read } = await recorded();
+  // The hook's refusal is in the evidence too, before the bad line.
+  const e = await startAgy({ command, env: { FAKE_HOOK: "garble" }, task: "T-garble" }).then(() => undefined, (e) => e);
+  expect(e).toBeInstanceOf(GuardError);
+  expect(e.message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the hook's record couldn't be read");
+  const { pid } = await read();
+  await pollUntil(() => !alive(pid));
+  expect(alive(pid)).toBe(false);
+  flushLog();
+  const logged = async () => (await events_of(join(dir, "log.jsonl"))).some((l) => l.task === "T-garble" && l.event === "guard_unproven");
+  await pollUntil(logged);
+  expect(await logged()).toBe(true);
+});
+
 test("antigravity: a model that calls no tool is asked once more, and a usage limit in the check stays a usage limit", async () => {
   const { events } = await startAgy({ env: { FAKE_HOOK: "shy" } });
   expect(events.map((e) => e.kind)).toEqual(["tokens", "tokens"]);

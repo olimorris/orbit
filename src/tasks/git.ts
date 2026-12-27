@@ -855,18 +855,20 @@ const deleting = new Map<string, Promise<void>>();
 /**
  * Deletes the task's scratch folder, if there is one, without blocking: a big one takes many seconds. It's renamed
  * before this returns, so a folder made at the same path afterwards is left alone. It also deletes renamed folders
- * that an earlier delete didn't finish, say because Orbit quit.
+ * that an earlier delete didn't finish, say because Orbit quit. It tries every one, then rejects with the first error.
  */
 export async function removeTaskTmp(repo: string, id: string): Promise<void> {
   const dir = taskTmp(repo, id);
   const old = `${dir}.old-`;
   try { renameSync(dir, old + randomUUID()); }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  const errors: unknown[] = [];
   for (const name of await readdir(dirname(dir))) {
     const path = join(dirname(dir), name);
     if (!path.startsWith(old)) continue;
     let going = deleting.get(path);
     if (!going) deleting.set(path, going = rm(path, { recursive: true, force: true }).finally(() => deleting.delete(path)));
-    await going;
+    try { await going; } catch (e) { errors.push(e); }
   }
+  if (errors.length) throw errors[0];
 }
