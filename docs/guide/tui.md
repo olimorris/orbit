@@ -25,7 +25,7 @@ These are the default keys. You can [change most of them](configuration.md#keys)
 | `enter` / `space` | Open a task from the Tasks list |
 | `d` | Show or fold done and dropped tasks, which start folded |
 | `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. While you type in the chat's input, only when it's empty |
-| `PgDn` / `PgUp` | Scroll the chat or the thread a full page. In the chat, even with text in the input |
+| `PgDn` / `PgUp` | Scroll the chat or the thread a full page, less one line in the chat while a plan question is open. In the chat, even with text in the input |
 | `cmd+up` / `cmd+down` | Jump to the top or the bottom of the thread, or to the top or the latest message in the chat, even with text in the input. Only in a terminal that passes cmd through (see below) |
 | `Home` / `End` | The same, for terminals that keep cmd+arrows. While you type in the chat's input, only when it's empty, otherwise they move the cursor. New messages follow again at the bottom |
 | `f` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
@@ -165,7 +165,9 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 
 The chat is in sections by turn: `YOU`, `ORCHESTRATOR` and `ORBIT`, each with its time. Your `!` commands sit under `YOU`. Orbit's notices and the record of each answer you gave sit under `ORBIT`. When the orchestrator sends a task back, overrules a reviewer, drops or recreates a task or widens its paths, the chat says so in one short line, such as `The orchestrator sent T34 back. A worker is starting.`. The full note or reason is in the task's thread.
 
-A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker, even if you'd left the input. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll up, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
+A new plan question scrolls into view with all its options, and stays there, even as more output arrives, until you send a message or it closes. It takes focus for its picker, even if you'd left the input. A draft you'd typed is left alone, and the picker takes `↑`/`↓` and `enter` once the input is empty. Letters type into the input, `j` and `k` included. While the question is open, the input says `plan question open`. You can chat about other things meanwhile: a message that names no option leaves the question open, and the chat follows the reply. The question may scroll away, and `↑`/`↓` and `enter` still work its picker. See [what answers it](tasks-and-threads.md). Once it's answered or closed, the chat follows the latest output again.
+
+While an open plan question is scrolled out of view, the top line of the chat shows `◆` and the question, cut to fit. Click it to go back to the question, with its options in view and the input ready for your answer. A draft stays in the input. The line goes once any of the question is in view, and when it's answered or closed.
 
 ### Helpers
 

@@ -185,6 +185,14 @@ The chat is in sections by turn. `YOU` (spec colour) holds your messages and the
 
 **The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the question and its recommendation line, then the options as the question picker's rows. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `plan question open`. With the input empty the picker takes `↑`/`↓` and `enter` (see the question picker, under the dock). Letters, `j` and `k` included, type into the input. A new question scrolls into view and the chat stops following until you send a message, which leaves the question open unless it names an option. Your answer shows under it as your message, and the question draws whole, with no picker. The rail turns faint and the `◆` goes. A question the orchestrator closes draws the same way, with one notice line giving its reason. The Tasks tab and `Tasks ◆ N` leave it out. A code block of more than 20 lines in it, open or answered, is one dim line behind the gutter: `│ 118 added, 0 removed · ctrl+o open` for a diff, `│ 40 lines · ctrl+o open` for any other. Its path stays above it. See Code blocks in prose.
 
+**Its pin.** While no row of the open question is on screen, the chat's top row is one line: `◆` in the Needs you colour, then the question in the foreground, cut with `…`. It leaves out the options, code blocks and Markdown's marks. Any row of the question in view, the options included, and there's no pin. It's drawn over the chat's top row on the terminal's background, so no chat line moves when it comes and goes. `PgUp` and `PgDn` move one row less than the chat's height while a question is open, so the pin never hides a line you haven't seen. A left click scrolls the question to the top, or to its end when it's taller than the chat, so its options show. It also focuses the input and keeps a draft. The chat then stops following until you send a message, as with a new question. One with no options stops only while you're off the bottom. The pin has no key, and it's never on the Tasks or Orbit tab.
+
+```
+ Chat  Tasks ◆ 3  Orbit                                480k tokens  ? keys
+ ◆ Should export ship as one feature, or should CSV go out first with JSON…
+   And does anything else use it?
+```
+
 ### Spec
 
 Each version of a task's spec is a block in its thread, so the spec shows even with `stages.spec.advance: auto`. Every version folds to 3 lines (see Thread history), the latest too. The one waiting for your approval is open when it's shown. You can close it, and it folds once you've answered. Section headings are bold in the plan colour, with their text right under them.
