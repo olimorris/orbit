@@ -7,6 +7,7 @@
 //   bun run shot --keys "tab j a"                 press keys first (Rex key names: tab, enter, ctrl+c, left)
 //   bun run shot --keys "type:hello enter wait:2000"
 //   bun run shot --size 100x30 --light --out /tmp/x.png
+//   bun run shot --scale 2                        twice the pixels, for high-density screens (the default is 1)
 //   bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/a.png   also writes a.png.json: { name, size }
 //   bun run shot -- bin/orbit                   run something else (the default is bin/orbit --demo)
 //
@@ -26,6 +27,7 @@ const [columns, rows] = (flag("--size") ?? "130x36").split("x").map(Number) as [
 const keys = (flag("--keys") ?? "").split(" ").filter(Boolean);
 const settle = Number(flag("--wait") ?? 2500);
 const light = flags.includes("--light");
+const scale = flag("--scale");
 const out = resolve(flag("--out") ?? join(root, ".orbit/shots/shot.png"));
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const theme = light ? { background: "#fafafa", foreground: "#1f2328", scheme: "light" } : { background: "#1e1f2e", foreground: "#e6e6e6", scheme: "dark" };
@@ -50,7 +52,7 @@ try {
   await mkdir(dirname(out), { recursive: true });
   await Bun.write(page, `<html><body style="margin:0;padding:12px;background:${theme.background};color:${theme.foreground};font-size:14px;line-height:1.25">${screen.replace("font-family: monospace;", "font-family: Menlo, monospace;")}</body></html>`);
   const size = `${Math.ceil(columns * 8.45) + 24},${Math.ceil(rows * 17.5) + 24}`;
-  await $`${chrome} --headless=new --disable-gpu --hide-scrollbars --window-size=${size} --screenshot=${out} file://${page}`.quiet();
+  await $`${chrome} --headless=new --disable-gpu --hide-scrollbars ${scale ? [`--force-device-scale-factor=${scale}`] : []} --window-size=${size} --screenshot=${out} file://${page}`.quiet();
   // The sidecar names the shot for the thread and the PR. Without --name, the file's base name does.
   await Bun.write(out + ".json", JSON.stringify({ name: flag("--name") ?? basename(out, ".png"), size: `${columns}x${rows}` }));
   console.log(out);
