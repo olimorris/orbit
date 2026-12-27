@@ -8,7 +8,6 @@ import { cardKind } from "../tasks/moves.ts";
 import { choiceOrder, isQuestion, type Choice } from "../tasks/thread.ts";
 import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
 
-/** A unix socket path can't be longer than this on macOS (104 with the terminator). */
 export { runningServe, serveFiles };
 /** Most seconds a call waits for a turn before it answers "not yet". */
 export const MAX_WAIT = 8;

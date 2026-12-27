@@ -105,7 +105,7 @@ The third tab, Orbit, shows the whole run in the whole window below the header: 
 
 Tasks opens on the task you were last on, so you can look at Chat or Orbit and come back. The first time, it opens on the task that has waited on you longest.
 
-- The centre is `◉`. Queued tasks aren't drawn: the Tasks panel and the header show them.
+- The centre is `◉`. Queued tasks aren't drawn: the Tasks panel shows them.
 - A task is its mark and ID on a ring of its stage's kind: a spinner frame (`⠋`) in the stage's colour for a running task, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
 - A working task trails a tail along its ring. A task waiting on you or blocked has none.
 - A task that finishes drifts out past the outer ring for a few seconds, then disappears.
