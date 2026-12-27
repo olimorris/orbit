@@ -69,6 +69,15 @@ const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => voi
   // The heavy demo's plan question, whose first line and options are longer than the pane.
   // Asked again, so it ends the chat and shows.
   plan: { setup: (m) => m.setPlan({ ...m.state.plan!, id: "plan-question-layout" }) },
+  // The same question scrolled away by what was said after it, so it's one line at the top.
+  "plan pinned": { setup: (m) => {
+    // It's drawn over the chat, so it needs the terminal's background to cover the row under it.
+    const { background } = colour;
+    setColour({ background: "#000000" });
+    onTestFinished(() => setColour({ background }));
+    m.setPlan({ id: "plan-question-layout", at: Date.now(), text: "Should the rework of the queue ship now, " + "or wait until the part after it is rebuilt too, ".repeat(5) + "as before?\nI recommend a.\na) now\nb) wait" });
+    m.say("Something else first"); for (let i = 0; i < 60; i++) m.notice("Row " + i);
+  } },
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
   // Taller: T2's dock takes a dozen rows and the sticky row one, and the earlier rounds must still show above them.
   thread: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 54 },
@@ -374,6 +383,14 @@ for (const width of [60, 80, 89, 100, 125, 126, 130, 170]) {
         expect(f).toContain("Plan question");
         expect(f).toContain("b) wait for the queue");
         expect(f).toMatch(/─ plan question open ─/);
+      }
+      if (name === "plan pinned") {
+        const [, pin, below] = t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd());
+        expect(pin).toMatch(/^ ◆ Should the rework of the queue ship .*…$/);
+        // It uses the chat's width and stops one column short of its edge.
+        expect(Bun.stringWidth(pin!)).toBeLessThanOrEqual((width >= 126 ? width - 36 : width) - 1);
+        expect(Bun.stringWidth(pin!)).toBeGreaterThan((width >= 126 ? width - 36 : width) - 4);
+        expect(below).toMatch(/Row \d+/);
       }
       if (name === "written") {
         const f = t.captureCharFrame();

@@ -11,7 +11,7 @@ import type { JSX } from "solid-js";
 import { afterEach, describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { type ThreadEvent } from "../src/tasks/thread.ts";
 import { testRender as render } from "@opentui/solid";
-import { KeyCodes } from "@opentui/core/testing";
+import { KeyCodes, MouseButtons } from "@opentui/core/testing";
 import { pollUntil, renderUntil } from "./poll.ts";
 
 // Every test renderer is closed after its test, so they don't pile up listeners.
@@ -5583,6 +5583,184 @@ test("a chat left at the bottom with a plan question open comes back at the bott
     await settle(t);
     await settle(t);
     expect(t.captureCharFrame()).toContain("row 39");
+  }
+});
+
+/** A plan question with chat after it, on real colours, so what's drawn over the chat covers it. */
+async function pinnable(o: { width?: number; height?: number; text?: string; before?: number; after?: number } = {}) {
+  const { colour, setColour } = await import("../src/tui/theme.ts");
+  const was = { text: colour.text, background: colour.background };
+  setColour({ text: "#ffffff", background: "#000000" });
+  onTestFinished(() => setColour(was));
+  const model = createModel();
+  // Turns with code blocks, whose drawn height isn't what's guessed before they're mounted.
+  const talk = (name: string, n: number) => { for (let i = 0; i < n; i++) { model.say(name + " " + i + "."); model.stream("Reply\n\n```ts\nlet x = 1;\n```\n\n- one\n- two\n"); } };
+  talk("before", o.before ?? 0);
+  model.setPlan({ id: "plan-question-a", text: o.text ?? planText, at: Date.now() });
+  const sent: string[] = [];
+  const width = o.width ?? 130;
+  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onQuit={() => {}} />, { width, height: o.height ?? 30 });
+  onTestFinished(() => t.renderer.destroy());
+  await settle(t);
+  talk("after", o.after ?? 20);
+  await settle(t);
+  const find = (node: any): any => (node instanceof ScrollBoxRenderable ? node : node.getChildren().map(find).find(Boolean));
+  const box = find(t.renderer.root);
+  const chatRows = () => t.captureCharFrame().split("\n").slice(1).map((l) => (width >= 126 ? l.slice(0, width - 37) : l).trimEnd());
+  const settled = async () => { await settle(t); await settle(t); };
+  const scrollTo = async (top: number) => { box.scrollTo(top); await settled(); };
+  const click = async (button: 0 | 1 | 2 = MouseButtons.LEFT) => { await t.mockMouse.click(10, 1, button); await settled(); };
+  return { ...t, model, sent, box, chatRows, pin: () => chatRows()[0]!, settled, scrollTo, click };
+}
+const PIN = " ◆ Ship export as one feature? I recommend a.";
+
+test("a plan question scrolled out of view is one line at the top of the chat, cut to fit", async () => {
+  const long = "Ship **export** as `one` feature, " + "with every format it needs ".repeat(8) + "?\n\n```diff\n+ a line\n```\na) one feature\nb) two features";
+  for (const width of [80, 130]) {
+    const t = await pinnable({ width });
+    await t.scrollTo(Infinity);
+    expect(t.pin()).toBe(PIN);
+    expect(t.chatRows()[1]).not.toContain("a) one feature");
+    const line = t.captureSpans().lines[1]!.spans.find((x) => x.text.includes("◆"))!;
+    expect(line.fg.equals(RGBA.fromHex(colour.needsYou))).toBe(true);
+
+    const cut = await pinnable({ width, text: long });
+    await cut.scrollTo(Infinity);
+    expect(cut.pin()).toMatch(/^ ◆ Ship export as one feature, with every .*…$/);
+    expect(Bun.stringWidth(cut.pin())).toBeLessThanOrEqual((width >= 126 ? width - 36 : width) - 1);
+    expect(cut.chatRows()[1]).not.toContain("format it needs");
+  }
+});
+
+test("the pin comes and goes at the question's edge, and moves no chat line", async () => {
+  const t = await pinnable({ before: 20 });
+  await t.scrollTo(Infinity);
+  await t.click();
+  const block = () => t.box.findDescendantById("plan-question");
+  const top = t.box.scrollTop + block().y - t.box.viewport.y;
+  const end = top + block().height;
+  const view = t.box.viewport.height;
+  // Its last row is the chat's top row, then its first row is the chat's last.
+  await t.scrollTo(end - 1);
+  expect(t.pin()).not.toContain("◆");
+  expect(t.pin()).toContain("Write your own…");
+  const seen = t.chatRows();
+  await t.scrollTo(end);
+  expect(t.pin()).toBe(PIN);
+  // One row on, and no line moved by more than that.
+  expect(t.chatRows().slice(1, view - 1)).toEqual(seen.slice(2, view));
+  // It stays the same however many frames are drawn.
+  const frame = t.captureCharFrame();
+  for (let i = 0; i < 5; i++) { await t.renderOnce(); expect(t.captureCharFrame()).toBe(frame); }
+  await t.scrollTo(top - view + 1);
+  expect(t.pin()).not.toContain("◆");
+  expect(t.chatRows()[view - 1]).toContain("◆ Plan question");
+  await t.scrollTo(top - view);
+  expect(t.pin()).toBe(PIN);
+});
+
+test("the wheel scrolls the chat over the pin, and a page keeps the line the pin covers", async () => {
+  const t = await pinnable();
+  await t.scrollTo(Infinity);
+  const from = t.box.scrollTop;
+  await t.mockMouse.scroll(10, 1, "up");
+  await t.settled();
+  expect(t.box.scrollTop).toBeLessThan(from);
+  const page = async (key: string) => { t.mockInput.pressKey(key); await t.settled(); };
+  // Once there and back, so every height on the way is measured.
+  await page("\x1b[5~");
+  await page("\x1b[6~");
+  const top = t.box.scrollTop;
+  await page("\x1b[5~");
+  expect(top - t.box.scrollTop).toBe(t.box.viewport.height - 1);
+});
+
+for (const width of [80, 130]) {
+  test(`a click on the pin goes to the question, near or far, and the picker answers it (${width} columns)`, async () => {
+    for (const after of [4, 60]) {
+      const t = await pinnable({ width, before: 60, after });
+      await t.scrollTo(Infinity);
+      // Far away it isn't drawn at all.
+      if (after === 60) expect(t.box.findDescendantById("plan-question")).toBeUndefined();
+      t.mockInput.pressEscape();
+      await t.settled();
+      expect(t.model.typing()).toBe(false);
+      await t.click(MouseButtons.RIGHT);
+      expect(t.pin()).toBe(PIN);
+      await t.click();
+      expect(t.pin()).toContain("◆ Plan question");
+      for (const row of ["a) one feature", "b) two features", "Write your own…"]) expect(t.chatRows().join("\n")).toContain(row);
+      expect(t.model.typing()).toBe(true);
+      // Later output leaves it there.
+      t.model.stream("More output\n\n".repeat(20));
+      await t.settled();
+      expect(t.pin()).toContain("◆ Plan question");
+      t.mockInput.pressArrow("down");
+      await t.settled();
+      t.mockInput.pressEnter();
+      await t.settled();
+      expect(t.sent).toEqual(["b) two features"]);
+      expect(t.captureCharFrame()).not.toContain("◆ Ship export");
+    }
+  });
+}
+
+test("a click on the pin works from above the question, and after you've chatted past it", async () => {
+  const t = await pinnable({ before: 60, after: 0 });
+  t.model.say("something else");
+  await t.settled();
+  await t.scrollTo(0);
+  expect(t.pin()).toBe(PIN);
+  await t.click();
+  expect(t.chatRows().join("\n")).toContain("Write your own…");
+  t.model.stream("More output\n\n".repeat(40));
+  await t.settled();
+  expect(t.chatRows().join("\n")).toContain("Write your own…");
+});
+
+test("a click on the pin shows the options of a question taller than the chat, and keeps a draft", async () => {
+  const t = await pinnable({ height: 24, text: "Ship it?\n\n" + Array.from({ length: 30 }, (_, i) => "Point " + i + ".").join("\n\n") + "\n\na) yes\nb) no" });
+  await t.scrollTo(Infinity);
+  await t.mockInput.typeText("a draft");
+  await t.settled();
+  await t.click();
+  for (const row of ["a) yes", "b) no", "Write your own…"]) expect(t.chatRows().join("\n")).toContain(row);
+  expect(t.pin()).not.toContain("◆");
+  expect(t.captureCharFrame()).toContain("a draft");
+  expect(t.sent).toEqual([]);
+});
+
+test("a plan question with no options is pinned, and a click goes to it to type the answer", async () => {
+  const t = await pinnable({ text: "What should export be called?", before: 40, after: 40 });
+  await t.scrollTo(Infinity);
+  expect(t.pin()).toBe(" ◆ What should export be called?");
+  t.mockInput.pressEscape();
+  await t.settled();
+  await t.click();
+  expect(t.pin()).toContain("◆ Plan question");
+  await t.mockInput.typeText("Dump");
+  t.mockInput.pressEnter();
+  await t.settled();
+  expect(t.sent).toEqual(["Dump"]);
+});
+
+test("the pin goes when the question is answered or closed, and never shows on Tasks or Orbit", async () => {
+  for (const end of ["answered", "closed"]) {
+    const t = await pinnable();
+    await t.scrollTo(Infinity);
+    expect(t.pin()).toBe(PIN);
+    for (const tab of ["tasks", "orbit"] as const) {
+      t.model.openTab(tab);
+      await t.settled();
+      expect(t.captureCharFrame()).not.toContain("Ship export");
+      t.model.openTab("chat");
+      await t.settled();
+      expect(t.pin()).toBe(PIN);
+    }
+    if (end === "answered") t.model.answerPlan("a");
+    else t.model.closePlan();
+    await t.settled();
+    expect(t.captureCharFrame()).not.toContain("◆ Ship export");
   }
 });
 

@@ -481,6 +481,12 @@ const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record"
 
 const PLAN_QUESTION_ID = "plan-question";
 
+/** The plan question on one line: its words up to its first code block, without its options or Markdown's marks. */
+function planLine(text: string): string {
+  const words = (askedOf(text)?.body ?? text).split(/^\s*```/m)[0]!.replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+  return words || "Plan question";
+}
+
 /** The orchestrator's question about the plan, on a rail. While it waits on you the rail and its icon are the Needs you colour. */
 function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView; /** openCode opens this question's long blocks, so their lines name it. */ hint: boolean }) {
   // While it waits, its options are the picker's rows. Answered, it's its whole text.
@@ -1580,6 +1586,19 @@ export function App(props: AppProps) {
     });
     if (shift) box.scrollTo(box.scrollTop + shift);
   };
+  // Whether no row of the open plan question is on screen. Read after each frame of the chat, never while it draws.
+  const [planAway, setPlanAway] = createSignal(false);
+  const findPlan = () => {
+    const box = chat;
+    if (!box || box.isDestroyed || !s.plan) return void setPlanAway(false);
+    const block = box.findDescendantById(PLAN_QUESTION_ID);
+    // Just mounted, it has no place until the next frame.
+    if (block && !block.height) return;
+    const { y, height } = box.viewport;
+    setPlanAway(!block || block.y + block.height <= y || block.y >= y + height);
+  };
+  /** Page up and page down keep a line while a plan question is open, since its pin can cover the top one. */
+  const chatPage = () => Math.max(1, (chat?.height ?? 0) - (s.plan ? 1 : 0));
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
@@ -1777,6 +1796,25 @@ export function App(props: AppProps) {
     box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
     if (s.focus !== "input") m.setFocus("input");
   }, { defer: true }));
+  /** A click on the pin: scrolls to the open plan question and focuses the input. */
+  const toPlan = () => {
+    const box = chat;
+    const at = sections().findIndex((sec) => sec.entries.some((e) => { const it = s.items[e.at]; return it?.kind === "question" && it.id === s.plan?.id; }));
+    if (!box || box.isDestroyed || at < 0) return;
+    // As when it was new, output doesn't push it off screen until you send something.
+    if (asked()) { followed = undefined; box.stickyScroll = false; }
+    m.setFocus("input");
+    // Far away, its section isn't mounted. Moving the window there mounts it, and the next layout gives it a place.
+    const top = chatLayout().tops[at]!;
+    setPlace(undefined);
+    setScrolled((was) => ({ ...was, top }));
+    box.scrollTo(top);
+    box.afterLayout(() => {
+      const block = box.findDescendantById(PLAN_QUESTION_ID);
+      // The options end the block, so one taller than the chat shows its end.
+      if (block) box.scrollChildIntoView(block, { align: block.height > box.viewport.height ? "end" : "start" });
+    });
+  };
   const [pickAt, setPickAt] = createSignal(0);
   const [own, setOwn] = createSignal("");
   createEffect(on(() => asked()?.key, () => { const a = asked(); setPickAt(a ? startRow(a.asked) : 0); setOwn(""); }));
@@ -2235,8 +2273,8 @@ export function App(props: AppProps) {
     { enabled: () => s.screen === "chat" || (talking() && m.typing()), bindings: [
       { key: keys.halfPageUp, cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(-Math.max(1, Math.floor(chat.height / 2))); } },
       { key: keys.halfPageDown, cmd: () => { if (drafting() || !chat) return false; chat.scrollBy(Math.max(1, Math.floor(chat.height / 2))); } },
-      { key: keys.pageUp, cmd: () => { if (!chat) return false; chat.scrollBy(-Math.max(1, chat.height)); } },
-      { key: keys.pageDown, cmd: () => { if (!chat) return false; chat.scrollBy(Math.max(1, chat.height)); } },
+      { key: keys.pageUp, cmd: () => { if (!chat) return false; chat.scrollBy(-chatPage()); } },
+      { key: keys.pageDown, cmd: () => { if (!chat) return false; chat.scrollBy(chatPage()); } },
       { key: keys.scrollToBottom, cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(Infinity); } },
       { key: keys.scrollToTop, cmd: () => { if (drafting() || !chat) return false; chat.scrollTo(0); } },
       // Cmd+arrows don't type, so they scroll with text in the input too. They arrive as super only from a terminal that passes cmd through.
@@ -2522,7 +2560,7 @@ export function App(props: AppProps) {
               </Show>
             </Show>
           </Show>
-            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={under() === "chat"} verticalScrollbarOptions={{ visible: false }}>
+            <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; el.renderAfter = () => queueMicrotask(findPlan); }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={under() === "chat"} verticalScrollbarOptions={{ visible: false }}>
               <Show when={s.items.length === 0}><Welcome width={linesWidth()} setupHint={s.setupHint} /></Show>
               <box flexShrink={0} height={rowsAbove()} />
               <For each={mountedIndexes()}>
@@ -2546,6 +2584,17 @@ export function App(props: AppProps) {
                 </box>
               </Show>
             </scrollbox>
+            {/* Drawn over the chat's top row, so the lines you're reading don't move when it comes and goes. */}
+            <Show when={s.screen === "chat" && planAway() && s.plan}>
+              {(q) => (
+                <box id="plan-pin" position="absolute" top={0} left={0} width={linesWidth()} height={1} zIndex={1} backgroundColor={colour.background}
+                  onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.preventDefault(); toPlan(); }} onMouseScroll={(e: MouseEvent) => { chat?.processMouseEvent(e); e.stopPropagation(); }}>
+                  <text fg={colour.text} wrapMode="none" selectable={false}>
+                    <span style={{ fg: colour.needsYou }}>{icons.needsYou}</span>{" " + clip(planLine(q().text), linesWidth() - iconWidth(icons.needsYou) - 1)}
+                  </text>
+                </box>
+              )}
+            </Show>
           </box>
           <Show when={slash().length}>
             <box id={overlayId(s.screen === "tasks" ? "slash-task" : "slash")} flexDirection="column" flexShrink={0}>
