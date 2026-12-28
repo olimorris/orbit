@@ -1,42 +1,65 @@
 # Lifecycles
 
+A lifecycle is the list of stages a task goes through. With no config, every task runs `spec -> build -> review -> merge`.
+
+There are three ways to set it up in `.orbit/workflow.yaml`. Pick one:
+
+- [`stages:`](#stages) changes the default stages.
+- [`lifecycle:`](#your-own-lifecycle) is your own list, for a stage the default doesn't have.
+- [`lifecycles:`](#several-lifecycles) names several lists, and each task runs one.
+
+`orbit config` draws the lifecycle you end up with.
+
 ## Stages
 
-The defaults below are for `balanced`. [Autonomy](autonomy.md) changes some of them.
-
-The keys under `stages`. Every `agent` defaults to `defaultAgent`, and every `model` and `effort` to the agent's own.
+The keys under `stages`, with their defaults at `balanced` [autonomy](autonomy.md):
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `stages.spec.smallTasks` | `true`: a task the orchestrator marks small uses its brief as the spec, with no spec agent, when the brief passes the template and `checks`. When it doesn't, the spec agent drafts the spec from it. `false`: every spec is drafted by the spec agent | `true` |
-| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you. Asking in the chat to review one task's spec beats `auto` and `delegate` for that task | `approve` |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
+| `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you | `approve` |
+| `stages.spec.smallTasks` | `true`: a task the orchestrator marks small can use its brief as the spec. `false`: the spec agent writes every spec | `true` |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
-| `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | |
-| `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail, unless you [picked the worker's model](tasks-and-threads.md#changing-the-model-for-a-task) in the task's thread | Unset, so the same worker carries on |
+| `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | No instructions |
+| `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail, unless you [picked the worker's model](tasks-and-threads.md#changing-the-model-for-a-task) | Unset, so the same worker carries on |
 | `stages.review.reviewers` | A list of `agent`, `model`, `effort` | Two on the default agent |
-| `stages.review.fallback` | `agent`, `model`, `effort` | Unset |
-| `stages.review.maxReviews` | A whole number above 0. Each [review bot](merging.md#review-bot) round adds one for that task | `3` |
+| `stages.review.fallback` | `agent`, `model`, `effort`. [Takes over](agents.md#review-fallback) from a reviewer that can't give a verdict | Unset |
+| `stages.review.maxReviews` | A whole number above 0: the most times a task is reviewed. Each [review bot](merging.md#review-bot) round adds one | `3` |
 | `stages.merge` | The [merge policy](merging.md#merge-policy) | You merge every PR |
-| `stages.merge.reviewBot` | `check` and `login`, both text, and `rounds`, a whole number above 0. A bad value turns merging off. See [Review bot](merging.md#review-bot) | Unset. `rounds` is `3` |
 
-`checks` are commands that must exit 0 for the stage to pass.
+- An unset `agent` is your [`defaultAgent`](agents.md#the-default-agent). An unset `model` or `effort` is the agent's own.
+- `checks` are commands that must exit 0 for the stage to pass. Your build's checks go in [`done.checks`](configuration.md#workflow-settings).
+- A small task's brief must fit the spec template and pass the stage's `checks`. If it doesn't, the spec agent writes the spec from it.
+- You can ask to [review one task's spec](autonomy.md), whatever `advance` says.
 
-Set up the lifecycle with `stages:`, or write [your own](#your-own-lifecycle) with `lifecycle:`. A task keeps the stages it started with, and each stage's agent, model, instructions, checks and approval, reviewers, their `fallback` and `maxReviews` included, so a change to them reaches only new tasks. Recreate a task to give it the new ones. The merge policy is read as it is now.
+This adds a design step, one reviewer and a stronger model for fix rounds:
+
+```yaml
+stages:
+  build:
+    design:
+      model: opus
+    implement:
+      model: sonnet
+      escalate: { model: opus }
+  review:
+    reviewers:
+      - { agent: claude, model: opus }
+```
 
 ## Your own lifecycle
 
-`lifecycle:` in `workflow.yaml` is a list of stages, and the list order is the run order. Use it to add a stage, such as a threat model or a security review of its own. `orbit init --lifecycle` writes a starting one. For several, see [Several lifecycles](#several-lifecycles). Without it, you get `spec`, `research` and `design` when set, `build`, `review` and `merge`, as set up under `stages:`.
+Write `lifecycle:` when you want a stage the default doesn't have, such as a threat model or a separate security review. The list order is the run order. `orbit init --lifecycle` writes a starting one.
 
-Each stage has a kind, which fixes what it may do and how its agent hands in:
+Each stage has a kind, which fixes what it may do:
 
-| Kind | What it does | Access | Hands in with |
-| --- | --- | --- | --- |
-| `spec` | Writes the task's acceptance criteria and owned paths | read-only | `submit_spec` |
-| `report` | Writes notes for later stages, such as research or a design | read-only | `submit_report` |
-| `build` | Changes code in the task's worktree. Orbit commits | owned paths | `submit_build` |
-| `review` | Reviewers judge the change side by side | read-only | `submit_verdict` |
-| `merge` | Opens the PR and runs the merge gate. No agent | none | nothing |
+| Kind | What it does | Can edit |
+| --- | --- | --- |
+| `spec` | Writes the task's acceptance criteria and owned paths | Nothing |
+| `report` | Writes notes for later stages, such as research or a design | Nothing |
+| `build` | Changes the code. Orbit commits it | The task's owned paths |
+| `review` | Reviewers judge the change side by side | Nothing |
+| `merge` | Opens the PR and runs the merge policy. It has no agent | Nothing |
 
 ```yaml
 done:
@@ -61,14 +84,14 @@ lifecycle:
     kind: review
     maxReviews: 2
     reviewers:
-      - agent: codex
+      - { agent: claude, model: opus }
     instructions:
-      skills: [security-review]
+      skills: [security-review]   # a skill you have installed
 
   - kind: review
     reviewers:
-      - { agent: claude, model: opus }
-    fallback: { agent: codex }
+      - agent: codex
+    fallback: { agent: claude, model: sonnet }
 
   - kind: merge
     maxRisk: low
@@ -76,42 +99,58 @@ lifecycle:
     required: [ci]
 ```
 
-The keys:
+### Keys for each stage
 
 | Stage | Takes |
 | --- | --- |
-| Every stage | `kind`, and `name`. The name defaults to the kind. It's unique, at most 20 lowercase letters, digits and dashes, starts with a letter and isn't `plan` |
-| Every stage but `merge` | `agent`, `model`, `effort`, `instructions` (`skills`, `rules`, `prompt`), `checks` and `advance` |
-| `spec` | `smallTasks` (`true` or `false`, default `true`): whether a small task's brief can be its spec. `advance` can also be `delegate`. It defaults to `approve`, and to `auto` on every other kind, at `balanced` [autonomy](autonomy.md) |
-| `report` | Nothing more. It can't be named `brief`, `spec` or `build`, which Orbit uses for its own files |
+| Every stage | `kind`, and `name`, which defaults to the kind |
+| `spec`, `report`, `build` | `agent`, `model` and `effort` |
+| Every stage but `merge` | [`instructions`](#instructions), `checks` and `advance` |
+| `spec` | `smallTasks`, `true` or `false`. `true` by default |
 | `build` | `escalate` |
-| `review` | `reviewers`, `fallback` and `maxReviews` (3 by default). `agent`, `model` and `effort` go on each reviewer |
-| `merge` | `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldown`, `required`, `checkRetries`, `withoutChecks`, `withoutReview` and `reviewBot` (`check`, `login` and `rounds`, see [Review bot](merging.md#review-bot)) |
+| `review` | `reviewers`, `fallback` and `maxReviews`. The defaults are the same as under [`stages`](#stages) |
+| `merge` | The [merge policy's](merging.md#merge-policy) keys: `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldown`, `required`, `checkRetries`, `withoutChecks`, `withoutReview` and `reviewBot` |
 
-`checks` are commands that must exit 0 for the stage to pass. `advance` is `auto` or `approve`, or `delegate` on `spec` only, for the move out of the stage. With `approve`, the stage's result waits for you. Rejecting it drops the task. A review stage with no `reviewers` gets two on the default agent. `done`, `shared`, `owned`, `hooks`, `commits` and `workflows` stay at the top level.
+- **`name`** is unique and at most 20 characters: lowercase letters, digits and dashes, starting with a letter. It can't be `plan`. A `report` stage can't be named `brief`, `spec` or `build` either.
+- **`advance`** is what happens when the stage passes. `auto` moves on. `approve` waits for you, and rejecting drops the task. `spec` can also be `delegate`. At `balanced`, `spec` defaults to `approve` and the rest to `auto`.
+- **`agent`, `model` and `effort`** go on each reviewer, not on the `review` stage. Orbit ignores them there.
 
-The order rules:
+`commits`, `done`, `hooks`, `owned`, `proof`, `shared` and `workflows` stay at the top level. Where another guide names a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
+
+### Order rules
 
 1. Exactly one `spec` stage, first.
 2. At least one `build` stage.
 3. Exactly one `merge` stage, last.
-4. `review` stages are optional. If there's one, no `build` stage comes after the last.
+4. `review` stages are optional. No `build` stage comes after the last one.
 5. `report` stages go anywhere between `spec` and `merge`.
 6. At most 8 stages.
 
-A lifecycle that breaks a rule stops Orbit launching, and `orbit doctor` says which stage and rule. So does a file with `lifecycle:` and also `stages:` or a top-level `merge:`. Where these docs name a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
-
-How it runs:
+### How a task moves
 
 - Each report reaches the stages after it.
-- Failed checks or review findings send the task back to the nearest `build` stage before them. After a review's fix, every `review` stage runs again, from the first.
-- Every review stage must pass, and the task's risk is the highest any reviewer gave.
-- With no `review` stage, there's no verdict, so you merge every PR.
-- A task keeps the stage list it started with, so a change reaches only new tasks. The merge policy is read as it is now.
+- When a build's checks fail, its worker fixes them. When a review asks for changes, the nearest `build` stage before it gets the findings.
+- A report whose checks fail goes to the nearest `build` stage before it too. With none, its own agent tries again.
+- After a review's fix, every `review` stage runs again, from the first. All of them must pass.
+- When a stage's last review still asks for changes, the worker gets one more fix. Then the PR opens and waits for you.
+- The task's risk is the highest any reviewer gave.
+- With no `review` stage there's no verdict, so you merge every PR, unless you set [`withoutReview`](merging.md#merge-policy).
+
+A task keeps the stages it started with: their agents, models, instructions, checks, approvals and reviewers. A change to them reaches only new tasks. To move an unfinished task onto the new stages, ask the orchestrator to recreate it. The copy starts again from your default branch. The merge policy isn't kept: every task merges on the one Orbit last [loaded](configuration.md#when-a-change-takes-effect).
+
+### What stops Orbit launching
+
+- A stage with an unknown kind, a bad name or a key its kind doesn't take.
+- A lifecycle that breaks an order rule.
+- An `advance` or `smallTasks` with a value it doesn't take.
+- An agent Orbit doesn't know.
+- `lifecycle:` in the same file as `stages:` or a top-level `merge:`.
+
+`orbit doctor` names the stage and the rule. Two bad values don't stop it: a bad `maxReviews` counts as `3`, and a bad merge policy value turns merging off.
 
 ## Several lifecycles
 
-A bug fix and a big feature don't want the same stages. Name more than one lifecycle under `lifecycles:`, and each task runs one. `orbit init --lifecycles` writes a starting file with `feature` and `bugfix`.
+A bug fix and a big feature don't need the same stages. Name each lifecycle under `lifecycles:`. `orbit init --lifecycles` writes a starting file with `feature` and `bugfix`.
 
 ```yaml
 defaultLifecycle: feature
@@ -135,20 +174,27 @@ lifecycles:
       - { kind: merge, maxRisk: low }
 ```
 
-- **The key.** Each name is a short lowercase word: letters, digits and dashes, starting with a letter, at most 20 characters, and not `plan`. It takes `when` and `stages`. `when` says what the lifecycle is for, and the orchestrator reads it to choose. `stages` is a list like [`lifecycle:`](#your-own-lifecycle), with the same keys and order rules, checked for each lifecycle.
-- **The default.** `defaultLifecycle` names the lifecycle a task gets when none is picked. It's required with `lifecycles:`, and refused without it.
-- **Who picks.** The orchestrator picks when it makes the task, and you can tell it which in the chat. While the task is at its spec stage, you can switch it in the task's thread, or headless with `orbit lifecycle <task> <name>`. The spec is drafted again under the new lifecycle's spec stage. Once the spec passes, the choice is fixed. After that, a different lifecycle means a new task.
-- **Where you see it.** The spec approval, the task's thread, `orbit status` and the orchestrator's `list_tasks` name the lifecycle. They show it only in a repo with `lifecycles:`.
-- **The merge policy.** Each lifecycle has its own `merge` stage, and a task merges on its own lifecycle's. A rule you want everywhere, such as `protect`, goes on every one.
-- **A name that's gone.** A task keeps its lifecycle's name and stages. If you rename or remove the lifecycle, the task still runs its saved stages, but its PR waits for you, and Orbit says why. It never merges on another lifecycle's policy. The same holds when a repo moves between `lifecycle:` and `lifecycles:` with tasks in flight.
-- **What stops Orbit launching.** `lifecycles:` together with `lifecycle:`, `stages:` or a top-level `merge:`. A missing `defaultLifecycle`, or one that names no lifecycle. `defaultLifecycle` without `lifecycles:`. An empty `lifecycles:`, or an entry with a bad name, no `when`, no `stages` or an unknown key. And any lifecycle that breaks the rules of [`lifecycle:`](#your-own-lifecycle). `orbit doctor` says which. It also checks the agents of every lifecycle.
-- **`orbit run`.** A lifecycle isn't a [workflow](named-workflows.md). `orbit run bugfix 12` with only a lifecycle of that name stops and says so, and lists the workflows there are. A name in both runs the workflow.
+- **`when`** says what the lifecycle is for. The orchestrator reads it to choose one for each task.
+- **`stages`** is a list like [`lifecycle:`](#your-own-lifecycle), with the same keys and rules. A lifecycle's name follows the same rules as a stage's.
+- **`defaultLifecycle`** is the one a task gets when none is picked. It's required.
+
+**Choosing.** Tell the orchestrator in the chat which one to use. While a task is at its spec stage, you can switch it in the task's thread or with `orbit lifecycle <task> <name>`. The spec is then written again. Once the spec passes, the choice is fixed.
+
+**Merging.** Each lifecycle has its own merge policy. A rule you want everywhere, such as `protect`, goes in every one.
+
+**Renaming or removing one.** Its unfinished tasks still run the stages they started with, but their PRs wait for you. The same happens when you move between `lifecycle:` and `lifecycles:`.
+
+These also stop Orbit launching:
+
+- `lifecycles:` in the same file as `lifecycle:`, `stages:` or a top-level `merge:`.
+- A `defaultLifecycle` that's missing or names no lifecycle, or one with no `lifecycles:`.
+- An empty `lifecycles:`, or an entry with a bad name, no `when`, no `stages` or any other key.
+
+A lifecycle isn't a [named workflow](named-workflows.md). `orbit run` can't run one.
 
 ## Two projects, side by side
 
-A solo library and a team service need different stages, reviewers and merge rules.
-
-**A solo library** has no design stage and one reviewer for one round. Orbit merges its low-risk PRs itself once GitHub's required checks pass.
+**A solo library** has one reviewer for one round. Orbit merges its low-risk PRs itself once GitHub's required checks pass.
 
 `.orbit/workflow.yaml`:
 
@@ -171,7 +217,7 @@ lifecycle:
 { "autonomy": "hands-off" }
 ```
 
-**A team service** adds a design stage, two reviewers and up to three rounds. It gives its spec agent a Linear server and its workers a skill. It holds every PR for you.
+**A team service** adds a design stage, two reviewers and up to three rounds. Its spec agent can read Linear and its workers get a skill. Every PR waits for you.
 
 `.orbit/workflow.yaml`:
 
@@ -205,9 +251,11 @@ lifecycle:
 }
 ```
 
+`config.json` isn't committed, so each person on the team sets their own.
+
 ## Instructions
 
-`instructions` is text, or a block:
+`instructions` adds your own rules to a stage's prompt. It's text, or a block:
 
 ```yaml
 instructions:
@@ -218,21 +266,25 @@ instructions:
   prompt: Check every new input.
 ```
 
+`skills` turns each skill on for that stage and tells the agent to use it. The stage must run on Claude, because [Codex can't limit its skills](skills-and-tools.md#skills).
+
+`orchestrator.instructions` in [`config.json`](configuration.md#settings) takes the same shape.
+
 ## Rules for contributors
 
-If your repo has a `CONTRIBUTING.md`, Orbit tells the orchestrator, spec agents, workers and reviewers to read it before they start. Your rules on tests, changelogs, style and PRs then reach each of them, with nothing to set up.
+If your repo has a `CONTRIBUTING.md`, Orbit tells the orchestrator, spec agents, workers and reviewers to read it before they start. There's nothing to set up.
 
-- Orbit looks in `.github/`, then the repo root, then `docs/`, and uses the first one it finds. The name matches in any letter case.
-- Agents get its path, not its text. Orbit doesn't check that they read it.
-- Orbit's own rules win where the two clash. Workers still don't commit, push or open PRs, and they edit only their owned paths.
-- Workers and reviewers read the copy in the task's worktree, so commit the file.
-- Research, design and other report stages aren't told about it. Neither is `orbit run`.
+- Orbit looks in `.github/`, then the repo root, then `docs/`, and uses the first it finds.
+- Commit the file. Workers and reviewers read the copy in the task's worktree.
+- Orbit's own rules win where the two clash. Workers still don't commit, push or open PRs.
+- Orbit doesn't check that an agent read it.
+- `report` stages and `orbit run` aren't told about it.
 
 ## Rules for coding agents
 
-If your repo has an `AGENTS.md` at its root, Orbit tells every reviewer to read it before they review and to check the change against it. It works the same whichever agent reviews.
+If your repo has an `AGENTS.md` at its root, Orbit tells every reviewer to read it and to check the change against it.
 
-- Reviewers get its path, not its text. Orbit doesn't check that they read it.
+- Commit the file. Reviewers read the copy in the task's worktree.
 - Orbit's own rules win where the two clash.
-- Reviewers read the copy in the task's worktree, so commit the file.
+- Orbit doesn't check that a reviewer read it.
 - Orbit doesn't mention it to the other roles, or look for one in subfolders. An agent may still load it by itself.
