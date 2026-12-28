@@ -108,7 +108,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   } catch {}
   // An agent's login and adapter. One that nobody uses only warns. With no readable config, the default agent counts as used.
   const yaml = await Bun.file(join(repo, ".orbit/workflow.yaml")).text().catch(() => "");
-  const used = (kind: AgentKind) => (roles.length ? roles.some((r) => r.ref.agent === kind) : kind === DEFAULT_AGENT) || new RegExp(`agent:\\s*["']?${kind}\\b`).test(yaml);
+  // Parsed, so a comment names nobody. It still counts the agents of a workflow that parses but can't be loaded.
+  const written = new Set<unknown>();
+  try { parse(yaml, (key, value) => { if (key === "agent") written.add(value); return value; }); } catch {}
+  const used = (kind: AgentKind) => (roles.length ? roles.some((r) => r.ref.agent === kind) : kind === DEFAULT_AGENT) || written.has(kind);
   const capabilities = new Map<AgentKind, Capability>();
   // An adapter bundled with Orbit is always checked. An agent started from PATH only when a role uses it.
   for (const kind of agentNames.filter((k) => used(k) || spec(k).package)) {
