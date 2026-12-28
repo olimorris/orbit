@@ -17,7 +17,7 @@ The long-running **Agent** session the **User** plans with. It conducts: it turn
 _Avoid_: floor manager (only in the factory metaphor), chief of staff, coordinator, manager
 
 **Orchestrator conversation**:
-One **Orchestrator** session with its **Chat** and what's waiting for it: queued turns and news. `/new` starts another, and `/resume` goes back to an earlier one. The **Chat** is only what the **User** sees of it.
+One **Orchestrator** session with its **Chat**, the turn it's on, and what's waiting for it: queued turns and news. `/new` starts another, and `/resume` goes back to an earlier one. The **Chat** is only what the **User** sees of it.
 _Avoid_: chat (for the whole of it), orchestrator state
 
 **Worker**:

@@ -4,7 +4,7 @@ import type { Image } from "../acp/session.ts";
 import { logError } from "../log.ts";
 import type { SavedChat } from "../tui/model.ts";
 
-// The orchestrator's state files in .orbit/state/. Only conversation.ts uses them. One that's missing, can't be read or
+// The orchestrator's state files in .orbit/state/. Only saved.ts uses them. One that's missing, can't be read or
 // can't be written never stops Orbit: it's logged, and the caller carries on without it.
 
 /**

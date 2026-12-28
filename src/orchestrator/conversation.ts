@@ -1,238 +1,595 @@
-import { isAgent } from "../acp/agents.ts";
-import type { AgentRef } from "../config/workflow.ts";
+import { limitOf } from "../acp/limits.ts";
+import type { AgentSession, Image, SessionOptions } from "../acp/session.ts";
+import type { AgentRef, Settings } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
+import { memoryInstructions, memoryUpdate, readMemory } from "../memory.ts";
+import type { ClientEvent, ClientSession, SupervisorClient } from "../supervisor/client.ts";
+import type { SessionInfo } from "../supervisor/wire.ts";
+import type { Engine, StartAgent } from "../tasks/engine.ts";
+import { movesText } from "../tasks/moves.ts";
+import type { Reload } from "../tasks/reload.ts";
+import { counted, type TaskStore } from "../tasks/store.ts";
+import type { coalesce } from "../tui/coalesce.ts";
 import type { Model } from "../tui/model.ts";
-import { stateFiles, type PastChat, type Saved, type SavedPick } from "./files.ts";
-
-export type { News, Queued, Saved } from "./files.ts";
-
-/** How a runtime ends. A reload hands the agents to the next one, and a restart leaves what you queued. A quit leaves neither. */
-export type Ending = "reload" | "restart" | "quit";
-
-/** A session as it starts. id is the supervisor's ID for it, and sessionId the agent's own. */
-export type StartedSession = { id?: string; sessionId?: string; resumed?: boolean; resumeFailed?: string };
+import type { News, Queued, Saved, SavedPick } from "./files.ts";
+import { idleText, messagePrompt, stillOpen, wakeUp } from "./prompts.ts";
+import { SavedConversation, type Ending } from "./saved.ts";
 
 type Options = {
   repo: string;
+  /** Where the user's own memory file lives. */
+  home: string;
+  demo: boolean;
   model: Model;
+  /** Streamed text on its way to the model. Every write that can follow it flushes it first, so the text lands first. */
+  chunks: ReturnType<typeof coalesce>;
   /** The orchestrator's settings, read as they stand each time: /model changes them in place. */
-  settings: AgentRef;
-  /** A supervisor keeps the session across a reload. Without one there's no next runtime to save the chat and queue for. */
-  supervised: boolean;
-  /** The session the supervisor kept, and its turn if one is running. */
-  held?: { session: string; turn?: string };
-  /** Applies streamed text still waiting to go in the chat, so a save has it. */
-  flush: () => void;
+  settings: Settings["orchestrator"];
+  store: Pick<TaskStore, "load" | "idleWake" | "dropIdleWake" | "planQuestion" | "addOrchestratorTokens">;
+  /** Keeps the session across a reload (ADR 0019). Without one it stops with Orbit. */
+  supervisor?: Pick<SupervisorClient, "attach" | "setMeta"> & { welcome: Pick<SupervisorClient["welcome"], "sessions"> };
+  /** Starts the orchestrator's agent. */
+  start: StartAgent;
+  /** The session's instructions, less the memory. */
+  instructions: string;
+  /** What else a session starts with. Read at each start: /mcp changes it. */
+  access: () => Pick<SessionOptions, "mcp" | "agentMcp" | "skills">;
+  /** A hash of the prompt and tools a session started now would get. Only a session the supervisor keeps can fall behind it. */
+  fingerprint: () => Promise<string> | undefined;
+  /** The engine's side of a turn. Called only once open() has been. */
+  engine: Pick<Engine, "idleNow" | "specTurnEnded" | "stoppedTurnEnded" | "unmetered">;
+  /** The orchestrator is being told a helper's outcome. */
+  told: (helper: string) => void;
+  /** Work in flight, which a reload or a restart waits for. */
+  inFlight: Pick<Reload, "begin">;
+  /** The agent and model in the settings, as the user reads them. */
+  agentName: () => string;
+  /** A session started or was taken over, so its model's real name may be known. */
+  sessionChanged: () => void;
 };
 
-/** A past chat's first message from you, cut to one line. */
-const firstLine = (text: string) => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > 60 ? line.slice(0, 59) + "…" : line;
-};
+const COMPACT = "/compact";
+const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
 /**
- * The orchestrator conversation: which session the chat on screen is with, and what's saved so the next runtime can carry
- * it on. The runtime says what happened, and this decides what goes in which file, and when.
+ * The orchestrator conversation: its agent session, its turns and the news waiting for it, its memory and compaction, and
+ * the saved chat. The runtime says what happened, and this decides what the orchestrator is sent, and when.
+ *
+ * Call restoreChat() and restoreTurns() before anything can happen, and open() once the engine can take calls.
  */
 export class Conversation {
-  /** What the last runtime left: turns not started, news not told, and the turn in hand. */
-  readonly left: Saved;
-  /** A turn was in hand when the last runtime stopped, so it's carried on. */
-  readonly rejoining: boolean;
-  private files: ReturnType<typeof stateFiles>;
-  /** The supervisor's ID for the session. Unset without a supervisor, or while there's no session. The chat is saved only while it's set. */
-  private session?: string;
-  /** The agent's own ID for the session, saved with the chat so a resume finds it again. */
-  private acp?: string;
-  /** How many of the chat's first items came from a saved chat. */
-  private restoredItems = 0;
-  /** The session a /resume picked. Its chat was put on screen for that pick alone, so it goes if the pick can't be resumed. */
-  private picked?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private toldNoCompact = false;
-  private ending?: Ending;
+  private saved: SavedConversation;
+  /** Every orchestrator session the supervisor kept, less the one that's taken over. */
+  private spare: SessionInfo[];
+  private held?: SessionInfo;
+  /** The agent session to resume, when the supervisor kept none. */
+  private resume?: string;
+
+  // The session
+
+  private live?: AgentSession;
+  private opening = Promise.withResolvers<void>();
+  private starting: Promise<void> = this.opening.promise;
+  /** Why the orchestrator didn't start, repeated on each message sent after. */
+  private startError?: string;
+  /** Resolves when the turn the last runtime left has ended. */
+  private rejoined = Promise.withResolvers<void>();
+  /** Tool calls already seen, so only a tool's first event breaks the thread's text. A late update must not split the next block. */
+  private toolsSeen = new Set<string>();
+  /** Whether the session has reported its context size, and whether the chat has said it doesn't. */
+  private sized = false;
+  private toldUnsized = false;
+  /** The context the agent last reported, and whether it advertised a compact command. */
+  private lastUsed = 0;
+  private canCompact = false;
+  /** The memory the live session was last given (ADR 0038, ADR 0048). Undefined after a compaction, a resume or a reload: it's given again. */
+  private memoryGiven?: string;
+
+  // The queue
+
+  /** One turn at a time: your messages and wake-ups queue behind each other. Each resolves to what the orchestrator said. */
+  private queue: Promise<string> = Promise.resolve("");
+  /** Turns waiting or running. */
+  private pending = 0;
+  /** The turns that haven't started. */
+  private waiting: Queued[] = [];
+  /** What the orchestrator should know, told to it at the start of its next turn. */
+  private updates: News[] = [];
+  /** The news the starting turn has taken. Saved with the rest until the turn is sent. */
+  private taken: News[] = [];
+  /** What each waiting turn resolves to, and why the orchestrator hadn't started when its message was sent. Not saved. */
+  private sent = new WeakMap<Queued, { said: Promise<string>; failed?: string }>();
+
+  // The turn in hand
+
+  private inTurn = false;
+  /** As the next runtime reads it. */
+  private running: Saved["running"];
+  /** The task whose thread the turn answers in. Undefined for a turn about the chat. */
+  private routed?: string;
+  /** What the orchestrator has said in it. */
+  private said = "";
+  /** Whether it reported its tokens. */
+  private metered = false;
+  /** It's a compact, which holds its text and tools back from the chat. */
+  private compacting = false;
+
+  // How Orbit is ending
+
+  private reloading = false;
+  /** Set while a restart waits for running turns. Resolves when it's cancelled. */
+  private restart?: PromiseWithResolvers<void>;
+  private stopped = false;
+  /** Callers of idle(). Every change it depends on calls checkIdle. */
+  private idlers: (() => void)[] = [];
 
   constructor(private o: Options) {
-    this.files = stateFiles(o.repo);
-    this.left = o.supervised ? this.files.queue.read() : { turns: [], news: [] };
-    this.rejoining = !!o.held && (o.held.turn !== undefined || !!this.left.running);
-    // Streamed text changes the chat many times a second, so changes are saved together.
-    if (o.supervised) o.model.onChat(() => { this.timer ??= setTimeout(() => this.saveChat(), 500); });
+    this.spare = o.supervisor?.welcome.sessions.filter((s) => s.meta.role === "orchestrator") ?? [];
+    this.held = this.spare.pop();
+    this.saved = new SavedConversation({ repo: o.repo, model: o.model, settings: o.settings as AgentRef, supervised: !!o.supervisor, held: this.held, flush: o.chunks.flush });
   }
 
   // Starting up
 
-  /** Puts back what /model picked, when the supervisor kept the session. Any other start forgets it, so the config applies again. Returns whether there was a pick. */
-  restorePick(): boolean {
-    const pick = this.o.held ? this.files.pick.read() : undefined;
-    if (pick?.agent && isAgent(pick.agent)) Object.assign(this.o.settings, { agent: pick.agent, model: pick.model, effort: pick.effort });
-    else this.files.pick.remove();
-    return !!pick;
-  }
+  /** Puts back what /model picked, after a reload. Returns whether there was a pick. */
+  restorePick(): boolean { return this.saved.restorePick(); }
 
-  /**
-   * Puts the saved chat on screen, when it was with the session the supervisor kept or with the one to resume. Returns the
-   * agent session to resume, if any. Another agent's session can't be resumed, so its chat isn't shown.
-   */
-  restoreChat(): string | undefined {
-    const { held, model, settings } = this.o;
-    const last = held ? undefined : this.files.session.read();
-    // The chat records the session it was really with. When the session file disagrees, the chat is the one to trust.
-    const chatWith = last && this.files.chat.acp();
-    if (last && chatWith && chatWith !== last.sessionId) {
-      log("engine", "orchestrator_session_mismatch", { saved: last.sessionId, chat: chatWith });
-      last.sessionId = chatWith;
+  /** Puts the saved chat on screen, when it was with the session this start carries on. */
+  restoreChat() { this.resume = this.saved.restoreChat(); }
+
+  /** Queues what the last runtime left: its turn still in hand, then the turns and news that hadn't gone. */
+  restoreTurns() {
+    const { left, rejoining } = this.saved;
+    this.updates.push(...left.news);
+    if (rejoining) {
+      this.running = left.running ?? {};
+      this.compacting = !!this.running.compact;
+      this.routed = this.running.thread;
+      this.inTurn = true;
+      this.setBusy(true);
+      this.pending++;
+      this.queue = this.rejoined.promise.then(() => { try { this.compacting = false; return this.endTurn(); } finally { this.pending--; this.checkIdle(); } });
     }
-    const resume = last && last.agent === settings.agent ? last.sessionId : undefined;
-    const chat = held ? this.files.chat.read("session", held.session) : resume ? this.files.chat.read("acp", resume) : undefined;
-    if (chat) model.loadChat(chat, this.rejoining);
-    this.restoredItems = chat?.items.length ?? 0;
-    return resume;
+    // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
+    if (left.turns.some((q) => q.text) || (left.turns.length && left.news.some((n) => !n.quiet))) this.setBusy(true);
+    for (const q of left.turns) void this.turn(q);
   }
 
-  /** Whether the chat on screen came from a saved one, so it already has what the last runtime was given. */
-  get restored() { return this.restoredItems > 0; }
+  /** Takes over the session the supervisor kept, or starts one. Turns wait for it. */
+  open() {
+    // Only one is the orchestrator. An unattached session would be resent forever, so close any other.
+    for (const s of this.spare) this.o.supervisor!.attach(s.session, () => {}).close();
+    this.starting = this.held ? this.adopt(this.held) : this.startSession(this.resume);
+    this.opening.resolve(this.starting);
+  }
+
+  /** The helpers whose outcome the last runtime left to tell. */
+  get helpersToTell(): Set<string> { return new Set(this.saved.left.news.flatMap((n) => n.helper ?? [])); }
 
   // The session
 
-  /** A session is about to start. Nothing saves into the chat of the last one meanwhile. */
-  starting() {
-    this.session = undefined;
-    this.acp = undefined;
-  }
+  /** Resolves when the session has started, or failed to. */
+  get ready(): Promise<void> { return this.starting; }
+  /** The live session. Undefined while there's none. */
+  get session(): AgentSession | undefined { return this.live; }
 
-  /** A session started. resume: the agent session it was asked to resume. fingerprint: of the prompt and tools it got. */
-  async started(s: StartedSession, resume?: string, fingerprint?: Promise<string>) {
-    this.keepAgentSession(s.sessionId);
-    if (resume && s.resumed) log("engine", "orchestrator_resumed", { sessionId: s.sessionId });
-    else if (resume) {
-      const why = s.resumeFailed ?? "the agent started a new session";
-      log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
-      // A startup resume keeps the saved chat on screen above the fresh session, which starts with an empty context.
-      if (this.picked === resume) this.dropRestored();
-      this.o.model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
-    }
-    if (!this.o.supervised) return;
-    // Replaces the last session's saved chat.
-    this.session = s.id;
-    this.saveChat();
-    try { this.files.fingerprint.write({ session: s.id, fingerprint: await fingerprint }); }
-    catch (e) { logError("engine", "save_fingerprint", e); }
-  }
-
-  /** The runtime is taking over the session the supervisor kept. It starts none, so the agent's ID is saved here: without it a full restart can't find the chat again. */
-  rejoins(sessionId: string | undefined) { this.keepAgentSession(sessionId); }
-
-  /** The supervisor handed the kept session over, so the chat saves with it from now on. */
-  rejoined(session: string) {
-    this.session = session;
-    this.saveChat();
-  }
-
-  /** Whether the session started with another prompt or other tools than now. False when nothing was saved for it. */
-  async outdated(now?: Promise<string>): Promise<boolean> {
-    const started = this.session && this.files.fingerprint.read(this.session);
-    return !!started && started !== (await now);
-  }
-
-  /** The kept session couldn't be taken over. A new one starts with an empty chat. */
-  dropRestored() {
-    this.o.model.unloadChat(this.restoredItems);
-    this.restoredItems = 0;
-  }
-
-  /** The session is closed for good, so no later start resumes it, even if the next session fails to start. */
-  closed() { this.files.session.remove(); }
-
-  /** /model picked what the orchestrator runs. */
-  pickedModel(pick: SavedPick) { this.files.pick.write(pick); }
-
-  /** Whether to say that the agent has no compact command: once a session, across reloads too. */
-  firstNoCompact(): boolean {
-    if (this.toldNoCompact || (this.session && this.files.noCompact.has(this.session))) return false;
-    this.toldNoCompact = true;
-    if (this.o.supervised && this.session) this.files.noCompact.write(this.session);
+  /** Whether these images can't go to the orchestrator, which the chat is then told. False while it's starting: the turn asks again. */
+  refusesImages(images?: Image[]): boolean {
+    if (!images?.length || !this.live || this.live.images) return false;
+    this.note(`The orchestrator (${this.o.agentName()}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
     return true;
   }
 
+  /** Replaces the session, with a past one if resume names it. Turns wait on ready, so a message sent now goes to the new one. */
+  restartSession(resume?: string) {
+    // The count above the input is the old session's. Compacting goes by it too.
+    this.lastUsed = 0;
+    this.o.model.setTokens(0);
+    this.o.model.setContext(undefined);
+    this.starting = this.starting.then(async () => {
+      this.live?.close();
+      this.live = undefined;
+      this.saved.closed();
+      if (!this.stopped) await this.startSession(resume);
+    });
+  }
+
+  /** /model picked what the orchestrator runs. */
+  pickedModel(pick: SavedPick) { this.saved.pickedModel(pick); }
+
   // Chats
 
-  /** Leaves this chat: keeps it for /resume, then empties it. Nothing saves into the next one until its session starts. */
-  leave() {
-    this.saveChat();
-    this.starting();
-    this.o.model.unloadChat(this.o.model.state.items.length);
-    this.restoredItems = 0;
+  /** Keeps this chat for /resume, then empties it. */
+  leaveChat() { this.saved.leave(); }
+  /** The past chats /resume offers. */
+  pastChats() { return this.saved.past(); }
+  /** Leaves this chat for a past one, by its agent session ID. Undefined, with nothing changed, when it's gone. */
+  switchTo(acp: string) { return this.saved.switchTo(acp); }
+
+  // What the user sent. Each resolves to what the orchestrator said, when its turn ends.
+
+  /**
+   * A message in the chat. Sent while the orchestrator isn't idle, it's a queued message: it waits above the input, later
+   * ones join it, and it goes in the chat when its turn starts. command: it's one of the agent's slash commands.
+   * plan: the plan question it leaves open.
+   */
+  say(text: string, { images, command, plan }: { images?: Image[]; command?: boolean; plan?: string } = {}): Promise<string> {
+    const { model, chunks } = this.o;
+    const held = !this.isIdle();
+    if (!held) { chunks.flush(); model.say(text); }
+    this.setBusy(true);
+    const typed = held ? { typed: text } : {};
+    // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
+    if (command) { this.closeQueued(); return this.turn({ text, images, command, ...typed }); }
+    const shell = model.takeShell();
+    // It joins the last queued message, unless something else was sent from the chat after that.
+    const joins = held ? this.waiting.findLast((q) => q.typed !== undefined && !q.command && !q.closed) : undefined;
+    if (!joins) return this.turn({ text: messagePrompt(text, shell, plan), images, ...typed, ...(held && shell ? { shell } : {}), ...(held && plan ? { plan } : {}) });
+    joins.typed += "\n\n" + text;
+    if (shell) joins.shell = joins.shell ? joins.shell + "\n\n" + shell : shell;
+    // As it is now: one closed since the first message has no note.
+    joins.plan = plan;
+    joins.text = messagePrompt(joins.typed!, joins.shell, joins.plan);
+    if (images?.length) joins.images = [...(joins.images ?? []), ...images];
+    const entry = this.sent.get(joins)!;
+    entry.failed ??= this.startError;
+    this.save();
+    this.showQueued();
+    log("engine", "queued_message_joined", { chars: text.length });
+    return entry.said;
   }
 
-  /** The past chats /resume offers: this agent's, newest first, less the one you're in. */
-  past(): { acp: string; at: number; first: string }[] {
-    return this.pastChats().map(({ acp, at, first }) => ({ acp, at, first }));
+  /** A plan answer or /setup, which the chat shows already. prompt: what the orchestrator gets for it. */
+  shown(prompt: string, { images, plan }: { images?: Image[]; plan?: string } = {}): Promise<string> {
+    this.setBusy(true);
+    this.closeQueued();
+    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell(), plan), images });
   }
 
-  /** Leaves this chat for a past one, by its agent session ID, and puts that on screen. Undefined, with nothing changed, when it's gone. */
-  switchTo(acp: string): { acp: string; first: string } | undefined {
-    const chat = this.pastChats().find((c) => c.acp === acp);
-    if (!chat) return undefined;
-    log("engine", "orchestrator_resume", { sessionId: acp });
-    this.leave();
-    this.o.model.loadChat(chat);
-    this.restoredItems = chat.items.length;
-    this.picked = acp;
-    return chat;
+  /** A reply in a task's thread, which the orchestrator answers there. */
+  reply(taskId: string, prompt: string, images?: Image[]): Promise<string> {
+    this.setBusy(true);
+    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell()), thread: taskId, images });
   }
 
-  // What the next runtime needs
-
-  /** The turns or news waiting for the orchestrator changed. */
-  queued(now: Saved) {
-    // After a quit or a restart there's no runtime to take them over. stop() has saved what's kept.
-    if (!this.o.supervised || (this.ending && this.ending !== "reload")) return;
-    this.files.queue.write(now);
+  /** The user closed the plan question with no answer. It starts no turn: the orchestrator hears in its next one. */
+  dismissed(question: string) {
+    // A message that's still queued was sent with the question open.
+    for (const q of this.waiting) { q.text = q.text?.replace(stillOpen(question), ""); q.plan = undefined; }
+    this.updates.push({ quiet: true, text: `The user dismissed your plan question without answering it. That's neither a yes nor a no, and nothing waiting on it was written. Don't ask it again unless they bring it up. The question:\n${question}` });
+    this.save();
   }
 
+  // What happened in the run
+
+  /** A task or a helper has news. Without wake it goes with the next turn. */
+  news(news: News, wake: boolean) {
+    this.updates.push(news);
+    if (wake) void this.turn(); else this.save();
+  }
+
+  /** The run may be idle. The turn asks as it's sent, and one that finds nothing sends nothing. */
+  runMayBeIdle() { void this.turn(); }
+
+  // Whether it's idle
+
+  /** True when the orchestrator has nothing running, queued or streaming. */
+  isIdle(): boolean { return this.pending === 0 && !this.inTurn && !this.o.model.state.busy; }
+  /** Resolves once isIdle() is true. */
+  idle(): Promise<void> {
+    if (this.isIdle()) return Promise.resolve();
+    return new Promise((r) => this.idlers.push(r));
+  }
+  /** Whether a turn is in hand. */
+  get answering(): boolean { return this.inTurn; }
+
+  // How Orbit ends
+
+  /** A reload has begun. No new turn starts, so the next runtime sends what's queued. */
+  reloadBegins() { this.reloading = true; }
   /** Orbit is ready to reload. */
-  handingOver() { this.saveChat(); }
-
-  /** An event of the session has been dealt with. The supervisor won't send it again, so once a reload has stopped this runtime it's saved at once. */
-  eventHandled() { if (this.ending === "reload") this.saveChat(); }
-
-  /** The runtime is stopping, with this still waiting for the orchestrator. */
-  stop(ending: Ending, waiting: Saved) {
-    this.ending = ending;
-    // Whatever came since the last save, such as the turn's own text, goes to disk before this process exits.
-    if (ending !== "quit") this.saveChat();
-    clearTimeout(this.timer);
-    // A reload's queue was saved as it changed, and the next runtime takes all of it.
-    if (!this.o.supervised || ending === "reload") return;
-    // A restart keeps the messages and commands still queued in the chat, and quiet news: the session it resumes still takes a dismissed question as open. A quit keeps nothing.
-    const turns = ending === "restart" ? waiting.turns.filter((q) => q.typed !== undefined) : [];
-    const news = ending === "restart" ? waiting.news.filter((n) => n.quiet) : [];
-    if (turns.length || news.length) this.files.queue.write({ turns, news });
-    else this.files.queue.remove();
+  handingOver() { this.saved.handingOver(); }
+  /** A restart waits for running turns. No new turn starts until it's cancelled. */
+  restartBegins() { this.restart = Promise.withResolvers(); }
+  /** The restart was cancelled, so the turn it held goes. */
+  restartCancelled() {
+    const held = this.restart;
+    this.restart = undefined;
+    held?.resolve();
   }
 
-  private keepAgentSession(sessionId: string | undefined) {
-    this.acp = sessionId;
-    if (sessionId) this.files.session.write({ sessionId, agent: this.o.settings.agent });
+  /** The runtime is stopping. A reload under a supervisor leaves the session there, with any turn it's running. */
+  stop(ending: Ending) {
+    this.stopped = true;
+    this.saved.stop(ending, this.queueNow());
+    if (!(this.o.supervisor && ending === "reload")) this.live?.close();
   }
 
-  /** What's on screen is saved first, so the list is up to date. */
-  private pastChats(): PastChat[] {
-    this.saveChat();
-    return this.files.chats.read(this.o.settings.agent).filter((c) => c.acp !== this.acp);
+  private note(text: string, tone?: Parameters<Model["notice"]>[1]) { this.o.chunks.flush(); this.o.model.notice(text, tone); }
+  private setBusy(b: boolean) { this.o.model.setBusy(b); this.checkIdle(); }
+  private checkIdle() { if (this.isIdle()) for (const r of this.idlers.splice(0)) r(); }
+  private queueNow(): Saved { return { turns: this.waiting, news: [...this.taken, ...this.updates], running: this.running }; }
+  private save() { this.saved.queued(this.queueNow()); }
+  /** Shows the queued messages above the input, as they stand. */
+  private showQueued() { this.o.model.setQueued(this.waiting.flatMap((q) => q.typed ?? [])); }
+  /** Something else is being sent from the chat: later messages queue behind it, so turns keep the order you sent them. */
+  private closeQueued() { for (const q of this.waiting) if (q.typed !== undefined) q.closed = true; }
+
+  /** Warns when a turn failed on the orchestrator's usage limit. Any other failure is already reported. */
+  private warnLimit(error: unknown) {
+    const limit = limitOf(error);
+    if (limit) { this.o.chunks.flush(); this.o.model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`); }
   }
 
-  private saveChat() {
-    this.o.flush();
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    if (!this.session) return;
-    const chat = this.o.model.chat();
-    this.files.chat.write({ session: this.session, acp: this.acp, ...chat });
-    // Kept per agent session too, so /resume can bring it back. One with nothing from you isn't worth listing.
-    const first = chat.items.find((i) => i.kind === "you");
-    if (this.acp && first?.kind === "you") this.files.chats.write({ acp: this.acp, agent: this.o.settings.agent, at: Date.now(), first: firstLine(first.text), ...chat });
+  /** Queues a turn behind the others. With command, its text is one of the agent's slash commands: it goes alone, and news waits for the next turn. */
+  private turn(queued: Queued = {}): Promise<string> {
+    this.pending++;
+    this.waiting.push(queued);
+    this.save();
+    if (queued.typed !== undefined) this.showQueued();
+    // Read as you send, so a message sent while the orchestrator is still starting gets only the start's own notice.
+    const entry: { said: Promise<string>; failed?: string } = { said: this.queue, failed: queued.text ? this.startError : undefined };
+    this.sent.set(queued, entry);
+    return (entry.said = this.queue = this.queue.then(() => this.run(queued, entry)));
+  }
+
+  /** Takes the turn off the saved queue: it's being sent, or never will be. Its queued message moves to the chat with no pause between, so a reload finds it in one place only. */
+  private leave(queued: Queued) {
+    this.waiting.splice(this.waiting.indexOf(queued), 1);
+    this.taken = [];
+    if (queued.typed === undefined) return;
+    this.o.chunks.flush();
+    this.o.model.say(queued.typed);
+    this.showQueued();
+    log("engine", "queued_message_starts", { chars: queued.typed.length });
+  }
+
+  /** Whether a reload has begun, once the turn has taken its news. The next runtime sends both, since this one no longer waits for the turn to end. */
+  private handedOn(): boolean {
+    if (!this.o.supervisor || !this.reloading) return false;
+    this.updates.unshift(...this.taken.splice(0));
+    return true;
+  }
+
+  /** Runs one turn, once those before it have ended. entry.failed is read late: a message that joins can set it. */
+  private async run(queued: Queued, entry: { failed?: string }): Promise<string> {
+    const { store, engine, inFlight } = this.o;
+    const { thread, command = false } = queued;
+    // Counted as a turn while it may run, so a drain waits for it.
+    let end = inFlight.begin("turn");
+    try {
+      if (this.reloading) return "";
+      if (!queued.text && this.updates.every((u) => u.quiet) && !store.idleWake().length) { this.leave(queued); this.save(); return ""; }
+      const news = command ? [] : this.updates.splice(0);
+      this.taken = news;
+      await this.starting;
+      if (this.handedOn()) return "";
+      if (!this.live) {
+        this.leave(queued);
+        this.save();
+        // The news is gone with the turn and nobody read it, so a spec it held goes to the user.
+        void this.handBack(news, false);
+        if (entry.failed) this.note(`Couldn't start the orchestrator, so it didn't get your message: ${entry.failed}. Fix that, then /reload or restart Orbit.`, "bad");
+        this.setBusy(false);
+        return "";
+      }
+      // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
+      if (queued.images?.length && !this.live.images) { this.leave(queued); this.save(); this.refusesImages(queued.images); this.setBusy(false); return ""; }
+      // A restart waits for running turns only, so this one isn't counted while it holds.
+      if (this.restart) {
+        end();
+        await this.restart.promise;
+        end = inFlight.begin("turn");
+      }
+      // Judged as late as it can be, so work that has started since the wake-up was queued counts.
+      const idle = command ? [] : await engine.idleNow().catch((e) => { logError("engine", "judge_idle", e); return []; });
+      // The news of what just stopped goes with it, so its own wake-up finds none left.
+      if (idle.length) news.push(...this.updates.splice(0));
+      // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the turn and its news.
+      const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await this.movesOf(u.task) : "")));
+      if (this.handedOn()) return "";
+      // From here to the prompt nothing waits, so a reload finds the turn either queued or running.
+      // An idle wake-up another prompt has given already, or work has started since.
+      if (!queued.text && !idle.length && news.every((u) => u.quiet)) { this.updates.unshift(...news); this.leave(queued); this.save(); return ""; }
+      if (idle.length) {
+        lines.push(idleText(idle, !!store.planQuestion()));
+        store.dropIdleWake(idle);
+        log("engine", "idle_told", { tasks: idle.map((w) => w.id) });
+      }
+      this.setBusy(true);
+      this.inTurn = true;
+      // A reply in a task's thread answers in that thread. Everything else, wake-ups included, answers in the chat (ADR 0016).
+      this.routed = thread;
+      this.said = "";
+      this.leave(queued);
+      // A compact is a command turn, so its text and tools stay out of the chat. Saved, so a reload keeps them out.
+      const compact = command && queued.text === COMPACT;
+      const before = this.lastUsed;
+      this.compacting = compact;
+      this.running = { thread, ...(compact ? { compact } : {}) };
+      this.save();
+      for (const u of news) if (u.helper) this.o.told(u.helper);
+      const header = lines.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
+      // Read now, so a change by another repo's orchestrator or by hand is picked up. A command goes exactly as typed.
+      const memory = command ? undefined : readMemory(this.o.repo, this.o.home);
+      const remind = memory === undefined || memory === this.memoryGiven ? "" : memoryUpdate(memory) + "\n\n";
+      const where = this.routed ? `Your answer goes in ${this.routed}'s thread. ` : "";
+      this.metered = false;
+      // A failed prompt is already in the debug log. The turn just ends.
+      let ended = false;
+      await this.live.prompt(remind + header + (queued.text ?? where + wakeUp(news.filter((u) => !u.quiet), idle)), queued.images, { command })
+        .then(() => {
+          ended = true;
+          // Only now: a prompt that failed may not have given it.
+          if (memory !== undefined) this.memoryGiven = memory;
+          // A slash command may run no model, so it has no tokens to report.
+          return this.metered || command ? undefined : engine.unmetered(this.o.settings.agent, "run");
+        }, (e) => this.warnLimit(e));
+      // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
+      if (this.o.supervisor && this.stopped && this.reloading) return "";
+      // A compaction may drop the memory from the session's context.
+      if (command && queued.text?.split(/\s/)[0] === COMPACT) this.memoryGiven = undefined;
+      // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
+      await this.handBack(news, ended);
+      this.compacting = false;
+      const said = this.endTurn();
+      if (compact && ended) this.note(`Compacted the orchestrator's context (${Math.round(before / 1000)}k tokens).`);
+      if (!command) this.maybeCompact();
+      return said;
+    } finally { this.pending--; end(); this.checkIdle(); }
+  }
+
+  /** Ends the turn in hand, and returns what the orchestrator said in it. */
+  private endTurn(): string {
+    this.inTurn = false;
+    this.running = undefined;
+    const said = this.said;
+    this.o.chunks.flush();
+    if (this.routed) { this.o.model.threadEnd(this.routed); log("tui", "thread_answer", { chars: said.length }, this.routed); }
+    this.routed = undefined;
+    this.setBusy(false);
+    this.save();
+    return said;
+  }
+
+  /** The moves a task allows, to end its line in an update. A task that can't be read gets none, and the update still goes. */
+  private async movesOf(id: string): Promise<string> {
+    try {
+      const task = await this.o.store.load(id);
+      return task ? movesText(task) : "";
+    } catch (e) {
+      logError("engine", "moves_of", e, id);
+      return "";
+    }
+  }
+
+  /** The news's tasks whose spec the orchestrator still holds as its turn ends. A turn that read them and ended without a call approves them. Without one (read: false), they go to the user. */
+  private handBack(news: News[], read: boolean) {
+    const { engine } = this.o;
+    return Promise.all([
+      engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : [])), read).catch((e) => logError("engine", "spec_turn_ended", e)),
+      // A stopped task it was handed, and left where it was, gets its card.
+      engine.stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : []))).catch((e) => logError("engine", "stopped_turn_ended", e)),
+    ]);
+  }
+
+  /** After a turn: past orchestrator.compactAtTokens, queues the agent's own compact command as a turn of its own. */
+  private maybeCompact() {
+    const { compactAtTokens: limit, agent } = this.o.settings;
+    if (!limit || !this.live || this.o.demo || this.lastUsed <= limit || this.stopped || this.reloading) return;
+    if (!this.canCompact) {
+      if (this.saved.firstNoCompact()) this.note(`${agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAtTokens to 0 to turn this off.`);
+      return;
+    }
+    log("tui", "orchestrator_compact", { used: this.lastUsed, compactAtTokens: limit });
+    void this.turn({ text: COMPACT, command: true });
+  }
+
+  private onEvent = (e: ClientEvent) => {
+    const { model, chunks, store, demo } = this.o;
+    // The thread the turn in hand answers in. Anything else goes to the chat.
+    const thread = this.inTurn ? this.routed : undefined;
+    // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
+    const shown = this.saved.restored && e.seen && !thread;
+    if (this.compacting && (e.kind === "text" || e.kind === "tool")) return;
+    if (e.kind === "text") {
+      this.said += e.text;
+      // A replay lands as it did, and the chunks before it first. Only live chunks are joined.
+      if (e.seen) chunks.flush();
+      const put = (key: string, apply: (text: string) => void) => (e.seen ? apply(e.text) : chunks.add(key, e.text, apply));
+      if (thread) put("thread:" + thread, (text) => model.threadStream(thread, text));
+      else if (!shown) put("chat", (text) => model.stream(text));
+    } else if (e.kind === "tool") {
+      chunks.flush();
+      if (thread) {
+        if (!this.toolsSeen.has(e.id)) { this.toolsSeen.add(e.id); model.threadBreak(thread); }
+        model.feed(thread, { kind: "tool", id: e.id, title: e.title, status: e.status });
+      } else if (!shown) model.tool(e.id, e.title, e.status);
+    } else if (e.kind === "tokens") {
+      this.metered = true;
+      // A replay of one already counted.
+      if (demo || e.seen) return;
+      const tokens = { input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 };
+      if (!this.compacting && !thread) model.replyTokens(counted(tokens));
+      try { store.addOrchestratorTokens(tokens); } catch (err) { logError("engine", "orchestrator_tokens", err); }
+    } else if (e.kind === "usage") {
+      if (demo) return;
+      // The rule's tokens are what's in the context window now, not the run's total, which store keeps for budgets and orbit summary.
+      model.setTokens(e.used);
+      this.lastUsed = e.used;
+      if (!(e.size > 0)) return;
+      this.sized = true;
+      model.setContext(Math.round((e.used / e.size) * 100));
+    } else if (e.kind === "done") {
+      chunks.flush();
+      this.setBusy(false);
+      // Fails closed: no size, no context part on the rule, and the chat says why.
+      if (!demo && !e.seen && !this.sized && !this.toldUnsized) { this.toldUnsized = true; this.note(`${this.o.settings.agent} doesn't report its context size, so Orbit can't show how full it is.`); }
+    } else if (e.kind === "commands") {
+      this.canCompact = e.commands.some((c) => c.name === "compact");
+      model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Orbit's
+    } else if (e.kind === "error") {
+      chunks.flush();
+      if (!shown) this.note("Orchestrator error: " + e.message, "bad");
+      this.setBusy(false);
+    }
+    this.saved.eventHandled();
+  };
+
+  private startSession(resume?: string): Promise<void> {
+    const { repo, home, settings, instructions } = this.o;
+    this.startError = undefined;
+    this.saved.starting();
+    // Read as each session starts, so a preference saved since Orbit launched is in it.
+    const memory = readMemory(repo, home);
+    return this.o.start({
+      resume,
+      cwd: repo,
+      agent: settings.agent,
+      model: settings.model,
+      effort: settings.effort,
+      role: "orchestrator",
+      instructions: `${instructions}\n\n${memoryInstructions(memory)}`,
+      // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
+      access: "read-only",
+      owned: [],
+      guardRole: "orchestrator",
+      // Your hooks still load, but without the terminal's identity, so none can rename or act on Orbit's tab.
+      headless: true,
+      ...this.o.access(),
+      onEvent: this.onEvent,
+    }).then(async (s) => {
+      if (this.stopped) return s.close();
+      this.live = s;
+      // A resumed session holds whatever it was given before, so it gets the memory again.
+      this.memoryGiven = s.resumed ? undefined : memory;
+      this.o.sessionChanged();
+      await this.saved.started(s as Partial<ClientSession>, resume, this.o.fingerprint());
+    }).catch((e) => { logError("acp", "start_orchestrator", e); this.startError = String(e); this.note("Couldn't start the orchestrator: " + String(e), "bad"); });
+  }
+
+  /** Takes over the session the supervisor kept, so it keeps its context. */
+  private async adopt({ session, meta, turn, commands, sessionId }: SessionInfo): Promise<void> {
+    const supervisor = this.o.supervisor!;
+    if (commands) this.onEvent({ kind: "commands", commands });
+    this.saved.rejoins(sessionId);
+    // What the supervisor kept arrives through onEvent, some of it before attach returns.
+    this.live = supervisor.attach(session, this.onEvent, (ended, error) => { if (ended === turn) { this.warnLimit(error); this.rejoined.resolve(); } });
+    this.o.sessionChanged();
+    log("engine", "orchestrator_rejoined", { session, turn });
+    try {
+      // The answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has all arrived.
+      await supervisor.setMeta(session, meta);
+      this.saved.rejoined(session);
+      if (turn === undefined) this.rejoined.resolve();
+      if (await this.saved.outdated(this.o.fingerprint())) this.note(CHANGED);
+    } catch (e) {
+      logError("acp", "rejoin_orchestrator", e);
+      this.live?.close();
+      this.live = undefined;
+      this.saved.dropRestored();
+      this.rejoined.resolve();
+      await this.startSession();
+    }
   }
 }
