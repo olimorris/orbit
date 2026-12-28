@@ -46,7 +46,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 - Same agent but no `setOption`, or setting it fails: a fresh orchestrator session, as `/new` starts one, with the pick.
 - Another agent: always a fresh session on it.
 
-The pick is applied to the runtime's orchestrator settings and saved to `orchestrator-pick.json`. No config file is written.
+The pick is applied to the runtime's orchestrator settings, and the **Orchestrator conversation** saves it to `orchestrator-pick.json`. No config file is written.
 
 ### A task's workers and reviewers
 
@@ -79,6 +79,8 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | A task's wait for a usage limit | `limited` in the task's `task.json`, and what its worker or spec agent was on in `waited.json`. A full restart keeps both as well |
 | How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
 
+The **Orchestrator conversation** (`Conversation` in `src/orchestrator/conversation.ts`) owns `chat.json` and every `orchestrator-*` file and folder in `.orbit/state/`. `startRuntime` creates one and says what happened, such as a session starting or Orbit stopping. The conversation decides what to save and when. Without a supervisor it writes only the session ID and the `/model` pick. The turn queue itself is still in `src/runtime.ts`, which hands over its contents to save.
+
 The new child shows the saved chat only when it takes over that same session. It then ignores replayed events the old child already had (`seen`), so nothing shows twice. A new session replaces the file.
 
 ### What survives a restart
@@ -90,17 +92,17 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
 | The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
-| Your **Queued messages** and the agent's slash commands among them | `orchestrator-queue.json`. As a committed restart stops, `Runtime.stop` leaves only these and `quiet` news in it: thread replies, plan answers, `/setup` and other news go. A quit deletes the file |
+| Your **Queued messages** and the agent's slash commands among them | `orchestrator-queue.json`. As a committed restart stops, `Conversation.stop` leaves only these and `quiet` news in it: thread replies, plan answers, `/setup` and other news go. A quit deletes the file |
 | Every past orchestrator chat | `.orbit/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new` and `/resume <n>` save the chat they leave first |
 | Every line sent from the chat | `.orbit/state/prompts.jsonl`, one JSON string per line, as typed. That includes `!` and `/` lines, and `/mcp`'s arguments. A line that repeats the newest isn't saved again, and a pasted image or long text is only its placeholder. `orbit reset` leaves it. The demo saves none |
 
-`session.ts` saves nothing itself. It reports `AgentSession.sessionId`, and the engine and runtime write the IDs when a session starts. A session closed for good (a task done or dropped, a seat replaced, `/new`) removes its ID. Quitting keeps them: `Engine.closeAll` sets a flag first, and marks each seat with a turn in hand `cutOff`.
+`session.ts` saves nothing itself. It reports `AgentSession.sessionId`, and the engine and the **Orchestrator conversation** write the IDs when a session starts. A session closed for good (a task done or dropped, a seat replaced, `/new`) removes its ID. Quitting keeps them: `Engine.closeAll` sets a flag first, and marks each seat with a turn in hand `cutOff`.
 
-On start with no live supervisor sessions, `Engine.resume` keeps each task's seat IDs (the rest of `step.json` is cleared as before) and the engine starts its stage sessions again as it always did. `openSession` finds the saved seat by its name, and passes the ID as `SessionOptions.resume` only when the agent and stage are the same. The runtime does the same for the orchestrator, when the saved agent is the configured one. A rejoin after a reload starts no session, so `adopt` saves the held session's agent ID (from the supervisor's `welcome`) to `orchestrator-session.json` and as the chat's `acp`. Without that, the chat is saved with no agent session and a full restart can't show it.
+On start with no live supervisor sessions, `Engine.resume` keeps each task's seat IDs (the rest of `step.json` is cleared as before) and the engine starts its stage sessions again as it always did. `openSession` finds the saved seat by its name, and passes the ID as `SessionOptions.resume` only when the agent and stage are the same. `Conversation.restoreChat` picks the orchestrator's session to resume the same way, when the saved agent is the configured one. A rejoin after a reload starts no session, so `adopt` in the runtime calls `Conversation.rejoins`, which saves the held session's agent ID (from the supervisor's `welcome`) to `orchestrator-session.json` and as the chat's `acp`. Without that, the chat is saved with no agent session and a full restart can't show it.
 
 `launch()` then sends `session/resume` instead of `session/new`, with the options a new session gets: cwd, MCP servers (the new `/stage/<token>` link and port), system prompt, model, effort and mode. Resume is a baseline method of ACP v2, so an agent that advertises session capabilities has it. A v1 agent has it when it advertises `sessionCapabilities.resume`. `session.ts` is the only code that reads capabilities. The SDK has no helper, so it sends the request and attaches the session with `ClientContext.attachSession`. History isn't replayed.
 
-If the agent can't resume, or `session/resume` fails, a fresh session starts, with `AgentSession.resumeFailed` saying why. The engine puts one line in the task's thread ("Couldn't resume the worker's session: <reason>. Started a fresh one.") and the runtime one in the chat for the orchestrator. The orchestrator's old chat stays on screen above that line. Both are logged too (`engine` `session_resume_failed`, `orchestrator_resume_failed`). A resume that worked logs `acp` `session_resumed` with the ID.
+If the agent can't resume, or `session/resume` fails, a fresh session starts, with `AgentSession.resumeFailed` saying why. The engine puts one line in the task's thread ("Couldn't resume the worker's session: <reason>. Started a fresh one.") and `Conversation.started` one in the chat for the orchestrator. The orchestrator's old chat stays on screen above that line. Both are logged too (`engine` `session_resume_failed`, `orchestrator_resume_failed`). A resume that worked logs `acp` `session_resumed` with the ID.
 
 A seat whose turn the restart cut off gets one prompt in the resumed session: "Orbit restarted during your last turn. Carry on from where you were.", then what the step would send anyway. The step runs as usual, so its hand-in, checks and review follow. A seat with no turn running gets just the step's prompt. A reload takes live sessions over and resumes nothing.
 
@@ -539,7 +541,8 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | Helpers | `src/helpers/helpers.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The orchestrator's turns and Wake-ups | `src/runtime.ts` |
-| What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts` |
+| The orchestrator's saved chat and state files | `src/orchestrator/conversation.ts` |
+| What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts`, `src/orchestrator/` |
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
