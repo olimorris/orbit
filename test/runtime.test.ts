@@ -536,6 +536,29 @@ test("a send-back shows one line in the chat, and the thread keeps the note", as
   expect(answer()).toEqual(["the orchestrator sent back: Use tabs.\nThen run the tests."]);
 });
 
+test("a send-back says the worker is starting when a queue pass already under way started it", async () => {
+  const { r, chat } = await waitingOnYou();
+  const pump = r.engine.pump.bind(r.engine);
+  // Puts another pass ahead of the send-back's own, after the task is saved as queued.
+  spyOn(r.engine, "pump").mockImplementation((id) => { void pump(); return pump(id); });
+  await r.engine.sendBack("T34", "Use tabs.");
+  expect(chat()).toEqual(["The orchestrator sent T34 back. A worker is starting."]);
+});
+
+test("a send-back of a task that has to wait says what it waits for", async () => {
+  const { r, chat, dir } = await waitingOnYou({ after: ["T1"] });
+  await new TaskStore(dir).save({ id: "T1", title: "b", stage: "build", status: "blocked", owned: ["b.ts"] });
+  await r.engine.sendBack("T34", "Use tabs.");
+  expect(chat()).toEqual(["The orchestrator sent T34 back. It's queued: waiting for T1 to finish."]);
+});
+
+test("a send-back of a task that didn't start and has no waiting note says only that it's queued", async () => {
+  const { r, chat } = await waitingOnYou();
+  spyOn(r.engine, "pump").mockImplementation(async () => false);
+  await r.engine.sendBack("T34", "Use tabs.");
+  expect(chat()).toEqual(["The orchestrator sent T34 back. It's queued."]);
+});
+
 test("an overrule says so once in the chat, without the reason", async () => {
   const { r, chat, answer } = await waitingOnYou({ stage: "review", status: "needs-you" });
   // The other reviewer still wants changes, so the task stays where it is.

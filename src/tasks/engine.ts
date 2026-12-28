@@ -879,10 +879,12 @@ export class Engine {
     const pumped = this.pump(task.id);
     // resume() queues tasks with no message, and pump() waits for resume(), so waiting here would never end.
     if (said === false && this.resuming) return;
-    const started = await pumped;
+    // A pass already under way may have started it first, and then ours reports that it started nothing.
+    const started = (await pumped) || this.active.has(task.id);
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
-    const why = started ? starting : `It's queued: ${note?.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.`;
+    const queued = note ? `It's queued: ${note.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.` : "It's queued.";
+    const why = started ? starting : queued;
     this.on.notice([said ?? `Retrying ${task.id}.`, why].filter(Boolean).join(" "));
   }
 
