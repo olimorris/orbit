@@ -1,28 +1,129 @@
 # Troubleshooting
 
-## Restarts and outside errors
+A blocked task shows in Needs you. Open its thread to read why it stopped. Fix the cause, then press `a` to retry or `r` to drop it.
 
-Quit Orbit, or lose it to a crash, and the next start carries on every task that was running, from the stage it was at. A spec is drafted again, a build or review is queued again, with a new worker in the same worktree, and a merge runs again. The task's thread says it carried on.
-
-A network, agent or GitHub error doesn't block a task at once. Orbit runs the stage again after 30 seconds, then 60, then 120. The task's thread gets a line each time, such as `GitHub error, trying again in 30s (1 of 3): <message>`. These retries use no send-back, fix round or review. If the last one fails, the task blocks and says how often Orbit tried. A reviewer that still can't start goes to the review stage's `fallback` instead, when one is set. An error during a review turn isn't waited out: it's a failed try, and the reviewer gets one more. A halt or a drop stops the retries. A task's own failures, such as failed checks, a merge conflict or a spent budget, aren't retried.
-
-When a frame can't be drawn, the last good one stays on screen and Orbit tries again by itself, waiting longer each time it fails. The error is in `.orbit/state/log.jsonl`, as a `tui` line with the event `error`.
-
-## The spec agent and your checkout
-
-The spec agent runs in your checkout. The spec step fails if files change there or HEAD moves during its turn, even when the change is yours. Orbit leaves your files as they are. Its own update of your base branch after a merge doesn't count, even if Orbit reloads during the turn.
+If the thread doesn't explain it, run `orbit doctor` to check your setup. `.orbit/state/log.jsonl` records every session, tool call, check and git command.
 
 ## An agent stuck in a loop
 
-Orbit watches each stage agent's tool calls. If an agent makes the same call (same tool, same input) a 4th time, Orbit interrupts its turn and tells it to try something else. At the 8th, Orbit stops the stage and blocks the task. The thread says which call repeated and how often, such as `The reviewer ran "bun test" 8 times with the same input, so Orbit stopped the review stage.` Retry the task once you've seen why. A file edit resets the counts, so running tests again after a change never trips it.
+> The worker ran "bun test" 8 times with the same input, so Orbit stopped the build stage.
+
+**Why.** The agent kept making the same call and changed no file in between. At the 4th identical call, Orbit interrupted it and told it to try something else. At the 8th, Orbit stopped the stage.
+
+**What to do.** Run the call yourself to see what the agent saw. Fix what it was stuck on, then retry. Running tests again after an edit doesn't count, because an edit resets the count.
 
 ## An agent that hangs or stops
 
-- A start that takes more than 2 minutes fails.
-- A turn where the agent sends nothing for 30 minutes is stopped, and the task blocks with that reason.
-- A turn that ends with `refusal`, `max_tokens` or `max_turn_requests` fails and names the reason.
-- When an agent crashes, the error carries the end of its stderr. `.orbit/state/log.jsonl` has it too.
+> The agent didn't start within 2 minutes.
+
+**Why.** The agent took too long to get going. A problem with its login or adapter can cause this.
+
+**What to do.** Run `orbit doctor`, fix what it reports, then retry.
+
+> The agent sent nothing for 30 minutes, so Orbit stopped the turn.
+
+**Why.** The agent hung, or it ran one command that printed nothing for that long.
+
+**What to do.** Look at the last tool call in the thread, then retry.
+
+> The agent stopped: it hit its output token limit (max_tokens).
+
+**Why.** The agent ended its own turn. The other two reasons are `it refused the request (refusal)` and `it hit its limit on model requests in one turn (max_turn_requests)`.
+
+**What to do.** Retry. If it stops the same way, give the task another model with [`/model`](tasks-and-threads.md#changing-the-model-for-a-task), or ask the orchestrator to split it into smaller tasks.
+
+> The agent's connection closed.
+
+**Why.** The agent crashed. Anything it printed as it went down follows, under `The agent's stderr:`.
+
+**What to do.** Nothing at first: Orbit [tries again](#restarts-and-outside-errors) by itself. If the task then blocks, the printed error is the place to start.
+
+## Restarts and outside errors
+
+### An error Orbit tries again
+
+> GitHub error, trying again in 30s (1 of 3): ...
+
+**Why.** The problem came from outside the task. The line starts with `Network error`, `Agent error` or `GitHub error`. Orbit runs the stage again after 30 seconds, then 60, then 120. These tries don't use up the task's fix rounds, reviews or send-backs.
+
+**What to do.** Wait. If the last try fails too, the task blocks and its message ends with `Orbit tried again 3 times before blocking.` Check your connection, `gh auth status` and the agent's service, then retry.
+
+Orbit doesn't do this for the task's own failures, such as failed checks, a merge conflict or a spent budget. An error in the middle of a review isn't waited out either: the reviewer gets one more try straight away.
+
+### After Orbit quits or crashes
+
+> Orbit closed while this was at build. It carried on from there.
+
+**Why.** Quitting or a crash stops the agents, but each task is saved. When you start Orbit again, every task that was working starts its stage again:
+
+- A spec is drafted again.
+- A build or review joins the queue again, in the same worktree with the edits made so far.
+- A merge runs again.
+
+**What to do.** Start Orbit again in the same repo. Blocked tasks and questions still wait for you. If you'd run `orbit halt`, nothing carries on until `orbit halt --lift`.
+
+## The spec agent and your checkout
+
+> The spec agent is read-only, but src/app.ts changed in your checkout during its turn. Orbit left your files as they are. Check them, then retry.
+
+> The spec agent is read-only, but HEAD in your checkout moved from 1a2b3c4 to 5d6e7f8 during its turn. This may be your own commit or pull, or a hook. Check it, then retry.
+
+**Why.** The spec agent reads your checkout, and it isn't allowed to change it. Orbit can't tell your edit, commit or pull from the agent's, so any of them fails the step.
+
+**What to do.** Check that the change is yours, then retry. To keep working while specs are drafted, use a second clone or worktree. Orbit's own update of your base branch after a merge doesn't count.
+
+## A usage limit
+
+> Claude is out of quota until 19:54
+
+**Why.** The agent's account has hit its usage limit. When the agent gives no time, the task blocks with a message that starts `Claude usage limit:`.
+
+**What to do.** See [Usage limits](agents.md#usage-limits).
+
+## Config that stops Orbit launching
+
+> .orbit/config.json: budget.run is "20m". It must be a number of 0 or more.
+
+**Why.** Orbit won't guess at a setting that decides who runs, what merges or what you spend. It prints every problem of this kind and exits. These stop it:
+
+- an agent name Orbit doesn't know, in any role
+- a `lifecycle:`, `lifecycles:` or `workflows:` block that breaks a rule, or `lifecycle:` or `lifecycles:` next to `stages:` or `merge:`
+- a `smallTasks` under `stages.spec` that isn't `true` or `false`
+- a bad `commits`, `proof`, `autonomy` or `budget`
+
+**What to do.** Fix the file and key it names, then start Orbit again. `orbit doctor` lists the same problems.
+
+> Orbit didn't start (exit 1). The error is above. Your agents are still running.
+
+**Why.** A config file that isn't valid YAML or JSON causes this. The error above the message says where it breaks.
+
+**What to do.** Fix the file, then press Enter to try again.
 
 ## Config entries Orbit skips
 
-Orbit skips a badly shaped entry and carries on: a `postMerge`, `taskDone` or `taskBlocked` hook that isn't a command or a list of them, a `maxReviews` that isn't a whole number above 0, a `done.checkRetries` that isn't a whole number of 0 or more, a `shared`, `done.docs` or `owned.alsoEditable` that isn't a list of paths, a bad MCP server (in `mcpServers` too, where `roles` must be a list of the role names and unknown names are ignored), a bad `skills` or `models` entry, an `orchestrator.agentMcpServers` or `orchestrator.useRelevantSkills` that isn't `true` or `false` (it's off), or an `orchestrator.compactAt` that isn't a whole number of 0 or more (it's `120000`). `orbit doctor` warns about each, and the chat says so at launch. A bad `worktreeSetup` is skipped without a warning.
+> .orbit/workflow.yaml: done.checkRetries isn't a whole number, 0 or above, so it's 1.
+
+**Why.** The entry has the wrong shape, but Orbit can run without it. The chat says so in red at launch, and `orbit doctor` warns about it.
+
+**What to do.** Fix the entry, then `/reload`. Until then, Orbit uses this instead:
+
+| Bad entry | What Orbit uses |
+| --- | --- |
+| `hooks.taskDone`, `hooks.taskBlocked` | No hook |
+| `hooks.postMerge` | The built-in one |
+| `maxReviews` on a review stage, `done.checkRetries`, `orchestrator.compactAt` | The default |
+| `shared`, `done.docs` | The default for something that isn't a list. In a list, only the bad entries are skipped |
+| `owned.alsoEditable` | An empty list. In a list, only the bad entries are skipped |
+| An entry in `mcpServers`, `orchestrator.mcpServers`, `skills`, `plugins` or `models` | The rest of the list. An unknown role is ignored, and the entry stays |
+| `orchestrator.agentMcpServers`, `orchestrator.useRelevantSkills` | Off |
+| `tui.icons`, `tui.keys` | The default for that icon or key |
+| `editor` | `$EDITOR` |
+| `writeFolders` | The folders that are written in full |
+
+A bad `hooks.worktreeSetup` is skipped with no warning. If new worktrees aren't set up, check that it's a command or a list of commands.
+
+## The screen stops updating
+
+**Why.** Orbit couldn't draw a frame, so the last good one stays up. It keeps trying by itself.
+
+**What to do.** Give it a few seconds. If it stays stuck, look in `.orbit/state/log.jsonl` for a `tui` line with the event `error`, then quit and start Orbit again. Your tasks carry on.

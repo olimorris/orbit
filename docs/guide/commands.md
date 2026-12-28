@@ -1,39 +1,102 @@
 # Commands
 
+Run these from your repo's root. `orbit help` prints the same list.
+
 | Command | What it does |
 | --- | --- |
 | `orbit` | Open the TUI |
-| `orbit --demo [heavy] [halted\|spent\|reloading\|outdated]` | Open the TUI with sample tasks. Nothing runs. See [First run](getting-started.md) |
-| `orbit init` | Write a starting `workflow.yaml` and `config.json`. `workflow.yaml` is a copy of `~/.config/orbit/workflow.yaml` when it exists, else the built-in template. `--lifecycle` writes the stages as a [`lifecycle:`](lifecycles.md#your-own-lifecycle) list. `--lifecycles` writes two [named lifecycles](lifecycles.md#several-lifecycles), `feature` and `bugfix`. `--force` overwrites |
-| `orbit doctor` | Check git, the remote, `gh`, your agents, adapter versions, logins and config. Prints only the warnings and failures, each with its fix. When all pass, one line: `✓ 14 checks passed`. Exits 1 on a failure. `--all` lists every check, passed ones too, grouped. See below |
-| `orbit config` | Draw the lifecycle and say what it means. `--verbose` adds every setting and where it came from. Changes nothing. See below |
+| `orbit --demo [state] [heavy]` | Open the TUI with sample tasks. Nothing runs. See [The demo](#the-demo) |
+| `orbit init` | Write a starting `workflow.yaml` and `config.json`. See [Init](#init) |
+| `orbit doctor [--all]` | Check your setup, and say how to fix what's wrong. See [Doctor](#doctor) |
+| `orbit config [--verbose]` | Draw the lifecycle and say what it means. See [Config](#config) |
 | `orbit halt` | Stop the run and turn merging off. Tasks it stops wait in Queued. `--lift` (or `--off`) undoes it, and they carry on |
-| `orbit reset` | Remove task worktrees, local task branches and task state, after you confirm. `--yes` skips the question. See below |
-| `orbit budget reset` | Count the run budget from now. See below |
-| `orbit prune` | Remove old done and dropped tasks, after you confirm. `--days N` sets the age and `--yes` skips the question. See below |
-| `orbit summary` | Print the morning summary |
-| `orbit run <name> <PR number or URL>` | Run a named workflow on one PR. See [Named workflows](named-workflows.md) |
-| `orbit serve` and the commands that drive it, such as `orbit restart` | See [Headless](headless.md) |
+| `orbit summary` | Print the morning summary: PRs in review order, what's blocked and the tokens spent |
+| `orbit run <name> <PR number or URL>` | Run a [named workflow](named-workflows.md) on one PR. Exits 0 when approved, 3 when a reviewer wants changes and 1 when it couldn't finish |
+| `orbit budget reset` | Count the run budget from now. See [Budget reset](#budget-reset) |
+| `orbit reset [--yes]` | Remove every task, worktree and task branch. See [Reset](#reset) |
+| `orbit prune [--days N] [--yes]` | Remove old done and dropped tasks. See [Prune](#prune) |
 | `orbit help` (or `--help`, `-h`) | Print the commands |
-| `orbit --version` (or `-v`) | Print Orbit's version, and in a clone the short commit it runs from, such as `orbit 0.0.0 (225955c)` |
+| `orbit --version` (or `-v`) | Print Orbit's version. In a clone, it adds the commit it runs from, such as `orbit 0.0.0 (225955c)` |
 
-There's also `orbit hook pre-tool-use --owned <paths> --role <role>`. Orbit's guard for Claude runs it. You never do.
+To run Orbit with no TUI, use `orbit serve`. Drive it with `say`, `status`, `thread`, `chat`, `decide`, `reply`, `lifecycle`, `wait`, `stop`, `reload` and `restart`. [Headless](headless.md) covers them all, with their flags and exit codes.
 
-`orbit doctor` is health only. A check that can fail is there: git, the remote, `gh`, logins, adapters, each role's probe, required checks and the config files. It warns when squash merging is off in the GitHub repo, as the base branch then gets no conventional commit per task, and when the repo path is too long for `orbit serve`'s socket. A line that only reports a value is in `orbit config`.
+## The demo
 
-Doctor also says whether each agent takes MCP servers over http and stdio. Without http it fails, because Orbit's own tools reach an agent over http. Without stdio it warns, because only your own stdio MCP servers need it. For each agent, it says which adapter runs and its version. See [Agents and logins](agents.md#agents-and-logins).
+`orbit --demo` on its own shows a normal run. Add one state to see another:
 
-`orbit config` shows what Orbit will actually use, after the defaults, your autonomy level and both config files are merged. It draws each lifecycle as boxes joined by `→`, one per stage in order. Each box says who runs the stage (`agent/model`, the reviewer count for a review stage, `merge gate` for merge), what passes it (the check count, and `up to N reviews` for a review) and who moves it on (`auto`, `you approve`, `orchestrator decides`, and for merge `you merge` or `auto or you`). An arrow runs from each review back to the nearest build before it: that is where a failed review sends the task. A repo with `lifecycles:` gets one titled diagram per lifecycle, with the default marked. When the boxes don't fit the terminal, they stack, joined by `↓`. A few short plain lines follow, written by code from the resolved config: who approves specs, each stage's check count, the reviewer count and most review rounds, and when a PR merges by itself or waits for you. Long lists show as counts. That is all the plain command prints. `orbit config --verbose` adds the groups after it: Roles (each role's agent, model and effort), Autonomy (the level, then each switch it sets), Lifecycles, Merge policy, Commit format and Other settings (keep awake, MCP servers, workers, budgets, check timeouts and the like). Each value says where it came from: the default, the autonomy level, `.orbit/workflow.yaml`, `.orbit/config.json` or your personal `~/.config/orbit/config.json`. Your personal file wins over the repo's. Colour is off under `NO_COLOR` or with no terminal, and the diagram still reads. It starts no agent. If the config doesn't load, it prints the error and exits 1. It never writes a file and needs no running Orbit.
+| State | What you see |
+| --- | --- |
+| `halted` | The header after `orbit halt` |
+| `spent` | The header once the run budget is spent |
+| `reloading` | The header during a reload |
+| `outdated` | The header when Orbit needs a full restart |
+| `lifecycles` | A repo with [several lifecycles](lifecycles.md#several-lifecycles) |
 
-`orbit reset` gives the repo a clean start. It lists what it removes, then asks you to type `yes`. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing. It removes task worktrees, local task branches (`orbit/t<n>-...`), task state, the orchestrator's token total, the logs and the budget baseline. It keeps knowledge notes, the roadmap, the config and everything on the remote. It refuses while Orbit runs in the repo.
+`heavy` is the worst case: 32 tasks, long titles and full threads. It works alone or with a state, such as `orbit --demo halted heavy`.
 
-`orbit budget reset` asks nothing. It prints the counted total before and after. It works while Orbit runs: a running Orbit picks up the new baseline within 2 seconds and starts the tasks that were waiting on the budget.
+## Init
 
-`orbit prune` removes done and dropped tasks older than `--days N`, with the worktree and local task branch (`orbit/t<n>-...`) each recorded. The default is `pruneAfterDays`, else 30. A task's age is the time since its `task.json` last changed.
+`orbit init` writes `.orbit/workflow.yaml` and `.orbit/config.json`. If you have a `~/.config/orbit/workflow.yaml`, it copies that. Otherwise it uses a built-in template.
 
-- It lists what it removes and asks you to confirm. `--yes` skips the question. With no terminal and no `--yes`, it removes nothing and exits 1. It refuses while Orbit runs in the repo.
-- A merged task's local branch is already gone, since Orbit deletes it when the PR merges. Its `origin/` entry goes too, once the branch is gone from the remote. So prune removes the branches left, such as a dropped task's.
-- A done task that an unfinished task lists in `after` stays, and so does one with a warning you haven't dismissed.
-- It never touches PRs, the remote, the roadmap, knowledge notes or the log.
-- On start, `orbit` and `orbit serve` do the same with no question, for tasks older than [`pruneAfterDays`](configuration.md#settings) in your personal `config.json`. The default is 30, and `0` turns it off.
-- Task IDs are never reused. Orbit keeps the last one in `.orbit/state/next-task-id`, and `orbit reset` clears it.
+- `--lifecycle` writes the stages as a [`lifecycle:`](lifecycles.md#your-own-lifecycle) list, so you can add or reorder them.
+- `--lifecycles` writes two [named lifecycles](lifecycles.md#several-lifecycles), `feature` and `bugfix`.
+- `--force` overwrites both files. Without it, init refuses when either exists.
+
+Both lifecycle flags use the built-in template, never your personal file.
+
+## Doctor
+
+`orbit doctor` checks git, the remote, `gh`, your config files, and each agent's login, adapter and role. It prints only the warnings and failures, most with a fix. When everything passes, you get one line: `✓ 14 checks passed`.
+
+- `--all` lists every check, passed ones too.
+- A failure exits 1. A warning doesn't, and Orbit still runs.
+
+[Agents and logins](agents.md#agents-and-logins) explains the login and adapter lines.
+
+## Config
+
+`orbit config` shows the settings Orbit will use, once your config files, autonomy level and the defaults are merged. It draws each lifecycle as a row of boxes, one per stage. Each box says who runs the stage, what passes it and who moves it on. A few lines below say who approves specs and when a PR merges.
+
+- `--verbose` adds every setting and where it came from.
+- It changes nothing and starts no agent.
+- If the config doesn't load, it prints the error and exits 1.
+
+## Budget reset
+
+`orbit budget reset` starts the [run budget](configuration.md#tokens) again from 0, with no question. It keeps the token history and each task's own budget. It works while Orbit runs: tasks that were waiting on the budget start within a few seconds.
+
+## Reset
+
+`orbit reset` gives the repo a clean start. It lists what it will remove, then asks you to type `yes`. `--yes` skips the question.
+
+- **Removes** every task and its thread, the task worktrees, the local task branches (`orbit/t<n>-...`), the log, the orchestrator's token total and the run budget's count. Uncommitted work in those worktrees goes too.
+- **Keeps** knowledge notes, the roadmap, the config and everything on the remote.
+- **Refuses** while Orbit runs in the repo. With no terminal and no `--yes`, it removes nothing and exits 1.
+
+## Prune
+
+`orbit prune` removes done and dropped tasks that haven't changed for 30 days, or for your [`pruneAfterDays`](configuration.md#settings). It lists them, then asks you to type `yes`. `--yes` skips the question, and `--days N` sets the age for this run.
+
+- **Removes** each old task, with its worktree and local branch.
+- **Keeps** a task that an unfinished one lists in `after`, and one with a warning you haven't dismissed. It never touches PRs, the remote, the roadmap, knowledge notes or the log.
+- **Refuses** in the same cases as `orbit reset`.
+
+Orbit also prunes each time it starts, without asking. Set `pruneAfterDays` to `0` in your personal `config.json` to stop that. `orbit prune` by hand then uses 30 days. Task IDs aren't reused after a prune.
+
+## Environment variables
+
+All of these are optional. Set them in the shell you start Orbit from.
+
+| Variable | What setting it does |
+| --- | --- |
+| `EDITOR` | Opens a task's files with this command when [`editor`](tui.md#your-editor) isn't set |
+| `NO_COLOR` | Turns colour off in `orbit doctor`, `orbit config` and `orbit summary` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Logs Claude in with a token from `claude setup-token` |
+| `CLAUDE_CONFIG_DIR` | Looks for Claude's skills and plugins in this folder, not `~/.claude` |
+| `CLAUDE_CODE_PLUGIN_CACHE_DIR` | Looks for Claude's plugins in this folder. It wins over `CLAUDE_CONFIG_DIR` |
+| `CLAUDE_CODE_EXECUTABLE` | Runs this `claude` for Claude's sessions, and to list your plugins |
+| `CODEX_API_KEY`, `OPENAI_API_KEY` | Either one counts as a Codex login |
+| `CODEX_HOME` | Looks for Codex's saved login in this folder, not `~/.codex` |
+| `XDG_CACHE_HOME` | Keeps Orbit's copy of the `bun` program in this folder, not `~/.cache`. For an npm install only |
+
+Orbit sets the `ORBIT_*` variables your hooks get. [Hooks](checks-and-hooks.md#hooks) lists them.
