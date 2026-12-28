@@ -300,6 +300,14 @@ test("the send-back line is hidden when the orchestrator's reply has words after
   expect(shown([held(1), say("you", "question", 2), say("orchestrator", "Looking.", 2.5), sentBack])).toContain(line);
   expect(shown([...before, say("worker", "On it.", 5)])).toContain(line);
   expect(shown([held(1), sentBack, say("orchestrator", "Sent it back.", 4)])).toContain(line);
+  // One decided for you hides the same way, and its full line stays.
+  const forYou = "Decided for you: Sent it back to the worker with the note: tighten it";
+  const answer = ev({ kind: "answer", id: "T4-merge-a", answer: { kind: "handled", text: "the orchestrator sent it back to its worker" } }, 3);
+  const delegated = [held(1), say("you", "question", 2), ev({ kind: "move", stage: "merge", text: forYou }, 3), answer, moveTo("build", 4)];
+  expect(shown(delegated)).toContain("The orchestrator sent it back to its worker");
+  const replied = shown([...delegated, say("orchestrator", "I've sent it back.", 5)]);
+  expect(replied).not.toContain("The orchestrator sent it back to its worker");
+  expect(replied).toContain(forYou);
 });
 
 test("a new reply that moves up takes the marker with it, and what you've read below it stays read", () => {
@@ -378,6 +386,29 @@ test("a return to build shows what sent it back: the last send-back's first line
     .toEqual([{ text: "Fix only the first.", round: 1 }]);
   // A note sent while it was still at build didn't bring it back there.
   expect(pathIn([to("build", 1), sentBack("Use the other file.", 2), builtAt(3), to("review", 4), verdict("approve", 5), to("merge", 6), merged(7)])!.reasons).toEqual([]);
+});
+
+test("a send-back decided for you gives its note as the path's reason, for a held PR and after a failed review", () => {
+  const decided = "Decided for you: Sent it back to the worker with the note: ";
+  const answer = ev({ kind: "answer", id: "T4-merge-a", answer: { kind: "handled", text: "the orchestrator sent it back to its worker" } }, 6.5);
+  const fromHeld = (...why: ThreadEvent[]) => pathIn([to("build", 1), builtAt(2), to("review", 3), verdict("approve", 4), to("merge", 5), ...why, to("build", 7), builtAt(8), to("merge", 9), merged(10)])!.reasons;
+  const fromReview = (...why: ThreadEvent[]) => pathIn([to("build", 1), builtAt(2), to("review", 3), verdict("changes", 4, FINDING), ...why, to("build", 7), builtAt(8), to("merge", 9), merged(10)])!.reasons;
+  for (const [saved, reason] of [
+    ["Rename the flag.\nAnd its docs.", "Rename the flag."],
+    // Threads saved before the note was there once have it again as its reason.
+    ["Rename the flag.. Reason: Rename the flag.", "Rename the flag."],
+    ["Rename the flag.\nAnd its docs.. Reason: Rename the flag.\nAnd its docs.", "Rename the flag."],
+    // A note's own words about a reason are kept.
+    ["Rename it. Reason: it clashes", "Rename it. Reason: it clashes"],
+  ] as const) {
+    // A task the orchestrator got first has no message waiting, so no answer either.
+    for (const rest of [[], [answer]]) {
+      expect(fromHeld(note("merge", decided + saved, 6), ...rest)).toEqual([{ text: reason }]);
+      expect(fromReview(note("review", decided + saved, 6), ...rest)).toEqual([{ text: reason, round: 1 }]);
+    }
+  }
+  // Another decision isn't why it went back.
+  expect(fromReview(note("review", "Decided for you: Overruled codex. Reason: Wrong", 6))).toEqual([{ text: "src/merge/forge.ts:186: stateChecks ignores the failed flag.", round: 1 }]);
 });
 
 test("a dropped task's path stops where it was dropped, spec included", () => {
