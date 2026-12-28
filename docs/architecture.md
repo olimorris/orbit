@@ -29,6 +29,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 - The reloadable part holds the engine, the TUI or `orbit serve`, and the MCP tools themselves.
 - The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
 - `session.config` is the one request that changes a live session without ending it: `{ session, what: "model" | "effort", value }`. The supervisor calls `AgentSession.setOption`, which `session.ts` answers with ACP `session/set_config_option` on the model option (ID or category `model`) or the agent's effort option (`effortId` in the registry). The `ok` carries the session's options as they stand. `session.start`'s `ok` and `welcome`'s `SessionInfo` carry the options too (each select option's current value, and every value with its name and description), so the child can list models without asking the agent. A supervisor that predates the request answers "can't do session.config", and `/model` starts a fresh orchestrator session instead (`/restart` loads the new one).
+- `orbit serve` listens on `.orbit/state/orbit.sock` for the client commands (`src/commands/remote.ts`), and writes its pid and socket path to `.orbit/state/serve.json`. It clears a socket left by a dead serve, and refuses to start while another is alive in the repo.
 - A **Reload** replaces only the child. Agents keep running, and their turns carry on.
 - A **Restart** (`/restart`, `orbit restart`) replaces the supervisor too. The child drains: `Runtime.restart()` calls `Engine.drain()`, so no task, stage session or prompt starts (the orchestrator's queued turns hold too), and waits for running turns. Then it parks working tasks, and the TUI saves the draft and exits with `RESTART_EXIT` (76). `orbit serve` exits the same way. The supervisor returns 76 and `bin/orbit` starts Orbit again, where `Engine.resume` carries the parked tasks on. `Runtime.cancelRestart()` calls `Engine.undrain()` (`Reload.resume()`): tasks that stopped at their next prompt, retries that came due and the queue carry on. A reload asked while a restart waits is refused, and the other way round.
 
@@ -174,6 +175,21 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 
 A task at `merge` has given up its worker and its paths. When two tasks changed the same lines, the one that lands later is rebased onto origin (`src/tasks/rebase.ts`). Its worker resolves the conflict and `done.checks` run again before its PR opens or updates.
 
+### A failed PR check
+
+`MergeStage.gate` handles a failed check on a PR before it holds the PR. With `maxRisk: none` or a broken policy, the gate names no failed check, so none of this runs.
+
+1. `MergeStage.rerun` reruns the failed checks through `Forge.rerun`, up to `merge.checkRetries` times for one head, and runs the gate after each. The count is saved with the head in `task.checkReruns`. A check that isn't a GitHub Actions run can't be rerun, so the PR is held.
+2. When the reruns run out, `MergeStage.mainBroken` reads the same checks on the latest commit of the PR's base (`Forge.branchChecks`). If one failed there too, main is broken.
+3. Otherwise `Engine.sendBackForChecks` queues the task with the checks' names and the end of their output. It sets `task.checkSentBack`, so it happens once per task, and it doesn't count towards `MAX_ROUNDS`. With output that can't be read, or a task already sent back, the PR is held.
+
+### The fix for a broken main
+
+1. `MergeStage.fixMain` returns the open main-fix task, or creates one marked `mainFix`, first in line. Calls go one at a time, so several tasks that find the breakage share one fix. A `done.checks` command that also fails on the base commit uses it too.
+2. `holdForFix` saves the fix task's ID in the PR's task as `heldBy`. The task stays working at merge, with a note and no card.
+3. While a main-fix task is open, `fixFirst` stops the gate merging any other PR, just before the merge. Each is held the same way. A PR you approved skips this.
+4. When the fix task is done or dropped, `MergeStage.release` takes each task it held and runs the gate again. After a merge, it rebases each onto the new base first.
+
 ### The review bot
 
 With `merge.reviewBot` set ([ADR 0037](adr/0037-wait-for-a-review-bot-before-merging.md)), `attemptMerge` settles the bot's check before any hold, `maxRisk: none` included. A PR you approved skips it. `src/merge/bot.ts` holds the rules.
@@ -274,13 +290,13 @@ A held PR has a walkthrough: numbered steps the user reads with `w`. It travels 
 
 The worker fills in the repo's own pull request template, in the same hand-in (`src/tasks/pr-template.ts`).
 
-1. When the worktree has a default template, the build prompt names its path and gives the checkbox rule. With none, the prompt says nothing about it.
+1. `findTemplate` looks for `pull_request_template.md`, then `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. The first is the default template. A `PULL_REQUEST_TEMPLATE/` folder isn't read. When the worktree has one, the build prompt names its path and gives the checkbox rule. With none, the prompt says nothing about it.
 2. The worker passes `submit_build` an optional `prDescription`: the whole filled template. One that isn't a string is ignored and logged, never refused.
 3. When the turn ends, the engine keeps it in `pr-description.md` in the task's state folder. A later one replaces it. A hand-in without one leaves it.
-4. When the merge stage opens the PR, it reads the template from the worktree again. The filled one is usable when it isn't empty and has all the template's headings in order. Then the body is the filled template, with the "Builds on" line and the review at the end of its Summary section. That's the first heading titled "Summary", in any letter case and at any level, or else the first heading. The section runs to the next heading of its level or above, and the Review heading is one level below it. With no headings, both go at the end, under `## Review`. The shots go in the template's own `## Screenshots` section if it has one, or else last.
+4. When the merge stage opens the PR, it reads the template from the worktree again. The filled one is usable when it isn't empty and has all the template's headings in order. Then the body is the filled template, with the "Builds on" line and the review at the end of its Summary section. That's the first heading titled "Summary", in any letter case and at any level, or else the first heading. The section runs to the next heading of its level or above, and the Review heading is one level below it. With no headings, both go at the end, under `## Review`. The shots go in the template's own `## Screenshots` section if it has one, or else last. `linkOrbit` links the first plain mention of Orbit in an `AI usage` section to Orbit's repo, unless the section links it already.
 5. With no template, the body is the "Builds on" line, the spec, `## Review` and `## Screenshots`. An unusable filled template gives the same body, and `pr_template_unused` in the log says why.
 6. When Orbit opens the PR, it keeps the body in `pr-body.md` in the task's state folder.
-7. Each time the task reaches the merge stage with that PR still open, the stage reads the PR's body. If it matches `pr-body.md`, ignoring CRLF and trailing space, the stage writes the body a new PR would get now and saves it to `pr-body.md`. Otherwise it replaces only the `## Screenshots` section and saves nothing. This includes a `/reload` during the worker's turn in the rebase that updates the PR. A failure is logged as `pr_describe_failed`, and the PR still goes through the merge gate.
+7. Each time the task reaches the merge stage with that PR still open, the stage reads the PR's body. If it matches `pr-body.md`, ignoring CRLF and trailing space, the stage writes the body a new PR would get now and saves it to `pr-body.md`. Otherwise it replaces only the `## Screenshots` section and saves nothing. A PR with no `pr-body.md` counts as edited. A merged PR's body is left alone, and no PR's title is changed. This includes a `/reload` during the worker's turn in the rebase that updates the PR. A failure is logged as `pr_describe_failed`, and the PR still goes through the merge gate.
 8. The prompts that send a worker back ask for an updated `prDescription`: the orchestrator's send-back (with failed PR checks and the review bot's comments), the reviewers' changes and both failed-check prompts.
 
 ### News for the orchestrator
