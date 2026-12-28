@@ -432,7 +432,7 @@ test("copying from a coloured block gives its lines without the gutter", async (
     await settle(t);
     return t.copied.pop();
   };
-  const plain = lines.join("\n").replace("\t", "  ");
+  const plain = lines.join("\n").replaceAll("\t", "  ");
   await t.coloured("const copy");
   expect(await drag()).toBe(plain);
 });
