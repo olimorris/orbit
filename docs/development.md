@@ -97,6 +97,8 @@ Version 0.1.0 went out this way, through npm's trusted publishing.
 2. Merging that PR tags a GitHub release.
 3. A second job in the same workflow then publishes `@olimorris/orbit` to npm. npm lists this repo's workflow as a trusted publisher for the package, so the repo stores no npm token.
 
+Release PRs come from the `olimorris-bot` GitHub App, so CI runs on them without approval. The workflow needs the `RELEASE_APP_CLIENT_ID` repository variable and the `RELEASE_APP_PRIVATE_KEY` repository secret.
+
 Until 1.0, a breaking change bumps the minor version, and a feature or a fix bumps the patch.
 
 The setup is in `.github/workflows/release-please.yml` and `release-please-config.json`.
