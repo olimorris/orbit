@@ -144,6 +144,10 @@ export type SpecItem = {
 
 /** How the orchestrator's send-back starts, as the answer to the message it settled. */
 const SENT_BACK = "the orchestrator sent back: ";
+/** The same answer to a send-back decided for you: its note is in the `Decided for you` line instead. */
+const SENT_BACK_FOR_YOU = "the orchestrator sent it back to its worker";
+/** How the line for a send-back decided for you starts, before its note. */
+const DECIDED_SENT_BACK = "Decided for you: Sent it back to the worker with the note: ";
 /** How Orbit's own send-back starts, for a failed check or the review bot. */
 const ORBIT_SENT_BACK = "Sent back to the worker: ";
 
@@ -159,8 +163,18 @@ const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
 
 /** What a send-back said: the first line after its prefix. Undefined for any other event. */
 function sentBackWords(e: ThreadEvent): string | undefined {
-  const [text, prefix] = e.kind === "move" ? [e.text, ORBIT_SENT_BACK] : e.kind === "answer" && e.answer.kind === "handled" ? [e.answer.text, SENT_BACK] : ["", " "];
-  return text.startsWith(prefix) ? text.slice(prefix.length).trim().split("\n")[0]!.trim() || undefined : undefined;
+  const text = e.kind === "move" ? e.text : e.kind === "answer" && e.answer.kind === "handled" ? e.answer.text : "";
+  const prefix = (e.kind === "move" ? [ORBIT_SENT_BACK, DECIDED_SENT_BACK] : [SENT_BACK]).find((p) => text.startsWith(p));
+  if (!prefix) return undefined;
+  const said = text.slice(prefix.length).trim();
+  return (prefix === DECIDED_SENT_BACK ? noteOnce(said) : said).split("\n")[0]!.trim() || undefined;
+}
+
+/** A decided send-back's note. Older threads saved it twice, the second time as its own reason. */
+function noteOnce(said: string): string {
+  const reason = ". Reason: ";
+  const note = said.slice(0, Math.max(0, (said.length - reason.length) / 2));
+  return said === note + reason + note ? note : said;
 }
 
 /** What a failing review found first, led by its `file:line`, or else its summary. */
@@ -301,7 +315,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       if (a.kind === "reply") say(e.at, "you", a.text);
       else if (lastAnswer.get(e.id) === e) {
         const line: ThreadItem = { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + answerWords(a.text, e.id) };
-        if (a.kind === "handled" && a.text.startsWith(SENT_BACK)) question?.sentBack.push(line);
+        if (a.kind === "handled" && (a.text.startsWith(SENT_BACK) || a.text === SENT_BACK_FOR_YOU)) question?.sentBack.push(line);
         add(e.at, line);
       }
     }
