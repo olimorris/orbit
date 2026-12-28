@@ -7,7 +7,9 @@
   </picture>
 </p>
 
-Coding agents can build your roadmap, but you still have to babysit them. Give Orbit your roadmap. It runs your agents over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), an open standard, and takes each task from spec to merge. You define the stages and pick the agent for each. Code decides when a task moves on, not the agent.
+Coding agents can build your roadmap, but you still have to babysit them. Give Orbit your roadmap, and it turns each task into a pull request. One agent writes the spec, another builds it, and others review it. Orbit runs your tests itself, and work that fails them goes back to be fixed.
+
+Orbit talks to every agent through the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), an open standard for coding agents. So you can have Claude Code build and Antigravity review, and one company's model checks another's work.
 
 <p align="center">
   <picture>
@@ -18,12 +20,12 @@ Coding agents can build your roadmap, but you still have to babysit them. Give O
 
 ## :sparkles: Features
 
-- :robot: Runs every agent over ACP - build with Claude and review with Antigravity, or use Codex at any stage
-- :factory: Drives every task from spec to merge
-- :vertical_traffic_light: Moves a task on only when checks run by code pass
-- :lock: Keeps each worker to the paths it owns
+- :robot: Uses Claude Code or Codex for any job, and Antigravity for reviews
+- :factory: Takes each task from a written spec to a merged pull request
+- :vertical_traffic_light: Moves a task on only when your tests and lint pass
+- :lock: Limits which files each agent can edit
 - :raising_hand: Brings you the decisions that need you
-- :jigsaw: Lets each repo set its own stages, reviewers, and merge rules, for a solo project or a team
+- :jigsaw: Lets each repo set its own steps, such as adding a security review
 
 ## :package: Installation
 
