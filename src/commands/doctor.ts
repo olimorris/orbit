@@ -1,5 +1,6 @@
 import { $ } from "bun";
 import { canKeepAwake } from "../awake.ts";
+import { systemReadings, unreadable } from "../machine.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -69,7 +70,7 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
 }
 
 /** Checks what Orbit needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
-export async function doctor(repo: string, forge: Pick<Forge, "required" | "squashAllowed"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string): Promise<Check[]> {
+export async function doctor(repo: string, forge: Pick<Forge, "required" | "squashAllowed"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string, machine = systemReadings()): Promise<Check[]> {
   const checks: Check[] = [];
   let group: Check["group"] = "Repo";
   const add = (ok: Check["ok"], label: string, detail: string, fix?: string) => checks.push({ ok, label, detail, fix, group });
@@ -89,6 +90,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let roles: Role[] = [];
   let orchestrator: Settings["orchestrator"] | undefined;
   let keepAwake: boolean | undefined;
+  let holdWhenBusy = false;
   let skills: Settings["skills"];
   let models: Settings["models"];
   let plugins: Settings["plugins"];
@@ -96,6 +98,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     const settings = await loadSettings(repo, home);
     orchestrator = settings.orchestrator;
     keepAwake = settings.keepAwake;
+    holdWhenBusy = settings.holdWhenBusy;
     skills = settings.skills;
     models = settings.models;
     plugins = settings.plugins;
@@ -215,6 +218,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
 
   group = "Config";
   if (keepAwake && !awake) add("warn", "Keep awake", "on · Orbit can't keep this machine awake", "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.");
+  const unread = holdWhenBusy ? await unreadable(machine) : [];
+  if (unread.length) add("warn", "Hold when busy", `on · Orbit can't read this machine's ${unread.join(" or ")}`, `Orbit carries on as if there's room, so nothing waits for ${unread.join(" or ")}.`);
   const problems = await checkConfig(repo, home);
   const wf = Bun.file(join(repo, ".orbit/workflow.yaml"));
   let y: any = {};

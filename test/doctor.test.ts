@@ -73,6 +73,24 @@ test("doctor prints keep-awake only when the machine can't keep awake", async ()
   }
 });
 
+test("doctor warns about holdWhenBusy only when it's on and the machine can't be read", async () => {
+  const dir = await tempRepo();
+  const home = join(dir, "home");
+  const line = async (cpu: boolean, memory: boolean) => (await doctor(dir, undefined, probe, offline, home, true, undefined, {
+    cpu() { if (!cpu) throw new Error("no"); return { busy: 0, total: 1 }; },
+    async memory() { if (!memory) throw new Error("no"); return { kind: "level", value: 1 }; },
+  })).filter((c) => c.label === "Hold when busy");
+  try {
+    expect(await line(false, false)).toEqual([]);
+    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ holdWhenBusy: true }));
+    expect(await line(true, true)).toEqual([]);
+    expect(await line(true, false)).toEqual([{ ok: "warn", group: "Config", label: "Hold when busy", detail: "on · Orbit can't read this machine's memory", fix: "Orbit carries on as if there's room, so nothing waits for memory." }]);
+    expect((await line(false, false))[0]!.detail).toBe("on · Orbit can't read this machine's CPU or memory");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("doctor fails the Workflow line for each lifecycle problem, and passes none", async () => {
   const dir = await tempRepo();
   const lines = async (workflow: string) => {

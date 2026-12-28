@@ -195,6 +195,12 @@ With `workers.maxAcrossRepos` set, a task that could start also needs a place sh
 - An Orbit whose processes are gone doesn't count, so its places are free again.
 - A reload leaves its tasks' places taken. The first `pump` after `Engine.resume` gives back those of tasks that aren't running.
 
+With `holdWhenBusy` on, a task that could start also needs the machine to have memory (`src/machine.ts`, [ADR 0061](adr/0061-hold-new-work-while-the-machine-is-short-of-cpu-or-memory.md)):
+
+- `Machine` reads CPU and memory every 3 seconds and says which is short. It knows nothing about tasks or checks. Off, there isn't one.
+- `Engine.pump` asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
+- While a task is held, the engine looks after each reading. It runs `pump` once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
+
 `shared` and `done.docs` never count as shared owned paths (`neverClash`). Orbit adds each `done.docs` file to every task's owned paths.
 
 A worker may also edit files that match `owned.alsoEditable`. `Engine.widen` adds each file it changed there to the task's owned paths, never the glob, and says so in the thread.
@@ -414,7 +420,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 |---|---|---|
 | An agent's turn | The prompt returns a promise. It settles when the agent reports its turn over, with ACP's stop reason. Nothing polls. | None |
 | A hand-in | It doesn't wait for one. The tool call stores it on the grant, and the engine reads it when the turn ends. | - |
-| A check | First for a check slot, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-orbit-owns-every-check-run.md)). | None for a slot. Then `checks.minutes`, 15 by default, from when it gets the slot |
+| A check | First for a check slot, then with `holdWhenBusy` on for the machine to have room, then for the command to exit. The check runs at low CPU priority, in its own session, with no terminal ([ADR 0023](adr/0023-orbit-owns-every-check-run.md)). | None for a slot. 5 minutes for the machine. Then `checks.minutes`, 15 by default, from when it starts |
 | A `run_checks` call | The call waits on the task's run in flight, starting one if there's none. The run carries on after the call answers. | Until the run ends, up to 30 minutes a call (50 seconds on Codex, whose MCP tool calls time out at 60). By default Claude Code gives up on a call after 60 seconds, or 300 when only the first limit is lifted, so Orbit's server carries its own `timeout` in a Claude session. Past the limit the call says the checks are still running and to call again, and the next call waits on the same run. A run that ended between two calls answers the second, if no file has changed. A reload stops the run, and answers the call once its other work in hand is done |
 | A PR's GitHub checks | It asks GitHub every 20 seconds, for the review bot's check first when one is set. | 15 minutes for both together, including the wait for GitHub to show the pushed head. Then the merge gate judges what it has |
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
@@ -437,6 +443,8 @@ After each push, `MergeStage.pushed` clears the counts and keeps the replaced he
 Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a running check is stopped and a waiting one never starts.
 
 With `workers.maxAcrossRepos` set, the pool and the line are in the [shared places](#how-a-queued-task-gets-a-worker) instead. A check starts only while fewer than this Orbit's `checks.concurrency` are running across every open Orbit with the setting. A waiting one looks again every half second. A reload or a quit gives back this Orbit's slots and its checks' spots in line.
+
+With `holdWhenBusy` on, a check that has its slot waits in `git.runCheck` while `Machine` is short of memory or CPU, for 5 minutes at most. It logs `check`/`machine_wait`, and `forced_start` when the 5 minutes run out. `runCheck` tells its caller what it waits for, and again as the wait ends. `Engine.showCheckWait` puts that in the task's note, for its own checks and for `run_checks`, and only while the task is working. A handover waits until the note is gone. `Engine.resume` clears one left by a quit.
 
 A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
 

@@ -17,7 +17,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 - `skills`, `plugins` and MCP servers merge by name, and `models` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `tui`, `editor`, `pruneAfterDays`, `writeFolders` and `workers.maxAcrossRepos` are read from your personal file only.
+- `tui`, `editor`, `pruneAfterDays`, `writeFolders`, `workers.maxAcrossRepos` and `holdWhenBusy` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
@@ -67,6 +67,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `checks.minutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
 | `checks.concurrency` | A whole number above 0: [how many checks run at once](checks-and-hooks.md#check-limits) | `1` |
 | `keepAwake` | `true` or `false`: whether your machine stays awake while a task is working. macOS only. On battery it stops idle sleep only | `true` |
+| `holdWhenBusy` | `true` or `false`: whether new work waits [while your machine is short of CPU or memory](#hold-new-work-while-the-machine-is-busy). Personal file only | `false` |
 | `roadmap` | A path from the repo root: where the orchestrator writes the [roadmap](getting-started.md#your-first-task). Orbit never commits it | `"docs/ROADMAP.md"` |
 | `adr` | The folder your architecture decision records are in, from the repo root. Spec, design and review agents then check a task against them. A task that needs a new one writes it there | Unset |
 | `tui.threads` | `"full"` or `"quiet"`: how [threads](tasks-and-threads.md) open. Personal file only | `"quiet"` |
@@ -103,6 +104,29 @@ For example:
 - [Checks](checks-and-hooks.md#check-limits) take turns across every open Orbit too.
 
 **Run `/reload` in each open Orbit after you change it.** One that hasn't reloaded isn't counted, and doesn't hold back.
+
+### Hold new work while the machine is busy
+
+Orbit can look at your machine before it starts something. Turn it on in your personal `config.json`, then run `/reload`:
+
+```json
+{ "holdWhenBusy": true }
+```
+
+| Your machine is short of | What waits |
+| --- | --- |
+| Memory | Queued tasks and checks |
+| CPU | Checks only. Tasks still start, because a worker mostly waits on its model |
+
+- The task's row says why, such as `waiting for memory` or `build · waiting for CPU`. It carries on by itself once there's room.
+- A short spike holds nothing. It takes about 15 seconds of high use.
+- After 5 minutes, one task or check starts anyway. So a busy machine slows Orbit down, but never stops it.
+- Work that's already running isn't paused or slowed.
+- `workers.max`, `workers.maxAcrossRepos` and `checks.concurrency` still apply.
+
+It works on macOS and Linux. If Orbit can't read your CPU or memory, it carries on as if there's room, and `orbit doctor` warns you.
+
+It doesn't hold spec agents, helpers, `orbit run` or commands an agent runs in its own shell. It doesn't see a memory limit set on a Linux container.
 
 ## Workflow settings
 

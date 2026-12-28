@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
+import { HOLD_MS, type Machine, type Short } from "../machine.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
 import type { Places } from "./places.ts";
 
@@ -394,12 +395,15 @@ export const CHECK_SLOTS = 1;
  */
 let slots = CHECK_SLOTS;
 let shared: Places | undefined;
+/** Set with holdWhenBusy on: a check that has its slot waits while this is short of memory or CPU (ADR 0061). */
+let machine: Machine | undefined;
 let taken = 0;
 const waiting: (() => void)[] = [];
 
-export function setCheckSlots(n: number, places?: Places) {
+export function setCheckSlots(n: number, places?: Places, on?: Machine) {
   slots = n;
   shared = places;
+  machine = on;
   fillSlots();
 }
 
@@ -466,12 +470,39 @@ async function takeShared(places: Places, cwd: string, command: string, task?: s
   }
 }
 
+/** Told what a check with a slot waits for, then undefined once it starts or is stopped. The check waits for it to settle. */
+export type OnWait = (what: Short | undefined) => Promise<void>;
+
+/** Resolves once the machine has room, or after HOLD_MS. A check stopped while it waits rejects with the reason. */
+async function machineRoom(on: Machine, cwd: string, command: string, task?: string, stop?: AbortSignal, onWait?: OnWait): Promise<void> {
+  const short = (): Short | undefined => (on.isShort("memory") ? "memory" : on.isShort("CPU") ? "CPU" : undefined);
+  let what = short();
+  if (!what) return;
+  const since = on.now();
+  log("check", "machine_wait", { command, cwd, what }, task);
+  try {
+    for (; what; what = short()) {
+      if (on.now() - since >= HOLD_MS) {
+        log("check", "forced_start", { command, cwd, what }, task);
+        return;
+      }
+      await onWait?.(what);
+      await on.nextReading(stop);
+      stop?.throwIfAborted();
+    }
+  } finally { await onWait?.(undefined); }
+}
+
+/** How many times stopChecks() has run, so a check that was waiting for the machine then knows never to start. */
+let quits = 0;
+
 /**
- * Stops every running check and all it started. Orbit calls it when it quits. A check still waiting for a slot never
- * starts, and its call never resolves, so nothing acts on a result it doesn't have. A reload stops checks through
- * runCheck's `stop` instead, which rejects them.
+ * Stops every running check and all it started. Orbit calls it when it quits. A check still waiting for a slot or for the
+ * machine never starts, and its call never resolves, so nothing acts on a result it doesn't have. A reload stops checks
+ * through runCheck's `stop` instead, which rejects them.
  */
 export function stopChecks() {
+  quits++;
   waiting.length = 0;
   for (const pid of runningChecks) stopGroup(pid);
 }
@@ -485,18 +516,28 @@ export const CHECK_MINUTES = 15;
 
 /**
  * Runs a check, once a slot is free (ADR 0023). It runs at low CPU priority, in a session of its own, with no terminal,
- * so nothing it starts can be paused by Orbit's terminal, and its process group can be stopped whole. `minutes` counts
- * from when it gets its slot. Past that it's stopped and fails.
+ * so nothing it starts can be paused by Orbit's terminal, and its process group can be stopped whole. With its slot, it
+ * waits while the machine is short of memory or CPU, if holdWhenBusy is on (ADR 0061). `minutes` counts from when it
+ * starts. Past that it's stopped and fails.
  *
  * Aborting `stop` kills a running check's process group and drops a waiting one, and no check given it starts after.
  * Each call rejects with the signal's reason, so a stopped check is never read as a result.
  */
-export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal): Promise<{ ok: boolean; output: string }> {
+export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal, onWait?: OnWait): Promise<{ ok: boolean; output: string }> {
   stop?.throwIfAborted();
   const give = await takeSlot(cwd, command, task, stop);
   try {
     // It can be stopped between getting its slot and getting here.
     stop?.throwIfAborted();
+    if (machine) {
+      const before = quits;
+      await machineRoom(machine, cwd, command, task, stop, onWait);
+      if (quits !== before) {
+        give();
+        return await new Promise<never>(() => {});
+      }
+      stop?.throwIfAborted();
+    }
     return await spawnCheck(cwd, command, task, minutes, stop);
   } finally {
     give();

@@ -15,6 +15,7 @@ import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
+import { HOLD_MS, waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
 import { limitOf, resetTime } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, limitedNote, runIsIdle, slotless, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
@@ -361,6 +362,11 @@ export class Engine {
   private limitTimer?: ReturnType<typeof setTimeout>;
   /** Looks for a free shared place while a task waits for one. Another Orbit gives one back without telling this one. */
   private placeTimer?: ReturnType<typeof setTimeout>;
+  /** Since when low memory has held the queue, and when it last let one task start anyway, by the machine's clock. */
+  private heldSince?: number;
+  private forcedAt?: number;
+  /** Stops looking for memory to free up. Set while low memory holds a task. */
+  private unwatchMemory?: () => void;
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
   private specs = new Map<string, Seat & { task: Task }>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
@@ -411,7 +417,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.sharePaths). Unset is false. */ sharePaths?: boolean; checkMinutes?: number; checkSlots?: number; /** The places shared with every other open Orbit (workers.maxAcrossRepos). Unset, this Orbit goes by its own limits. */ places?: Places; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.sharePaths). Unset is false. */ sharePaths?: boolean; checkMinutes?: number; checkSlots?: number; /** The places shared with every other open Orbit (workers.maxAcrossRepos). Unset, this Orbit goes by its own limits. */ places?: Places; /** What says the machine is short of memory or CPU (settings.holdWhenBusy). Unset, nothing waits for it. */ machine?: Machine; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -419,7 +425,7 @@ export class Engine {
     /** Every unit of work in flight, for a reload. The runtime passes its own, so the orchestrator's turns count too. */
     readonly reload: Reload = new Reload(),
   ) {
-    git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS, limits.places);
+    git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS, limits.places, limits.machine);
     // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting.
     const forgetSeats = (t: Task) => { if (t.status === "done" || t.status === "dropped") store.patchState(t.id, (s) => { for (const seat of Object.values(s.seats ?? {})) delete seat.sessionId; }); };
     // A PR's checks can be read between a task's save and it being shown, so the newest reading goes on last.
@@ -442,7 +448,7 @@ export class Engine {
       return () => { bases(); states?.(); };
     };
     this.unwatch = this.watchHeld();
-    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal);
+    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal, (id, what) => this.showCheckWait(id, what));
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
@@ -918,15 +924,29 @@ export class Engine {
       const sharing: Task[] = [];
       /** Set once a task is refused a shared place. */
       let full = false;
-      /** False when every shared place is taken, or an Orbit that has waited longer is due the next one. */
-      const start = (task: Task): boolean => {
-        if (places && !places.take(task.id)) { full = true; return false; }
+      const machine = this.limits.machine;
+      const lowMemory = !!machine?.isShort("memory");
+      if (!lowMemory) this.forcedAt = undefined;
+      /** Memory has been low for so long that one task starts anyway. */
+      let forced = lowMemory && this.heldSince !== undefined && machine!.now() - this.heldSince >= HOLD_MS;
+      /** Set once low memory holds a task. */
+      let held = false;
+      /** Starts a task, or returns why it waits: memory is low, every shared place is taken, or an Orbit that has waited longer is due the next one. */
+      const start = (task: Task): string | undefined => {
+        // Before it asks for a place, so it doesn't stand in line for one it can't use.
+        if (lowMemory && !forced) { held = true; return waitNote("memory"); }
+        if (places && !places.take(task.id)) { full = true; return sharedNote(places.max); }
+        if (forced) {
+          forced = false;
+          this.heldSince = this.forcedAt = machine!.now();
+          log("engine", "forced_start", { what: "memory" satisfies Short }, task.id);
+        }
         this.active.add(task.id);
         this.carriedOn.delete(task.id);
         running.push(task);
         if (task.id === id) started = true;
         void this.build(task);
-        return true;
+        return undefined;
       };
       /** When the first task waiting for a usage limit is due. */
       let due = Infinity;
@@ -981,16 +1001,14 @@ export class Engine {
           if (task.note !== note) await this.moves.update(task, { note });
           continue;
         }
-        if (start(task)) continue;
+        const wait = start(task);
+        if (!wait) continue;
         if (task.priority) first.push(task);
-        const wait = sharedNote(places!.max);
         if (task.note !== wait) await this.moves.update(task, { note: wait });
       }
       for (const task of sharing) {
-        const held = noWorker(task);
-        if (!held && start(task)) continue;
-        const note = held ?? sharedNote(places!.max);
-        if (task.note !== note) await this.moves.update(task, { note });
+        const note = noWorker(task) ?? start(task);
+        if (note && task.note !== note) await this.moves.update(task, { note });
       }
       if (places) {
         // What a reload kept for a task that didn't start goes back. Before resume(), it isn't known which ones will.
@@ -998,10 +1016,16 @@ export class Engine {
         if (full && !this.reload.closing && !this.reload.draining) this.watchPlaces();
         else { this.stopWatchingPlaces(); if (!this.reload.handingOver) places.leave(); }
       }
+      if (held) this.watchMemory();
+      else {
+        this.stopWatchingMemory();
+        // One due to start anyway may still be waiting for a shared place.
+        if (!(forced && full)) this.heldSince = undefined;
+      }
       clearTimeout(this.limitTimer);
       if (due < Infinity && !this.reload.closing && !this.reload.draining) this.limitTimer = setTimeout(() => void this.pump(), Math.min(Math.max(due - Date.now(), 0), LIMIT_POLL));
       if (await this.judgeIdle()) this.on.idle?.();
-    }).catch((e) => { if (this.limits.places) this.watchPlaces(PLACE_ERROR_POLL); logError("engine", "start_queued_tasks", e); this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
+    }).catch((e) => { if (this.limits.places) this.watchPlaces(PLACE_ERROR_POLL); if (this.heldSince !== undefined) this.watchMemory(PLACE_ERROR_POLL); logError("engine", "start_queued_tasks", e); this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad"); }).finally(end);
     return this.pumping.then(() => started);
   }
 
@@ -1091,6 +1115,25 @@ export class Engine {
   private stopWatchingPlaces() {
     clearTimeout(this.placeTimer);
     this.placeTimer = undefined;
+  }
+
+  /** Starts the queue once memory frees up, or once it has been held for so long that one task starts anyway. pump() sets it again while a task still waits. after: the shortest wait first. */
+  private watchMemory(after = 0) {
+    if (this.reload.closing || this.reload.draining) return;
+    const machine = this.limits.machine!;
+    const now = machine.now();
+    // A task queued soon after one was let through waits only what's left of the time since.
+    this.heldSince ??= this.forcedAt !== undefined && now - this.forcedAt < HOLD_MS ? this.forcedAt : now;
+    this.unwatchMemory ??= machine.onReading(() => {
+      if (machine.now() - now < after || (machine.isShort("memory") && machine.now() - this.heldSince! < HOLD_MS)) return;
+      this.stopWatchingMemory();
+      void this.pump();
+    });
+  }
+
+  private stopWatchingMemory() {
+    this.unwatchMemory?.();
+    this.unwatchMemory = undefined;
   }
 
   /** A task's worker slot goes back, with its shared place. False when it had none. */
@@ -2824,7 +2867,34 @@ export class Engine {
 
   /** Every check the engine runs. A handover stops it with Paused. */
   private runCheck(task: Task, cwd: string, cmd: string) {
-    return git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal);
+    return git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal, (what) => this.showCheckWait(task.id, what, task));
+  }
+
+  /**
+   * The tasks whose check waits for the machine. task: the copy that has the note, as a worker can go meanwhile. end: ends
+   * the work a handover waits for, so the note is gone before the next Orbit reads the task.
+   */
+  private checkWaits = new Map<string, { task?: Task; end: () => void }>();
+
+  /**
+   * Says in the task's note that its check waits for the machine, or takes that back. Only on a working task: one that
+   * waits on you keeps the note that says why. copy: the one the task's step carries on with, so its next save keeps what
+   * this one says. For run_checks that's its worker's.
+   */
+  private async showCheckWait(id: string, what: Short | undefined, copy = this.workers.get(id)?.task) {
+    const wait = this.checkWaits.get(id);
+    const task = copy ?? wait?.task;
+    if (what) this.checkWaits.set(id, { task, end: wait?.end ?? this.reload.begin("flow", id) });
+    try {
+      const shown = waitedFor(task?.note);
+      if (task?.status === "working" && shown !== what && (shown || !task.note)) await this.moves.update(task, { note: what && waitNote(what) });
+    } catch (e) { logError("engine", "show_check_wait", e, id); }
+    finally {
+      if (!what) {
+        wait?.end();
+        this.checkWaits.delete(id);
+      }
+    }
   }
 
   /**
@@ -3106,6 +3176,8 @@ export class Engine {
   private async restore(live: LiveSession[]) {
     const planned = this.store.planQuestion();
     if (planned) this.on.plan?.(planned);
+    // An Orbit that quit while a check waited for the machine left its note. pump() replaces a queued task's.
+    for (const t of await this.store.list()) if (t.status !== "queued" && waitedFor(t.note)) await this.moves.update(t, { note: undefined });
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Their agents are already running, so they take their slots whatever the limit.
     for (const { task } of rejoining.values()) if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
@@ -4169,6 +4241,7 @@ export class Engine {
     clearTimeout(this.limitTimer);
     // Its spot in line is kept for the next engine.
     this.stopWatchingPlaces();
+    this.stopWatchingMemory();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     const done = this.reload.handOver();
     for (const t of this.counting) this.store.keepTokens(t);
@@ -4187,6 +4260,7 @@ export class Engine {
   drain(): Promise<void> {
     this.unwatch();
     this.stopWatchingPlaces();
+    this.stopWatchingMemory();
     this.limits.places?.leave();
     this.paused.clear();
     log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
@@ -4479,6 +4553,7 @@ export class Engine {
     }
     clearTimeout(this.limitTimer);
     this.stopWatchingPlaces();
+    this.stopWatchingMemory();
     this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
 }
 

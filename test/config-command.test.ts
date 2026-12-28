@@ -126,6 +126,12 @@ test("workers.maxAcrossRepos shows with its source, and one in the repo's file d
   expect(team.at("Other settings", "workers.maxAcrossRepos")).toBe("no limit | the default");
 });
 
+test("holdWhenBusy shows with its source, and one in the repo's file doesn't count", async () => {
+  for (const [value, shown] of [[true, "on"], [false, "off"]] as const)
+    expect((await groups({ mine: { holdWhenBusy: value } })).at("Other settings", "holdWhenBusy")).toBe(`${shown} | ~/.config/orbit/config.json`);
+  expect((await groups({ team: { holdWhenBusy: true } })).at("Other settings", "holdWhenBusy")).toBe("off | the default");
+});
+
 test("a value set in neither file shows the default", async () => {
   const { at } = await groups({ team: { workers: { max: 5 } } });
   expect(at("Other settings", "workers.max")).toBe("5 | .orbit/config.json");
