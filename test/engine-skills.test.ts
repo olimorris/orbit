@@ -351,8 +351,10 @@ test("reviewers are told which of the worker's model skills it opened, and a re-
   h.engine.skillRules = () => [{ name: "from-the-skills-list" }];
   h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one", "t280-two", "t280-three", "t280-gone"] }];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
-  await until(() => prompts.length === 2);
-  const file = (name: string) => join(h.tasks.get("T1")!.worktree!, ".claude/skills", name, "SKILL.md");
+  // The task drops its worktree once it's done, which can be before this sees the second prompt.
+  let worktree: string | undefined;
+  await until(() => { worktree ??= h.tasks.get("T1")?.worktree; return prompts.length === 2; });
+  const file = (name: string) => join(worktree!, ".claude/skills", name, "SKILL.md");
   const list = (three: string) => `
 - \`t280-one\`: opened
   Description: Folds lines
