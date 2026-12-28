@@ -325,10 +325,27 @@ Also found:
 
 ## Test speed
 
-- A full run takes about 100s on a quiet 10-core M1 Pro. It took about 139s before the slowest files were split. Measured on 2026-12-28.
+- A full run took about 100s on a quiet 10-core M1 Pro, and about 139s before the slowest files were split. That was before Orbit's git calls were cut (T321), which has only been timed on a busy machine: 517s before and 475s after, with other tasks' tests running beside each (load 60 to 130). CPU time fell from 1,707s to 1,577s. Measured on 2026-12-28.
 - `bun test --parallel` spreads files over the cores, but runs the tests inside one file in turn. One long file sets the length of the run, so split it by feature and put its helpers in `test/fixtures/`.
 - Each test file loads its modules afresh. `@opentui/solid/preload` compiled the whole TUI again for each one, about 1.4s of CPU. `test/solid.ts` keeps the compiled files in the temp folder, keyed by their contents.
-- Starting git costs about 5 to 8ms of CPU on a Mac. A full run starts it about 50,000 times, which is over two thirds of the run's CPU. Most of those are Orbit's own calls (9,100 are `rev-parse HEAD`, 7,000 `status`), so a much faster run needs Orbit to call git less.
+- Starting git costs about 5 to 8ms of CPU on a Mac. Git starts were over two thirds of a full run's CPU when there were 50,000 of them, and they're still the biggest part. T321 cut them:
+
+  | Git starts in a full run | Before | After |
+  |---|---|---|
+  | All | 50,141 | 40,619 |
+  | `rev-parse HEAD` | 9,197 | 4,069 |
+  | `status` | 6,799 | 6,679 |
+  | `remote` | 3,904 | 1,299 |
+  | `rev-parse --git-common-dir` | 2,068 | 0 |
+
+- To count them, run `GIT_TRACE2_EVENT=<file> bun run test` and count the `start` events. A `sid` with a `/` in it is git starting git, such as a fetch.
+- When you need HEAD and the dirty files at the same moment, call `headAndDirty`, not `headSha` and `dirtyFiles`. `status` hardly fell because it now answers for HEAD too.
+- With no remote, `git ls-remote origin` takes `origin` for a folder and starts a second git before it fails. So `remoteHead` costs one start more there, and one less in a repo with a remote.
+- These reads must stay fresh. Never keep their answer from before a turn, a hook, a check or a git write:
+  - Owned paths: the dirty files in `beforeTurn`, `revertOutside` and `commit`, and the committed files in `check`.
+  - What a turn moved: HEAD, the dirty files and origin's branch in `unmoved` and `untouched`. `unmoved` asks origin first, because it can be slow, then reads HEAD and the dirty files together.
+  - The merge gate: everything in `src/merge/` that feeds it.
+- Only where a checkout's git folders are is kept between calls (`gitDirs`).
 - Make a test repo with `initRepo`, `initBare`, `initWithOrigin` or `fromSeed` from `test/repo.ts`. They run git once per file, then copy.
 - The TUI keeps the terminal's palette between tests in a file. Some tests in the old `tui.test.tsx` only passed because an earlier one had set a dark background. A test that needs it calls `darkTerminal()`.
 

@@ -1943,7 +1943,7 @@ export class Engine {
         text = `${await this.taskPrompt(task, this.at(task))}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nThe user's messages to you are above. Answer them in your reply. Call submit_build only if you changed files.`;
       }
       this.base.set(id, task.base!);
-      const reply = await this.turnOf(task, text, { then: "build" }, [], await this.marks(task));
+      const reply = await this.turnOf(task, text, { then: "build" }, [], true);
       if (reply === undefined) { log("engine", "worker_message_answered", { changed: false }, id); return; }
       this.active.add(id);
       await this.moves.update(task, { status: "working", note: undefined });
@@ -1960,12 +1960,12 @@ export class Engine {
 
   /**
    * What a worker's turn leaves in its worktree, as one string: the commit and each uncommitted file's contents. A turn
-   * that changes none of it leaves this the same.
+   * that changes none of it leaves this the same. at: the worktree, when the caller has only just read it.
    */
-  private async marks(task: Task): Promise<string> {
+  private async marks(task: Task, at?: Awaited<ReturnType<typeof git.headAndDirty>>): Promise<string> {
     const wt = task.worktree!;
-    const dirty = (await git.dirtyFiles(wt)).sort();
-    return JSON.stringify([await git.headSha(wt), await git.readContents(wt, dirty)]);
+    const { head, dirty } = at ?? (await git.headAndDirty(wt));
+    return JSON.stringify([head, await git.readContents(wt, [...dirty].sort())]);
   }
 
   /**
@@ -1973,7 +1973,7 @@ export class Engine {
    * hand-in, and this returns undefined. Otherwise it's turn(). Messages from the user that no prompt has carried go
    * first in the prompt.
    */
-  private async turnOf(task: Task, text: string, flow: WorkerFlow, extra: string[] = [], optional?: string): Promise<string | undefined> {
+  private async turnOf(task: Task, text: string, flow: WorkerFlow, extra: string[] = [], optional = false): Promise<string | undefined> {
     text = await this.onPick(task, text, flow, extra);
     const w = this.workers.get(task.id)!;
     if (!w.join) {
@@ -2255,27 +2255,32 @@ export class Engine {
     }
   }
 
-  private async runTurn(task: Task, text: string, flow: WorkerFlow, extra: string[], optional?: string): Promise<string | undefined> {
+  private async runTurn(task: Task, text: string, flow: WorkerFlow, extra: string[], optional: boolean): Promise<string | undefined> {
     const w = this.workers.get(task.id)!;
     w.task = task;
     const joined = w.join ? flow : undefined;
     this.on.feed(task.id, { kind: "text", text: "\n" });
-    const before = joined ? joined.codex : { head: await git.headSha(task.worktree!), pushed: await git.remoteHead(task.worktree!, task.branch!) };
+    // Origin first: it can be slow, and the worktree is read as it is when the turn starts.
+    const pushed = joined ? undefined : await git.remoteHead(task.worktree!, task.branch!);
+    // With a record from a turn that never got checked, beforeTurn doesn't need the uncommitted files.
+    const now = optional || !(joined || (await this.store.read(task.id, TURN))) ? await git.headAndDirty(task.worktree!) : undefined;
+    const before = joined ? joined.codex : { head: now ? now.head : await git.headSha(task.worktree!), pushed };
+    const was = optional ? await this.marks(task, now) : undefined;
     w.flow = { ...flow, job: this.unfinished.get(task.id), putBack: joined?.putBack ?? false, codex: before, extra };
     // The note is in this turn's message now.
     this.store.patchState(task.id, (s) => { delete s.note; });
     let reply: string;
-    let held = await this.beforeTurn(task, extra);
+    let held = await this.beforeTurn(task, extra, now?.dirty);
     if (!joined?.putBack) {
-      const got = await this.handoff(task, "worker", w, text, undefined, { deliver: true, unchanged: optional === undefined ? undefined : async () => (await this.marks(task)) === optional });
+      const got = await this.handoff(task, "worker", w, text, undefined, { deliver: true, unchanged: optional ? async () => (await this.marks(task)) === was : undefined });
       if (got === undefined) return undefined;
       if (got.kind === "blocked") {
         log("engine", "stage_agent_blocked", { who: "worker", reason: got.reason }, task.id);
         throw new StageBlocked(`The worker can't go on: ${trim(got.reason, 1000)}`);
       }
       reply = String(got.value.summary);
-      if (before) await git.unmoved(task.worktree!, task.branch!, before, task.id);
-      const outside = await this.revertOutside(task, extra, held);
+      const left = before && (await git.unmoved(task.worktree!, task.branch!, before, task.id));
+      const outside = await this.revertOutside(task, extra, held, left);
       if (!outside.length) return reply;
       held = await this.beforeTurn(task, extra);
       this.on.feed(task.id, { kind: "text", text: `\n[Orbit put back ${outside.join(", ")}]\n` });
@@ -2283,8 +2288,8 @@ export class Engine {
       text = `You changed files outside your owned paths, so Orbit put them back: ${outside.join(", ")}.\n${this.ownLine(task)}\nEdit nothing else. Redo what you need within those, and finish with submit_build.`;
     }
     reply = String((await this.submission(task, "worker", w, text)).summary);
-    if (before) await git.unmoved(task.worktree!, task.branch!, before, task.id);
-    const again = await this.revertOutside(task, extra, held);
+    const left = before && (await git.unmoved(task.worktree!, task.branch!, before, task.id));
+    const again = await this.revertOutside(task, extra, held, left);
     if (again.length) await this.moves.update(task, { failure: { lines: [], cause: `the worker changed files outside the owned paths, even after it was told: ${again.join(", ")}` } });
     if (again.length) throw new Error(`The worker changed files outside its owned paths twice, even after Orbit told it: ${again.join(", ")}. Orbit put them back. It owns ${task.owned.join(", ")}. Widen the task's owned paths or drop it.`);
     return reply;
@@ -2293,24 +2298,28 @@ export class Engine {
   /**
    * What's uncommitted outside the owned paths before a worker's turn, such as a setup command's or a check's output.
    * A turn that never got checked, say after a block or a reload, left its record, and that one still counts.
+   * dirty: the uncommitted files, when the caller has only just read them.
    */
-  private async beforeTurn(task: Task, extra: string[]): Promise<git.Contents> {
+  private async beforeTurn(task: Task, extra: string[], dirty?: string[]): Promise<git.Contents> {
     const wt = task.worktree;
     // A task dropped while its worktree was being made has none, and git would run in Orbit's own folder.
     if (!wt) return {};
     const saved = await this.store.read(task.id, TURN);
     if (saved) return JSON.parse(saved);
-    const held = await git.readContents(wt, (await git.dirtyFiles(wt)).filter((f) => !isOwned(wt, f, task.owned) && !extra.includes(f)));
+    const held = await git.readContents(wt, (dirty ?? (await git.dirtyFiles(wt))).filter((f) => !isOwned(wt, f, task.owned) && !extra.includes(f)));
     await this.store.write(task.id, TURN, JSON.stringify(held));
     return held;
   }
 
-  /** Puts back what the turn created, changed or deleted outside the task's owned paths, and returns those files. */
-  private async revertOutside(task: Task, extra: string[], held: git.Contents): Promise<string[]> {
+  /**
+   * Puts back what the turn created, changed or deleted outside the task's owned paths, and returns those files.
+   * dirty: the uncommitted files, when the caller has only just read them.
+   */
+  private async revertOutside(task: Task, extra: string[], held: git.Contents, dirty?: string[]): Promise<string[]> {
     const wt = task.worktree;
     if (!wt) return [];
     const allowed = [...extra, ...(await this.rebases.resolvedOutside(task))];
-    const paths = [...new Set([...Object.keys(held), ...(await git.dirtyFiles(wt))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
+    const paths = [...new Set([...Object.keys(held), ...(dirty ?? (await git.dirtyFiles(wt)))])].filter((f) => !isOwned(wt, f, task.owned) && !allowed.includes(f));
     const now = await git.readContents(wt, paths);
     const changed = paths.filter((f) => !Object.hasOwn(held, f) || now[f] !== held[f]);
     const outside = await this.widen(task, changed);
@@ -2340,21 +2349,23 @@ export class Engine {
 
   /** What a read-only session's folder looks like before its turn, so afterwards Orbit can tell what the turn changed. */
   private async snapshot(watch: NonNullable<Seat["watch"]>) {
-    return { dirty: new Set(await this.dirty(watch)), head: await git.headSha(watch.cwd) };
+    const { head, dirty } = await this.look(watch);
+    return { dirty: new Set(dirty), head };
   }
 
-  /** The uncommitted files a watch looks at. In the user's checkout, what Orbit writes there itself is left out. */
-  private async dirty(watch: NonNullable<Seat["watch"]>): Promise<string[]> {
-    const files = await git.dirtyFiles(watch.cwd);
-    if (!watch.checkout) return files;
+  /** The commit and uncommitted files a watch looks at, now. In the user's checkout, what Orbit writes there itself is left out. */
+  private async look(watch: NonNullable<Seat["watch"]>): Promise<{ head?: string; dirty: string[] }> {
+    const { head, dirty } = await git.headAndDirty(watch.cwd);
+    if (!watch.checkout) return { head, dirty };
     // The orchestrator can write the roadmap while a spec is drafted.
     const roadmap = await loadSettings(this.repo).then((s) => s.roadmap.replace(/^\.\//, ""), () => undefined);
-    return files.filter((f) => !f.startsWith(".orbit/state/") && f !== roadmap);
+    return { head, dirty: dirty.filter((f) => !f.startsWith(".orbit/state/") && f !== roadmap) };
   }
 
   /** After a read-only turn: anything it changed fails the step. In a worktree it's put back too. */
   private async untouched(task: Task, who: string, watch: NonNullable<Seat["watch"]>, before: Awaited<ReturnType<Engine["snapshot"]>>) {
-    const changed = (await this.dirty(watch)).filter((f) => !before.dirty.has(f));
+    const { head, dirty } = await this.look(watch);
+    const changed = dirty.filter((f) => !before.dirty.has(f));
     if (changed.length) {
       if (watch.checkout) {
         log("engine", "read_only_changed_checkout", { who, files: changed }, task.id);
@@ -2364,7 +2375,6 @@ export class Engine {
       log("engine", "reverted_read_only", { who, files: changed }, task.id);
       throw new Error(`The ${who} is read-only, but it changed ${changed.join(", ")}. Orbit put that back and failed the step. Retry it.`);
     }
-    const head = await git.headSha(watch.cwd);
     if (!before.head || !head || head === before.head) return;
     if (watch.checkout) {
       // Orbit's own update of your base branch, after a merge, moves HEAD too.
@@ -3486,7 +3496,7 @@ export class Engine {
     let result: Awaited<ReturnType<typeof prove>>;
     try {
       result = await prove({
-        config, commits: this.workflow.commits, task, worktree: task.worktree, base,
+        config, commits: this.workflow.commits, task, worktree: task.worktree, head, base,
         onBase: (f) => this.onBase(task, base, f),
         run: (cwd, cmd) => this.runCheck(task, cwd, cmd),
       });

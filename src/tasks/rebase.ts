@@ -184,9 +184,11 @@ export class Rebase {
       return false;
     }
     const resolved = new Set(await this.unchecked(task));
-    if (!at) await this.d.store.write(task.id, REBASING, JSON.stringify(await git.dirtyFiles(wt)));
+    // The base hasn't moved, so git has nothing to replay.
+    const still = !at && (await git.revParse(wt, onto)) === task.base && (await git.sitsOn(wt, task.base));
+    if (!at && !still) await this.d.store.write(task.id, REBASING, JSON.stringify(await git.dirtyFiles(wt)));
     try {
-      let r = at ? { conflicts: at.files } : await git.rebaseOnto(wt, onto, task.base!);
+      let r = at ? { conflicts: at.files } : still ? { conflicts: [] } : await git.rebaseOnto(wt, onto, task.base!);
       for (let round = at?.round ?? 0; r.conflicts.length; round++) {
         if (round >= MAX_CONFLICTS) throw new Error(`Rebasing ${task.branch} onto ${onto} kept conflicting in ${r.conflicts.join(", ")}. Orbit left the branch as it was.`);
         log("engine", "rebase_conflict", { onto, files: r.conflicts }, task.id);
@@ -208,7 +210,7 @@ export class Rebase {
     await this.d.store.write(task.id, REBASING, "");
     const outside = [...resolved].filter((f) => !isOwned(wt, f, task.owned));
     if (outside.length) await this.d.store.write(task.id, RESOLVED, JSON.stringify([...new Set([...(await this.resolvedOutside(task)), ...outside])]));
-    const base = await git.revParse(wt, onto);
+    const base = still ? task.base! : await git.revParse(wt, onto);
     await this.d.moves.update(task, { base });
     log("engine", "rebased", { onto, base: base.slice(0, 7) }, task.id);
     return true;
@@ -232,16 +234,17 @@ export class Rebase {
   private async resolve(task: Task, onto: string, files: string[], round: number, rejoined?: Extract<RebaseRejoin, { then: "conflict" }>): Promise<string[]> {
     const wt = task.worktree!;
     // The replayed commit's own changes are already dirty, so only what's new is the worker's doing.
-    const dirty = new Set(rejoined ? rejoined.dirty : await git.dirtyFiles(wt));
-    const before = rejoined ? rejoined.codex : { head: await git.headSha(wt), pushed: await git.remoteHead(wt, task.branch!) };
+    const now = rejoined ? { head: undefined, dirty: rejoined.dirty } : await git.headAndDirty(wt);
+    const dirty = new Set(now.dirty);
+    const before = rejoined ? rejoined.codex : { head: now.head, pushed: await git.remoteHead(wt, task.branch!) };
     const prompt = `Orbit is rebasing your branch onto ${onto} ${task.stage === "build" ? "before you carry on" : task.pr ? "so its PR can merge" : "to open the PR"}. Other changes landed there, so these files have conflict markers: ${files.join(", ")}.\n\nResolve them in place: keep the intent of both sides, and remove every <<<<<<<, ======= and >>>>>>> line. Edit the files only. Never run \`git rebase\`, \`git merge\`, \`git reset\` or \`git checkout\`: Orbit carries the rebase on. Finish with submit_build.`;
     await this.d.worker.turn(task, { prompt, extra: files, flow: { then: "conflict", onto, files, dirty: [...dirty], round, codex: before }, joined: !!rejoined });
     // Ending the rebase moves HEAD by itself, so then only a push is checked, and the note says what really happened.
     const ended = !(await git.rebasing(wt));
-    if (before) await git.unmoved(wt, task.branch!, ended ? { pushed: before.pushed } : before, task.id);
+    const left = before ? await git.unmoved(wt, task.branch!, ended ? { pushed: before.pushed } : before, task.id) : await git.dirtyFiles(wt);
     if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Orbit couldn't carry it on. Retry, or resolve it by hand.`);
     const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
-    const outside = await this.d.widen(task, (await git.dirtyFiles(wt)).filter((f) => !dirty.has(f) && !allowed(f)));
+    const outside = await this.d.widen(task, left.filter((f) => !dirty.has(f) && !allowed(f)));
     if (outside.length) {
       await git.revertPaths(wt, outside);
       log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);

@@ -1,16 +1,16 @@
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { chmod, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { getPriority, platform, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { chmodSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { initLog, stopLog } from "../src/log.ts";
 import { deleteTrackingRef, reason } from "../src/tasks/git.ts";
-import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, hasRemote, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
+import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, freeBranch, hasRemote, headAndDirty, remoteHead, sameCommit, sitsOn, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
 import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
 import { pollUntil } from "./poll.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
-import { initBare, initRepo } from "./repo.ts";
+import { initBare, initRepo, initWithOrigin } from "./repo.ts";
 
 // Every test works in a repo made under the temp dir, never in Orbit's own.
 const dirs: string[] = [];
@@ -188,6 +188,108 @@ test("changed and dirty files, commits and diffs", async () => {
   // A new file in a new folder is listed by name, so it's checked against owned paths as itself.
   expect((await changedFiles(w.path, w.base)).sort()).toEqual(["a.txt", "sub/b.txt"]);
   expect(await diff(w.path, w.base)).toContain("+a");
+});
+
+/** headAndDirty's answer, once it's checked to be what the two calls it stands for say. */
+async function looked(dir: string) {
+  const got = await headAndDirty(dir);
+  expect(got.head).toBe(await headSha(dir));
+  expect([...got.dirty].sort()).toEqual((await dirtyFiles(dir)).sort());
+  return { head: got.head, dirty: [...got.dirty].sort() };
+}
+
+test("headAndDirty reads a rename as both paths, a new file in a new folder by name, and paths with spaces", async () => {
+  const dir = await repo();
+  await writeFile(join(dir, "old name.txt"), "one\ntwo\nthree\nfour\n");
+  await writeFile(join(dir, "gone.txt"), "bye");
+  await $`git add -A && git commit -qm more`.cwd(dir).quiet();
+  const head = await headSha(dir);
+  expect(await looked(dir)).toEqual({ head, dirty: [] });
+  await $`git mv ${"old name.txt"} ${"new  name.txt"} && git rm -q gone.txt`.cwd(dir).quiet();
+  await writeFile(join(dir, "README.md"), "changed");
+  mkdirSync(join(dir, "new folder/deep"), { recursive: true });
+  await writeFile(join(dir, "new folder/deep/a b.txt"), "a");
+  await writeFile(join(dir, "# branch.oid 123"), "not a header");
+  await writeFile(join(dir, "2 lines\nlong.txt"), "a newline in a name");
+  expect(await looked(dir)).toEqual({ head, dirty: ["# branch.oid 123", "2 lines\nlong.txt", "README.md", "gone.txt", "new  name.txt", "new folder/deep/a b.txt", "old name.txt"] });
+});
+
+test("headAndDirty in a repo with no commits has files and no head", async () => {
+  const dir = await repo(false);
+  expect(await looked(dir)).toEqual({ head: undefined, dirty: [] });
+  await writeFile(join(dir, "a b.txt"), "a");
+  await writeFile(join(dir, "staged.txt"), "a");
+  await $`git add staged.txt`.cwd(dir).quiet();
+  expect(await looked(dir)).toEqual({ head: undefined, dirty: ["a b.txt", "staged.txt"] });
+});
+
+test("headAndDirty lists a conflicted file while a rebase is stopped, with the commit it stopped on", async () => {
+  const dir = await repo();
+  await $`git checkout -qb side && echo side > README.md && git commit -qam side`.cwd(dir).quiet();
+  await $`git checkout -q main && echo main > README.md && git commit -qam main && git checkout -q side`.cwd(dir).quiet();
+  await rebaseOnto(dir, "main", "main~1");
+  expect(await looked(dir)).toEqual({ head: (await $`git rev-parse main`.cwd(dir).text()).trim(), dirty: ["README.md"] });
+});
+
+test("remoteHead gives origin's commit, nothing for a branch it lacks, and undefined with no remote or an unreachable one", async () => {
+  expect(await remoteHead(await repo(), "main")).toBeUndefined();
+  const dir = await mkdtemp(join(tmpdir(), "orbit-git-")), origin = await mkdtemp(join(tmpdir(), "orbit-git-"));
+  dirs.push(dir, origin);
+  await initWithOrigin(dir, origin);
+  expect(await remoteHead(dir, "main")).toBe((await headSha(dir))!);
+  expect(await remoteHead(dir, "other")).toBe("");
+  await $`git remote set-url origin /nowhere/at/all`.cwd(dir).quiet();
+  expect(await remoteHead(dir, "main")).toBeUndefined();
+});
+
+test("a branch name is taken by a local branch or the copy of origin's, not by a branch under it", async () => {
+  const dir = await repo();
+  await $`git branch b/more && git branch c && git update-ref refs/remotes/origin/c-2 HEAD`.cwd(dir).quiet();
+  expect(await freeBranch(dir, "a", false)).toBe("a");
+  expect(await freeBranch(dir, "b", false)).toBe("b");
+  expect(await freeBranch(dir, "c", false)).toBe("c-3");
+});
+
+test("sameCommit compares two refs as they are now, and throws when one is missing", async () => {
+  const dir = await repo();
+  await $`git branch side`.cwd(dir).quiet();
+  expect(await sameCommit(dir, "HEAD", "refs/heads/side")).toBe(true);
+  await $`git commit -q --allow-empty -m more`.cwd(dir).quiet();
+  expect(await sameCommit(dir, "HEAD", "refs/heads/side")).toBe(false);
+  await expect(sameCommit(dir, "HEAD", "refs/heads/none")).rejects.toThrow();
+});
+
+test("a branch sits on a commit only when it has all of it and no merge since, which is when a rebase onto it does nothing", async () => {
+  const dir = await repo();
+  await $`git checkout -qb side`.cwd(dir).quiet();
+  /** What sitsOn says, once it's checked against what a real rebase then does. */
+  const sits = async () => {
+    const before = await headSha(dir), said = await sitsOn(dir, "main");
+    await rebaseOnto(dir, "main", "main");
+    expect((await headSha(dir)) === before).toBe(said);
+    return said;
+  };
+  expect(await sits()).toBe(true);
+  await $`echo a > a.txt && git add . && git commit -qm a`.cwd(dir).quiet();
+  expect(await sits()).toBe(true);
+  // A merge since: git would flatten it.
+  await $`git checkout -qb other main && echo b > b.txt && git add . && git commit -qm b && git checkout -q side && git merge -q --no-edit other`.cwd(dir).quiet();
+  expect(await sits()).toBe(false);
+  // main moved on.
+  await $`git checkout -q main && echo c > c.txt && git add . && git commit -qm c && git checkout -q side`.cwd(dir).quiet();
+  expect(await sits()).toBe(false);
+  expect(await sitsOn(dir, "none")).toBe(false);
+});
+
+test("a repo that's gone, or replaced by another's worktree, isn't taken for the one that was there", async () => {
+  const dir = await repo(), other = await repo();
+  expect(await ignoreOrbitFiles(dir)).toBe(true);
+  await rm(join(dir, ".git"), { recursive: true });
+  expect(await ignoreOrbitFiles(dir)).toBe(false);
+  await rm(dir, { recursive: true });
+  await $`git worktree add -q --detach ${dir}`.cwd(other).quiet();
+  expect(await ignoreOrbitFiles(dir)).toBe(true);
+  expect(await Bun.file(join(other, ".git/info/exclude")).text()).toContain(".orbit/state/");
 });
 
 test("runCheck reports success and failure with the output's tail", async () => {

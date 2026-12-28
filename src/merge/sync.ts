@@ -38,7 +38,7 @@ export async function syncBase(repo: string, base: string, task?: string, roadma
   };
   if (!(await git.trackedChanges(repo))) return forward();
   // Nothing to update, so your files aren't touched.
-  if ((await git.revParse(repo, "HEAD")) === (await git.revParse(repo, `refs/remotes/origin/${base}`))) return { moved: false };
+  if (await git.sameCommit(repo, "HEAD", `refs/remotes/origin/${base}`)) return { moved: false };
   if (await git.midOperation(repo)) return skip("merge failed", "a merge, cherry-pick or revert is in progress");
 
   const message = `orbit: your changes, set aside to update ${base} (${[task, Date.now()].filter(Boolean).join(" ")})`;
