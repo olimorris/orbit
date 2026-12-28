@@ -75,12 +75,12 @@ _Avoid_: trivial, safe
 A change to one of the three config files that the **Orchestrator** proposes with `update_config`. It's a plan question with a diff, and Orbit's code writes the file only when the **User** picks yes.
 
 **Outside write**:
-Files outside the repo that the **Orchestrator** proposes with `write_files`. It's one plan question with a diff per file, and Orbit's code writes them all only when the **User** picks yes. It has no **Task**, branch or PR. Each file must be inside a **Write folder**.
+Files outside the repo that the **Orchestrator** proposes with `write_files`. It's one plan question with a diff per file, and Orbit's code writes them all only when the **User** picks yes. It has no **Task**, branch or PR. Each file must be inside an **Editable folder**.
 _Avoid_: external edit
 
-**Write folder**:
-A folder the **User** lists in `writeFolders` in `~/.config/orbit/config.json`. An **Outside write** can only go in one.
-_Avoid_: allowed path, owned path (that's a **Task**'s)
+**Editable folder**:
+A folder outside the repo the **User** lists in `orchestrator.editableFolders` in `~/.config/orbit/config.json`. An **Outside write** can only go in one.
+_Avoid_: write folder, allowed path, owned path (that's a **Task**'s)
 
 **Memory**:
 The lasting preferences about how they work that the **User** told the **Orchestrator**. It has two levels: project, in `.orbit/memory.md` of one repo and kept out of git, and global, in `~/.config/orbit/memory.md` for every repo. The project level wins where they disagree. The orchestrator changes them with `update_memory`, and only orchestrators read them. A knowledge note is different: it holds facts about one repo, and every agent reads it.

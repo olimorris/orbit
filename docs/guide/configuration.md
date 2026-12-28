@@ -17,7 +17,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 - `skills`, `plugins` and MCP servers merge by name, and `models` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `tui`, `editor`, `pruneAfterDays`, `writeFolders`, `workers.maxAcrossRepos`, `workers.maxWhenQuiet` and `holdWhenBusy` are read from your personal file only.
+- `tui`, `editor`, `pruneAfterDays`, `orchestrator.editableFolders`, `workers.maxAcrossRepos`, `workers.maxWhenQuiet` and `holdWhenBusy` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
@@ -25,7 +25,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 | Setting | A change counts |
 | --- | --- |
-| `budget`, `writeFolders` | Now |
+| `budget`, `orchestrator.editableFolders` | Now |
 | `editor` | The next time you press the key |
 | `skills`, `models`, `plugins` | When the next stage agent session starts. An open session keeps what it has |
 | `skills` entries that name `orchestrator` | After `/reload` or a restart, in the orchestrator's next session. `/new` starts one |
@@ -52,6 +52,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `orchestrator.useRelevantSkills` | `true` or `false`: whether it [picks skills for a task](skills-and-tools.md#skills-for-one-task) itself | `false` |
 | `orchestrator.mcpServers` | A list of [MCP servers for the orchestrator](skills-and-tools.md#mcp-servers-for-the-orchestrator) only | None |
 | `orchestrator.agentMcpServers` | `true` or `false`: whether it keeps [the agent's own MCP servers](skills-and-tools.md#mcp-servers-from-the-agent-itself) | `false` |
+| `orchestrator.editableFolders` | A list of folders [outside the repo](chat.md#files-outside-the-repo) where the orchestrator may propose file changes, each absolute or starting with `~/`. You always see the diff and say yes before Orbit writes. With none listed, nothing outside the repo can be written. Personal file only | None |
 | `helper.agent` | `"claude"` or `"codex"`. Runs the orchestrator's [helpers](chat.md#helpers) | `defaultAgent` |
 | `helper.model` | A model the agent offers | The agent's own |
 | `helper.effort` | An effort the agent offers | The agent's own |
@@ -78,7 +79,6 @@ These go in either `config.json`, unless the row says personal file only.
 | `tui.keys` | An object that [changes the TUI's keys](keys.md#changing-a-key). Personal file only | The built-in keys |
 | `editor` | The [command that opens a task's files](tui.md#your-editor), as text or a list, such as `"nvim"`. Personal file only | `$EDITOR` |
 | `pruneAfterDays` | A whole number of 0 or more: how many days Orbit keeps a done or dropped task before it [removes it at start](commands.md). `0` turns it off. Personal file only | `30` |
-| `writeFolders` | A list of folders [outside the repo](chat.md#files-outside-the-repo) Orbit may write in after you say yes. Each is absolute or starts with `~/`. Personal file only | None |
 
 For example:
 

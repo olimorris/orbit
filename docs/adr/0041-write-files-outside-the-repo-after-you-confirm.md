@@ -26,7 +26,7 @@ The orchestrator has a `write_files` tool, on `/mcp` only. It takes `files`, a l
 - The files are saved in `.orbit/state/file-change.json`, so a reload or restart keeps them.
 - There's no task, branch, PR or review. The diff the user reads is the review.
 
-A file is allowed only inside a folder in `writeFolders`, in `~/.config/orbit/config.json`. The default is none. A repo's own files can't grant a folder, because anyone who can commit to the repo could then open up the user's home folder. The setting is read when a change is proposed and again when it's written.
+A file is allowed only inside a folder in `writeFolders`, now named `orchestrator.editableFolders`, in `~/.config/orbit/config.json`. The default is none. A repo's own files can't grant a folder, because anyone who can commit to the repo could then open up the user's home folder. The setting is read when a change is proposed and again when it's written.
 
 Every rule is judged by real path, after links, since a path's text doesn't say where a write lands. On a disk that ignores letter case, so do the rules.
 

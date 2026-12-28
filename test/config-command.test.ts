@@ -410,17 +410,35 @@ test("unifiedDiff puts all removed lines of a run before its added lines", () =>
   expect(unifiedDiff("a\nb\n", "a\n").split("\n").slice(2)).toEqual(["@@ -1,2 +1,1 @@", " a", "-b"]);
 });
 
-test("takesEffect says writeFolders counts now, in the personal file alone", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
-  const after = '{"writeFolders":["~/demos"]}';
-  expect(takesEffect("~/.config/orbit/config.json", undefined, after)).toStartWith("It takes effect now");
-  expect(takesEffect(".orbit/config.json", undefined, after)).toBe("It takes effect after /reload or a restart.");
-  expect(takesEffect("~/.config/orbit/config.json", undefined, '{"writeFolders":[],"roadmap":"x.md"}')).toBe("writeFolders takes effect now. The rest takes effect after /reload or a restart.");
-});
-
 const MINE = "~/.config/orbit/config.json", TEAM = ".orbit/config.json";
 const NEXT_SESSION = "when the next stage agent session starts.";
 const AFTER_RELOAD = "after /reload or a restart.";
+
+test("takesEffect says orchestrator.editableFolders counts now, in the personal file alone", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  const own = (orchestrator: unknown, rest: object = {}) => JSON.stringify({ orchestrator, ...rest });
+  const folders = { editableFolders: ["~/demos"] };
+  const mixed = `orchestrator.editableFolders takes effect now. The rest takes effect ${AFTER_RELOAD}`;
+  // Only the folders changed: added, edited, removed, with or without other settings beside them.
+  expect(takesEffect(MINE, undefined, own(folders))).toStartWith("It takes effect now");
+  expect(takesEffect(MINE, own({ agent: "claude" }), own({ ...folders, agent: "claude" }))).toStartWith("It takes effect now");
+  expect(takesEffect(MINE, own(folders), own({ editableFolders: [] }))).toStartWith("It takes effect now");
+  expect(takesEffect(MINE, own(folders), "{}")).toStartWith("It takes effect now");
+  // Another setting changed too.
+  expect(takesEffect(MINE, own({ effort: "low" }), own({ ...folders, effort: "high" }))).toBe(mixed);
+  expect(takesEffect(MINE, undefined, own(folders, { roadmap: "x.md" }))).toBe(mixed);
+  // Only other orchestrator settings changed.
+  expect(takesEffect(MINE, own(folders), own({ ...folders, effort: "high" }))).toBe(`It takes effect ${AFTER_RELOAD}`);
+  expect(takesEffect(MINE, own({ effort: "high" }), "{}")).toBe(`It takes effect ${AFTER_RELOAD}`);
+  expect(takesEffect(MINE, undefined, own("claude"))).toBe(`It takes effect ${AFTER_RELOAD}`);
+  // The repo's file never counts for it.
+  expect(takesEffect(TEAM, undefined, own(folders))).toBe(`It takes effect ${AFTER_RELOAD}`);
+});
+
+test("takesEffect needs no reload for moving writeFolders to its new name", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  expect(takesEffect(MINE, '{"writeFolders":["~/demos"]}', '{"orchestrator":{"editableFolders":["~/demos"]}}')).toStartWith("It takes effect now");
+});
 
 test("takesEffect says skills, models and plugins count from the next stage agent session, in either config.json", async () => {
   const { takesEffect } = await import("../src/config/change.ts");

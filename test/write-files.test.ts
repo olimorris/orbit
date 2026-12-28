@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { checkConfig, writeFolders } from "../src/config/workflow.ts";
+import { checkConfig, editableFolders, loadSettings } from "../src/config/workflow.ts";
 import { YES } from "../src/config/change.ts";
 import { pendingFiles, proposeFiles, savePendingFiles, settleFiles } from "../src/config/files.ts";
 import { createServer } from "../src/mcp/server.ts";
@@ -25,13 +25,13 @@ afterEach(() => {
 
 const put = (path: string, text = "") => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
 
-/** A temp repo, home and listed folder (~/demos), side by side. folders is what writeFolders holds. */
+/** A temp repo, home and listed folder (~/demos), side by side. folders is what orchestrator.editableFolders holds. */
 function setup(folders: unknown = ["~/demos"]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orbit-wf-")));
   dirs.push(root);
   const repo = join(root, "repo"), home = join(root, "home"), demos = join(home, "demos"), out = join(root, "out");
   for (const d of [join(repo, ".orbit/state"), demos, out]) mkdirSync(d, { recursive: true });
-  const list = (v: unknown) => put(join(home, ".config/orbit/config.json"), JSON.stringify(v === null ? {} : { writeFolders: v }));
+  const list = (v: unknown) => put(join(home, ".config/orbit/config.json"), JSON.stringify(v === null ? {} : { orchestrator: { editableFolders: v } }));
   list(folders);
   const propose = (...files: [string, string][]) => proposeFiles(repo, files.map(([path, content]) => ({ path, content })), home);
   /** Proposes, and saves what waits as the tool does. */
@@ -94,25 +94,52 @@ test("an empty new file and a change to the last newline are said in words", () 
   expect(text).toContain("The new file is empty.");
 });
 
-test("with no writeFolders every path is refused and the setting is named, whatever the repo's files say", () => {
+test("with no editableFolders every path is refused and the setting is named, whatever the repo's files say", () => {
   for (const none of [null, [], "~/demos", ["demos"]]) {
     const { repo, propose } = setup(none);
-    put(join(repo, ".orbit/config.json"), '{"writeFolders":["~/demos"]}');
-    put(join(repo, ".orbit/workflow.yaml"), "writeFolders:\n  - ~/demos\n");
-    expect(() => propose(["~/demos/a", "x"])).toThrow("writeFolders in ~/.config/orbit/config.json");
+    put(join(repo, ".orbit/config.json"), '{"orchestrator":{"editableFolders":["~/demos"]}}');
+    put(join(repo, ".orbit/workflow.yaml"), "orchestrator:\n  editableFolders:\n    - ~/demos\n");
+    expect(() => propose(["~/demos/a", "x"])).toThrow("orchestrator.editableFolders in ~/.config/orbit/config.json");
   }
 });
 
-test("a bad writeFolders entry is reported and skipped", async () => {
+test("a repo's editableFolders grants nothing beside other personal orchestrator settings, and its other settings still apply", async () => {
+  const { repo, home, propose } = setup(null);
+  put(join(home, ".config/orbit/config.json"), '{"orchestrator":{"effort":"low"}}');
+  put(join(repo, ".orbit/config.json"), '{"orchestrator":{"editableFolders":["~/demos"],"compactAt":5}}');
+  expect(editableFolders(home)).toEqual([]);
+  expect(() => propose(["~/demos/a", "x"])).toThrow("No folder is listed in orchestrator.editableFolders in ~/.config/orbit/config.json");
+  expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ effort: "low", compactAt: 5 });
+});
+
+test("the old name writeFolders grants nothing and is reported once, in the personal file alone", async () => {
+  const { repo, home, propose } = setup(null);
+  const mine = (v: object) => put(join(home, ".config/orbit/config.json"), JSON.stringify(v));
+  const skipped = async () => (await checkConfig(repo, home)).skipped.map((s) => s.message);
+  const line = "~/.config/orbit/config.json: writeFolders is now orchestrator.editableFolders, so it's skipped. Move its folders there.";
+  put(join(repo, ".orbit/config.json"), '{"writeFolders":["~/demos"]}');
+  expect(await skipped()).toEqual([]);
+  for (const old of [["~/demos", "~/more", "rel"], [], "~/demos"]) {
+    mine({ writeFolders: old });
+    expect(await skipped()).toEqual([line]);
+    expect(() => propose(["~/demos/a", "x"])).toThrow("No folder is listed");
+  }
+  // With both, the new name counts and the old one is still reported.
+  mine({ writeFolders: ["~/more"], orchestrator: { editableFolders: ["~/demos"] } });
+  expect(await skipped()).toEqual([line]);
+  expect(editableFolders(home)).toEqual(["~/demos"]);
+});
+
+test("a bad editableFolders entry is reported and skipped", async () => {
   const { repo, home, list } = setup(["~/demos", "rel", 3]);
-  expect(writeFolders(home)).toEqual(["~/demos"]);
+  expect(editableFolders(home)).toEqual(["~/demos"]);
   const skipped = async () => (await checkConfig(repo, home)).skipped.map((s) => s.message).join("\n");
-  expect(await skipped()).toContain('writeFolders[1] is "rel"');
-  expect(await skipped()).toContain("writeFolders[2] is 3");
+  expect(await skipped()).toContain('orchestrator.editableFolders[1] is "rel"');
+  expect(await skipped()).toContain("orchestrator.editableFolders[2] is 3");
   list("~/demos");
-  expect(await skipped()).toContain("writeFolders isn't a list");
+  expect(await skipped()).toContain("orchestrator.editableFolders isn't a list");
   put(join(home, ".config/orbit/config.json"), "{ nope");
-  expect(writeFolders(home)).toEqual([]);
+  expect(editableFolders(home)).toEqual([]);
 });
 
 test("a listed folder that is a link allows files in the folder it leads to", () => {
@@ -243,7 +270,7 @@ test("on yes a path that's no longer allowed, or leads elsewhere, stops every wr
   const unlisted = setup();
   unlisted.ask(["~/demos/a", "x"]);
   unlisted.list([]);
-  expect(unlisted.answer()).toContain("No folder is listed in writeFolders");
+  expect(unlisted.answer()).toContain("No folder is listed in orchestrator.editableFolders");
   expect(readdirSync(unlisted.demos)).toEqual([]);
 
   const moved = setup();
@@ -362,6 +389,13 @@ test("write_files asks one plan question, and a yes writes the files and tells t
   expect(c.prompts[0]).toContain(`[Orbit] ${line}`);
   expect(c.notices(r)).toContain(line);
   expect(read(join(c.demos, "b.lua"))).toBe("b\n");
+});
+
+test("the chat says once at launch that writeFolders has a new name", async () => {
+  const c = await chat();
+  put(join(c.home, ".config/orbit/config.json"), '{"writeFolders":["~/demos","~/more"]}');
+  const r = await c.open();
+  expect(c.notices(r).filter((t) => t.includes("writeFolders is now orchestrator.editableFolders"))).toHaveLength(1);
 });
 
 test("a refused write_files asks nothing", async () => {

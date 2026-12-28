@@ -2,11 +2,12 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statS
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { changeProblem, fenced, isYes, newContent, NO, replaceFile, savePending, settleChange, unifiedDiff, utf8, YES } from "./change.ts";
-import { writeFolders } from "./workflow.ts";
+import { editableFolders } from "./workflow.ts";
 
 /**
  * Files outside the repo that the user said yes to (ADR 0041). The orchestrator proposes them, one plan question shows
- * every diff, and only a yes makes Orbit's code write them. They must sit in a folder the user listed in writeFolders.
+ * every diff, and only a yes makes Orbit's code write them. They must sit in a folder the user listed in
+ * orchestrator.editableFolders.
  * Everything is judged by real path, both when it's proposed and again just before it's written.
  */
 
@@ -15,7 +16,7 @@ export type ProposedFile = { path: string; real: string; before: string | null; 
 export type PendingFiles = { files: ProposedFile[]; question: string };
 
 const pendingFile = (repo: string) => join(repo, ".orbit/state/file-change.json");
-const SETTING = "writeFolders in ~/.config/orbit/config.json";
+const SETTING = "orchestrator.editableFolders in ~/.config/orbit/config.json";
 
 export const savePendingFiles = (repo: string, pending: PendingFiles | undefined) => savePending(pendingFile(repo), pending);
 
@@ -86,7 +87,7 @@ function linkedFrom(folder: string, deep: boolean): string[] {
 function rules(repo: string, home: string) {
   const mine = realPath(join(home, ".config/orbit"));
   return {
-    folders: writeFolders(home).map((f) => realPath(inFull(f, home))),
+    folders: editableFolders(home).map((f) => realPath(inFull(f, home))),
     repo: realPath(repo),
     // A config or memory file is often a link into a dotfiles folder, so where each one leads is off limits as well.
     orbit: [mine, ...linkedFrom(mine, true), ...linkedFrom(join(repo, ".orbit"), false)],

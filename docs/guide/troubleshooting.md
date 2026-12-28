@@ -103,7 +103,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 > .orbit/workflow.yaml: done.checkRetries isn't a whole number, 0 or above, so it's 1.
 
-**Why.** The entry has the wrong shape, but Orbit can run without it. The chat says so in red at launch, and `orbit doctor` warns about it.
+**Why.** The entry has the wrong shape or an old name, but Orbit can run without it. The chat says so in red at launch, and `orbit doctor` warns about it.
 
 **What to do.** Fix the entry, then `/reload`. Until then, Orbit uses this instead:
 
@@ -119,7 +119,8 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | An unknown key under `instructions.rules`, such as `nevr` | Nothing for that key. The `always` and `never` rules still apply |
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
-| `writeFolders` | The folders that are written in full |
+| `orchestrator.editableFolders` | The folders that are written in full |
+| `writeFolders` | Nothing. It's now `orchestrator.editableFolders`, so move its folders there |
 | `workers.max` | The default |
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxWhenQuiet` | No extra tasks |
