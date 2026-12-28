@@ -1,6 +1,6 @@
 import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2159,4 +2159,54 @@ test("a lifted halt restores its tasks before the queue is looked at again", asy
 async function until2(check: () => unknown) {
   for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(25);
   expect(check()).toBeTruthy();
+}
+
+/** What each open Orbit holds in the shared places (ADR 0060), by repo. Undefined when nothing was ever written. */
+const sharedPlaces = (home: string): { repo: string; tasks: string[] }[] | undefined => {
+  const dir = join(home, ".config/orbit/places");
+  if (!existsSync(dir)) return undefined;
+  const last = Math.max(...readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => parseInt(f, 10)));
+  const { orbits } = JSON.parse(readFileSync(join(dir, `${last}.json`), "utf8")) as { orbits: Record<string, { repo: string; tasks: { held: string[] } }> };
+  return Object.values(orbits).map((o) => ({ repo: o.repo, tasks: o.tasks.held }));
+};
+const myConfig = (home: string, workers: object) => Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers }));
+
+/** Starts Orbit with a task whose worker never ends its turn, and waits until it's working. */
+async function withWorker(sup: ReturnType<typeof supervisor> | undefined, dir: string) {
+  await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
+  await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "queued", owned: ["a.txt"] });
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup?.client, agents: { start: async () => agent().session, orchestrator: async () => agent().session } });
+  running.push(r);
+  if (sup) void r.engine.resume();
+  await until(() => r.model.state.tasks.find((t) => t.id === "T1")?.status === "working");
+  return r;
+}
+
+test("with workers.maxAcrossRepos unset, or set only in the repo's config, Orbit keeps no shared places", async () => {
+  const dir = await repo();
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ workers: { maxAcrossRepos: 1 } }));
+  await withWorker(undefined, dir);
+  expect(sharedPlaces(dir)).toBeUndefined();
+});
+
+test("a quit gives the shared places back", async () => {
+  const dir = await repo();
+  await myConfig(dir, { maxAcrossRepos: 1 });
+  const r = await withWorker(undefined, dir);
+  expect(sharedPlaces(dir)).toEqual([{ repo: dir, tasks: ["T1"] }]);
+  r.stop();
+  expect(sharedPlaces(dir)).toEqual([]);
+});
+
+for (const unset of [false, true]) {
+  test(`a reload under a supervisor ${unset ? "gives the shared places back when the setting was taken out" : "keeps the shared places"}`, async () => {
+    const dir = await repo();
+    await myConfig(dir, { maxAcrossRepos: 1 });
+    const r = await withWorker(supervisor(), dir);
+    await until(() => sharedPlaces(dir)?.length === 1);
+    if (unset) await myConfig(dir, {});
+    await r.reload();
+    r.stop();
+    expect(sharedPlaces(dir)).toEqual(unset ? [] : [{ repo: dir, tasks: ["T1"] }]);
+  });
 }

@@ -187,6 +187,14 @@ After a reload or restart, tasks that carry on get their slots before any queued
 - A task whose agent session outlived the reload takes its slot back at once, whatever `workers.max` says, because it's already running.
 - A task that was working and has no live session is queued again, ahead of tasks that were only queued. The usual rules still decide whether it can start.
 
+With `workers.maxAcrossRepos` set, a task that could start also needs a place shared with every other open Orbit (`src/tasks/places.ts`, [ADR 0060](adr/0060-share-worker-places-and-check-slots-through-numbered-files.md)):
+
+- The places are in files in `~/.config/orbit/places/`. `Engine.pump` takes one with each worker slot, and `Engine.freeSlot` gives both back.
+- With none free, the task stays queued with a note about the shared limit, and this Orbit joins the line. The Orbit that has waited longest goes first.
+- While a task waits, the engine looks for a free place every second and runs `pump` when there is one. No Orbit tells another.
+- An Orbit whose processes are gone doesn't count, so its places are free again.
+- A reload leaves its tasks' places taken. The first `pump` after `Engine.resume` gives back those of tasks that aren't running.
+
 `shared` and `done.docs` never count as shared owned paths (`neverClash`). Orbit adds each `done.docs` file to every task's owned paths.
 
 A worker may also edit files that match `owned.alsoEditable`. `Engine.widen` adds each file it changed there to the task's owned paths, never the glob, and says so in the thread.
@@ -425,6 +433,8 @@ The task list shows how a PR's GitHub checks are going. No request is made for i
 After each push, `MergeStage.pushed` clears the counts and keeps the replaced head in the file, so a late answer about it is ignored. It also looks for a push made during the build when the task comes back to merge. The merge gate never reads the file, and a failure to save or show a reading is only logged (`pr_checks`).
 
 Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a running check is stopped and a waiting one never starts.
+
+With `workers.maxAcrossRepos` set, the pool and the line are in the [shared places](#how-a-queued-task-gets-a-worker) instead. A check starts only while fewer than this Orbit's `checks.concurrency` are running across every open Orbit with the setting. A waiting one looks again every half second. A reload or a quit gives back this Orbit's slots and its checks' spots in line.
 
 A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
 

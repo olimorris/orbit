@@ -119,6 +119,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
 | `writeFolders` | The folders that are written in full |
+| `workers.maxAcrossRepos` | No shared limit |
 
 A bad `hooks.worktreeSetup` is skipped with no warning. If new worktrees aren't set up, check that it's a command or a list of commands.
 

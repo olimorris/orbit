@@ -66,7 +66,7 @@ See the whole run in the Orbit tab, with each task on the ring for its stage:
 
 ## :mag: How it works
 
-Orbit is a terminal app, built with Bun and TypeScript, that runs your agents. You plan with one agent, the orchestrator, and it splits the plan into tasks. For each task, a spec agent writes the acceptance criteria, a worker builds it in its own git worktree, and reviewers judge the change. Only Orbit's code commits, pushes, and merges, and by default no PR merges until you approve it. Orbit keeps its state in plain files in your repo's `.orbit` folder.
+Orbit is a terminal app, built with Bun and TypeScript, that runs your agents. You plan with one agent, the orchestrator, and it splits the plan into tasks. For each task, a spec agent writes the acceptance criteria, a worker builds it in its own git worktree, and reviewers judge the change. Only Orbit's code commits, pushes, and merges, and by default no PR merges until you approve it. Orbit keeps each repo's state in plain files in its `.orbit` folder.
 
 To run Orbit from source or work on it, read the [development guide](docs/development.md). To send a change, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

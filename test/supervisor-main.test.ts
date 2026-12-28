@@ -14,6 +14,8 @@ import { runningServe } from "../src/reload.ts";
 import { supervise } from "../src/supervisor/main.ts";
 import { receiver, sender, type ClientMessage, type SupervisorMessage } from "../src/supervisor/wire.ts";
 import { removeTaskTmp } from "../src/tasks/git.ts";
+import { Places } from "../src/tasks/places.ts";
+import { TaskStore } from "../src/tasks/store.ts";
 import { rpc, specMarkdown } from "./fixtures/stage.ts";
 import { initRepo } from "./repo.ts";
 
@@ -64,9 +66,10 @@ afterEach(async () => {
   }
 });
 
-/** `orbit serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. */
-async function serve(source?: string) {
+/** `orbit serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. before: runs on the repo first. */
+async function serve(source?: string, before?: (dir: string) => Promise<unknown>) {
   const dir = await tempRepo();
+  await before?.(dir);
   const a = agents();
   const done = supervise({
     repo: dir, args: ["serve"], source, start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
@@ -201,6 +204,28 @@ test("a halt while Orbit is reloading stops the helper, and the next start doesn
   expect(s.sessions.flatMap((x) => x.prompts).filter((p) => p.includes('The helper "Audit"'))).toEqual([]);
   void remote(s.dir, "say", ["hello", "--timeout", "1"]);
   await until(() => s.sessions.some((x) => x.prompts.some((p) => p.includes('The helper "Audit" stopped before it finished'))));
+});
+
+test("a working task keeps its shared place through a reload, even while no reloadable part is up", async () => {
+  const { dir, sessions } = await serve(undefined, async (dir) => {
+    await Bun.write(join(dir, ".config/orbit/config.json"), JSON.stringify({ workers: { maxAcrossRepos: 1 } }));
+    await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "queued", owned: ["a.txt"] });
+  });
+  const worker = () => sessions.find((s) => s.options.role === "implement");
+  await until(() => worker()?.prompts.length);
+  const other = await Places.open({ home: dir, repo: "/other", max: 1 });
+  await other.refresh();
+  expect(other.take("T1")).toBe(false);
+  await whileDown(dir, async () => {
+    expect(await other.free()).toBe(false);
+    // Its checks aren't running, so their slots are free.
+    expect(other.takeCheck("c", 1)).toBe(true);
+  });
+  expect(await other.free()).toBe(false);
+  expect(worker()!.prompts).toHaveLength(1);
+
+  expect((await remote(dir, "stop", [])).code).toBe(0);
+  await until(() => other.take("T1"));
 });
 
 test("a failed start keeps the agents and tries again", async () => {

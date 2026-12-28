@@ -17,7 +17,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 - `skills`, `plugins` and MCP servers merge by name, and `models` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `tui`, `editor`, `pruneAfterDays` and `writeFolders` are read from your personal file only.
+- `tui`, `editor`, `pruneAfterDays`, `writeFolders` and `workers.maxAcrossRepos` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
@@ -61,6 +61,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `plugins` | A list of `{ name, roles? }`: the [Claude Code plugins](skills-and-tools.md#plugins) stage agents turn on | None |
 | `workers.max` | How many tasks are worked on at once | `3` |
 | `workers.sharePaths` | `true` or `false`: whether an idle worker takes a task that [shares paths with a running one](tasks-and-threads.md#order-notes-and-waivers) | `true` |
+| `workers.maxAcrossRepos` | A whole number above 0: how many tasks are worked on at once [across every open Orbit](#one-limit-for-every-open-orbit). Personal file only | No shared limit |
 | `budget.task` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
 | `budget.run` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
 | `checks.minutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
@@ -87,6 +88,21 @@ For example:
   "adr": "docs/adr/"
 }
 ```
+
+### One limit for every open Orbit
+
+`workers.max` counts the tasks in one repo. If you keep several Orbits open, set `workers.maxAcrossRepos` in your personal `config.json` to limit them together:
+
+```json
+{ "workers": { "maxAcrossRepos": 4 } }
+```
+
+- No new task starts while 4 are being worked on, whichever repos they're in. Each repo's own `workers.max` still applies.
+- A task over the limit stays queued, and its note says it's waiting for the shared limit. It starts by itself when a place frees up in any repo.
+- The repo that has waited longest goes first.
+- [Checks](checks-and-hooks.md#check-limits) take turns across every open Orbit too.
+
+**Run `/reload` in each open Orbit after you change it.** One that hasn't reloaded isn't counted, and doesn't hold back.
 
 ## Workflow settings
 

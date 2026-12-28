@@ -3,7 +3,7 @@ date: 2026-12-11
 topics: ["checks"]
 paths: ["src/tasks/checks.ts", "src/tasks/git.ts", "src/tasks/engine.ts", "src/mcp/server.ts", "prompts/worker.md"]
 amends: [13]
-amended_by: [36]
+amended_by: [36, 60]
 ---
 # Orbit owns every check run
 

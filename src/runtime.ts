@@ -8,7 +8,7 @@ import { isSetUp, markSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settlePending } from "./config/files.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
-import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, maxAcrossRepos, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -27,6 +27,7 @@ import { movesText } from "./tasks/moves.ts";
 import { TaskStore, buildStageAt, counted, reviewerKey, reviewerSeats, workerKey, type IdleWake } from "./tasks/store.ts";
 import { isQuestion, type Choice } from "./tasks/thread.ts";
 import { ignoreOrbitFiles, stopChecks } from "./tasks/git.ts";
+import { Places } from "./tasks/places.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
@@ -404,6 +405,10 @@ export async function startRuntime(opts: {
     model.onThread((id, e) => void store.thread(id, e).catch((err) => logError("engine", "save_thread_event", err, id)));
   }
 
+  // The places shared with other open Orbits (ADR 0060). A reload replaces this process, so they go by the supervisor, its parent.
+  const shared = opts.demo ? undefined : settings.workers.maxAcrossRepos;
+  const places = shared ? await Places.open({ home, repo: opts.cwd, max: shared, owner: supervisor ? process.ppid : process.pid }) : undefined;
+
   for (const p of problems.skipped) model.notice(p.message, "bad");
 
   let orchestrator: AgentSession | undefined;
@@ -687,7 +692,7 @@ export async function startRuntime(opts: {
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
     // The turn takes what ended from the store as it's sent. One that finds nothing sends nothing.
     idle: () => void turn(),
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, mcpServers: settings.allServers }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, places, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   engine.autonomy = () => {
     try {
@@ -1487,6 +1492,9 @@ export async function startRuntime(opts: {
         } catch (e) { logError("engine", "save_orchestrator_queue", e); }
       }
       killAgents(); stopChecks(); mcp?.stop();
+      // A reload keeps its tasks' places for the next runtime, unless that one won't share: nobody would give them back.
+      const next = () => { try { return maxAcrossRepos(home); } catch { return shared; } };
+      places?.close(!!supervisor && reloading && next() !== undefined);
       log("engine", "exit");
       flushLog();
     },
