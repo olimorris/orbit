@@ -24,6 +24,8 @@ Usage:
                      The worst case: 32 tasks, long titles, full threads, tokens in the millions
   orbit --demo halted|spent|reloading|outdated
                      The header in a state that stops work. Add heavy for the worst case
+  orbit --demo lifecycles
+                     A repo with several lifecycles. Add heavy for the worst case
   orbit -v, --version
                    Print Orbit's version, and in a clone the git commit it runs from
   orbit init       Write .orbit/workflow.yaml and .orbit/config.json (--force overwrites).
