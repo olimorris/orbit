@@ -28,6 +28,17 @@ export function fakeMachine(start: { cpu?: number; memory?: MemoryReading } = {}
       await Bun.sleep(1);
     }
   };
+  /**
+   * Keeps taking readings until this settles, as a real machine does, then returns it. No time passes, so nothing that
+   * waits is let through for having waited too long. For a check that may not be waiting for its next reading yet.
+   */
+  const readUntil = async <T>(what: Promise<T>): Promise<T> => {
+    let settled = false;
+    const end = () => { settled = true; };
+    what.then(end, end);
+    while (!settled) { await machine.read(); await Bun.sleep(1); }
+    return what;
+  };
   /** Sets the macOS pressure level. */
   const level = (value: number) => { is.memory = { kind: "level", value, available: value === 1 ? 70 : 10 }; };
   /** Memory has been low for long enough to hold work. */
@@ -35,5 +46,5 @@ export function fakeMachine(start: { cpu?: number; memory?: MemoryReading } = {}
   const roomy = async () => { level(1); is.cpu = 0.1; await pass(33_000); };
   /** Clear room for long enough to be quiet. */
   const goQuiet = async () => { level(1); is.cpu = 0.1; await pass(81_000); };
-  return { machine, is, pass, level, lowMemory, roomy, goQuiet };
+  return { machine, is, pass, readUntil, level, lowMemory, roomy, goQuiet };
 }

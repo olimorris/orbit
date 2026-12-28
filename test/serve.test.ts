@@ -1,5 +1,5 @@
 import { TaskStore } from "../src/tasks/store.ts";
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
 import { flushLog } from "../src/log.ts";
-import type { StartAgent } from "../src/tasks/engine.ts";
+import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
@@ -363,6 +363,40 @@ function gated() {
   return { agent, ends, state };
 }
 const said = (s: Awaited<ReturnType<typeof start>>["s"], text: string) => s.runtime.model.state.items.filter((i) => i.kind === "notice" && i.text.includes(text)).length;
+
+test("a task created while Orbit is still restoring at start-up gets one spec turn, and only the last run's task is picked up", async () => {
+  const dir = await tempRepo();
+  await new TaskStore(dir).save({ id: "T1", title: "Left over", stage: "spec", status: "working", owned: ["b"] });
+  // Restoring waits until the new task is saved.
+  const [hold, restored] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const engine = Engine.prototype as unknown as { restore(live: unknown[]): Promise<void> };
+  const restore = engine.restore;
+  const spy = spyOn(engine, "restore").mockImplementation(async function (this: typeof engine, live) {
+    await hold.promise;
+    await restore.call(this, live).then(restored.resolve, restored.reject);
+  });
+  onTestFinished(() => { hold.resolve(); spy.mockRestore(); });
+  const g = gated();
+  const s = await serve(dir, { agents: { start: g.agent, orchestrator: echoes } });
+  running.push(s);
+  expect((await task(s)).id).toBe("T2");
+  await until(() => g.ends.length === 1);
+  hold.resolve();
+  await restored.promise;
+  await until(() => g.ends.length === 2);
+  // One turn each. A second one for T2 would count here.
+  await Bun.sleep(300);
+  expect(g.ends.length).toBe(2);
+  expect((await remote(dir, "restart", [])).out).toContain("Restarting once 2 agents finish");
+  expect((await remote(dir, "restart", ["--cancel"])).code).toBe(0);
+  const said = (await remote(dir, "say", ["hi"])).out;
+  expect(said).toContain("Picked up from the last run: T1 carried on at spec.");
+  const carried = async (id: string) => (await remote(dir, "thread", [id])).out.includes("Orbit closed while this was at spec");
+  expect([await carried("T1"), await carried("T2")]).toEqual([true, false]);
+  for (const end of g.ends) end();
+  await until(() => s.runtime.model.state.tasks.every((t) => t.status === "needs-you"));
+  expect(g.ends.length).toBe(2);
+});
 
 test("orbit restart waits for a running turn, starts nothing new, and exits for a restart once it ends", async () => {
   const g = gated();

@@ -51,7 +51,15 @@ async function orbit(repo: string, m: FakeMachine, o: { places?: Places; checks?
     { task: (t) => { const all = (notes[t.id] ??= []); if (!all.length || all.at(-1) !== t.note) all.push(t.note); }, card: () => {}, feed: () => {}, notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers ?? 3, machine: m.machine, places: o.places }, offline);
   const server = serveMcp(engine, store);
-  onTestFinished(() => { engine.closeAll(); server.stop(); setCheckSlots(1); });
+  const calls: Promise<unknown>[] = [];
+  /** callTool(), for a call the test may end without waiting for. */
+  const call: typeof callTool = (...args) => { const said = callTool(...args); calls.push(said.catch(() => {})); return said; };
+  onTestFinished(async () => {
+    // A check that still waits would keep the process's only slot, and its call would fail a later test. This stops both.
+    const over = engine.handOver();
+    await Promise.race([Promise.all([over, ...calls]), Bun.sleep(4_000)]);
+    engine.closeAll(); server.stop(); setCheckSlots(1);
+  });
   const working = async () => (await store.list()).filter((t) => t.status === "working").map((t) => t.id);
   const works = (...ids: string[]) => pollUntil(async () => (await working()).join() === ids.join(), 10_000);
   const note = async (id: string) => (await store.load(id))?.note;
@@ -65,7 +73,7 @@ async function orbit(repo: string, m: FakeMachine, o: { places?: Places; checks?
     meta: h.meta,
     attach: () => { h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] }; return { session: session(h), turn: h.turn }; },
   }));
-  return { engine, store, held, working, works, note, notes, worker, live };
+  return { engine, store, held, call, working, works, note, notes, worker, live };
 }
 
 /** A check that records each run outside the worktree. */
@@ -147,14 +155,14 @@ test("with only CPU high, queued tasks start and the check after a hand-in waits
   const h = await orbit(repo, m, { checks: [check] });
   await h.engine.resume();
   const w = await h.worker("T1");
-  await callTool(w.o, "submit_build", { summary: "Done." });
+  await h.call(w.o, "submit_build", { summary: "Done." });
   w.end();
   await pollUntil(async () => (await h.note("T1")) === CPU);
   expect((await h.store.load("T1"))!.status).toBe("working");
   expect(runs()).toBe(0);
   m.is.cpu = 0;
   await m.pass(18_000);
-  await pollUntil(() => runs() === 1);
+  await m.readUntil(pollUntil(() => runs() === 1));
   expect(h.notes.T1!.filter((n) => n)).toEqual([CPU]);
   expect(await h.note("T1")).not.toBe(CPU);
 });
@@ -169,11 +177,11 @@ test("a worker's run_checks waits too, with the note, which goes as the check st
   await m.lowMemory();
   // Its session goes on as before.
   expect(w.closed).toBe(false);
-  const said = callTool(w.o, "run_checks", {});
+  const said = h.call(w.o, "run_checks", {});
   await pollUntil(async () => (await h.note("T1")) === MEMORY);
   expect(runs()).toBe(0);
   await m.roomy();
-  expect((await said).text).toContain("passed");
+  expect((await m.readUntil(said)).text).toContain("passed");
   expect(await h.note("T1")).toBeUndefined();
   expect(runs()).toBe(1);
 });
@@ -186,7 +194,7 @@ test("a reload during the wait leaves no note, and the task whose session outliv
   await old.engine.resume();
   const w = await old.worker("T1");
   await m.lowMemory();
-  const said = callTool(w.o, "run_checks", {});
+  const said = old.call(w.o, "run_checks", {});
   await pollUntil(async () => (await old.note("T1")) === MEMORY);
   await old.engine.handOver();
   expect(await old.note("T1")).toBeUndefined();
@@ -242,7 +250,7 @@ test("a task dropped while its run_checks waits doesn't hold up a later reload",
   await h.engine.resume();
   const w = await h.worker("T1");
   await m.lowMemory();
-  void callTool(w.o, "run_checks", {}).catch(() => {});
+  void h.call(w.o, "run_checks", {}).catch(() => {});
   await pollUntil(async () => (await h.note("T1")) === MEMORY);
   await h.engine.dropTask("T1", "Not needed");
   w.end();
