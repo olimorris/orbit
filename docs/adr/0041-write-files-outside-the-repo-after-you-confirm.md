@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["orchestrator", "permissions", "config"]
-paths: ["src/config/files.ts", "src/config/workflow.ts", "src/mcp/server.ts", "src/acp/session.ts", "src/runtime.ts"]
+paths: ["src/config/files.ts", "src/config/workflow.ts", "src/mcp/server.ts", "src/acp/session.ts", "src/runtime.ts", "src/orchestrator/**"]
 amends: [14, 22]
 amended_by: [42]
 ---

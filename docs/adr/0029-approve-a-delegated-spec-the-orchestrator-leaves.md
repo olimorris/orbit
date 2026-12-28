@@ -1,7 +1,7 @@
 ---
 date: 2026-12-15
 topics: ["orchestrator", "lifecycle"]
-paths: ["src/tasks/engine.ts", "src/runtime.ts", "prompts/orchestrator.md"]
+paths: ["src/tasks/engine.ts", "src/runtime.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 amends: [24]
 ---
 # Approve a delegated spec the orchestrator leaves

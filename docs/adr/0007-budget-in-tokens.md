@@ -1,7 +1,7 @@
 ---
 date: 2026-12-04
 topics: ["lifecycle", "config"]
-paths: ["src/commands/budget.ts", "src/tasks/store.ts", "src/tasks/engine.ts", "src/runtime.ts"]
+paths: ["src/commands/budget.ts", "src/tasks/store.ts", "src/tasks/engine.ts", "src/runtime.ts", "src/orchestrator/**"]
 ---
 # Budget in tokens
 

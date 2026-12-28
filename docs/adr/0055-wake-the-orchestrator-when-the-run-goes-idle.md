@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["orchestrator"]
-paths: ["src/runtime.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/tasks/store.ts", "prompts/orchestrator.md"]
+paths: ["src/runtime.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/tasks/store.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 amends: [12]
 ---
 

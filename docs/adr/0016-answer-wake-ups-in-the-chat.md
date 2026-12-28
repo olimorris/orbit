@@ -1,7 +1,7 @@
 ---
 date: 2026-12-06
 topics: ["orchestrator"]
-paths: ["src/runtime.ts", "prompts/orchestrator.md"]
+paths: ["src/runtime.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 amends: [12]
 ---
 # Answer wake-ups in the chat

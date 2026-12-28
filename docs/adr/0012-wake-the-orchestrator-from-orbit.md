@@ -1,7 +1,7 @@
 ---
 date: 2026-12-06
 topics: ["orchestrator"]
-paths: ["src/runtime.ts", "src/mcp/server.ts", "prompts/orchestrator.md"]
+paths: ["src/runtime.ts", "src/mcp/server.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 supersedes: [4]
 amended_by: [16, 19, 39, 55]
 ---

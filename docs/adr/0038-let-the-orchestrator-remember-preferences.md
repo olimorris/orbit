@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["memory", "orchestrator"]
-paths: ["src/memory.ts", "src/mcp/server.ts", "src/runtime.ts"]
+paths: ["src/memory.ts", "src/mcp/server.ts", "src/runtime.ts", "src/orchestrator/**"]
 amends: [14, 22]
 amended_by: [44, 48]
 ---

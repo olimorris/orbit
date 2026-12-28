@@ -1,7 +1,7 @@
 ---
 date: 2026-12-11
 topics: ["orchestrator", "config", "merging"]
-paths: ["src/config/autonomy.ts", "src/config/workflow.ts", "src/merge/gate.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/runtime.ts", "src/commands/config.ts", "src/tui/recipient.ts", "prompts/orchestrator.md"]
+paths: ["src/config/autonomy.ts", "src/config/workflow.ts", "src/merge/gate.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/runtime.ts", "src/commands/config.ts", "src/tui/recipient.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 amends: [10, 22]
 amended_by: [29, 31, 32, 34, 40, 46, 56, 58]
 ---
