@@ -64,7 +64,7 @@ The Orbit tab draws a ring for each stage of the repo's lifecycle, from the firs
 
 Each waiting or running task sits on its stage's ring, with its mark and ID. The further it is clockwise from the top, the longer it has been on its step. A task that finishes drifts off the outside. Queued tasks aren't drawn.
 
-- `h`/`j`/`k`/`l` or the arrows move between tasks. A card at the bottom shows the selected one's stage, step, time and what it needs from you.
+- `h`/`j`/`k`/`l`, or `up`/`down`, move between tasks. A card at the bottom shows the selected one's stage, step, time and what it needs from you.
 - `enter` opens its thread, `o` its newest reviews and `c` its cost.
 - `i` types to the orchestrator, never to the selected task. The reply shows in Chat. `esc` goes back to the rings, and again to Chat.
 
