@@ -138,6 +138,58 @@ test("a priority set while the queue is being read isn't lost", async () => {
   await until(() => h.status("T2") === "done");
 });
 
+test("a task prioritised while the queue is under way is saved at once, and one the queue starts meanwhile stays working", async () => {
+  const repo = await repoWith();
+  const t1 = gate(), read = gate(), chosen = gate();
+  const h = harness(repo, { hold: { T1: t1.p } }, { workers: 2 });
+  // The queue has read T1, and hasn't started it yet.
+  const list = h.store.list.bind(h.store);
+  let reading = false;
+  h.store.list = async () => {
+    const all = await list();
+    if (!reading && all.some((t) => t.id === "T1" && t.status === "queued")) { reading = true; await read.p; }
+    return all;
+  };
+  await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
+  await until(() => reading);
+  await h.store.save({ id: "T2", title: "t2", stage: "build", status: "blocked", owned: ["T2.txt"] });
+  const other = h.engine.prioritise("T2");
+  await until(() => !!h.store.current("T2")!.priority);
+  // This one read T1 while it was queued, and saves once it's working.
+  const event = h.store.event.bind(h.store);
+  let choosing = false;
+  h.store.event = async (id, e) => { if (id === "T1" && e.type === "choice") { choosing = true; await chosen.p; } await event(id, e); };
+  const done = h.engine.prioritise("T1");
+  await until(() => choosing);
+  read.open();
+  await until(() => h.store.current("T1")!.status === "working");
+  chosen.open();
+  await Promise.all([done, other]);
+  expect(h.store.current("T1")).toMatchObject({ stage: "build", status: "working", priority: expect.any(Number) });
+  t1.open();
+  await until(() => h.status("T1") === "done");
+});
+
+test("the queue's note doesn't land on a task that left the queue after it was read", async () => {
+  const repo = await repoWith();
+  const t1 = gate(), read = gate();
+  const h = harness(repo, { hold: { T1: t1.p } }, { workers: 1 });
+  await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
+  await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
+  await h.store.save({ id: "T2", title: "t2", stage: "build", status: "queued", owned: ["T2.txt"] });
+  const list = h.store.list.bind(h.store);
+  let reading = false;
+  h.store.list = async () => { const all = await list(); if (!reading) { reading = true; await read.p; } return all; };
+  const pumped = h.engine.pump();
+  await until(() => reading);
+  await h.engine.moves.block((await h.store.load("T2"))!, "No disk");
+  read.open();
+  await pumped;
+  expect(h.store.current("T2")).toMatchObject({ status: "blocked", note: "No disk" });
+  t1.open();
+  await until(() => h.status("T1") === "done");
+});
+
 test("a task behind a prioritised one doesn't take the paths it's waiting for", async () => {
   const repo = await repoWith();
   const t1 = gate();

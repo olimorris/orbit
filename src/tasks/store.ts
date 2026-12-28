@@ -110,7 +110,7 @@ export type Task = {
   /** The check that failed last. */
   failure?: CheckFailure;
   /** Tokens used, by stage name. Saved with the task, so they survive a restart. */
-  tokens?: Record<string, Tokens>;
+  tokens?: StageTokens;
   /** What ran each stage, keyed like tokens: `agent/model` labels, or `agent` with no model set, in the order first used. */
   models?: Record<string, string[]>;
   /** The short model name each stage session actually runs, by seat label. For the thread's header. Follows `running`. */
@@ -175,16 +175,26 @@ export function lifecycleOf(task: Pick<Task, "lifecycle">, workflow: { lifecycle
   return task.lifecycle ?? workflow.lifecycle;
 }
 
+/** Token counts by stage name, as Task.tokens keeps them. */
+export type StageTokens = Record<string, Tokens>;
+
+/** The two counts added up, stage by stage. */
+export function addTokens(a: StageTokens = {}, b: StageTokens): StageTokens {
+  const sum = { ...a };
+  for (const [stage, x] of Object.entries(b)) {
+    const had = sum[stage];
+    sum[stage] = { input: (had?.input ?? 0) + x.input, output: (had?.output ?? 0) + x.output, cacheRead: (had?.cacheRead ?? 0) + x.cacheRead, cacheWrite: (had?.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
+  }
+  return sum;
+}
+
 /** Reads a task saved when the build stage was called implement. No count is lost. */
 function renamed(t: Task): Task {
   if (t.step === "implement") t.step = "build";
   const old = t.tokens?.implement;
   if (old) {
-    const had = t.tokens!.build;
-    t.tokens!.build = had
-      ? { input: had.input + old.input, output: had.output + old.output, cacheRead: had.cacheRead + old.cacheRead, cacheWrite: (had.cacheWrite ?? 0) + (old.cacheWrite ?? 0) }
-      : old;
     delete t.tokens!.implement;
+    t.tokens = addTokens(t.tokens, { build: old });
   }
   const labels = t.models?.implement;
   if (labels) {
@@ -212,14 +222,6 @@ const LIMITS = ".orbit/state/limits.json";
 const MODELS = "models.json";
 const PR_CHECKS = "pr-checks.json";
 
-/** Each field of a task as JSON. One set to undefined is left out, as it is in the file. */
-type Fields = Record<string, string>;
-const fieldsOf = (task: Task): Fields => Object.fromEntries(Object.entries(task).filter(([, v]) => v !== undefined).map(([k, v]) => [k, JSON.stringify(v)]));
-/** The fields that differ between the two. */
-const differ = (a: Fields, b: Fields) => Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k]);
-/** What each copy of a task held when it was last loaded or saved. Nested values change in place, so it's JSON. */
-const known = new WeakMap<Task, Fields>();
-
 /** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
 let saves = 0;
@@ -228,46 +230,23 @@ export class TaskStore {
   constructor(readonly repo: string) {}
   dir(id: string) { return join(this.repo, ".orbit/state/tasks", id); }
 
-  /** Writes the whole task. To change one that's there, use change(). It's on disk before this first yields, which change() relies on. */
+  /** Writes the whole task. Only for a new one: change() is for one that's there. It's on disk before this first yields, which change() relies on. */
   async save(task: Task) {
     this.withPrChecks(this.withModels(task));
     this.replace(task.id, "task.json", JSON.stringify(task, null, 2) + "\n");
-    known.set(task, fieldsOf(task));
   }
   /**
    * Changes fields of the saved task, and leaves the rest of it alone. make gets the task as saved and returns the fields,
-   * or undefined to change nothing. The task is read, changed and written with no await between, so no other write is lost.
-   * copy: the caller's copy, which is what's saved when the task isn't on disk yet. It then gets the saved values, but
-   * keeps an edit made on it that this didn't save, so edits() still finds it. When the write fails, the fields stay on
-   * the copy as such an edit. Returns the task as saved.
+   * or undefined to change nothing. The task is read, changed and written with no await between, so no other write is
+   * lost. Returns the task as saved, or undefined when nothing changed or there's no such task.
    */
-  async change(id: string, make: (saved: Task | undefined) => Partial<Task> | undefined, copy?: Task): Promise<Task | undefined> {
+  async change(id: string, make: (saved: Task) => Partial<Task> | undefined): Promise<Task | undefined> {
     const saved = this.readTask(id);
-    const fields = make(saved);
-    const from = saved ?? copy;
-    if (!fields || !from) return undefined;
-    const next: Task = structuredClone({ ...from, ...fields });
-    const written = copy && fieldsOf(copy);
-    const unsaved = new Set(copy && saved ? Object.keys(this.edits(copy)).filter((k) => !(k in fields)) : []);
-    try { await this.save(next); } catch (e) { if (copy) Object.assign(copy, fields); throw e; }
-    if (copy && written) {
-      // Edited while it was being saved, so the next save writes it.
-      for (const k of differ(written, fieldsOf(copy))) unsaved.add(k);
-      const now = fieldsOf(next);
-      const values = copy as unknown as Record<string, unknown>;
-      for (const k of differ(fieldsOf(copy), now)) {
-        if (unsaved.has(k)) continue;
-        if (now[k] === undefined) delete values[k]; else values[k] = JSON.parse(now[k]);
-      }
-      known.set(copy, now);
-    }
+    const fields = saved && make(saved);
+    if (!fields) return undefined;
+    const next: Task = structuredClone({ ...saved, ...fields });
+    await this.save(next);
     return next;
-  }
-  /** What was edited on a copy of a task since it was last loaded or saved. Nothing for a copy that never was. */
-  edits(copy: Task): Partial<Task> {
-    const was = known.get(copy);
-    const values = copy as unknown as Record<string, unknown>;
-    return was ? Object.fromEntries(differ(was, fieldsOf(copy)).map((k) => [k, values[k]])) : {};
   }
   async load(id: string): Promise<Task | undefined> {
     // One read of the whole file. Bun.file can read a length it found before a save replaced the file, and cut the JSON short.
@@ -285,7 +264,6 @@ export class TaskStore {
     // Before "dropped" existed, a dropped task was saved as done with a note saying so.
     if (t.status === "done" && /^(Dropped|Stopped)/.test(t.note ?? "")) t.status = "dropped";
     this.withPrChecks(this.withModels(t));
-    known.set(t, fieldsOf(t));
     return t;
   }
   /** The task as saved, read at once. For showing a change made outside the task's own flow. */
@@ -293,8 +271,8 @@ export class TaskStore {
     try { return this.readTask(id); } catch { return undefined; }
   }
   /**
-   * What you picked for a task's workers and reviewers, and what each session runs. Its own file, as it changes
-   * outside the task's own flow. Every load and save puts it on the task. Missing or unreadable counts as empty.
+   * What you picked for a task's workers and reviewers, and what each session runs. Its own file, so a pick is on disk
+   * at once, with no change to the task to wait for. Every load and save puts it on the task. Missing or unreadable counts as empty.
    */
   models(id: string): TaskModels {
     try { return JSON.parse(readFileSync(join(this.dir(id), MODELS), "utf8")); } catch { return {}; }
@@ -317,7 +295,7 @@ export class TaskStore {
     return task;
   }
   /**
-   * The last reading of the checks on a task's PR. Its own file for the same reason as the models. Missing or unreadable counts as none.
+   * The last reading of the checks on a task's PR. Its own file, as with the models, so a reading is saved without a change to the task. Missing or unreadable counts as none.
    */
   prChecks(id: string): PrChecksFile {
     try { return JSON.parse(readFileSync(join(this.dir(id), PR_CHECKS), "utf8")) ?? {}; } catch { return {}; }
@@ -556,18 +534,12 @@ export class TaskStore {
     if (!all.some((m) => ids.includes(m.id) && !m.sent)) return;
     this.replace(id, WORKER_MESSAGES, JSON.stringify(all.map((m) => (ids.includes(m.id) ? { ...m, sent: true } : m)), null, 2) + "\n");
   }
-  /** Saves a task's token counts at once, leaving the rest of what's saved alone. */
-  keepTokens(task: Task) {
+  /** Adds token counts to the saved task at once, leaving the rest of it alone. False, saving nothing, when it can't be read. */
+  keepTokens(id: string, counted: StageTokens): boolean {
     let saved: Task;
-    try { saved = renamed(JSON.parse(readFileSync(join(this.dir(task.id), "task.json"), "utf8"))); } catch { return; }
-    for (const [step, t] of Object.entries(task.tokens ?? {})) {
-      const had = ((saved.tokens ??= {})[step] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-      had.input = Math.max(had.input, t.input);
-      had.output = Math.max(had.output, t.output);
-      had.cacheRead = Math.max(had.cacheRead, t.cacheRead);
-      had.cacheWrite = Math.max(had.cacheWrite ?? 0, t.cacheWrite ?? 0);
-    }
-    this.replace(task.id, "task.json", JSON.stringify(saved, null, 2) + "\n");
+    try { saved = renamed(JSON.parse(readFileSync(join(this.dir(id), "task.json"), "utf8"))); } catch { return false; }
+    this.replace(id, "task.json", JSON.stringify({ ...saved, tokens: addTokens(saved.tokens, counted) }, null, 2) + "\n");
+    return true;
   }
   /** Written beside the file and renamed over it, so a load never reads half of one. */
   private replace(id: string, name: string, text: string) {

@@ -55,7 +55,7 @@ The pick is applied to the runtime's orchestrator settings, and the **Orchestrat
 - **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
 - **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before a seat's next prompt the engine checks for one (`owesPick`). If there is one, it closes the session and opens another on the pick, with the spec or the full review prompt.
 
-Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` by session label, and the models each stage `ran`. It's its own file because a pick changes outside the task's own flow. `TaskStore` merges the file onto the task at each load and save.
+Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` by session label, and the models each stage `ran`. It's its own file so that a pick is on disk at once, with no task change to wait for. `TaskStore` merges the file onto the task at each load and save.
 
 A reviewer's name is its key for sessions, verdicts, overrules and the fallback. It comes from the stage list the task started with and never changes with a pick. So two reviewers on the same model stay two.
 
@@ -159,16 +159,19 @@ A repo's AGENTS.md reaches reviewers the same way, and only them. `agentsRule` i
 
 ### How a task change is applied
 
-Several flows can hold a copy of the same task at once. So `Moves` never saves a caller's whole copy: it reads the saved `task.json`, changes only the fields the caller changed, and writes it back. Two flows that change different fields both keep their change. When they change the same field, the one applied last wins. A field here is a top-level one, so two changes to `tokens` clash.
+Several flows can hold a copy of the same task at once. So a change names the task and only the fields that differ, and `Moves` applies it to the saved `task.json`. Two flows that change different fields both keep their change. When they change the same field, the one applied last wins. A field here is a top-level one.
 
-- **`Moves.change(task, fields, holds?)`** names the fields. The merge stage and the rebase use it. `holds` is what the change expects of the saved task, such as "still at spec".
-- **`Moves.update(task, patch)`** is for the engine, which also edits its copies directly, such as the tokens it counts. It saves the patch and whatever was edited on the copy since that copy was last loaded or saved. `TaskStore.edits` finds that.
+- **`Moves.change(task, fields, holds?)`** makes every change to a task that's there. `fields` can be a function of the saved task, for a value that builds on the saved one: a count that goes up, or a list that grows. `holds` is what the change expects of the saved task, such as "still queued".
+- **`Moves.create(task)`** saves a new task. It's the only whole save.
+- **`Moves.count(id, stage, tokens)`** counts tokens. They belong to the task, not to a flow's copy. The task's next change adds them to the saved counts, whichever flow makes it, so two flows can count at once. At a reload, `Moves.keepTokens` puts what's left on disk at once.
 
 One change to a task runs at a time. `TaskStore.change` reads and writes the file with no `await` between, so a write from outside `Moves`, such as `keepTokens`, isn't lost either. The rules, such as when a note is cleared or an approval is spent, go by the saved task and not by the copy.
 
-A change is refused when `holds` is false, when the task was dropped, and when a copy at spec belongs to a task that has left spec. Then nothing is saved, nobody is told and it returns false. After a change that saved, the caller's copy has the saved values. An edit made on the copy that the change didn't save stays on it, for the next `update`.
+A change is refused when `holds` is false and when the task was dropped. Then nothing is saved, nobody is told and it returns false. After a change that saved, the caller's copy has the saved values. An edit made on a copy is never saved. If the write itself fails, the change is made again with the next one from the same copy, such as the block that follows.
 
-`TaskStore.save` writes a whole task. Outside `TaskStore.change`, only tests call it.
+A copy is old as soon as its flow waits for something. The engine reads the owned paths from disk each time (`ownedNow`), as a rename on main can change them during a worker's turn.
+
+A spec flow can be replaced while it runs, by a lifecycle switch. The task is at spec again after one, maybe on the same lifecycle, so the saved task can't tell the old flow. The engine keeps which copy the latest spec flow works on (`specRuns`). `Engine.change` refuses a change from any other spec flow, and from one whose task has left spec. `stoodDown` says the same before the flow opens a session, sends a prompt or posts.
 
 ### Walking the stage list
 
@@ -178,7 +181,7 @@ A repo with `lifecycles:` (ADR 0025) names several lifecycles, and each task run
 
 `create_task` takes an optional `small` (ADR 0030). For a small task whose spec stage doesn't set `useBriefForSmallTasks: false`, `createTask` runs `specFromBrief` instead of `draftSpec`: it checks the brief with `checkSpec` and the stage's `checks`, with no spec agent session. If both pass, it saves the brief as `spec.md` and takes the same path as a drafted spec (`finishSpec`: owned paths, the thread result, then `advance`), and logs `spec_from_brief`. If either fails, the thread says why, it logs `spec_brief_fallback` and `draftSpec` runs from the same brief.
 
-The user can ask to review one task's spec. The orchestrator passes that on with `reviewSpec: true` on `create_task`, or with `review_spec` for a task still at spec. Both save `reviewSpec` in `task.json`, so it holds through a reload, a restart and a lifecycle switch, and `recreate_task` copies it. `finishSpec` then sends the spec to the user whatever `advance` says, for a drafted spec and a small task's brief alike. A running spec flow holds its own copy of the task, but its saves write only what it changed, so they keep a saved request. `review_spec` runs through `inSpecTurn`, so it can't race the spec moving on. It throws once the task is past spec, done or dropped. Nothing clears the request.
+The user can ask to review one task's spec. The orchestrator passes that on with `reviewSpec: true` on `create_task`, or with `review_spec` for a task still at spec. Both save `reviewSpec` in `task.json`, so it holds through a reload, a restart and a lifecycle switch, and `recreate_task` copies it. `finishSpec` then sends the spec to the user whatever `advance` says, for a drafted spec and a small task's brief alike. `finishSpec` reads the request from the saved task, so one made while the spec was drafted counts. `review_spec` runs through `inSpecTurn`, so it can't race the spec moving on. It throws once the task is past spec, done or dropped. Nothing clears the request.
 
 | Kind | What runs | Passes when | A failure goes |
 |---|---|---|---|
@@ -462,7 +465,7 @@ The task list shows how a PR's GitHub checks are going. No request is made for i
 
 1. **While Orbit merges.** `attemptMerge` reports each reading of the PR through `onView`, the first one included.
 2. **While the PR waits for you.** The 15-second request (`ghForge.states`) asks for each PR's head commit and checks with its state. `gh` fails when any part of the answer has an error, so its data is read anyway. Checks that can't be read never hide a state, so a merged PR is still finished. A PR with more than 100 checks counts as unread here, because one request can't list them all.
-3. **Saved.** `MergeStage` counts the checks into `pr-checks.json`, with the commit they're for. It's its own file for the same reason as `models.json`, and `TaskStore` puts it on the task (`Task.prChecks`) at each load and save.
+3. **Saved.** `MergeStage` counts the checks into `pr-checks.json`, with the commit they're for. It's its own file, as with `models.json`, so a reading is saved without a task change. And `TaskStore` puts it on the task (`Task.prChecks`) at each load and save.
 4. **Shown.** When the counts change, `MergeStage` sends the task through the listener's `task` callback. It writes no event and no state line in the log.
 
 After each push, `MergeStage.pushed` clears the counts and keeps the replaced head in the file, so a late answer about it is ignored. It also looks for a push made during the build when the task comes back to merge. The merge gate never reads the file, and a failure to save or show a reading is only logged (`pr_checks`).

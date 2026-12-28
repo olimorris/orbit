@@ -43,6 +43,29 @@ test("tokens are recorded per step: input, cache writes and output count, cache 
   expect(spent(saved!)).toBe(3330);
 });
 
+test("a spec flow and a build that count tokens for one task at once lose none and count none twice", async () => {
+  const inner = fakeAgents({ write: ["a.txt"] });
+  const tokens = (input: number) => ({ kind: "tokens", input, output: 0, cacheRead: 0, cacheWrite: 0 }) as const;
+  const building = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  let late: (input: number) => void = () => {};
+  const h = harness(await tempRepo(), async (o) => {
+    const s = await inner(o);
+    return { ...s, async prompt(text: string) {
+      if (o.instructions?.includes("You are a spec agent")) { late = (input) => o.onEvent(tokens(input)); late(100); }
+      else if (o.instructions?.includes("You are a worker")) { o.onEvent(tokens(7)); building.resolve(); await go.promise; o.onEvent(tokens(20)); }
+      await s.prompt(text);
+    } };
+  }, 3, {}, { advance: "auto" });
+  await h.engine.createTask({ title: "Add a", brief: "a", owned: ["a.txt"] });
+  await building.promise;
+  // The spec agent reports the end of its turn while the build has its own copy of the task.
+  late(30);
+  go.resolve();
+  await until(() => h.tasks.get("T1")?.stage === "review");
+  const saved = (await h.store.load("T1"))!;
+  expect([saved.tokens!.spec!.input, saved.tokens!.build!.input]).toEqual([130, 27]);
+});
+
 test("saved orchestrator tokens count toward the run budget and Engine.usage()", async () => {
   const repo = await tempRepo();
   // The agent reports tokens, so only the saved orchestrator total can be what stops the task.

@@ -109,7 +109,7 @@ export async function setup(o: Setup = {}) {
   const work: MergeWork = {
     sendBack: async (t, checks, output) => {
       asked.push(`sendBack ${t.id} ${checks.join(",")} ${output}`);
-      await moves.update(t, { checkSentBack: true, gate: undefined });
+      await moves.change(t, { checkSentBack: true, gate: undefined });
     },
     sendBackForBot: async (t, head) => { asked.push(`sendBackForBot ${t.id} ${head}`); },
     block: async (t, note) => { asked.push(`block ${t.id}`); await moves.block(t, note); },
