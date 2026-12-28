@@ -51,9 +51,8 @@ export const views: Record<string, { setup?: (m: ReturnType<typeof createModel>)
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   // The heavy demo's plan question, whose first line and options are longer than the pane.
-  // Asked again, so it ends the chat and shows.
-  plan: { setup: (m) => m.setPlan({ ...m.state.plan!, id: "plan-question-layout" }) },
-  // The same question scrolled away by what was said after it, so it's one line at the top.
+  plan: {},
+  // A question the chat is scrolled up from, so it's one line at the top.
   "plan pinned": { setup: (m) => {
     // It's drawn over the chat, so it needs the terminal's background to cover the row under it.
     const { background } = colour;
@@ -61,7 +60,7 @@ export const views: Record<string, { setup?: (m: ReturnType<typeof createModel>)
     onTestFinished(() => setColour({ background }));
     m.setPlan({ id: "plan-question-layout", at: Date.now(), text: "Should the rework of the queue ship now, " + "or wait until the part after it is rebuilt too, ".repeat(5) + "as before?\nI recommend a.\na) now\nb) wait" });
     m.say("Something else first"); for (let i = 0; i < 60; i++) m.notice("Row " + i);
-  } },
+  }, press: "\x1b[5~" },
   "done shown": { setup: (m) => { m.toggleScreen(); m.toggleDone(); } },
   // Taller: T2's dock takes a dozen rows and the sticky row one, and the earlier rounds must still show above them.
   thread: { setup: (m) => { m.setQuiet(false); m.openThread("T2"); }, height: 54 },
@@ -268,7 +267,8 @@ export function viewsAt(widths: number[]) {
         if (name === "chat" || name === "tasks") {
           const f = t.captureCharFrame();
           const lines = f.split("\n");
-          const at = lines[1]!.indexOf("│");
+          // The last one: a code block in the chat has the same bar as its gutter.
+          const at = lines[1]!.lastIndexOf("│");
           if (width < 126) expect(f).not.toMatch(/Needs you {2}\d/);
           else {
             expect(width - at).toBe(36);

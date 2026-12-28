@@ -16,7 +16,9 @@ The orchestrator can read Orbit's README and these guides, so ask it how to conf
 
 ## Plan questions
 
-When the orchestrator needs a decision about the plan, it asks in the chat under `◆ Plan question`. The question has lettered options, and the one it recommends starts highlighted. It scrolls into view and stays there until you send a message or it closes.
+When the orchestrator needs a decision about the plan, it asks in the chat under `◆ Plan question`. The question has lettered options, and the one it recommends starts highlighted. The question is short: what's being decided and the recommendation. The background is in the orchestrator's reply, just above it.
+
+While it's open, the question stays at the bottom of the chat, above the input. Replies, notices and your own messages go above it, and the chat follows them as usual. Once it's answered, dismissed or closed, it stays at that point in the chat and new messages go below it.
 
 **To answer**, leave the input empty and use `↑`/`↓` and `enter`. Or type the option's letter and press `enter`. `Write your own…` takes any words you like.
 

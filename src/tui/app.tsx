@@ -10,7 +10,7 @@ import type { Draft } from "./draft.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { overlayId, type OverlayId } from "./overlays.ts";
 import { applyColours, colour, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
-import { ChatView, type ChatActions } from "./chat-view.tsx";
+import { ChatView, OPEN_QUESTION, type ChatActions } from "./chat-view.tsx";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, TASK_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand, type TaskCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task, ToolSummary } from "./model.ts";
@@ -1139,7 +1139,7 @@ export function App(props: AppProps) {
   const newestFold = createMemo((): { at: number; block?: number; shown: CodeShown } | undefined => timed("chat fold", () => {
     if (s.plan) {
       const blocks = collapsedBlocks(s.plan.text);
-      if (blocks.length) return { at: s.items.findIndex((it) => it.kind === "question" && it.id === s.plan!.id), shown: { blocks } };
+      if (blocks.length) return { at: OPEN_QUESTION, shown: { blocks } };
     }
     for (let i = s.items.length - 1; i >= 0; i--) {
       const it = s.items[i]!;

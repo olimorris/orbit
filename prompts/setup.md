@@ -30,7 +30,7 @@ Go by what they say, not by memory: options change between versions. Suggest onl
 
 ## 3. Ask what the repo doesn't answer
 
-Ask with `ask_user` and no `id`, one question at a time. Give lettered options, and say which you recommend and why. End your turn after each question, because the answer arrives as your next turn.
+Ask with `ask_user` and no `id`, one question at a time. Give lettered options. Keep the question to a line or two: what's being decided and which option you recommend. Background, terms and reasoning go in your reply, which the user reads first, because Orbit keeps the question under it. Don't repeat the question, options or recommendation in the reply. End your turn after each question, because the answer arrives as your next turn.
 
 Ask only what changes the config and what you couldn't find out. Skip anything the repo, this chat or what you remember about the user already answers. Good questions are:
 

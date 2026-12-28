@@ -431,6 +431,11 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
   expect(schema.inputSchema.required).toEqual(["question", "options"]);
   expect(schema.description).not.toContain("Needs you");
   expect(schema.description).toContain("shows the question, options and recommendation in the chat");
+  // The question is short, and the reply above it holds the rest.
+  for (const text of [schema.description, schema.inputSchema.properties.question.description]) {
+    expect(text).toContain("a line or two");
+    expect(text).toMatch(/background, terms and reasoning go in your reply, which the user reads first/i);
+  }
 
   const missing = await ask({ id: "T9" });
   expect(missing.isError).toBe(true);
@@ -441,6 +446,7 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
   expect(asked.isError).toBeUndefined();
   expect(asked.content[0].text).not.toContain("Needs you");
   expect(asked.content[0].text).toContain("show in the chat, so don't repeat them");
+  expect(asked.content[0].text).toContain("Background, terms and reasoning go in your reply, which the user reads first");
   expect(store.planQuestion()!.text).toBe("One PR or two?\na) one\nb) two");
 
   const again = await ask({ question: "And the name?" });

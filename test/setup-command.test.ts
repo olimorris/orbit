@@ -99,6 +99,7 @@ test("/setup tells the orchestrator how to suggest a plugin's skill", async () =
   expect(said).toContain("`claude plugin list --json`");
   expect(said).toContain('`"plugins": [{ "name": "plugin@marketplace", "roles": ["worker"] }]`');
   expect(said).toContain("turn it on only once the user agrees");
+  expect(said).toContain("Background, terms and reasoning go in your reply, which the user reads first");
   expect(said).toContain("Never put a plugin's skill in `.orbit/workflow.yaml`");
   expect(said).not.toContain("Never suggest one that comes from a plugin");
 });

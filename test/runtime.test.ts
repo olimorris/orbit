@@ -661,6 +661,62 @@ test("after a reload the restored chat shows the plan question once, and the nex
   expect(next.prompts[0]).toContain("[The user answered your plan question]\nb\n\n");
 });
 
+test("an open plan question is last after a reload mid-reply and after a full restart, and the reply stays one", async () => {
+  for (const how of ["reload", "restart"] as const) {
+    const dir = await repo();
+    const acp = { id: "acp-1" };
+    const sup = supervisor([], [], acp);
+    const first = await start(dir, sup);
+    void first.say("plan it");
+    await until(() => sup.prompts.length === 1);
+    sup.event({ kind: "text", text: "Some background. " });
+    first.engine.askPlan("One PR or two?", ["one", "two"]);
+    sup.event({ kind: "text", text: "More of it. " });
+    if (how === "reload") await first.reload();
+    else {
+      sup.end();
+      await first.idle();
+      const asked = first.restart();
+      expect("done" in asked && (await asked.done)).toBe(true);
+    }
+    first.stop();
+    expect(chatFile(dir).items.map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator", ...(how === "restart" ? ["notice"] : []), "question"]);
+
+    const seen: ClientEvent[] = [{ kind: "text", text: "Some background. More of it. ", seen: true }, { kind: "text", text: "The end." }];
+    const next = how === "reload" ? supervisor([{ ...orchestratorSession, session: "new", turn: "t1", sessionId: "acp-1" }], seen) : supervisor([], [], acp);
+    next.client.welcome.changed = ["src/log.ts"];
+    const r = await start(dir, next);
+    await r.ready;
+    r.model.notice("later");
+    const got = items(r);
+    expect(got.at(-1)).toMatchObject({ kind: "question" });
+    expect(questions(r)).toHaveLength(1);
+    expect(got.filter((i: { kind: string }) => i.kind === "orchestrator").map((i: { text: string }) => i.text)).toEqual([how === "reload" ? "Some background. More of it. The end." : "Some background. More of it. "]);
+    expect(got.slice(0, 2).map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator"]);
+    expect(got.filter((i: { kind: string }) => i.kind === "notice").length).toBeGreaterThanOrEqual(2);
+    r.stop();
+  }
+});
+
+test("text still on its way when a question is closed or dismissed goes above it", async () => {
+  for (const how of ["closed", "dismissed"] as const) {
+    const dir = await repo();
+    const sup = supervisor();
+    const r = await start(dir, sup);
+    void r.say("plan it");
+    await until(() => sup.prompts.length === 1);
+    r.engine.askPlan("One PR or two?", ["one", "two"]);
+    sup.event({ kind: "text", text: "Background." });
+    if (how === "closed") r.engine.closePlan("You asked for something else.");
+    else r.dismissQuestion();
+    sup.event({ kind: "text", text: "The rest." });
+    r.model.chat();
+    sup.end();
+    await r.idle();
+    expect(items(r).map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator", "question", "notice", "orchestrator"]);
+  }
+});
+
 test("a plan question stays in the chat when the saved chat is dropped with its session", async () => {
   const dir = await repo();
   const first = await start(dir, supervisor([orchestratorSession]));
@@ -675,9 +731,12 @@ test("a plan question stays in the chat when the saved chat is dropped with its 
   running.push(r);
   // The question is back before the session turns out to be gone.
   await until(() => r.model.state.plan);
+  r.model.notice("kept");
   fail();
   await r.ready;
   expect(questions(r)).toHaveLength(1);
+  // Only what the dropped chat held goes: the count leaves the question out.
+  expect(r.model.state.items.map((i) => i.kind)).toEqual(["notice", "question"]);
 });
 
 /** A runtime on a repo with a task stopped at build (no worktree, so no worker turn starts) and the orchestrator's prompts. */

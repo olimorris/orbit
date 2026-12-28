@@ -52,7 +52,7 @@ const delegatedSpecRule = `The user talks to the spec agent about a spec still w
   A spec is routine when it does what the brief asks and nothing more, makes no new choice about what the user sees or gets, drops nothing they asked for, and does nothing hard to undo: deleting data, migrations, new dependencies, breaking changes, secrets, security or money. Orbit refuses both calls once the user has written in the task's thread, and refuses \`approve_spec\` when an owned path is one the merge policy protects.`;
 
 const foundIssuesRule: Record<FoundIssues, string> = {
-  ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task, and say what the issue is in the question. Do neither until they answer.",
+  ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task. Name the issue in the question, and explain it in your reply. Do neither until they answer.",
   roadmap: "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
   task: "Create a fix task for it with `create_task` and tell the user in a line.",
 };
@@ -243,7 +243,10 @@ export async function startRuntime(opts: {
     for (const [event, fn] of onCrash) process.on(event, fn);
     stopStalls = watchStalls();
   }
-  // The chat comes back only with the session it was with. It goes in first, so this start's notices follow it.
+  // The open plan question goes in first, so what comes in from here on, a rejoined reply included, goes above it.
+  const asked = opts.demo ? undefined : store.planQuestion();
+  if (asked) model.setPlan(asked);
+  // The chat comes back only with the session it was with. It goes in next, so this start's notices follow it.
   // With no session kept, a saved agent session ID is resumed, so its chat comes back too.
   if (!opts.demo) conversation.restoreChat();
   const restart = restartNotice(supervisor?.welcome.changed ?? []);
@@ -290,7 +293,7 @@ export async function startRuntime(opts: {
     task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
     card: (c) => model.message(c),
     plan: (q) => model.setPlan(q),
-    planClosed: (reason) => { model.closePlan(); note(`The orchestrator closed its plan question: ${oneLine(reason)}`); },
+    planClosed: (reason) => { chunks.flush(); model.closePlan(); note(`The orchestrator closed its plan question: ${oneLine(reason)}`); },
     brief: (id, text, skills) => { chunks.flush(); model.addThread(id, { kind: "brief", text, ...(skills ? { skills } : {}) }); },
     thread: (id, text, stage) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text }); },
     report: (id, event) => { chunks.flush(); model.addThread(id, event); },
@@ -449,7 +452,8 @@ export async function startRuntime(opts: {
     /** Sets what runs when a merge changes Orbit's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say: messages.say,
-    dismissQuestion: messages.dismissQuestion,
+    /** Text still on its way goes above the question, so it lands before the question settles. */
+    dismissQuestion() { chunks.flush(); messages.dismissQuestion(); },
     /** Switches a task at spec to another lifecycle, for the s key and for `orbit lifecycle` alike. Throws with why when it can't. */
     async switchLifecycle(taskId: string, name: string) {
       if (opts.demo) throw new Error("The demo can't switch a lifecycle.");

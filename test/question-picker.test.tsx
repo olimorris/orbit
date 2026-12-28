@@ -422,13 +422,15 @@ test("after a message that leaves the question open, the chat follows the reply,
   expect(t.captureCharFrame()).toContain("the very latest line");
 });
 
-test("output after the question doesn't push it off screen", async () => {
+test("output that comes in after the question goes above it, and it stays on screen", async () => {
   const t = await longChat();
   t.model.setPlan(planQ);
   await settle(t);
   t.model.stream(Array.from({ length: 30 }, (_, i) => `later line ${i}`).join("\n\n"));
   await settle(t);
-  expect(showsQuestion(t.captureCharFrame())).toBe(true);
+  const f = t.captureCharFrame();
+  expect(showsQuestion(f)).toBe(true);
+  expect(f.indexOf("later line 29")).toBeLessThan(f.indexOf("Plan question"));
 });
 
 test("the question takes focus from the rail, and down then enter answers", async () => {
