@@ -320,7 +320,7 @@ test("doctor fails the adapter line when the installed version isn't the pin, an
   }
 });
 
-test("doctor's adapter line says a PATH copy runs, passes when it is the pin, and warns when it isn't or can't be read", async () => {
+test("doctor's adapter line says a PATH copy runs, passes when it is the pin or newer, and warns when it can't be read", async () => {
   const root = await mkdtemp(join(tmpdir(), "orbit-path-"));
   const pkg = "@agentclientprotocol/claude-agent-acp";
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: "1.2.3" } }));
@@ -336,15 +336,20 @@ test("doctor's adapter line says a PATH copy runs, passes when it is the pin, an
     await symlink(join(lib, "dist/index.js"), join(root, "g/bin/claude-agent-acp"));
   };
   const line = async (path: string, exec = async () => ({ ok: false, out: "" })) =>
-    (await (await checkAgent("claude", { exec, repo: root, used: true, root, path })).lines)[0]!;
+    (await (await checkAgent("claude", { exec, repo: root, used: true, root, path, home: join(root, "home") })).lines)[0]!;
   try {
     await global("1.2.3");
     expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: expect.stringContaining("1.2.3 from PATH") });
     await global("1.3.0");
-    const differs = await line(join(root, "g/bin"));
-    expect(differs.ok).toBe("warn");
-    expect(differs.detail).toContain("1.3.0 from PATH");
-    expect(differs.detail).toContain("untested against Orbit's pin 1.2.3");
+    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: expect.stringContaining("1.3.0 from PATH") });
+    // An older one loses to the bundled copy.
+    await global("1.2.2");
+    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (pinned 1.2.3)" });
+    // Orbit's own copy runs when it's the newest.
+    const own = join(root, "home/.config/orbit/adapters/claude-agent-acp/1.4.0/node_modules/.bin/claude-agent-acp");
+    await Bun.write(own, "");
+    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: "claude-agent-acp 1.4.0 installed by Orbit" });
+    await rm(join(root, "home"), { recursive: true, force: true });
     // Not a package layout: falls back to --version, and warns when that fails too.
     await rm(join(root, "g/bin"), { recursive: true, force: true });
     await Bun.write(join(root, "plain/claude-agent-acp"), "#!/bin/sh\n");
@@ -364,7 +369,7 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
   const root = join(tmp, "node_modules/@olimorris/orbit");
   const adapter = (version: string) => Bun.write(join(tmp, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version }));
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: "1.2.3" } }));
-  const line = async () => (await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: tmp, used: true, root, path: "" })).lines[0]!;
+  const line = async () => (await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: tmp, used: true, root, path: "", home: join(tmp, "home") })).lines[0]!;
   const fix = "Reinstall Orbit: `bun install -g --force @olimorris/orbit`.";
   try {
     expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp isn't on PATH or installed", fix });

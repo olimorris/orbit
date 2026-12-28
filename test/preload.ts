@@ -2,6 +2,7 @@ import { afterAll, setDefaultTimeout, spyOn } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import * as git from "../src/tasks/git.ts";
 import { quickGit } from "./repo.ts";
+import "./no-npm.ts";
 
 quickGit();
 

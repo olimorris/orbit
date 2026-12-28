@@ -512,7 +512,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
   const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env };
   const hook = agent.guard === "read-only-hook" ? hookFolder() : undefined;
-  const command = [...(opts.command ?? agentCommand(kind)), ...(hook?.args ?? [])];
+  const command = [...(opts.command ?? await agentCommand(kind, { cwd: opts.cwd })), ...(hook?.args ?? [])];
   const spawn = () => Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
   let proc: ReturnType<typeof spawn>;
   try { proc = spawn(); } catch (e) { hook?.remove(); throw e; }
@@ -884,7 +884,7 @@ async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
  * agent can't start, such as when it isn't logged in. commandsMs: how long to wait for an agent that lists no commands.
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000, commandsMs = 2000): Promise<Probed> {
-  const proc = Bun.spawn(command ?? agentCommand(kind), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
+  const proc = Bun.spawn(command ?? await agentCommand(kind, { cwd }), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { agent: kind, probe: true });

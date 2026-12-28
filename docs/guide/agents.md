@@ -16,7 +16,11 @@ Run `orbit doctor` to check that each agent you use is installed and logged in, 
 
 Gemini CLI can't run any role yet, because no guard for it has been checked live. `orbit doctor` fails a role that names it.
 
-**New models.** Orbit talks to Claude and Codex through an adapter, `claude-agent-acp` or `codex-acp`. It bundles a tested copy of each, but runs the one on your PATH when there is one. So you can upgrade an adapter without waiting for a new Orbit. `orbit doctor` says which copy runs, and warns when it isn't the tested version.
+**New models.** Orbit talks to Claude and Codex through an adapter, `claude-agent-acp` or `codex-acp`. A new model often needs a newer adapter, so Orbit keeps both up to date for you. It looks on npm when it starts, then once a day while it's open. It installs a newer version in the background and checks that it works. Your next agent session uses it, and running ones carry on as they are.
+
+These versions go in `~/.config/orbit/adapters/`. Orbit never changes an adapter you installed yourself. If you keep `~/.config` in git, ignore `orbit/adapters/`.
+
+Orbit runs the newest copy it has: the one on your PATH, its own, or the one it came with. If an update fails or you're offline, it carries on with what it had. `orbit doctor --all` says which copy runs and its version.
 
 ## The default agent
 

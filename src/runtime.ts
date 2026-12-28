@@ -35,6 +35,7 @@ import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
 import { coalesce } from "./tui/coalesce.ts";
 import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
+import { watchAdapters, type AdapterSteps } from "./acp/adapters.ts";
 import { contributingRule } from "./contributing.ts";
 import { createAwake } from "./awake.ts";
 import pkg from "../package.json";
@@ -334,6 +335,8 @@ export async function startRuntime(opts: {
   /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Orbit. */
   /** Reads the config options another agent offers, for the /model picker. Tests pass a fake. */
   probe?: (agent: AgentKind) => Promise<Probed>;
+  /** Replaces steps of the adapter updates: the npm lookup, the install and the ACP test. Tests pass fakes. */
+  adapters?: Partial<AdapterSteps>;
   supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> & Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
 }) {
   const home = opts.home ?? homedir();
@@ -754,6 +757,8 @@ export async function startRuntime(opts: {
   let baseline = store.baseline();
   // Says when the running code or local main is behind origin. Runs in the background, so start-up isn't held up.
   const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => note(text) });
+  // Installs newer agent adapters. In the background too, and it says nothing in the chat.
+  const adapters = opts.demo ? undefined : watchAdapters({ home, cwd: opts.cwd, steps: opts.adapters });
   const watcher = opts.demo ? undefined : setInterval(() => timed("watcher", () => {
     showUsage();
     const saved = store.baseline();
@@ -1506,6 +1511,7 @@ export async function startRuntime(opts: {
       clearInterval(watcher);
       stopStalls();
       behind?.stop();
+      adapters?.stop();
       awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.

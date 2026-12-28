@@ -1,13 +1,10 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { dirname } from "node:path";
-import { realpathSync } from "node:fs";
-import { installedIn, modulesDir, ORBIT_ROOT, pathBin, roleRefusal, spec, type AgentKind, type AgentSpec } from "./agents.ts";
+import { installedIn, isNewer, modulesDir, ORBIT_ROOT, pickAdapter, roleRefusal, spec, type AgentKind, type AgentSpec, type Exec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
 
-/** Runs a command and returns whether it passed and what it printed. Tests pass a fake. */
-export type Exec = (cmd: string[], cwd: string) => Promise<{ ok: boolean; out: string }>;
+export type { Exec };
 
 /** One line of doctor's report. */
 export type Finding = { ok: boolean | "warn"; label: string; detail: string; fix?: string };
@@ -30,21 +27,9 @@ type Input = {
   root?: string;
   /** The PATH to look for a packaged adapter on. Default: the process's. Tests pass a fake. */
   path?: string;
+  /** Whose ~/.config/orbit holds the adapters Orbit installed. Default: the real home. Tests pass a temp folder. */
+  home?: string;
 };
-
-/** The version of a PATH adapter: its package.json, found by following the bin's symlink, else `--version`. Undefined when neither reads. */
-async function pathVersion(bin: string, pkg: string, { exec, repo }: Input): Promise<string | undefined> {
-  try {
-    for (let dir = dirname(realpathSync(bin)); dir !== dirname(dir); dir = dirname(dir)) {
-      const json = await Bun.file(join(dir, "package.json")).json().catch(() => undefined);
-      if (json?.name === pkg && typeof json.version === "string") return json.version;
-    }
-  } catch {}
-  try {
-    const r = await exec([bin, "--version"], repo);
-    return r.ok ? r.out.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined;
-  } catch { return undefined; }
-}
 
 type Login = { ok: boolean; detail: string; fix: string };
 
@@ -71,7 +56,7 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
 };
 
 /**
- * What Orbit needs of one agent, in one place: it's logged in, its adapter is installed at the pinned version, and,
+ * What Orbit needs of one agent, in one place: it's logged in, a copy of its adapter runs, no older than the pin, and,
  * per role and given what a probe found, it offers its guard's needs, the model and the effort. Doctor calls it for each agent in use.
  */
 export async function checkAgent(kind: AgentKind, input: Input): Promise<Capability> {
@@ -86,13 +71,13 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     const repair = installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.";
     const name = a.package.split("/").pop()!;
     const label = `${a.label} adapter`;
-    const onPath = pathBin(kind, input.path, root);
-    if (onPath) {
-      const version = await pathVersion(onPath, a.package, input);
-      lines.push(version !== undefined && version === pin
-        ? { ok: true, label, detail: `${name} ${version} from PATH (${onPath}), matches Orbit's pin` }
-        : { ok: "warn", label, detail: `${name} ${version ?? "(version unreadable)"} from PATH (${onPath}) is untested against Orbit's pin ${pin ?? "(none)"}`,
-          fix: `Orbit runs it anyway. To use the tested copy, remove it from PATH, or install ${a.package}@${pin ?? "<pin>"}.` });
+    const { runs, unreadable } = await pickAdapter(kind, { path: input.path, root, home: input.home, cwd: input.repo, exec: input.exec });
+    if (unreadable) lines.push({ ok: "warn", label, detail: `${name} on PATH (${unreadable}) has an unreadable version, so Orbit doesn't run it`,
+      fix: `Make \`${name} --version\` print its version, or remove it from PATH.` });
+    if (runs.from !== "bundled") {
+      const detail = `${name} ${runs.version} ${runs.from === "PATH" ? `from PATH (${runs.bin})` : "installed by Orbit"}`;
+      // Only when the bundled copy is missing, since it would win.
+      lines.push(isNewer(pin, runs.version) ? { ok: "warn", label, detail: `${detail} is older than Orbit's pin ${pin}`, fix: repair } : { ok: true, label, detail });
     } else if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Orbit's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Orbit's folder.` });
     else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't on PATH or installed`, fix: repair });
     else {

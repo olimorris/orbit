@@ -368,13 +368,16 @@ test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and
     await Bun.write(join(dir, "bin/gemini"), "#!/bin/sh\n");
     await chmod(join(dir, "bin/claude-agent-acp"), 0o755);
     await chmod(join(dir, "bin/gemini"), 0o755);
-    expect(agentCommand("claude", join(dir, "bin"))).toEqual([join(dir, "bin/claude-agent-acp")]);
-    expect(agentCommand("claude", join(dir, "none"))).toEqual([bundledBin("claude")]);
-    expect(agentCommand("claude", "")).toEqual([bundledBin("claude")]);
+    const exec = async () => ({ ok: true, out: "claude-agent-acp 999.0.0\n" });
+    // An empty home, so an adapter Orbit installed for you can't be the one picked.
+    const run = (kind: "claude" | "gemini", path: string) => agentCommand(kind, { path, home: join(dir, "home"), exec });
+    expect(await run("claude", join(dir, "bin"))).toEqual([join(dir, "bin/claude-agent-acp")]);
+    expect(await run("claude", join(dir, "none"))).toEqual([bundledBin("claude")]);
+    expect(await run("claude", "")).toEqual([bundledBin("claude")]);
     // Orbit's own node_modules/.bin on PATH (as under `bun run`) is the bundled copy. Only checkable where it is installed.
-    if (existsSync(bundledBin("claude"))) expect(agentCommand("claude", dirname(bundledBin("claude")))).toEqual([bundledBin("claude")]);
-    expect(agentCommand("gemini", join(dir, "bin"))).toEqual(["gemini", "--acp"]);
-    expect(agentCommand("gemini", join(dir, "none"))).toEqual(["gemini", "--acp"]);
+    if (existsSync(bundledBin("claude"))) expect(await run("claude", dirname(bundledBin("claude")))).toEqual([bundledBin("claude")]);
+    expect(await run("gemini", join(dir, "bin"))).toEqual(["gemini", "--acp"]);
+    expect(await run("gemini", join(dir, "none"))).toEqual(["gemini", "--acp"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

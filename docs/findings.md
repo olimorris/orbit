@@ -209,7 +209,9 @@ Live check: `probeAgent("claude")` through the PATH adapter, which is a real `se
 
 ## Adapters on PATH and a global npm install (T168, T203)
 
-- Orbit runs a packaged adapter from PATH first (ADR 0035). A global install puts a symlink in bin that points into the package folder, so doctor resolves the link and walks up to the package.json named for the package to get the version. `--version` is the fallback.
+- Orbit runs the newest copy of a packaged adapter (ADR 0064), so it needs the PATH copy's version. A global install puts a symlink in bin that points into the package folder, so Orbit resolves the link and walks up to the package.json named for the package to get the version. `--version` is the fallback.
+- A mise shim is a link to the `mise` program, so only `--version` works for one. It takes about 0.25 seconds for claude-agent-acp and 0.1 for codex-acp. claude-agent-acp prints the bare version, and codex-acp puts its package name in front.
+- `bun install` links bins relatively, so an install still runs after its folder is renamed. Checked live with claude-agent-acp 0.120.1.
 - Under `bun run`, PATH starts with Orbit's own `node_modules/.bin`. `pathBin` treats that hit, or a symlink to it, as bundled.
 - `bun install -g` puts Orbit's dependencies beside the package, not inside it: the adapters are in `<global>/node_modules`, their bins in `<global>/node_modules/.bin`.
 - An upgrade replaces the package folder. Anything Orbit writes there, such as the named copy of bun, is lost while it runs.

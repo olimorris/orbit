@@ -3,6 +3,7 @@ date: 2026-12-22
 topics: ["agents"]
 paths: ["src/acp/agents.ts", "src/commands/doctor.ts", "package.json"]
 amends: [15]
+amended_by: [64]
 ---
 # Prefer the adapter on PATH over the pinned copy
 
