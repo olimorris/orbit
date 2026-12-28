@@ -119,6 +119,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
 | `writeFolders` | The folders that are written in full |
+| `workers.max` | The default |
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxWhenQuiet` | No extra tasks |
 | `holdWhenBusy` | Off |
