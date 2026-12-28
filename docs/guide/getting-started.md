@@ -9,20 +9,18 @@ Orbit runs on macOS and Linux. Windows isn't supported. Two things work only on 
 You need:
 
 - [Bun](https://bun.sh) 1.4.5 or newer. Orbit is tested with 1.4.5
+- [Node.js](https://nodejs.org), with `node` on your PATH. The Claude and Codex adapters run on it
 - git
 - The [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`
 - Claude Code or Codex, signed in. The setup below uses Claude. See [Agents and logins](agents.md#agents-and-logins)
 
-Orbit isn't on npm yet, so you clone it:
+Install Orbit from npm:
 
 ```sh
-git clone https://github.com/olimorris/orbit.git
-cd orbit
-bun install
-ln -s "$PWD/bin/orbit" ~/.local/bin/orbit
+bun install -g @olimorris/orbit
 ```
 
-`~/.local/bin` has to exist and be on your PATH. The link points into the clone, so keep the clone where it is. To get a newer version later, see [Upgrade](updating.md#upgrade).
+Bun puts the `orbit` command in its global bin folder, `~/.bun/bin` by default. That folder has to be on your PATH. `bun pm bin -g` prints it. To get a newer version later, see [Upgrade](updating.md#upgrade).
 
 To look around before you set anything up, run `orbit --demo`. It shows sample tasks, and none of them run.
 
