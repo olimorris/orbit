@@ -1,124 +1,122 @@
 # Keys
 
+Press `?` for the keys on the screen you're on. This page has them all, with the action name you use to [change one](#changing-a-key).
+
 ## What each key does
 
-These are the default keys. You can [change most of them](#changing-a-key) with `tui.keys`, and `?` then shows yours.
+The table shows the defaults. A key with `-` for its action is fixed. "Works in" names these places:
 
-| Key | What it does |
-| --- | --- |
-| `tab` | Go round the tabs: Chat, Tasks, Orbit |
-| `shift+tab` | Go round the tabs the other way: Chat, Orbit, Tasks. In the model picker it changes effort |
-| `?` | Show the keys for the screen you're on, when the input is empty or keys don't type. In Tasks they're grouped by what you're doing. Any key closes the list |
-| `a` | Approve, in Tasks. The message says what it approves, such as retry or merge |
-| `r` | Reject, in Tasks, such as drop or leave it |
-| `e` | Run checks again, in Tasks, on a message that offers it |
-| `a`, `b`, `c`… | Answer the orchestrator's question with that option, in Tasks |
-| `s` | Switch a task's lifecycle, in Tasks, while it's at spec. Only in a repo with `lifecycles:` |
-| `i` / `enter` | Start a reply in Tasks. On Chat, [go back to typing](chat.md#leaving-the-chat-input) once you've left the input |
-| `esc` | Close the `/` list, stop a reply, close the cost view or walkthrough, clear the mark on an item, go back to the chat from Tasks or Orbit, back to the orbit keys from its input, or on Chat [leave the input](chat.md#leaving-the-chat-input) |
-| `j/k` or `up` / `down` | Move between tasks, in Tasks. While an item of the thread is marked, move between those |
-| `j/k` | Scroll the chat a few lines, once you've [left its input](chat.md#leaving-the-chat-input) |
-| `gg` / `G` | Jump to the top of the chat or to its latest message, once you've [left its input](chat.md#leaving-the-chat-input). New messages follow again at the bottom |
-| `space` | In a task's thread, [mark the newest long item](tasks-and-threads.md#opening-a-long-item): a brief, spec, build summary or review. Press it again to open or close the marked one |
-| `enter` / `space` | Open a task from the Tasks list |
-| `d` | Show or fold done and dropped tasks, which start folded |
-| `ctrl+d` / `ctrl+u` | Scroll the chat or the thread half a page. While you type in the chat's input, only when it's empty |
-| `PgDn` / `PgUp` | Scroll the chat or the thread a full page, less one line in the chat while a plan question is open. In the chat, even with text in the input |
-| `cmd+up` / `cmd+down` | Jump to the top or the bottom of the thread, or to the top or the latest message in the chat, even with text in the input. Only in a terminal that passes cmd through (see below) |
-| `Home` / `End` | The same, for terminals that keep cmd+arrows. While you type in the chat's input, only when it's empty, otherwise they move the cursor. New messages follow again at the bottom |
-| `f` | Switch threads between quiet and full. Quiet hides tool calls and the worker's progress lines |
-| `c` | Show the open task's cost by stage |
-| `l` | Open the Orbit tab: the whole run as rings around the orchestrator. In Tasks. On Orbit it goes back to the tab you came from |
-| `x` | Expand or fold a long message in the dock, in Tasks |
-| `w` | Open a held PR's walkthrough, in Tasks. `w` or `esc` goes back |
-| `n` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line), with a spec open in the thread, or in the walkthrough. `↑`/`↓` or `j`/`k` pick, `enter` writes the note, `esc` steps back |
-| `E` | [Open a task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line |
-| `ctrl+r` | Show or hide the [task list beside the Chat or a thread](tui.md#the-task-list-beside-the-chat), from 96 columns. In Chat and Tasks, the input too |
-| `ctrl+t` | Show or hide tool calls, which fold to one line. Works anywhere, the input too |
-| `ctrl+o` | On the Chat tab, open the newest folded code block in full, in your message or the orchestrator's. While a [plan question](chat.md#long-blocks-in-a-plan-question) with long blocks is open, open those instead. Works with the input focused or not. Does nothing when no block is folded. In the view, `c` copies what it shows and `esc` closes it. A tall view scrolls with `↑/↓` or `j/k` |
-| `ctrl+c` | Clear the input, pasted images and text too. When it's empty, press twice to quit |
-| `ctrl+v` | Paste an image from the clipboard into the input |
-| `enter` | Send, in an input |
-| `shift+enter`, `alt+enter` or `ctrl+j` | Start a new line in an input |
-| `!` | Run a shell command from the chat |
-| `/` | List slash commands in the chat, or [the task's own](tasks-and-threads.md#task-commands) in its thread |
-| `up` / `down` | Move through the `/` list |
-| `tab` / `enter` | Complete or run the highlighted command, while the `/` list shows |
-| `up` / `down` | Go through past prompts in the chat, from the input's first and last line |
+- **Chat** and **Orbit** are those tabs while you're not typing. **Chat input** and **Orbit input** are the same tabs while you are.
+- **Thread** is a task's thread. **Reply** is its input.
+- **Task list** is the full-width list on the Tasks tab, when the [list beside the chat](tui.md#the-task-list-beside-the-chat) is hidden.
+- **Everywhere** is all seven.
 
-**cmd+arrows.** Orbit turns on the kitty keyboard protocol, and a terminal that supports it and doesn't keep cmd+up and cmd+down for itself sends them as `super`. Terminals that keep them (Terminal.app, and others by default or by your own key bindings) never pass them on, so use `Home` and `End` there. See [findings](../findings.md) for what was checked.
+| Key | Action | What it does | Works in |
+| --- | --- | --- | --- |
+| `tab` | `nextTab` | Next tab: Chat, Tasks, Orbit | Everywhere |
+| `shift+tab` | `previousTab` | Previous tab | Everywhere |
+| `?` | `showKeys` | List the keys for this screen. Any key closes it, but a list too long for the terminal scrolls with `up`/`down` or `j`/`k` | Everywhere but Reply. In an input, only while it's empty |
+| `ctrl+t` | `toggleTools` | Show tool calls, or fold them to one line | Everywhere |
+| `ctrl+r` | `toggleTaskList` | Show or hide the task list, from 96 columns | Chat, Chat input, Thread, Reply, Task list |
+| `ctrl+c` | - | Clear the input. When it's empty, press twice to quit | Everywhere |
+| `enter` | - | Send | Chat input, Orbit input, Reply |
+| `shift+enter`, `alt+enter` or `ctrl+j` | - | Start a new line | Chat input, Orbit input, Reply |
+| `ctrl+v` | `pasteImage` | Paste an image from the clipboard | Chat input, Orbit input, Reply |
+| `!` | - | Start a line with it to run a [shell command](chat.md#shell-commands) | Chat input, Orbit input |
+| `/` | - | List [slash commands](chat.md#slash-commands) | Chat input, Orbit input |
+| `/` | - | List [the task's commands](tasks-and-threads.md#task-commands) | Thread, Reply |
+| `up` / `down` | - | Move through the `/` list while it shows | Chat input, Orbit input, Reply |
+| `tab` / `enter` | - | Complete or run the highlighted command, while the `/` list shows | Chat input, Orbit input, Reply |
+| `up` / `down` | - | Go through [past prompts](chat.md#past-prompts), from the input's first and last line | Chat input, Orbit input |
+| `up` / `down`, then `enter` | - | Pick a [plan question's](chat.md#plan-questions) option, while the input is empty | Chat input |
+| `ctrl+o` | `openCode` | Open the newest folded code block in full, or an open plan question's [long blocks](chat.md#long-blocks-in-a-plan-question). There, `up`/`down` or `j`/`k` scroll, `c` copies and `esc` closes | Chat, Chat input |
+| `ctrl+d` | `halfPageDown` | Half a page down. In the Chat and Orbit inputs, only while they're empty | Chat, Chat input, Orbit input, Thread |
+| `ctrl+u` | `halfPageUp` | Half a page up, with the same limit | Chat, Chat input, Orbit input, Thread |
+| `pagedown` (`PgDn`) | `pageDown` | A page down | Chat, Chat input, Orbit input, Thread |
+| `pageup` (`PgUp`) | `pageUp` | A page up | Chat, Chat input, Orbit input, Thread |
+| `home` | `scrollToTop` | To the top. With text in an input, it moves the cursor instead | Chat, Chat input, Orbit input, Thread |
+| `end` | `scrollToBottom` | To the bottom, where new output is followed again. With text in an input, it moves the cursor instead | Chat, Chat input, Orbit input, Thread |
+| `cmd+up` / `cmd+down` | - | To the top or bottom, even with text in the input. [Not in every terminal](#cmd-and-the-arrows) | Chat, Chat input, Orbit input, Thread |
+| `esc` | - | Close the `/` list, else [leave the input](chat.md#leaving-the-chat-input) | Chat input |
+| `j` | `scrollDown` | Scroll down a few lines | Chat |
+| `k` | `scrollUp` | Scroll up a few lines | Chat |
+| `gg` | `jumpToTop` | To the top | Chat |
+| `G` | `jumpToLatest` | To the latest message | Chat |
+| `i` | `startTyping` | Go to the input | Chat, Orbit |
+| `enter` | - | Go to the input | Chat |
+| `a` | `approve` | Approve. The message says what that does, such as retry or merge | Thread |
+| `r` | `reject` | Reject. The message says what that does, such as drop or leave it | Thread |
+| `e` | `runChecksAgain` | Run the checks again, on a message that offers it | Thread |
+| `a`, `b`, `c`… | - | Answer the open question with that option | Thread |
+| `i` | `reply` | Start a reply | Thread |
+| `enter` | - | Start a reply, or pick the highlighted option of an open question | Thread |
+| `j` | `nextTask` | Next task. While an item is marked, the next item | Thread, Task list |
+| `k` | `previousTask` | Previous task. While an item is marked, the previous item | Thread, Task list |
+| `down` / `up` | - | The same as `j` and `k` | Thread, Task list |
+| `space` | `openMarked` | [Mark the newest long item](tasks-and-threads.md#opening-a-long-item), then open or close the marked one | Thread |
+| `f` | `toggleQuiet` | Switch every thread between quiet and full. Quiet hides tool calls and the worker's progress lines | Thread |
+| `x` | `expandDock` | Expand or fold a long message in the dock | Thread |
+| `w` | `openWalkthrough` | Open or close a held PR's [walkthrough](tasks-and-threads.md#walkthrough-of-a-waiting-pr) | Thread |
+| `n` | `commentOnLine` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line) of an open spec or the walkthrough. `up`/`down` or `j`/`k` pick, `enter` writes the note and `esc` steps back | Thread |
+| `E` | `openEditor` | [Open the task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line | Thread |
+| `c` | `openCost` | Show the task's tokens and models by stage | Thread, Orbit |
+| `s` | `switchLifecycle` | Switch the task's lifecycle while it's at spec. Only in a repo with `lifecycles:` | Thread |
+| `d` | `toggleDone` | Show or fold done and dropped tasks, which start folded | Thread, Task list |
+| `l` | `openOrbit` | Open the Orbit tab | Thread, Task list |
+| `esc` | - | Close the cost view or walkthrough, else clear the mark, else go back to the Task list when it's full width, or to Chat | Thread |
+| `esc` | - | Close the `/` list, else stop the reply | Reply |
+| `enter` / `space` | - | Open the selected task | Task list, Orbit |
+| `h` | `orbitLeft` | Task to the left | Orbit |
+| `j` | `orbitDown` | Task below | Orbit |
+| `k` | `orbitUp` | Task above | Orbit |
+| `l` | `orbitRight` | Task to the right | Orbit |
+| `up` / `down` | - | The same as `k` and `j` | Orbit |
+| `o` | `openReview` | Open the selected task's newest reviews | Orbit |
+| `esc` | - | Go to Chat | Task list, Orbit |
+| `esc` | - | Go back to the rings | Orbit input |
+
+The [model picker](chat.md#orchestrator-model) has keys of its own, such as `tab` and `shift+tab` to change the effort.
+
+In a thread, pressing `i`, `j`, `k`, `q` or `x` never answers a question, even when it has that many options. Pick those with the arrows and `enter`.
+
+### Cmd and the arrows
+
+Some terminals keep `cmd+up` and `cmd+down` for themselves, Terminal.app among them. Orbit never sees them there, so use `home` and `end`.
 
 ## Changing a key
 
-`tui.keys` in your personal `config.json` changes the TUI's keys by action name. The team file is never read for it. Set only the ones you want to change:
+`tui.keys` in your personal `config.json` changes a key by its action name. Set only the ones you want to change:
 
 ```json
 { "tui": { "keys": { "openWalkthrough": "s", "switchLifecycle": "w" } } }
 ```
 
-`?` and every hint on screen then show your keys. The old key no longer does the job.
+`?` and every hint on screen then show your keys, and the old key no longer does the job. A change shows after `/reload` or a restart. Try yours with `orbit --demo`. The repo's `.orbit/config.json` is never read for keys.
 
-| Action | Default | Does | Works in |
-| --- | --- | --- | --- |
-| `nextTab` | `tab` | Next tab | Everywhere |
-| `previousTab` | `shift+tab` | Previous tab | Everywhere |
-| `toggleTools` | `ctrl+t` | Fold or show tool calls | Everywhere |
-| `showKeys` | `?` | The key list | Everywhere but the reply input. In the Chat's or Orbit's input, only while it's empty |
-| `pasteImage` | `ctrl+v` | Paste an image | Any input |
-| `toggleTaskList` | `ctrl+r` | Show or hide the task list | Chat and Tasks, inputs too |
-| `openCode` | `ctrl+o` | Open folded code | Chat, input too |
-| `halfPageDown` | `ctrl+d` | Half a page down | Chat and its input, Orbit's input, a thread |
-| `halfPageUp` | `ctrl+u` | Half a page up | The same |
-| `pageDown` | `pagedown` | A page down | The same |
-| `pageUp` | `pageup` | A page up | The same |
-| `scrollToTop` | `home` | To the top | The same |
-| `scrollToBottom` | `end` | To the bottom | The same |
-| `scrollDown` | `j` | Scroll down a few lines | Chat, input left |
-| `scrollUp` | `k` | Scroll up a few lines | Chat, input left |
-| `jumpToTop` | `gg` | To the top | Chat, input left |
-| `jumpToLatest` | `G` | To the latest message | Chat, input left |
-| `startTyping` | `i` | Go to the input | Chat with its input left, Orbit |
-| `nextTask` | `j` | Next task, or the next item while one is marked | A thread, the narrow task list |
-| `previousTask` | `k` | Previous task, or the previous item while one is marked | A thread, the narrow task list |
-| `openMarked` | `space` | Mark a long item, then open or close it | A thread |
-| `toggleDone` | `d` | Show or fold done tasks | A thread, the task list |
-| `openOrbit` | `l` | Open the Orbit tab | A thread, the task list |
-| `toggleQuiet` | `f` | Quiet or full thread | A thread |
-| `openWalkthrough` | `w` | Open the walkthrough | A thread |
-| `openReview` | `o` | Go to the newest reviews of the selected task | Orbit |
-| `openCost` | `c` | Tokens and models by stage | A thread, Orbit |
-| `commentOnLine` | `n` | Comment on a line | A thread |
-| `expandDock` | `x` | Expand the dock's text | A thread |
-| `approve` | `a` | Approve | A thread |
-| `reject` | `r` | Reject | A thread |
-| `runChecksAgain` | `e` | Run checks again | A thread |
-| `switchLifecycle` | `s` | Switch lifecycle | A thread |
-| `openEditor` | `E` | [Open the task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on | A thread |
-| `reply` | `i` | Reply | A thread |
-| `orbitLeft` | `h` | Task to the left | Orbit |
-| `orbitDown` | `j` | Task below | Orbit |
-| `orbitUp` | `k` | Task above | Orbit |
-| `orbitRight` | `l` | Task to the right | Orbit |
+### Keys you can use
 
-A key is one printable character, or `tab`, `space`, `home`, `end`, `pageup`, `pagedown` or `f1` to `f12`. Any of them may have `ctrl+`, `alt+` or `shift+` in front. A capital means shift, so `G` and `shift+g` are the same key. What reaches Orbit is up to your terminal: some can't tell `ctrl+shift+x` from `ctrl+x`, or never pass a combination on at all.
+A key is one printable character, or `tab`, `space`, `home`, `end`, `pageup`, `pagedown` or `f1` to `f12`. Any of them may have `ctrl+`, `alt+` or `shift+` in front. A capital means shift, so `G` and `shift+g` are the same key. Some terminals can't tell `ctrl+shift+x` from `ctrl+x`, or never pass a combination on.
 
-Two limits:
+- An action that works in an input needs a key that types nothing, so not a bare character, a capital or `space`.
+- `showKeys` may also be a symbol, but not `/` or `!`, which start a command.
+- `jumpToTop` may also be one letter twice, such as `"zz"`. It's the only action that can.
 
-- An action that works while you type in an input needs a key that types nothing, so not a bare character, a capital or `space`.
-- `showKeys` is the exception. It may also be a symbol, but not a letter, a digit, `space`, `/` or `!`, because those start a message.
+### Fixed keys
 
-`jumpToTop` takes one key, or the same letter twice, such as `"zz"`. It's the only action that does.
+You can't give these to an action: `enter`, `esc` and the arrows, with or without a modifier, `ctrl+j` and `ctrl+c`. They keep every job in the table.
 
-**Fixed keys.** `enter`, `shift+enter`, `alt+enter`, `ctrl+j`, `esc`, the arrows (`cmd+up` and `cmd+down` too) and `ctrl+c` can't be given to an action. They keep every job they have, such as `enter` to reply beside `i`. `space` also stays a second way to open a task from the task list and on Orbit. `/` always lists [a task's commands](tasks-and-threads.md#task-commands) in its thread, so an action that works there can't have it.
+Two more are fixed in some places. `space` always opens a task from the Task list and Orbit. `/` always lists a task's commands in its thread.
 
-Some keys don't move with an action:
+Some keys stay as they are, whatever you change:
 
-- `tab` still completes the highlighted `/` command while that list shows, whatever `nextTab` is.
-- The question picker keeps `j`, `k` and `i`.
-- Picking a line to comment on keeps `j` and `k`. The key list and the code view keep their own keys too.
+- `tab` completes the highlighted command while the `/` list shows.
+- A question in a thread keeps `j`, `k` and `i`, and its option letters win over any action.
+- Picking a line to comment on keeps `j` and `k`. So do the key list and the code view.
 
-An open question's option letters win over any action.
+### Clashes
 
-**Clashes.** Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the task list or `/` in a thread. A doubled letter uses up that letter, so `zz` clashes with `z`. Orbit checks with all your changes applied, so two actions can swap keys. Each changed action that still clashes goes back to its default. `"openWalkthrough": "s"` on its own is a clash, as `s` is `switchLifecycle` in a thread, even in a repo with no `lifecycles:`.
+Two actions clash when they have the same key and work in the same place. An action also clashes with a fixed key used in its place, such as `space` in the Task list. A doubled letter uses up that letter, so `zz` clashes with `z`.
 
-An unknown action, a key that isn't allowed or a clash is skipped: the default is used, the other entries still count, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your keys too.
+Orbit checks with all your changes applied, so two actions can swap keys, as in the example above. `"openWalkthrough": "s"` on its own is a clash, as `s` is `switchLifecycle`, even in a repo with no `lifecycles:`.
+
+Orbit skips a changed key that clashes or isn't allowed, and an action name it doesn't know. That action keeps its default, your other changes still count, and the chat and `orbit doctor` say why.

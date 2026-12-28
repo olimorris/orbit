@@ -93,7 +93,7 @@ The user can change `↗`, `◆`, `■`, `▸`, `◌`, `✓` and `✗` with `tui
 | Under 96 | Never shown. `ctrl+r` says on the input's rule `the terminal needs 96 columns to show tasks`, or `tasks need 96 columns` where the reply label leaves less room. The saved choice stays |
 | Under 60 × 16 | "Make the terminal at least 60 × 16", centred. Orbit keeps running, and the view comes back as it was when the terminal grows |
 
-`ctrl+r` shows or hides the rail on Chat and Tasks. On small screens, so does a left click on `◧` in the header. The choice is kept in `.orbit/state/rail.json`, one for small screens and one for wide. With the rail hidden, at any width, the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position.
+`ctrl+r` shows or hides the rail on Chat and Tasks. On small screens, so does a left click on `◧` in the header. The choice is kept in `.orbit/state/rail.json`, one for small screens and one for wide. The demo saves nothing. With the rail hidden, at any width, the Tasks tab opens on a full-width list. `enter` opens a thread full width, `esc` goes back to the list, `esc` on the list goes back to the chat. The thread header shows the position.
 
 ## Parts
 
@@ -177,6 +177,7 @@ Up to three lines, each the main pane's width. With an ask open there are two, t
 
 The chat is in sections by turn. `YOU` (spec colour) holds your messages and the `!` commands you ran, each command's output dim under it. A message shows as you typed it, with no Markdown, but for its fenced code: that's a code block, as in a reply (see Overflow), with one blank row between it and the text around it. A task's thread draws your messages the same. `ORCHESTRATOR` (review colour) holds its words and its folded tool calls, and its heading carries that reply's tokens (`· 2k tokens`) once the turn counts them. `ORBIT` (dim) holds Orbit's notices, warnings and the records of your answers (`✓ You approved T96's merge`), one line each. When the orchestrator settles a waiting message, the chat says so once, in one short line (`The orchestrator sent T34 back. A worker is starting.`). The full note or reason is in the task's thread, under the message it settled. While the orchestrator thinks, the last section is its own, with the spinner under it.
 
+- An empty chat shows the ORBIT logo, as at the first start and after `/new` or `/clear`.
 - Lists are tight: no blank line between items, even when the agent wrote one.
 - Each running helper is one dim line at the very end of the chat, in the sections' margin with a blank row above the first: the shared spinner, its title, its time and its latest tool call, like `⠋ Architecture review · 3m12s · Read src/runtime.ts`. The step is worded as the other tool lines are, and stays until the next call starts. Before the first call there's no step. It never wraps. The step gives way first: it takes at most 40 columns, is cut with `…`, and goes when there's no useful room. Then a long title is cut with `…`. The time stays whole. The line goes when the helper ends and nothing takes its place, since the orchestrator's answer says the rest.
 - The input rule keeps the session's total. A heading shows only its own turn's.
@@ -339,6 +340,8 @@ A working task with no open message has no dock. Its thread's last line is the l
 
 The user can change keys with `tui.keys`, and this file names the defaults. A hint that names a changeable key takes it from `src/tui/keys.ts` when it's drawn, never writes the letter. Code that tells hints apart goes by the action's name, as a user's letters can be anything.
 
+`cmd+up` and `cmd+down` arrive as `super`, through the kitty keyboard protocol, and only from a terminal that doesn't keep them for itself. So `Home` and `End` always do the same job. `docs/findings.md` has what was checked.
+
 `?` or `/keys` opens a box over the screen with only the keys for where you are. Labels are short.
 
 **Chat and Orbit** show the screen's own group, then Anywhere. Built by `keyList` from the keymap's `desc` and `group`, so labels live on the bindings. A key and label shows once per box. Rows that only act on one screen sit in that screen's group. The groups flow into two columns and a group may run over into the second.
@@ -386,7 +389,8 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 - The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It never shows a running count. It drops the adapter and model first, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker, and `comment on T3` while you type a note about a line.
 - While the input starts with `!`, the rule and all its labels are the Needs you colour.
 - What you type grows to 6 lines, then scrolls inside itself.
-- A pasted image is `[Image N]`. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. The same text pasted again, with the cursor right after its placeholder, replaces the placeholder with the full text. Ten lines or fewer go in as typed.
+- `↑` on the first line and `↓` on the last go through past prompts. A recalled `/` command doesn't open the `/` list until it's edited, so the arrows carry on through the prompts. A recalled placeholder is only text.
+- A pasted image is `[Image N]`. N counts every image pasted in the conversation, so it carries on after a reload. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. The same text pasted again, with the cursor right after its placeholder, replaces the placeholder with the full text. Ten lines or fewer go in as typed.
 
 ## Overflow
 
