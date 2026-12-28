@@ -56,9 +56,9 @@ Each decision shows as `Decided for you`, with the reason, in the thread, the ch
 
 ## What interrupts you
 
-When something needs you, it joins Needs you and the TUI sends a [terminal notification](tui.md#notifications). Orbit also tells your terminal it's waiting on you, and `orbit wait` returns.
+When something needs you, it joins Needs you and the TUI sends a [terminal notification](tui.md#notifications). Orbit also sets your terminal's status to waiting on you, and `orbit wait` returns.
 
-For these two, your terminal and `orbit wait` hear nothing until no task is being worked and the orchestrator is idle:
+For these two, the notification still goes at once. The terminal's waiting status and `orbit wait` hold back until no task is being worked and the orchestrator is idle:
 
 - a held PR at `hands-off`
 - a task waiting for a [usage limit](agents.md) to reset, at any level
