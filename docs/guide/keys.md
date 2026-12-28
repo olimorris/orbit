@@ -77,7 +77,7 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 
 The [model picker](chat.md#orchestrator-model) has keys of its own, such as `tab` and `shift+tab` to change the effort.
 
-The letters `i`, `j`, `k`, `q` and `x` never answer a question, even when it has that many options. Pick those with the arrows and `enter`.
+In a thread, pressing `i`, `j`, `k`, `q` or `x` never answers a question, even when it has that many options. Pick those with the arrows and `enter`.
 
 ### Cmd and the arrows
 

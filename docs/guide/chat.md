@@ -47,7 +47,7 @@ Type `/` for Orbit's commands, then the orchestrator's own, such as Claude Code'
 | `/model` | Pick the orchestrator's [model and effort](#orchestrator-model) |
 | `/agents` | Pick the orchestrator's [agent](#orchestrator-model) |
 | `/setup` | [Plan this repo's config](getting-started.md#plan-the-config) with the orchestrator, in the conversation you're in. It takes no arguments |
-| `/halt` | Stop every agent and all merging. Run it again to lift the halt |
+| `/halt` | Stop every task's agents, every helper and all merging. The orchestrator stays, so you can keep talking. Run it again to lift the halt |
 | `/summary` | Show the PRs to review, what's blocked and the tokens spent |
 | `/mcp` | List the [MCP servers](skills-and-tools.md#mcp-servers-for-the-orchestrator) you've added to the orchestrator, and say whether the agent's own are on or off |
 | `/mcp add <name> <url or command>` | Add an MCP server. The orchestrator starts a fresh conversation |
