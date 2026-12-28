@@ -13,30 +13,29 @@ hero:
       text: First run
       link: /guide/getting-started
     - theme: alt
-      text: Tasks and threads
-      link: /guide/tasks-and-threads
+      text: How it works
+      link: /guide/how-it-works
 ---
 
 ## What Orbit is
 
-Orbit runs coding agents on your repo and shows them in one terminal screen. One agent writes the code. Another reviews it. Code decides whether it merges. Claude and Codex can run any role, and Antigravity can run as a reviewer only.
+You tell Orbit what you want built. It splits the work into tasks, and coding agents build and review each one. You watch it all in one terminal screen, approve each spec and merge each pull request.
 
-A task goes through `spec -> build -> review -> merge` by default:
+A task goes through `spec -> build -> review -> merge` by default. Orbit's code runs your checks, such as tests and lint, and a task moves on only when they pass.
 
-- **You** set the vision. You plan with the orchestrator and answer what needs you.
-- **The orchestrator** splits the plan into tasks, gets them going and reports back.
-- **A spec agent** writes each task's acceptance criteria and the paths it may edit. By default, you approve it. A small task can skip the spec agent.
-- **A worker** builds the task in its own git worktree. It can only edit those paths.
-- **Reviewers** judge the change side by side. What they find goes back to a worker.
-- **Code** runs your checks. A stage passes only when they do.
-- **The merge gate** is code too. It merges a PR only when your merge policy allows it. By default, you merge every PR.
+Claude and Codex can take any role. Antigravity can only review.
 
 ## Who it's for
 
 Hand a coding agent a long job and it decides for itself when it's done. You find out how it went when you read the diff. Orbit is for you if you want code to check the work before it moves on.
 
-You're the factory's owner. Each repo sets its own stages, reviewers and merge rules in files you commit. You also choose [how often the orchestrator comes to you](./guide/autonomy.md).
+Each repo sets its own stages, reviewers and merge rules in a file you commit. You also choose [how often Orbit comes to you](./guide/autonomy.md).
 
-It isn't on npm yet. You need [Bun](https://bun.sh), git, the GitHub CLI (`gh`) and a repo whose `origin` is on GitHub.
+It isn't for you if:
+
+- You're on Windows. Orbit runs on macOS and Linux.
+- Your repo isn't on GitHub.
+- You need agents in a sandbox. Orbit guards them, but [the guard isn't one](./guide/how-it-works.md#what-agents-can-do-on-your-machine).
+- You want the cheapest run. A task uses several agent sessions, and [that costs more](./guide/how-it-works.md#what-orbit-costs) than one.
 
 [Start with your first run](./guide/getting-started.md).
