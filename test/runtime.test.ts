@@ -587,6 +587,8 @@ test("at hands-off, each decision is one short line in the chat, and the thread 
     await move(r);
     expect(chat()).toEqual([line]);
     expect(decided()).toEqual([full]);
+    // The waiting card's answer is in the thread too, and doesn't repeat the note.
+    if (full.includes(note)) expect(JSON.stringify(r.model.state.threads.T34).split(JSON.stringify(note).slice(1, -1))).toHaveLength(2);
   }
 });
 

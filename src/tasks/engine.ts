@@ -1071,8 +1071,9 @@ export class Engine {
     await this.moves.update(task, { sentBack: (task.sentBack ?? 0) + 1, status: task.status, question: undefined });
     await this.choice(task, "send_back", note);
     if (delegated) await this.recordDecided(task, "send_back", `Sent it back to the worker with the note: ${note.trim()}`, note);
-    // The queue's notice tells the chat. The note is for the worker, so only the thread has it.
-    this.on.answered?.(id, "sent back: " + note, undefined, false);
+    // The queue's notice tells the chat. The note is for the worker, so only the thread has it, once: a delegated
+    // decision's own line has it already.
+    this.on.answered?.(id, delegated ? "sent it back to its worker" : "sent back: " + note, undefined, false);
     this.forgetRetries(id);
     this.feedback.set(id, note);
     this.store.patchState(id, (s) => { s.note = note; });
