@@ -336,6 +336,8 @@ test("a question has no choices over the socket, decide refuses it, and a reply 
 
 test("a warning offers dismiss alone, and decide removes it and leaves the task done", async () => {
   const { dir, s } = await start();
+  // pump() waits for start-up restoring to end. Until then T1 could be taken for the last run's, and its warning posted again under a new ID.
+  await s.runtime.engine.pump();
   const store = new TaskStore(dir);
   const merged = { id: "T1", title: "Add a", stage: "merge" as const, status: "done" as const, owned: ["src/a.ts"] };
   await store.save(merged);
