@@ -1,6 +1,21 @@
 # Named workflows
 
-A **named workflow** is a short list of read-only steps you run on demand, such as a review of someone else's PR. Write it under `workflows:` in `.orbit/workflow.yaml`:
+Run your own review of any PR in the repo, such as one a colleague opened:
+
+```
+$ orbit run pr 123
+Fetching PR #123 (abc1234)...
+Running context (report)...
+Running security (review)...
+context  report done
+security review changes (medium risk)
+
+...each step's result and findings...
+
+Saved to .orbit/state/runs/<id>.json
+```
+
+`pr` is a **named workflow**: a short list of read-only steps under `workflows:` in `.orbit/workflow.yaml`. `123` is the PR's number. Its URL works too.
 
 ```yaml
 workflows:
@@ -23,59 +38,48 @@ workflows:
 | Key | Values |
 | --- | --- |
 | `on` | `pr`, required |
-| `post` | `comment`, or unset (the default) |
+| `post` | `comment`, to [post the result on the PR](#posting-the-result), or unset (the default) |
 | `steps` | A list with at least one step |
 | A step's `kind` | `report` or `review` |
 | A step's `name` | Defaults to its kind. Unique in the workflow |
 | A report step | `agent`, `model`, `effort`, `instructions`, `checks` |
-| A review step | `reviewers`, `instructions`, `checks`. With no `reviewers`, two run on the default agent |
+| A review step | `reviewers`, `instructions`, `checks`. With no `reviewers`, two run on the default agent. `fallback` and `maxReviews` do nothing here |
 
 A workflow that breaks a rule stops Orbit launching, and `orbit doctor` says why.
 
-Then run it with a PR number or URL:
-
-```
-$ orbit run pr 123
-Fetching PR #123 (abc1234)...
-Running context (report)...
-Running security (review)...
-context  report done
-security review changes (medium risk)
-
-...each step's result and findings...
-
-Saved to .orbit/state/runs/<id>.json
-```
+## What happens in a run
 
 It runs in the foreground, with no TUI or `orbit serve`. The result goes to stdout and the status lines to stderr, so `orbit run pr 123 > out.txt` keeps only the result.
 
-- **What it runs on.** A PR in this repo, read with `gh`. Orbit fetches its head into a throwaway worktree outside your checkout, and removes it when the run ends. Your branch and files stay as they are.
-- **Steps.** They run one at a time, in order. Each is its own session and gets the PR, its diff and the earlier results. A review step's reviewers run side by side. A `changes` verdict doesn't stop the later steps.
-- **Read-only, in your checkout.** Agents run in your checkout, so the PR can't change the config or skills that review it. If a file or HEAD in your checkout changes while a step runs, even by you, the run stops.
-- **Checks.** A step's `checks` run in the PR's worktree after the step hands in. A failing one stops the run. The worktree is fresh, with nothing installed, and `worktreeSetup` doesn't run in it, so a check installs what it needs.
-- **Forks.** Checks run the PR's code. For a PR from a fork, Orbit refuses a workflow with any checks before an agent starts.
-- **Saved file.** Each run writes its own JSON file in `.orbit/state/runs/`: the PR, each step's result, checks and tokens, and the exit code. A run that stops early saves the steps that ran.
-- **Budget and halt.** A run spends from `budget.run`. It won't start when the budget is spent or Orbit is halted, and stops when either happens part way.
+- **Steps** run one at a time, in order. Each gets the PR, its diff and the earlier results. A review step's reviewers run side by side. A `changes` verdict doesn't stop the later steps.
+- **Your files stay as they are.** Orbit reads the PR with `gh` and checks it out in a throwaway worktree, removed when the run ends.
+- **Agents run in your checkout, read-only.** So the PR can't change the config or skills that review it. If a file or HEAD there changes during a step, even by you, the run stops.
+- **Checks** run in the PR's worktree once the step's agents finish. A failing one stops the run. Nothing is installed there and `worktreeSetup` doesn't run, so a check installs what it needs.
+- **Forks.** Checks run the PR's code, so Orbit refuses to run a workflow with checks on a PR from a fork.
+- **Budget and halt.** A run spends from `budget.run`. It won't start when that's spent or Orbit is halted. `orbit halt` also stops a run part way, and a spent budget stops it before the next step.
+- **The saved file** has the PR, each step's result, checks and tokens, and the exit code. A run that stops early saves the steps that ran.
 
-By default the result is only printed and saved. Add `post: comment` to also have it posted on the PR:
+| Exit code | When |
+| --- | --- |
+| 0 | Every step finished, every check passed and every reviewer approved |
+| 3 | Every step finished, and a reviewer wants changes |
+| 1 | The run couldn't start or finish, or its comment couldn't be posted |
+
+## Posting the result
+
+Add `post: comment`:
 
 ```yaml
 workflows:
   pr:
     on: pr
     post: comment
-    steps: [...]
+    steps:
+      - kind: review
 ```
 
-- **What it posts.** One new comment per run, holding the result as printed. Orbit posts it after saving the result. An earlier comment isn't edited.
-- **Never a verdict.** `orbit run` never approves, requests changes or merges, whatever the reviewers say. Agents can't post: Orbit's own code does it with `gh`.
-- **Failed runs.** A run that fails at a step still posts what it has. Nothing is posted when it stops before the first step, is interrupted or is halted.
-- **If it can't post.** It says why and exits 1. The result stays in `.orbit/state/runs/`.
+Each run adds one new comment with the result as printed. Earlier comments aren't edited.
 
-A review step's `fallback` and `maxReviews` aren't used by a run.
-
-| Exit code | When |
-| --- | --- |
-| 0 | Every step finished, every check passed and every reviewer approved |
-| 3 | Every step finished, and a reviewer wants changes |
-| 1 | The run couldn't finish or didn't start, or its comment couldn't be posted |
+- **It's never a verdict.** `orbit run` doesn't approve, request changes or merge, whatever the reviewers say.
+- **A run that fails at a step** still posts what it has. Nothing is posted when it stops before the first step, is interrupted or is halted.
+- **If it can't post**, it says why. The result is still in the saved file.

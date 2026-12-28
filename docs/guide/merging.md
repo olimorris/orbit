@@ -1,21 +1,75 @@
 # Merging
 
-Every PR opens as a draft, unless GitHub doesn't allow drafts on the repo. The merge policy, `stages.merge` in `workflow.yaml`, decides which ones Orbit merges by itself. See [Merge policy](#merge-policy) below. A PR waits for you when it breaks a rule, such as:
+By default, every finished PR waits for you. Its task moves to Needs you. Open it, then press `a` to merge the PR. `r` ends the task and leaves the PR open for you to merge yourself.
 
-- its risk is above `maxRisk`
-- it touches a protected path
-- it's too big
-- a required check doesn't pass
-- a reviewer was overruled
-- no reviewer gave a verdict on it
-- it used up its reviews (`stages.review.maxReviews`)
-- your [review bot](#review-bot) isn't satisfied, or never answered
+To let Orbit merge some PRs by itself, raise `maxRisk` in `.orbit/workflow.yaml`:
 
-When a PR waits for you, Orbit marks it ready for review on GitHub. That isn't an approval: you still decide whether it merges. If GitHub refuses, the PR stays a draft and still waits for you. A PR that waits for a fix to main stays a draft.
+```yaml
+stages:
+  merge:
+    maxRisk: low
+    protect: [".github/workflows/**"]
+```
 
-Why it's held shows in the task's thread, under the merge stage's heading, one reason a line. The dock below keeps to the evidence.
+A PR then merges by itself only when it breaks none of the rules below.
 
-The message Orbit saves for it always has the same sections, plus **Review bot** when you've set one. Orbit's code writes them from its own records, and an empty one says so. The thread's copy leaves out **Held because**, as those reasons are already above it. Press `a` to merge it, or `r` to leave it open.
+## Merge policy
+
+These sit under `stages.merge`, or on the `merge` stage of [your own lifecycle](lifecycles.md#your-own-lifecycle). A top-level `merge:` block works too, but `stages.merge` wins when both are set.
+
+| Key | A PR waits for you when | Default |
+| --- | --- | --- |
+| `stages.merge.maxRisk` | Its risk is above this: `none`, `low`, `medium` or `high`. `none` holds every PR | `none`. `low` at `hands-off` |
+| `stages.merge.protect` | It touches one of these paths or globs | None. `.github/**` and `.orbit/**` at `hands-off` |
+| `stages.merge.maxLines` | It adds and removes more lines than this, or has a file whose lines can't be counted, such as an image | No limit. `400` at `hands-off` |
+| `stages.merge.maxFiles` | It changes more files than this | No limit. `15` at `hands-off` |
+| `stages.merge.cooldown` | Orbit last merged a PR by itself fewer than this many minutes ago | `0` |
+| `stages.merge.required` | One of these checks never ran | GitHub's required checks for the base branch. If Orbit can't read them, the PR waits |
+| `stages.merge.withoutChecks` | It has no required checks. `true` lets it merge if it has no checks at all | `false` |
+| `stages.merge.withoutReview` | No reviewer gave a verdict on it. `true` drops this rule for a lifecycle with no `review` stage | `false` |
+| `stages.merge.checkRetries` | Not a hold: how often [a failed check](#when-a-check-fails) is rerun | `1` |
+| `stages.merge.reviewBot` | Your [review bot](#review-bot) isn't satisfied, or never answered. Takes `check`, `login` and `rounds` | Unset. `rounds` is `3` |
+
+`hands-off` is an [autonomy](autonomy.md) level. A key you write wins over it.
+
+Some things hold a PR whatever you set:
+
+- Any check on it failed or is still pending, required or not.
+- A reviewer was overruled, or you opened the PR past reviewers or checks that hadn't passed.
+- It used up its reviews (`stages.review.maxReviews`).
+- [Red-green proof](checks-and-hooks.md#red-green-proof) is on, and its latest commit has neither passed nor been exempted.
+- Orbit is halted. `a` can't merge it either until you run `orbit halt --lift`.
+- Its lifecycle is no longer in `workflow.yaml`.
+- The merge policy has a bad value. The held PR's message names it.
+
+Orbit gives checks up to 15 minutes to finish before it decides.
+
+With `maxRisk: none`, Orbit holds the PR without judging its checks. Nothing is rerun, sent back for a failed check or compared with main. It still waits for a review bot's check.
+
+### Turning off a size limit
+
+Set it to `none`. Each works without the other:
+
+```yaml
+stages:
+  merge:
+    maxLines: none
+    maxFiles: none
+```
+
+With no line limit, a file whose lines can't be counted doesn't hold the PR. On `maxRisk`, `none` is the opposite: nothing merges by itself.
+
+### Merging without a review
+
+A PR with no reviewer has no risk rating, so Orbit counts it as `medium`. For `withoutReview: true` to have any effect, `maxRisk` must be `medium` or `high`. `orbit doctor` warns while it's on, and when it can't take effect.
+
+## Why a PR is waiting
+
+Open the task's thread. Each reason is a line under the merge stage's heading, with the evidence below. The orchestrator adds a one-line recommendation.
+
+PRs open as drafts, where GitHub allows it. Orbit marks one ready for review when it starts waiting for you. That isn't an approval.
+
+The message always has the same sections. The thread leaves out **Held because**, as the reasons are already above it. `orbit status` prints it all:
 
 ```
 Held because
@@ -24,6 +78,9 @@ Held because
 
 Not re-reviewed
 - claude: Tabs break the layout
+
+Messages to the worker
+None.
 
 Commits since review
 - 3f9c2ab fix: wrap tabs
@@ -41,31 +98,50 @@ What to try
 - Rerun ci on GitHub, or reply to have the task sent back.
 ```
 
-**Not re-reviewed** lists the findings of reviewers who wanted changes, when the PR got past them: an overrule, the review cap or you opening it. **Commits since review** lists each commit on the PR that no reviewer saw. It leaves out the base branch's commits, and rebased copies that didn't change. With no review on record, it says `None on record.` The orchestrator is told only that the PR is held, and gives a one-line recommendation.
+- **Not re-reviewed** has the findings of reviewers who wanted changes, when the PR got past them.
+- **Messages to the worker** has what you told the worker directly, at `hands-on`.
+- **Commits since review** has your PR's commits that no reviewer saw. It says `None on record.` when there was no review.
+- **Checks** says `None read by the gate.` when Orbit held the PR without judging them.
+- **Review bot** comes after Checks when you've set one.
 
-When a required check fails, Orbit reruns it on GitHub, up to `stages.merge.checkRetries` times (default 1), and runs the gate again. If it still fails, Orbit sends the task back to its worker with the failing check's name and output. It doesn't count against the orchestrator's send-back limit, and happens once per task: a check that fails after that holds the PR for you. A check that isn't a GitHub Actions run can't be rerun, so it holds the PR at once. Each rerun and send-back shows in the task's thread. `checkRetries: 0` skips the rerun and sends the task back straight away.
+Reply in the thread to have the orchestrator send the task back. The worker gets its note, the work is reviewed again unless it has used up its reviews, and Orbit updates the open PR.
 
-If the check still fails, Orbit looks at the same check on the latest commit of the PR's base branch on GitHub. If it failed there too, main is broken, not your task. Orbit creates one fix task, first in line, and doesn't send the task back. Until the fix task merges, Orbit merges no other PR. Each waits on its own, with a note naming the fix task and no question for you. Once the fix task merges (or is dropped), each waiting PR is rebased onto the new main and goes through the gate again. If the check passes on main, or can't be read there, the task is sent back as above.
+## When a check fails
 
-The orchestrator can also send a task back at merge. The worker gets its note, and the task goes through review again, unless it has used up its reviews. Then Orbit updates the open PR.
+This needs a `maxRisk` other than `none`. Each step shows in the task's thread.
+
+1. **Orbit reruns the check** on GitHub, up to `checkRetries` times. `0` skips this step.
+2. **If it still fails, Orbit looks at the same check on main**, or whichever branch the PR targets.
+3. **It passes on main, or can't be read there.** The task goes back to its worker with the check's name and output. This happens once per task, and doesn't count against the orchestrator's send-backs. If a check fails after that, or Orbit can't read its output, the PR waits for you.
+4. **It fails on main too.** Main is broken, not your task. Orbit creates one task to fix it, first in line.
+
+Until that fix task ends, no other PR merges by itself. Each one that could have merged stays a draft, with a note naming the fix task, and asks nothing of you. When the fix merges, Orbit rebases them onto the new main and decides again. If you drop the fix task, Orbit decides again without a rebase. A PR you approve merges anyway.
+
+Orbit can only rerun GitHub Actions checks. If any other check fails, the PR waits for you at once. With `checkRetries: 0`, Orbit looks at main first.
 
 ## Merging on GitHub
 
-You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about 15 seconds. Orbit also checks as soon as it starts, and after a `/reload`. This covers a task waiting on you at merge, and one blocked at merge with an open PR. A blocked task whose PR is still open stays as it is.
+You can merge a waiting PR on GitHub instead. While Orbit is open, its task shows as done within about 15 seconds. Otherwise Orbit catches up when it next starts.
+
+This works for a task waiting for you at merge, and for one blocked there with an open PR.
 
 ## Your local branch after a merge
 
-After Orbit merges a PR it fast-forwards your local copy of the base branch, such as main, and puts your uncommitted changes back. This is the default [`postMerge` hook](checks-and-hooks.md#hooks). When some of your changes clash with what was merged:
+After Orbit merges a PR, it fast-forwards your local copy of the base branch, such as main, if you have it checked out. Your uncommitted changes are put back afterwards. This is the default [`postMerge` hook](checks-and-hooks.md#hooks).
 
-- **A file that clashes** is left as main has it, and your version stays in a stash. The other files come back as usual.
-- **The merged task moves to Needs you** with a warning from Orbit, though it stays done. The warning names the files and the stash, gives one `git diff ... | git apply --3way` command that brings them back and says how to drop the stash.
-- **The warning stays until you dismiss it**, with `a` or `orbit decide <message-id> dismiss`, through a `/reload` or a restart. Dismissing doesn't touch the stash.
+Some of your changes may clash with what was merged:
+
+- **A file that clashes** is left as main has it, and your version stays in a git stash. Your other files come back as usual.
+- **The merged task moves to Needs you** with a warning, though it's still done. It names the files and the stash, gives you a command that brings your version back and says how to drop the stash.
+- **The warning stays until you dismiss it**, with `a` or `orbit decide <message-id> dismiss`. A reload or restart keeps it. Dismissing doesn't touch the stash.
 - **A file you edited and main deleted** stays on disk with your changes, untracked.
-- **The roadmap** keeps conflict markers with both versions, and the chat asks you to resolve them.
+- **The roadmap** gets conflict markers with both versions, and the chat asks you to resolve them.
 
 ## Review bot
 
-If a bot reviews your PRs on GitHub, name it in the merge policy. Orbit then waits for its check, and the worker fixes what it finds.
+If a bot reviews your PRs on GitHub, name it in the merge policy. Orbit waits for its check, and the worker fixes what it finds.
+
+This hasn't been tested against a live bot yet, so watch the first few PRs.
 
 ```yaml
 stages:
@@ -78,111 +154,71 @@ stages:
 
 To set it up:
 
-1. Open a real PR the bot has reviewed. Copy the check's name from the PR's list of checks into `check`, exactly as it's written.
-2. Copy the bot's login into `login`, as GitHub's REST API shows it. A bot's usually ends in `[bot]`. `gh api repos/<owner>/<repo>/pulls/<number>/comments --jq '.[].user.login'` lists who commented.
-3. In the bot's own settings, have it review draft PRs and every push. Orbit opens PRs as drafts and pushes each fix as a new commit.
+1. Open a PR the bot has reviewed. Copy the check's name from the PR's list of checks into `check`, exactly as it's written.
+2. Run `gh api repos/<owner>/<repo>/pulls/<number>/comments --jq '.[].user.login'` to list who commented. Copy the bot's login into `login`. It usually ends in `[bot]`.
+3. In the bot's own settings, have it review draft PRs and every push.
 
-What happens on each PR:
+Orbit waits for the bot's check before it merges a PR or hands it to you. The wait shares the 15 minutes the other checks get.
 
-- Orbit waits for the bot's check before it merges the PR or hands it to you, also with `maxRisk: none`. It waits up to 15 minutes.
-- **It passes.** The merge policy decides as usual, even if the bot has comments left. A check GitHub marks as skipped or neutral counts as a pass, as it does for any check.
-- **It fails.** The bot's unresolved review comments go to the worker, with each file and line. Other people's comments don't. The worker fixes what it agrees with and gives a reason for the rest. Orbit's reviewers judge the fix, Orbit pushes it, and the wait starts again on the new commit.
-- **It never arrives or never finishes.** The PR waits for you, whatever `maxRisk` is. No round is used.
+- **It passes.** The merge policy decides as usual, even if the bot left comments. Skipped and neutral count as a pass.
+- **It fails.** The bot's unresolved review comments go to the worker, which fixes what it agrees with and gives a reason for the rest. Orbit's reviewers judge the fix, Orbit pushes it and the wait starts again.
+- **It never arrives or never finishes.** The PR waits for you. No round is used.
 
-`rounds` is how many times one task goes back for the bot, over its whole life. Each round also allows one more review than `maxReviews`, so the fix is always reviewed. Rounds don't count against the orchestrator's send-backs.
+`rounds` is how many times one task can go back for the bot, over its whole life. Each round allows one more review than `maxReviews`, and doesn't count against the orchestrator's send-backs.
 
-The PR waits for you when the check still fails and the rounds have run out, the bot left no unresolved comments, Orbit couldn't read them, or the worker changed nothing. The message says which. Its **Review bot** section has the comments left and what the worker said in each round.
+A failed check brings the PR to you when:
+
+- the rounds have run out
+- the bot left no unresolved comments, or Orbit couldn't read them
+- the worker changed nothing
+
+The message says which. Its **Review bot** section has the comments left and what the worker said in each round.
 
 Some limits:
 
 - Orbit reads only comments in review threads. A bot that posts just a summary comment brings the PR to you.
-- It never replies to the bot, resolves its comments or asks it to review again.
-- A result that arrives after the PR is waiting for you changes nothing.
-- When you approve a PR that's waiting, Orbit merges it without asking the bot.
-- The bot's check is still a check, so `withoutChecks` no longer covers a repo whose only check is the bot's. Name that check in `required`.
-- There's one bot per merge policy.
-
-This hasn't been tested against a live bot yet, so watch the first few PRs.
+- It never replies to the bot, resolves its comments or asks for another review.
+- A result that arrives once the PR is waiting for you changes nothing.
+- When you approve a waiting PR, Orbit merges it without asking the bot.
+- The bot's check counts as a check, so `withoutChecks` no longer helps a repo with no other. Name the bot's check in `required` instead.
+- Each merge policy has one bot.
 
 ## Pull request description
 
-If your repo has a pull request template, the PR opens with it, filled in by the worker. Orbit adds the tasks it builds on and the review verdicts at the end of its Summary section, under a `### Review` heading for a `## Summary`. With no Summary section, they go at the end of the first section. With no headings, they go at the end. Screenshots go in the template's own `## Screenshots` section, or last when it has none. The spec is left out.
+If your repo has a pull request template, the worker fills it in. Orbit adds the review verdicts and any tasks the PR builds on. With no template, the description is the spec, then the verdicts.
 
-Only a task that owns a path under `src/tui` hands in screenshots, so this is for work on Orbit itself. The thread lists them under the build summary (`thread folded · 130x36`), and a click opens the PNG. The PR shows them as images.
-
-If the template has an `AI usage` section and the worker's text there mentions Orbit, Orbit links the first mention to [its repo](https://github.com/olimorris/orbit).
-
-Orbit looks for `pull_request_template.md` or `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. It uses the first it finds in the task's worktree. A repo with only a `PULL_REQUEST_TEMPLATE/` folder counts as having no template.
-
-The worker is told to tick a checkbox only when it's true and it did that thing. Anything only a person can confirm stays unticked. Orbit doesn't check the ticks, so read them before you merge.
-
-With no template, the description is the spec, then the verdicts and screenshots. You get the same when the worker's text is missing or empty, or lacks or reorders the template's headings. `.orbit/state/log.jsonl` says why, as `pr_template_unused`.
-
-When a task with an open PR comes back to merge, such as after a send-back, Orbit rewrites the description. It uses the worker's latest filled template and the latest verdicts, and the screenshots. The worker is asked for an updated text each time it's sent back. If it sends none, the last one is kept. With no template, the rewrite uses the spec and the latest verdicts.
-
-Orbit rewrites only the description it last wrote. If anyone edited it, their text stays and only the Screenshots section changes. Line endings and trailing space don't count as edits. A PR opened before Orbit kept this record counts as edited. A merged PR's description never changes, and neither does a PR's title.
+- **Where the template goes.** `pull_request_template.md` in `.github/`, the repo root or `docs/`. Orbit doesn't read a `PULL_REQUEST_TEMPLATE/` folder.
+- **Checkboxes.** The worker is told to tick only what's true and what it did. Orbit doesn't check the ticks, so read them before you merge.
+- **If the worker drops or reorders a heading**, or sends no text, you get the description with no template. `pr_template_unused` in `.orbit/state/log.jsonl` says why.
+- **If the task goes back to its worker**, Orbit updates the description when the work returns. If you've edited it on GitHub, your text stays. The PR's title never changes.
 
 ## Commit messages
 
-`commits` sets the format of Orbit's commit messages and PR titles. Code fills it in. No model writes it.
+`commits`, at the top level of `workflow.yaml`, sets the format of Orbit's commit messages and PR titles. Code fills it in, not a model.
 
-- `conventional`, the default and what a missing `commits` means, is the format `{type}({scope}): {subject}` with the types `feat fix chore docs refactor test perf build ci style` and any scope. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`, and "Add truncate(s, n)" as `feat: add truncate(s, n)`.
-- `plain` is `{title}`: the title as written.
-- A block sets all three:
+- `conventional` is the default. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`.
+- `plain` uses the title as written.
+- A block sets your own. A key you leave out keeps its `conventional` value:
 
 ```yaml
 commits:
-  format: "{type}({scope}): {subject}"
-  types: [feat, fix, docs, refactor, test, chore]
-  scopes: [tui, engine, config]   # optional. Empty or missing allows any scope
+  format: "{type}({scope}): {subject}"    # the default
+  types: [feat, fix, docs, refactor, test, chore]   # default: feat fix chore docs refactor test perf build ci style
+  scopes: [tui, engine, config]           # default: any scope
 ```
-
-Placeholders:
 
 | Placeholder | Is |
 |---|---|
 | `{type}` | The task's type |
 | `{scope}` | The task's scope, empty when it has none |
-| `{subject}` | The title without a series prefix like "Lifecycles 5: ". The first letter is lowercased, unless the first word has another capital in it, like README or OpenTUI |
+| `{subject}` | The title without a series prefix like "Lifecycles 5: ". Its first letter is lowercased, unless the first word has another capital in it, like README or OpenTUI |
 | `{id}` | The task ID, like `T195` |
 | `{title}` | The title as written |
 
-An empty placeholder drops with its brackets and the spacing around it: `{type}({scope}): {subject}` with no scope gives `feat: x`. A title already in conventional form, like `fix(x): ...`, is used as it is with the conventional format.
+An empty placeholder drops with its brackets, so no scope gives `feat: x`. With the conventional format, a title already in that form, like `fix(x): ...`, is used as it is.
 
-The orchestrator sets `type` and `scope` when it creates or recreates a task. Orbit refuses a type not in `types`, or a scope not in a non-empty `scopes`, and names the allowed values. Without a `type`, Orbit picks one from the title: `fix`, `refactor`, `test`, `docs`, else `feat`. If your `types` lacks that one, the first of `types` is used. Without a `scope`, the scope is empty. The spec approval shows the message the task will get as `Commit:`. To change it, reject the spec or ask the orchestrator to recreate the task with another type or scope. A commit or PR that exists isn't rewritten.
+The orchestrator can set a task's type and scope, and Orbit refuses one your lists don't allow. With no type set, Orbit picks `fix`, `refactor`, `test`, `docs` or `feat` from the title. If your `types` lacks that one, it uses the first in your list.
 
-Orbit won't launch when `commits` is any other word, a `format` has a placeholder not in the table, or `types` or `scopes` isn't a list of words (`types` can't be empty). `orbit doctor` names the problem, and with a valid `commits` it prints a sample message.
+The spec you approve shows the message as `Commit:`. To change it, ask the orchestrator to recreate the task with another type or scope. Existing commits and PRs aren't rewritten.
 
-## Merge policy
-
-These sit under `stages.merge`. A top-level `merge:` block is also read. `stages.merge` wins when both are set.
-
-| Key | A PR waits for you when | Default |
-| --- | --- | --- |
-| `stages.merge.maxRisk` | Its risk is above this: `none`, `low`, `medium` or `high`. `none` holds every PR | `none` |
-| `stages.merge.protect` | It touches one of these paths or globs | None |
-| `stages.merge.maxLines` | It changes more lines than this, or has a file whose lines can't be counted, such as an image. `none` means no limit | No limit |
-| `stages.merge.maxFiles` | It changes more files than this. `none` means no limit | No limit |
-| `stages.merge.cooldown` | Orbit's last merge was fewer than this many minutes ago | `0` |
-| `stages.merge.required` | One of these checks hasn't passed | GitHub's required checks for the base branch |
-| `stages.merge.withoutChecks` | `true` or `false`. `true` lets a repo with no required checks and no CI merge | `false` |
-| `stages.merge.withoutReview` | `true` or `false`. `true` lets a PR from a lifecycle with no `review` stage merge by itself. A lifecycle with a review stage ignores it | `false` |
-| `stages.merge.checkRetries` | Not a hold: how often a failed required check is rerun | `1` |
-| `stages.merge.reviewBot` | Its check fails and can't go back to the worker, or never arrives. Takes `check`, `login` and `rounds`. See [Review bot](#review-bot) | Unset. `rounds` is `3` |
-
-At `hands-off`, `maxLines` is `400` and `maxFiles` is `15` unless you set them. To turn a limit off, set it to `none`:
-
-```yaml
-stages:
-  merge:
-    maxLines: none
-    maxFiles: none
-```
-
-Each works without the other. With no line limit, a file whose lines can't be counted doesn't hold the PR.
-
-`none` means something else on `maxRisk`. `maxLines: none` and `maxFiles: none` mean no limit. `maxRisk: none` means nothing merges by itself.
-
-With `withoutReview` on, a PR with no reviewer has no risk, so the gate counts it as `medium`. It merges by itself only when `maxRisk` is `medium` or `high`. At `low` or `none` it waits for you. Every other rule still applies. `orbit doctor` warns while it's on. It also warns when it can't take effect: the lifecycle has a review stage, or `maxRisk` is `none`. This setting is the only way a PR merges by itself without a reviewer's verdict.
-
-A bad value turns merging off until you fix it, and the held PR's message says why.
+A `commits` value Orbit can't use stops it launching, and `orbit doctor` says why. `orbit config --verbose` shows a sample message.
