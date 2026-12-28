@@ -28,7 +28,31 @@ bun run test        # every test, with the test files in parallel
 bun run typecheck   # tsc, with no output files
 ```
 
-To run one test file, use `bun test test/<name>.test.ts`. CI runs both commands on each PR, and `python3 docs/adr/adr.py check` too.
+To run one test file, use `bun test test/<name>.test.ts`.
+
+CI runs three kinds of job on each PR (`.github/workflows/ci.yml`):
+
+- `static` runs the typecheck and `python3 docs/adr/adr.py check`.
+- `test` runs as 4 jobs side by side, each with its own share of the test files (`--shard=<n>/4`). If one fails, the others still finish.
+- `check` runs last, and passes only if all the others did. The merge rules look for that name, so don't change it.
+
+`test/timings.json` says how long each test file takes on GitHub, so CI can give the 4 jobs about the same amount of work. No test run changes it, and a test file that isn't in it still runs. Refresh it when one `test` job takes much longer than the others. This reads the times from the log of a CI run that passed:
+
+```sh
+gh run view <run> --log | bun -e '
+const files = {}; let file;
+for (const line of (await Bun.stdin.text()).split("\n")) {
+  const name = line.match(/##\[group\](test\/\S+):/)?.[1];
+  if (name) files[file = name] ??= 0;
+  const took = line.match(/\(pass\).*\[([\d.]+)ms\]/)?.[1];
+  if (took && file) files[file] += Number(took);
+}
+for (const f in files) files[f] = Math.round(files[f]);
+await Bun.write("test/timings.json", JSON.stringify({ version: 1, files }, Object.keys(files).sort().concat("version", "files"), 2) + "\n");
+'
+```
+
+Don't use `--update-timings` on a Mac for this. The same files take different times there, and the jobs come out less even.
 
 The tests use fake agents. A change to how Orbit talks to agents needs a live test as well.
 

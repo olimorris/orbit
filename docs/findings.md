@@ -325,7 +325,29 @@ Also found:
 
 ## Test speed
 
-- A full run took about 100s on a quiet 10-core M1 Pro, and about 139s before the slowest files were split. That was before Orbit's git calls were cut (T321), which has only been timed on a busy machine: 517s before and 475s after, with other tasks' tests running beside each (load 60 to 130). CPU time fell from 1,707s to 1,577s. Measured on 2026-12-28.
+- A full run takes about 2 minutes on a 10-core M1 Pro with no other test suite running. Measured on 2026-12-28, in this order:
+
+  | Run | Time | Load average at the start (1, 5, 15 min) |
+  |---|---|---|
+  | Without `--timings`, writing the timings file | 119s | 4.6, 4.4, 3.7 |
+  | Without `--timings` | 119s | 7.9, 27.2, 36.4 |
+  | With `--timings` | 124s | 7.6, 21.2, 32.5 |
+  | With `--timings` (one timing test failed) | 114s | 7.9, 18.0, 28.8 |
+  | Without `--timings` | 134s | 7.8, 15.5, 25.8 |
+
+  The high 5 and 15 minute loads are left over from earlier test runs. Only other full test suites were ruled out, not other work on the Mac.
+- `--timings`, with times measured on the Mac, made no clear difference there. The runs with it overlap the ones without. So `bun run test` doesn't use it.
+- CI splits the test files over 4 jobs with `--shard=<n>/4`, and uses `--timings=test/timings.json` to even them out. Without it, Bun deals the files out in name order, and the slow ones bunch up.
+- `test/timings.json` holds times from GitHub, because times from the Mac balance the jobs badly there. This adds up each file's test time in two CI runs from before the split. The timings came from a third run:
+
+  | Seconds of tests in each job | Run 1 | Run 2 |
+  |---|---|---|
+  | No timings file | 118, 88, 88, 189 | 139, 97, 100, 207 |
+  | Timings from the Mac | 76, 162, 75, 170 | 96, 174, 88, 185 |
+  | Timings from GitHub | 111, 127, 112, 134 | 136, 134, 132, 141 |
+
+  Each job runs its files in parallel, so these aren't how long a job takes. That hasn't been measured on GitHub yet.
+- A test file missing from `test/timings.json` still runs in exactly one shard, and a deleted file left in it does no harm.
 - `bun test --parallel` spreads files over the cores, but runs the tests inside one file in turn. One long file sets the length of the run, so split it by feature and put its helpers in `test/fixtures/`.
 - Each test file loads its modules afresh. `@opentui/solid/preload` compiled the whole TUI again for each one, about 1.4s of CPU. `test/solid.ts` keeps the compiled files in the temp folder, keyed by their contents.
 - Starting git costs about 5 to 8ms of CPU on a Mac. Git starts were over two thirds of a full run's CPU when there were 50,000 of them, and they're still the biggest part. T321 cut them:

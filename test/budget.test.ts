@@ -58,7 +58,7 @@ test("a running Orbit starts the queued task after orbit budget reset", async ()
   const idle = { async cancel() {}, close() {} };
   const start: StartAgent = async () => { started++; return { ...idle, prompt: () => new Promise<void>(() => {}) }; };
   const orchestrator: StartAgent = async () => ({ ...idle, async prompt() {} });
-  const r = await startRuntime({ cwd: repo, demo: false, agents: { start, orchestrator } });
+  const r = await startRuntime({ cwd: repo, demo: false, home: mkdtempSync(join(tmpdir(), "orbit-home-")), agents: { start, orchestrator } });
   try {
     await r.engine.pump();
     expect(started).toBe(0);
