@@ -300,12 +300,16 @@ export function instructionSkills(text?: string): string[] {
   return found;
 }
 
+/** The keys under instructions.rules that aren't always or never. They're left out of the prompt, and checkConfig reports them. */
+const unknownRules = (raw: any): string[] => (isMap(raw?.rules) ? Object.keys(raw.rules).filter((k) => k !== "always" && k !== "never") : []);
+
 function instructionsText(raw: any): string | undefined {
   if (!raw) return undefined;
   if (typeof raw === "string") return raw;
   const lines: string[] = [];
   if (raw.skills?.length) lines.push(skillsLine(raw.skills));
-  for (const [kind, rules] of Object.entries(raw.rules ?? {})) for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
+  const unknown = unknownRules(raw);
+  for (const [kind, rules] of Object.entries(raw.rules ?? {}).filter(([k]) => !unknown.includes(k))) for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
   if (raw.prompt) lines.push(raw.prompt);
   return lines.join("\n") || undefined;
 }
@@ -832,6 +836,9 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Orbit runs ${agentList()}.` });
   };
   const skip = (file: string, message: string) => found.skipped.push({ file, message: `${file}: ${message}` });
+  const ruleKeys = (file: string, at: string, raw: unknown) => {
+    for (const key of unknownRules(raw)) skip(file, `${at}.rules.${key} isn't a key Orbit knows, so it's skipped. The keys are always and never.`);
+  };
 
   const file = ".orbit/workflow.yaml";
   let y: any = {};
@@ -863,9 +870,13 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   named(file, "implement.escalate", build?.implement?.escalate?.agent);
   if (Array.isArray(reviewers)) reviewers.forEach((r, i) => named(file, `reviewer ${i + 1}`, r?.agent));
   named(file, "review.fallback", y.stages?.review?.fallback?.agent);
+  ruleKeys(file, "stages.spec.instructions", y.stages?.spec?.instructions);
+  for (const step of ["research", "design", "implement"]) ruleKeys(file, `stages.build.${step}.instructions`, build?.[step]?.instructions);
   /** The agents a lifecycle stage or a named workflow's step names. */
   const namedStage = (role: string, s: any) => {
     named(file, role, s?.agent);
+    // A merge stage takes no instructions.
+    if (isKind(s?.kind) && s.kind !== "merge") ruleKeys(file, `${role}.instructions`, s.instructions);
     if (Array.isArray(s?.reviewers)) s.reviewers.forEach((r: any, n: number) => named(file, `${role} reviewer ${n + 1}`, r?.agent));
     named(file, `${role} fallback`, s?.fallback?.agent);
     named(file, `${role} escalate`, s?.escalate?.agent);
@@ -926,6 +937,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     named(shown, "defaultAgent", c.defaultAgent);
     named(shown, "orchestrator", c.orchestrator?.agent);
     named(shown, "helper", c.helper?.agent);
+    ruleKeys(shown, "orchestrator.instructions", c.orchestrator?.instructions);
     const own = c.orchestrator?.agentMcpServers;
     if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
     const picks = c.orchestrator?.useRelevantSkills;

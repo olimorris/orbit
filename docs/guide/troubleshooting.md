@@ -116,6 +116,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `owned.alsoEditable` | An empty list. In a list, only the bad entries are skipped |
 | An entry in `mcpServers`, `orchestrator.mcpServers`, `skills`, `plugins` or `models` | The rest of the list. An unknown role is ignored, and the entry stays |
 | `orchestrator.agentMcpServers`, `orchestrator.useRelevantSkills` | Off |
+| An unknown key under `instructions.rules`, such as `nevr` | Nothing for that key. The `always` and `never` rules still apply |
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
 | `writeFolders` | The folders that are written in full |

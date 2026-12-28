@@ -880,3 +880,50 @@ test("a stage's instructions.skills reads back from its instructions text", asyn
   // A model's skills have their own line, which isn't read as the stage's.
   expect(instructionSkills(modelSkillsLine(["pdf"]))).toEqual([]);
 });
+
+test("an unknown key under instructions.rules is left out of the prompt and reported, wherever instructions load", async () => {
+  const bad = { skills: ["pdf"], rules: { always: ["Test it"], nevr: ["Weaken a test"], never: ["Push"] }, prompt: "Be brief." };
+  const loaded = "Use these skills: pdf.\nAlways: Test it\nNever: Push\nBe brief.";
+  const message = (file: string, at: string, key = "nevr") => `${file}: ${at}.rules.${key} isn't a key Orbit knows, so it's skipped. The keys are always and never.`;
+  const wf = ".orbit/workflow.yaml";
+
+  const stages = await setup({ workflow: JSON.stringify({ stages: { spec: { instructions: bad }, build: { research: { instructions: bad }, design: { instructions: bad }, implement: { instructions: bad } } } }) });
+  const w = await loadWorkflow(stages.repo, stages.home);
+  expect([w.spec, w.research, w.design, w.implement].map((s) => s?.instructions)).toEqual([loaded, loaded, loaded, loaded]);
+  const found = await checkConfig(stages.repo, stages.home);
+  expect(found.skipped.map((p) => p.message)).toEqual(["spec", "build.research", "build.design", "build.implement"].map((at) => message(wf, `stages.${at}.instructions`)));
+  expect([found.lifecycle, found.unknownAgents]).toEqual([[], []]);
+
+  const list = [{ kind: "spec", instructions: bad }, { kind: "build", instructions: bad }, { kind: "merge" }];
+  const written = await setup({ workflow: JSON.stringify({ lifecycle: list }) });
+  expect((await loadWorkflow(written.repo, written.home)).spec.instructions).toBe(loaded);
+  expect((await checkConfig(written.repo, written.home)).skipped.map((p) => p.message)).toEqual([message(wf, "lifecycle.spec.instructions"), message(wf, "lifecycle.build.instructions")]);
+
+  const named = await setup({ workflow: JSON.stringify({
+    lifecycles: { quick: { when: "small", stages: list } }, defaultLifecycle: "quick",
+    workflows: { pr: { on: "pr", steps: [{ kind: "review", instructions: bad }] } },
+  }) });
+  const loadedNamed = await loadWorkflow(named.repo, named.home);
+  expect([loadedNamed.spec.instructions, (loadedNamed.workflows!.pr!.steps[0] as { instructions?: string }).instructions]).toEqual([loaded, loaded]);
+  expect((await checkConfig(named.repo, named.home)).skipped.map((p) => p.message)).toEqual(
+    ["lifecycles.quick.spec", "lifecycles.quick.build", "workflows.pr.review"].map((at) => message(wf, `${at}.instructions`)));
+
+  // Each unknown key gets its own entry, in either config.json.
+  const team = await setup({ team: { orchestrator: { instructions: { rules: { nevr: ["a"], alway: ["b"] } } } } });
+  expect((await loadSettings(team.repo, team.home)).orchestrator.instructions).toBeUndefined();
+  expect((await checkConfig(team.repo, team.home)).skipped.map((p) => p.message)).toEqual(["nevr", "alway"].map((k) => message(".orbit/config.json", "orchestrator.instructions", k)));
+  const mine = await setup({ mine: { orchestrator: { instructions: bad } } });
+  expect((await loadSettings(mine.repo, mine.home)).orchestrator.instructions).toBe(loaded);
+  expect((await checkConfig(mine.repo, mine.home)).skipped.map((p) => p.message)).toEqual([message("~/.config/orbit/config.json", "orchestrator.instructions")]);
+});
+
+test("instructions with only always and never, or plain text, load as written and report nothing", async () => {
+  const { repo, home } = await setup({
+    workflow: JSON.stringify({ stages: { spec: { instructions: { rules: { never: ["Push"], always: ["Test it"] } } }, build: { implement: { instructions: "Be brief." } } } }),
+    team: { orchestrator: { instructions: { rules: { always: ["Ask"] } } } },
+  });
+  const w = await loadWorkflow(repo, home);
+  expect([w.spec.instructions, w.implement.instructions]).toEqual(["Never: Push\nAlways: Test it", "Be brief."]);
+  expect((await loadSettings(repo, home)).orchestrator.instructions).toBe("Always: Ask");
+  expect((await checkConfig(repo, home)).skipped).toEqual([]);
+});
