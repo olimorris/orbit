@@ -48,12 +48,37 @@ type Options = {
   sessionChanged: () => void;
 };
 
+/** What a command says when the conversation can't change now. The rest of the words are the same for all of them. */
+export type Refusal = {
+  /** The whole line, in the demo. Left out, the demo goes ahead, even while the orchestrator is busy. */
+  demo?: string;
+  /** What to do again after a reload, such as "Run /new". */
+  reloading: string;
+  /** What stays as it is while the orchestrator is busy, such as "it keeps this conversation". */
+  busy: string;
+};
+
+/**
+ * What a new session does to the chat on screen.
+ * - new: it's kept for /resume, then emptied, and image numbers start again.
+ * - stays: it stays, with image numbers carrying on.
+ * - past: it's kept for /resume, then replaced by the past chat with this agent session ID, which is resumed.
+ */
+export type NextSession = { chat: "new"; notice?: string } | { chat: "stays"; notice: string } | { chat: "past"; acp: string };
+
+/** Leave to change the conversation, given while nothing was running. A turn can start once anything is awaited. */
+export type Change = { start(next: NextSession): void };
+
+/** A restart that waits for running turns, until it's cancelled or commits. */
+export type Restart = { cancel: PromiseWithResolvers<void>; cancelled: boolean; committed: boolean };
+
 const COMPACT = "/compact";
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
 /**
  * The orchestrator conversation: its agent session, its turns and the news waiting for it, its memory and compaction, and
- * the saved chat. The runtime says what happened, and this decides what the orchestrator is sent, and when.
+ * the saved chat. The runtime says what happened, and this decides what the orchestrator is sent, and when. A command that
+ * starts or changes a conversation asks change() first, which is the only way to a new session once Orbit has started.
  *
  * Call restoreChat() and restoreTurns() before anything can happen, and open() once the engine can take calls.
  */
@@ -117,8 +142,8 @@ export class Conversation {
   // How Orbit is ending
 
   private reloading = false;
-  /** Set while a restart waits for running turns. Resolves when it's cancelled. */
-  private restart?: PromiseWithResolvers<void>;
+  /** Set while a restart waits, until it's cancelled or Orbit exits. */
+  private restart?: Restart;
   private stopped = false;
   /** Callers of idle(). Every change it depends on calls checkIdle. */
   private idlers: (() => void)[] = [];
@@ -180,8 +205,31 @@ export class Conversation {
     return true;
   }
 
-  /** Replaces the session, with a past one if resume names it. Turns wait on ready, so a message sent now goes to the new one. */
-  restartSession(resume?: string) {
+  // Changing the conversation
+
+  /** Whether a command may start or change the conversation now. If not, the chat is told and this is undefined. */
+  change({ demo, reloading, busy }: Refusal): Change | undefined {
+    const why = this.o.demo && demo ? demo
+      // The next runtime's session wouldn't have the change.
+      : this.reloading ? `Orbit is reloading. ${reloading} once it's back.`
+      : !this.o.demo && !this.isIdle() ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
+      : undefined;
+    if (why) { this.note(why, "bad"); return undefined; }
+    return { start: (next) => this.replaceSession(next) };
+  }
+
+  /** Closes the session and starts the next one. Turns wait on ready, so a message sent now goes to the new one. */
+  private replaceSession(next: NextSession) {
+    let resume: string | undefined;
+    if (next.chat === "past") {
+      const past = this.saved.switchTo(next.acp);
+      if (!past) return this.note("That conversation is gone.", "bad");
+      this.note(`Resuming the conversation "${past.first}".`);
+      resume = past.acp;
+    } else {
+      if (next.chat === "new") { this.saved.leave(); this.o.model.resetImages(); }
+      if (next.notice) this.note(next.notice);
+    }
     // The count above the input is the old session's. Compacting goes by it too.
     this.lastUsed = 0;
     this.o.model.setTokens(0);
@@ -194,17 +242,29 @@ export class Conversation {
     });
   }
 
-  /** /model picked what the orchestrator runs. */
-  pickedModel(pick: SavedPick) { this.saved.pickedModel(pick); }
+  /** /model picked what the orchestrator runs, for this run of Orbit. */
+  pickedModel(pick: SavedPick) {
+    Object.assign(this.o.settings, pick);
+    this.saved.pickedModel(pick);
+  }
 
-  // Chats
-
-  /** Keeps this chat for /resume, then empties it. */
-  leaveChat() { this.saved.leave(); }
   /** The past chats /resume offers. */
   pastChats() { return this.saved.past(); }
-  /** Leaves this chat for a past one, by its agent session ID. Undefined, with nothing changed, when it's gone. */
-  switchTo(acp: string) { return this.saved.switchTo(acp); }
+
+  /** Whether a message can't be taken, since nothing would send it: the chat is then told. again: what to do once Orbit is back. */
+  refusesMessage(again: "Send it" | "Answer"): boolean {
+    // Under a supervisor a reload saves the message, and the next runtime sends it.
+    const how = this.reloading && !this.o.supervisor ? "reloading" : this.restart ? "restarting" : undefined;
+    if (how) this.note(`Orbit is ${how}, so the orchestrator didn't get that. ${again} again once it's back.`);
+    return !!how;
+  }
+
+  /** Whether the plan question can't be dismissed, since nothing would tell the next orchestrator: the chat is then told. */
+  refusesDismissal(): boolean {
+    if (!this.reloading || this.o.supervisor) return false;
+    this.note("Orbit is reloading, so the question is still open. Dismiss it again once it's back.");
+    return true;
+  }
 
   // What the user sent. Each resolves to what the orchestrator said, when its turn ends.
 
@@ -285,24 +345,49 @@ export class Conversation {
 
   // How Orbit ends
 
-  /** A reload has begun. No new turn starts, so the next runtime sends what's queued. */
-  reloadBegins() { this.reloading = true; }
+  /** Whether a reload has begun. */
+  get isReloading(): boolean { return this.reloading; }
+  /** A reload has begun. No new turn starts, so the next runtime sends what's queued. False when one had already. */
+  reloadBegins(): boolean {
+    if (this.reloading) return false;
+    return (this.reloading = true);
+  }
   /** Orbit is ready to reload. */
   handingOver() { this.saved.handingOver(); }
-  /** A restart waits for running turns. No new turn starts until it's cancelled. */
-  restartBegins() { this.restart = Promise.withResolvers(); }
-  /** The restart was cancelled, so the turn it held goes. */
-  restartCancelled() {
+  /** The restart that waits or has committed. */
+  get restarting(): Readonly<Restart> | undefined { return this.restart; }
+  /** A restart waits for running turns. No new turn starts until it's cancelled. Says what's in its way when Orbit is ending already. */
+  restartBegins(): Readonly<Restart> | "restarting" | "reloading" {
+    if (this.restart) return "restarting";
+    if (this.reloading) return "reloading";
+    return (this.restart = { cancel: Promise.withResolvers(), cancelled: false, committed: false });
+  }
+  /** Every turn has ended, so the restart is past cancelling. False when it was cancelled first. */
+  restartCommits(restart: Readonly<Restart>): boolean {
+    if (restart.cancelled || restart !== this.restart) return false;
+    this.restart.committed = true;
+    this.note("Restarting.");
+    return true;
+  }
+  /** Cancels the restart, so the turn it held goes. False when none waits, which the chat is then told. */
+  cancelRestart(): boolean {
     const held = this.restart;
+    if (!held || held.committed) { this.note(held ? "Orbit is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
     this.restart = undefined;
-    held?.resolve();
+    held.cancelled = true;
+    held.cancel.resolve();
+    log("engine", "restart_cancelled");
+    this.note("Restart cancelled. Work carries on.");
+    return true;
   }
 
-  /** The runtime is stopping. A reload under a supervisor leaves the session there, with any turn it's running. */
-  stop(ending: Ending) {
+  /** The runtime is stopping, and this says how. A reload under a supervisor leaves the session there, with any turn it's running. */
+  stop(): Ending {
+    const ending = this.reloading ? "reload" : this.restart?.committed ? "restart" : "quit";
     this.stopped = true;
     this.saved.stop(ending, this.queueNow());
     if (!(this.o.supervisor && ending === "reload")) this.live?.close();
+    return ending;
   }
 
   private note(text: string, tone?: Parameters<Model["notice"]>[1]) { this.o.chunks.flush(); this.o.model.notice(text, tone); }
@@ -378,7 +463,7 @@ export class Conversation {
       // A restart waits for running turns only, so this one isn't counted while it holds.
       if (this.restart) {
         end();
-        await this.restart.promise;
+        await this.restart.cancel.promise;
         end = inFlight.begin("turn");
       }
       // Judged as late as it can be, so work that has started since the wake-up was queued counts.

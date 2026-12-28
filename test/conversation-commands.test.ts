@@ -1,0 +1,219 @@
+// The commands that start or change the orchestrator conversation, side by side: what each refuses with, and what each keeps.
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { $ } from "bun";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { OfferedOption } from "../src/acp/session.ts";
+import { startRuntime, type Runtime } from "../src/runtime.ts";
+import type { StartAgent } from "../src/tasks/engine.ts";
+import { agent, supervisor, until } from "./fixtures/orchestrator.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
+
+setDefaultTimeout(30_000);
+skipOriginCheck();
+
+const running: Runtime[] = [];
+afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+
+async function repo() {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-cc-"));
+  await $`git init -q -b main`.cwd(dir);
+  return dir;
+}
+async function start(o: Partial<Parameters<typeof startRuntime>[0]> = {}) {
+  const cwd = o.cwd ?? (await repo());
+  const r = await startRuntime({ cwd, demo: false, home: cwd, probe: async () => ({ images: false, options: [] }), ...o });
+  running.push(r);
+  await r.ready;
+  return r;
+}
+const last = (r: Runtime) => r.model.state.items.at(-1);
+const bad = (text: string) => expect.objectContaining({ kind: "notice", tone: "bad", text });
+const personal = (dir: string) => join(dir, ".config/orbit/config.json");
+
+const KEEPS = "The orchestrator is busy, so it keeps this conversation. Try again when it's idle.";
+const MODEL = "The orchestrator is busy, so its model stays. Try again when it's idle.";
+/** Each way in, with its exact words. demo is undefined where the demo goes ahead. */
+const WAYS: { name: string; run: (r: Runtime) => unknown; demo?: string; reloading: string; busy: string }[] = [
+  { name: "/new", run: (r) => r.newCommand(), demo: "The demo can't start a new conversation.", reloading: "Orbit is reloading. Run /new once it's back.", busy: KEEPS },
+  { name: "/clear", run: (r) => r.newCommand("clear"), demo: "The demo can't start a new conversation.", reloading: "Orbit is reloading. Run /clear once it's back.", busy: KEEPS },
+  { name: "/resume", run: (r) => r.resumeCommand(), demo: "The demo can't resume a conversation.", reloading: "Orbit is reloading. Run /resume once it's back.", busy: KEEPS },
+  // An unknown chat, so its own check would say it's gone if it came first.
+  { name: "a /resume pick", run: (r) => r.resumeSession("nope"), demo: "The demo can't resume a conversation.", reloading: "Orbit is reloading. Run /resume once it's back.", busy: KEEPS },
+  { name: "/model", run: (r) => r.modelCommand(), reloading: "Orbit is reloading. Run /model once it's back.", busy: MODEL },
+  { name: "/agents", run: (r) => r.agentsCommand(), reloading: "Orbit is reloading. Run /agents once it's back.", busy: MODEL },
+  { name: "a /model pick", run: (r) => r.pickModel({ agent: "codex", model: "gpt-5" }), demo: "The demo can't change the orchestrator's model.", reloading: "Orbit is reloading. Run /model once it's back.", busy: MODEL },
+  // No such command, which is /mcp add's own check.
+  { name: "/mcp add", run: (r) => r.mcpCommand("add docs no-such-command-here"), demo: "The demo can't add MCP servers.", reloading: "Orbit is reloading. Add the server once it's back.", busy: "The orchestrator is busy, so docs wasn't added. Try again when it's idle." },
+  // It's off already, which is /mcp agent's own check.
+  { name: "/mcp agent", run: (r) => r.mcpCommand("agent off"), demo: "The demo can't change MCP servers.", reloading: "Orbit is reloading. Change it once it's back.", busy: "The orchestrator is busy, so the setting wasn't changed. Try again when it's idle." },
+];
+
+test("every command says exactly why it's refused: busy, then reloading before busy, each before its own checks", async () => {
+  const sup = supervisor([], [], { id: "acp-1" });
+  const r = await start({ supervisor: sup.client });
+  void r.say("hello");
+  await until(() => sup.prompts.length === 1);
+  const refused = async (why: "busy" | "reloading") => {
+    for (const way of WAYS) {
+      await way.run(r);
+      expect([way.name, last(r)]).toEqual([way.name, bad(way[why])]);
+    }
+  };
+  await refused("busy");
+  // Under a supervisor a reload waits for no turn, so the orchestrator is busy as well.
+  await r.reload();
+  expect(r.isIdle()).toBe(false);
+  await refused("reloading");
+  expect(r.model.state.modelPicker).toBeUndefined();
+  expect(r.model.state.resumePicker).toBeUndefined();
+  expect(sup.starts).toHaveLength(1);
+  expect(sup.isClosed()).toBe(false);
+});
+
+test("in the demo every command says the demo can't, before reloading and busy, and /model and /agents open the sample picker", async () => {
+  const demo = await start({ demo: true, agents: { orchestrator: async () => agent().session } });
+  demo.model.setBusy(true);
+  const refused = async () => {
+    for (const way of WAYS.filter((w) => w.demo)) {
+      await way.run(demo);
+      expect([way.name, last(demo)]).toEqual([way.name, bad(way.demo!)]);
+    }
+  };
+  await refused();
+  const before = demo.model.state.items.length;
+  demo.modelCommand();
+  expect(demo.model.state.modelPicker).toMatchObject({ view: "models" });
+  demo.agentsCommand();
+  expect(demo.model.state.modelPicker).toMatchObject({ view: "agents" });
+  expect(demo.model.state.items).toHaveLength(before);
+  void demo.reload();
+  await refused();
+});
+
+test("a usage error comes before every refusal", async () => {
+  const demo = await start({ demo: true, agents: { orchestrator: async () => agent().session } });
+  for (const args of ["add docs", "agent maybe"]) {
+    demo.mcpCommand(args);
+    expect(last(demo)).toMatchObject({ tone: "bad", text: expect.stringContaining("Usage:") });
+  }
+});
+
+const options: OfferedOption[] = [{ id: "model", category: "model", current: "opus", values: ["opus", "sonnet"] }];
+/** An orchestrator with a message, two images and a context count behind it. settable: its model can be set on the live session. */
+async function used({ settable = false } = {}) {
+  const dir = await repo();
+  const acp = { id: "acp-1", fails: undefined as string | undefined };
+  const sup = supervisor([], [], acp);
+  const startOne = sup.client.start;
+  let fails = false;
+  const seen: { config: boolean; saved: boolean }[] = [];
+  const session = join(dir, ".orbit/state/orchestrator-session.json");
+  sup.client.start = async (o) => {
+    seen.push({ config: existsSync(personal(dir)), saved: existsSync(session) });
+    if (fails) throw new Error("no agent");
+    return { ...(await startOne(o)), options, ...(settable ? { async setOption() {} } : {}) };
+  };
+  const r = await start({ cwd: dir, supervisor: sup.client });
+  const talk = async (text: string) => {
+    const n = sup.prompts.length;
+    void r.say(text);
+    await until(() => sup.prompts.length > n);
+    sup.end();
+    await r.idle();
+  };
+  await talk("hello");
+  r.model.nextImage();
+  r.model.nextImage();
+  sup.event({ kind: "usage", used: 500_000, size: 1_000_000 });
+  return { dir, acp, sup, r, session, seen, talk, breaks: () => { fails = true; } };
+}
+const kept = (r: Runtime) => r.model.state.items.some((i) => i.kind === "you" && i.text === "hello");
+const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+
+/** What each way to a new session does to the chat and the image count. */
+const FRESH: { name: string; run: (r: Runtime) => unknown; chat: "emptied" | "stays"; notice?: string }[] = [
+  { name: "/new", run: (r) => r.newCommand(), chat: "emptied" },
+  { name: "/clear", run: (r) => r.newCommand("clear"), chat: "emptied" },
+  { name: "a /model pick", run: (r) => r.pickModel({ agent: "claude", model: "sonnet" }), chat: "emptied", notice: "The orchestrator now runs sonnet. It started a fresh conversation to switch." },
+  { name: "/mcp add", run: (r) => r.mcpCommand("add docs http://docs"), chat: "stays", notice: "Added the MCP server docs. The orchestrator starts a fresh conversation to get it." },
+  { name: "/mcp agent", run: (r) => r.mcpCommand("agent on"), chat: "stays", notice: "The agent's own MCP servers are on. The orchestrator starts a fresh conversation to get them." },
+];
+for (const { name, run, chat, notice } of FRESH) {
+  test(`${name} starts a fresh session, and the chat ${chat === "stays" ? "stays" : "is saved, then emptied"}`, async () => {
+    const { acp, sup, r, seen } = await used();
+    acp.id = "acp-2";
+    await run(r);
+    expect(kept(r)).toBe(chat === "stays");
+    expect(notices(r)).toEqual(notice ? [notice] : []);
+    expect(r.model.chat().images).toBe(chat === "stays" ? 2 : 0);
+    expect([r.model.state.tokens, r.model.state.context]).toEqual([0, undefined]);
+    // Sent before the new session is there, so it waits for it.
+    void r.say("next");
+    await r.ready;
+    await until(() => sup.prompts.length === 2);
+    expect(sup.starts).toHaveLength(2);
+    expect(sup.starts[1]!.resume).toBeUndefined();
+    // The old session's ID went before the start. /mcp's config was written before it.
+    expect(seen[1]).toEqual({ config: name.startsWith("/mcp"), saved: false });
+    sup.end();
+    await r.idle();
+    if (chat === "stays") return;
+    r.resumeCommand();
+    expect(r.model.state.resumePicker!.chats.map((c) => c.first)).toEqual(["hello"]);
+  });
+}
+
+test("every way to a new session clears the context count and forgets the saved session, even when the start fails", async () => {
+  const past = { name: "a /resume pick", run: (r: Runtime) => r.resumeSession("acp-0") };
+  for (const { name, run } of [...FRESH, past]) {
+    const t = await used();
+    if (name === past.name) {
+      await Bun.write(join(t.dir, ".orbit/state/orchestrator-chats/acp-0.json"), JSON.stringify({ acp: "acp-0", agent: "claude", at: 1, first: "older", items: [] }));
+    }
+    expect([name, existsSync(t.session)]).toEqual([name, true]);
+    t.breaks();
+    await run(t.r);
+    await t.r.ready;
+    expect([name, existsSync(t.session), t.r.model.state.tokens, t.r.model.state.context]).toEqual([name, false, 0, undefined]);
+    expect(notices(t.r)).toContain("Couldn't start the orchestrator: Error: no agent");
+  }
+});
+
+test("a /model pick set on the live session keeps the session, the chat, the image count and the context count", async () => {
+  const { sup, r, session } = await used({ settable: true });
+  await r.pickModel({ agent: "claude", model: "sonnet" });
+  await r.ready;
+  expect(sup.starts).toHaveLength(1);
+  expect(kept(r)).toBe(true);
+  expect(notices(r)).toEqual(["The orchestrator now runs sonnet."]);
+  expect(r.model.chat().images).toBe(2);
+  expect([r.model.state.tokens, r.model.state.context]).toEqual([500_000, 50]);
+  expect(JSON.parse(readFileSync(session, "utf8"))).toMatchObject({ sessionId: "acp-1" });
+});
+
+test("a /resume pick brings back the picked chat with its own image count", async () => {
+  const { acp, r, talk } = await used();
+  acp.id = "acp-2";
+  r.newCommand();
+  await r.ready;
+  await talk("second");
+  r.resumeSession("acp-1");
+  await r.ready;
+  expect(kept(r)).toBe(true);
+  expect(r.model.state.items.some((i) => i.kind === "you" && i.text === "second")).toBe(false);
+  expect(notices(r)).toContain('Resuming the conversation "hello".');
+  expect(r.model.chat().images).toBe(2);
+});
+
+test("/new and /clear read the /setup hint again, and a /model pick doesn't", async () => {
+  for (const [run, again] of [[FRESH[0]!.run, true], [FRESH[1]!.run, true], [FRESH[2]!.run, false]] as const) {
+    const { r } = await used();
+    r.model.setSetupHint(false);
+    await run(r);
+    await r.ready;
+    expect(r.model.state.setupHint).toBe(again);
+  }
+});
