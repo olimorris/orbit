@@ -307,6 +307,14 @@ const PASTE_PLACEHOLDERS = /\[Pasted Text #([1-9]\d*)\]/g;
 export const MIN_COLUMNS = 60;
 export const MIN_ROWS = 16;
 
+/** The most lines of your queued messages that show above the input. Past them, one more line counts the rest. */
+const QUEUED_LINES = 3;
+/** Your queued messages as they're drawn: the last lines at this width, and how many are hidden above them. */
+export function queuedView(texts: string[], width: number): { lines: string[]; hidden: number } {
+  const lines = texts.join("\n\n").split("\n").flatMap((l) => Bun.wrapAnsi(l.replace(/\t/g, "  "), Math.max(1, width), { hard: true, trim: false }).split("\n").map((x) => x.trimEnd()));
+  return { lines: lines.slice(-QUEUED_LINES), hidden: Math.max(0, lines.length - QUEUED_LINES) };
+}
+
 const spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 function Spinner(props: { label: string; marginTop?: number }) {
@@ -1599,10 +1607,13 @@ export function App(props: AppProps) {
   };
   /** Page up and page down keep a line while a plan question is open, since its pin can cover the top one. */
   const chatPage = () => Math.max(1, (chat?.height ?? 0) - (s.plan ? 1 : 0));
+  /** Your queued messages, between the chat and the input. Only the Chat tab shows them. */
+  const queued = createMemo(() => (s.screen === "chat" && s.queued.length ? queuedView(s.queued, linesWidth() - 2) : undefined));
+  const queuedRows = () => { const q = queued(); return q ? q.lines.length + (q.hidden ? 1 : 0) : 0; };
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
-    const fits = Math.max(6, Math.min(13, dims().height - 14));
+    const fits = Math.max(6, Math.min(13, dims().height - 14 - queuedRows()));
     const from = Math.max(0, highlighted() - fits + 1);
     const shown = all.slice(from, from + fits);
     // Names line up in one column, which takes at most half the chat.
@@ -1795,6 +1806,24 @@ export function App(props: AppProps) {
     box.scrollTo(Infinity);
     box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
     if (s.focus !== "input") m.setFocus("input");
+  }, { defer: true }));
+  // The queued messages take their rows from the chat's bottom, and so does what you type under them. An open plan question
+  // that was in view stays there: its end if that showed, since the options are there, else its first line.
+  let keeping = false;
+  createEffect(on(() => [queuedRows(), Math.min(inputLines(), MAX_INPUT_LINES), slash().length ? slashShown().rows.length : 0], () => {
+    const box = chat;
+    const block = s.queued.length && s.plan && chatShown() && box && !box.isDestroyed ? box.findDescendantById(PLAN_QUESTION_ID) : undefined;
+    if (!box || !block?.height || keeping) return;
+    const inView = (row: number) => row >= box.viewport.y && row < box.viewport.y + box.viewport.height;
+    const keep = [block.height - 1, 0].find((row) => inView(block.y + row));
+    if (keep === undefined) return;
+    keeping = true;
+    box.afterLayout(() => {
+      keeping = false;
+      if (block.isDestroyed) return;
+      const by = block.y + keep - (box.viewport.y + box.viewport.height - 1);
+      if (by > 0) box.scrollTo(box.scrollTop + by);
+    });
   }, { defer: true }));
   /** A click on the pin: scrolls to the open plan question and focuses the input. */
   const toPlan = () => {
@@ -2596,6 +2625,14 @@ export function App(props: AppProps) {
               )}
             </Show>
           </box>
+          <Show when={queued()}>
+            {(q) => (
+              <box id="queued-message" flexDirection="column" flexShrink={0} paddingLeft={2}>
+                <Show when={q().hidden}><text fg={colour.dim} wrapMode="none">{`↑ ${q().hidden} more line${q().hidden === 1 ? "" : "s"}`}</text></Show>
+                <Index each={q().lines}>{(l) => <text fg={colour.dim} wrapMode="none">{l() || " "}</text>}</Index>
+              </box>
+            )}
+          </Show>
           <Show when={slash().length}>
             <box id={overlayId(s.screen === "tasks" ? "slash-task" : "slash")} flexDirection="column" flexShrink={0}>
               <Index each={slashShown().rows}>

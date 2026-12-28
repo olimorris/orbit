@@ -173,7 +173,7 @@ test("queued messages and news survive a reload and go in order after the rejoin
   await a.reload();
   void a.say("three");
   expect(a.model.state.items.some((i) => i.kind === "notice" && i.text.includes("didn't get that"))).toBe(false);
-  expect(saved(dir)).toMatchObject({ turns: [{ text: "two" }, { text: "three" }], news: [{ text: "T1 merged" }], running: {} });
+  expect(saved(dir)).toMatchObject({ turns: [{ text: "two\n\nthree", typed: "two\n\nthree" }], news: [{ text: "T1 merged" }], running: {} });
   a.stop();
   running.splice(0);
   expect(first.isClosed()).toBe(false);
@@ -185,11 +185,247 @@ test("queued messages and news survive a reload and go in order after the rejoin
   second.turnEnd("t1");
   await until(() => second.prompts.length === 1);
   second.end();
-  await until(() => second.prompts.length === 2);
-  second.end();
   await b.idle();
-  expect(second.prompts).toEqual([NO_MEMORY + "[Orbit updates]\n- T1 merged\n\ntwo", "three"]);
+  expect(second.prompts).toEqual([NO_MEMORY + "[Orbit updates]\n- T1 merged\n\ntwo\n\nthree"]);
   expect(saved(dir)).toEqual({ turns: [], news: [] });
+});
+
+/** The chat's messages and replies in order, as "you: ..." and "it: ...". */
+const talk = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "you" ? ["you: " + i.text] : i.kind === "orchestrator" ? ["it: " + i.text] : []));
+
+test("messages sent during a reply wait as one, then go in the chat below it and to the orchestrator as one prompt", async () => {
+  const sup = supervisor();
+  const r = await start(await repo(), sup);
+  const one = r.say("one");
+  // Sent while idle, it's in the chat at once.
+  expect(talk(r)).toEqual(["you: one"]);
+  await until(() => sup.prompts.length === 1);
+  sup.event({ kind: "text", text: "First " });
+  r.model.shell("ls", "a.txt", 0);
+  const two = r.say("two");
+  r.model.shell("pwd", "/x", 0);
+  const three = r.say("three");
+  sup.event({ kind: "text", text: "answer." });
+  expect(r.model.state.queued).toEqual(["two\n\nthree"]);
+  expect(talk(r).filter((t) => t.startsWith("you"))).toEqual(["you: one"]);
+  sup.end();
+  expect(await one).toBe("First answer.");
+  await until(() => sup.prompts.length === 2);
+  expect(sup.prompts[1]).toBe("[The user ran these shell commands in the repo root]\n$ ls\na.txt\n\n$ pwd\n/x\n\ntwo\n\nthree");
+  expect(r.model.state.queued).toEqual([]);
+  // Sent once the turn has started, it's a new queued message.
+  void r.say("four");
+  expect(r.model.state.queued).toEqual(["four"]);
+  sup.event({ kind: "text", text: "Second answer." });
+  sup.end();
+  expect(await Promise.all([two, three])).toEqual(["Second answer.", "Second answer."]);
+  await until(() => sup.prompts.length === 3);
+  sup.end();
+  await r.idle();
+  expect(sup.prompts[2]).toBe("four");
+  expect(talk(r).slice(-3)).toEqual(["you: two\n\nthree", "it: Second answer.", "you: four"]);
+});
+
+test("joined messages carry the open plan question's note once, and none once it has closed", async () => {
+  const sup = supervisor();
+  const r = await start(await repo(), sup);
+  void r.say("one");
+  await until(() => sup.prompts.length === 1);
+  r.engine.askPlan("One PR or two?", ["one", "two"]);
+  void r.say("tell me more");
+  void r.say("about both");
+  sup.end();
+  await until(() => sup.prompts.length === 2);
+  expect(sup.prompts[1]).toStartWith("tell me more\n\nabout both\n\n[Orbit] Your plan question is still open");
+  expect(sup.prompts[1]!.split("[Orbit] Your plan question").length).toBe(2);
+  void r.say("wait");
+  r.engine.closePlan("Settled.");
+  void r.say("never mind");
+  sup.end();
+  await until(() => sup.prompts.length === 3);
+  expect(sup.prompts[2]).toBe("wait\n\nnever mind");
+  sup.end();
+});
+
+test("a command waits alone, and messages after it, /setup or a plan answer queue behind them", async () => {
+  const sup = supervisor();
+  const r = await start(await repo(), sup);
+  r.model.setCommands([{ name: "review", desc: "" }]);
+  void r.say("one");
+  await until(() => sup.prompts.length === 1);
+  void r.say("two");
+  void r.say("/review  src");
+  void r.say("three");
+  void r.say("four");
+  expect(r.model.state.queued).toEqual(["two", "/review  src", "three\n\nfour"]);
+  r.engine.askPlan("One PR or two?", ["one", "two"]);
+  void r.say("b");
+  void r.say("five");
+  void r.say("/setup");
+  void r.say("six");
+  // A plan answer and /setup are in the chat at once.
+  expect(talk(r)).toEqual(["you: one", "you: b", "you: /setup"]);
+  expect(r.model.state.queued).toEqual(["two", "/review  src", "three\n\nfour", "five", "six"]);
+  for (let n = 2; n <= 8; n++) { sup.end(); await until(() => sup.prompts.length === n); }
+  sup.end();
+  await r.idle();
+  expect(sup.prompts.slice(1, 4)).toEqual(["two", "/review  src", "three\n\nfour"]);
+  expect(sup.prompts[4]).toStartWith("[The user answered your plan question]\nb\n");
+  expect(sup.prompts[5]).toBe("five");
+  expect(sup.prompts[7]).toBe("six");
+});
+
+test("a thread reply sent in between doesn't stop a message joining, and stays out of the queued area", async () => {
+  const dir = await repo();
+  await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"] });
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  void r.say("one");
+  await until(() => sup.prompts.length === 1);
+  void r.say("two");
+  void r.userReply("T1", "why?");
+  await until(() => saved(dir).turns.length === 2);
+  void r.say("three");
+  expect(r.model.state.queued).toEqual(["two\n\nthree"]);
+  sup.end();
+  await until(() => sup.prompts.length === 2);
+  sup.end();
+  await until(() => sup.prompts.length === 3);
+  // Orbit's own news about T1 can lead either prompt.
+  expect(sup.prompts[1]).toEndWith("two\n\nthree");
+  expect(sup.prompts[2]).toContain("[The user replied in T1's thread]\nwhy?");
+  sup.end();
+});
+
+test("a queued message that can't be sent still moves to the chat, with its notice", async () => {
+  const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+  // No orchestrator.
+  const down = await start(await repo(), undefined, async () => { throw new Error("no login"); });
+  void down.say("one");
+  await Promise.all([down.say("two"), down.say("three")]);
+  expect(talk(down)).toEqual(["you: one", "you: two\n\nthree"]);
+  expect(down.model.state.queued).toEqual([]);
+  expect(notices(down).filter((t) => t.includes("didn't get your message"))).toHaveLength(2);
+
+  // It can't take images, which isn't known until it has started.
+  const a = agent();
+  const ready = Promise.withResolvers<void>();
+  const r = await startRuntime({ cwd: await repo(), demo: false, home: await repo(), agents: { orchestrator: async () => { await ready.promise; return { ...a.session, images: false }; } } });
+  running.push(r);
+  void r.say("one");
+  const two = r.say("[Image 1]", [{ data: "YQ", mimeType: "image/png" }]);
+  expect(r.model.state.queued).toEqual(["[Image 1]"]);
+  ready.resolve();
+  await until(() => a.prompts.length === 1);
+  a.end();
+  expect(await two).toBe("");
+  expect(talk(r)).toEqual(["you: one", "you: [Image 1]"]);
+  expect(notices(r).filter((t) => t.includes("can't take images"))).toHaveLength(1);
+  expect(a.prompts).toEqual(["one"]);
+});
+
+for (const how of ["reload", "restart"] as const) {
+  test(`a queued message, its images and a queued command survive a ${how}, and are sent and shown once`, async () => {
+    const dir = await repo();
+    const png = (data: string) => ({ data, mimeType: "image/png" });
+    const first = supervisor([], [], { id: "acp-1" });
+    const a = await start(dir, first);
+    a.model.setCommands([{ name: "review", desc: "" }]);
+    void a.say("one");
+    await until(() => first.prompts.length === 1);
+    a.model.shell("ls", "a.txt", 0);
+    void a.say("two [Image 1]", [png("MQ")]);
+    void a.say("three [Image 2]", [png("Mg")]);
+    void a.say("/review");
+    void a.say("/setup");
+    if (how === "reload") {
+      await a.reload();
+    } else {
+      const asked = a.restart();
+      if (!("done" in asked)) throw new Error("expected a wait");
+      first.event({ kind: "text", text: "Done." });
+      first.end();
+      expect(await asked.done).toBe(true);
+      expect(first.prompts).toHaveLength(1);
+    }
+    a.stop();
+    running.splice(0);
+
+    const got: (string | undefined)[][] = [];
+    const second = supervisor(how === "reload" ? [{ ...orchestratorSession, session: "new", turn: "t1" }] : [], [], { id: "acp-1" });
+    const prompt = second.session.prompt;
+    second.session.prompt = function (text: string, images?: { data: string }[]) { got.push((images ?? []).map((i) => i.data)); return prompt.call(this, text); };
+    const b = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: second.client });
+    running.push(b);
+    if (how === "reload") {
+      expect(b.model.state.queued).toEqual(["two [Image 1]\n\nthree [Image 2]", "/review"]);
+      expect(talk(b)).toEqual(["you: one", "you: /setup"]);
+      second.turnEnd("t1");
+    }
+    await until(() => second.prompts.length === 1);
+    expect(second.prompts[0]).toBe(NO_MEMORY + "[The user ran these shell commands in the repo root]\n$ ls\na.txt\n\ntwo [Image 1]\n\nthree [Image 2]");
+    expect(got[0]).toEqual(["MQ", "Mg"]);
+    expect(b.model.state.queued).toEqual(["/review"]);
+    second.end();
+    await until(() => second.prompts.length === 2);
+    expect(second.prompts[1]).toBe("/review");
+    second.end();
+    // A restart drops /setup's turn, as it did.
+    if (how === "reload") { await until(() => second.prompts.length === 3); second.end(); }
+    await b.idle();
+    expect(second.prompts).toHaveLength(how === "reload" ? 3 : 2);
+    const shown = talk(b).filter((t) => t.startsWith("you"));
+    expect(shown).toEqual(["you: one", "you: /setup", "you: two [Image 1]\n\nthree [Image 2]", "you: /review"]);
+    expect(saved(dir)).toEqual({ turns: [], news: [] });
+  });
+}
+
+test("after a restart a queued message shows as queued until the orchestrator is ready", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [{ text: "two", typed: "two" }], news: [] });
+  const sup = supervisor();
+  const gate = Promise.withResolvers<void>();
+  const go = sup.client.start;
+  sup.client.start = async (o) => { await gate.promise; return go(o); };
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup.client });
+  running.push(r);
+  expect(r.model.state.queued).toEqual(["two"]);
+  expect(talk(r)).toEqual([]);
+  // One sent now joins it.
+  void r.say("three");
+  gate.resolve();
+  await until(() => sup.prompts.length === 1);
+  expect(sup.prompts[0]).toBe("two\n\nthree");
+  expect(talk(r)).toEqual(["you: two\n\nthree"]);
+  sup.end();
+});
+
+test("quitting drops a queued message, even while a restart waits", async () => {
+  for (const restart of [false, true]) {
+    const dir = await repo();
+    const sup = supervisor();
+    const r = await start(dir, sup);
+    void r.say("one");
+    await until(() => sup.prompts.length === 1);
+    void r.say("two");
+    expect(saved(dir).turns).toHaveLength(1);
+    if (restart) r.restart();
+    r.stop();
+    running.splice(0);
+    expect(existsSync(file(dir))).toBe(false);
+  }
+});
+
+test("a turn saved by an older Orbit is sent, and not shown in the chat again", async () => {
+  const dir = await repo();
+  await seed(dir, { turns: [{ text: "old", command: false }], news: [] });
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  await until(() => sup.prompts.length === 1);
+  expect(sup.prompts).toEqual(["old"]);
+  expect(talk(r)).toEqual([]);
+  expect(r.model.state.queued).toEqual([]);
+  sup.end();
 });
 
 test("an update about a task ends with the moves it allows when the turn starts", async () => {

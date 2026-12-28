@@ -118,6 +118,8 @@ export type State = {
   /** The open /resume picker: the past conversations and the cursor's row. Not saved. */
   resumePicker?: ResumeState;
   items: ChatItem[];
+  /** Your messages that wait above the input until the orchestrator starts on them, oldest first. Orbit saves them with its queue, not here. */
+  queued: string[];
   /** The tokens each orchestrator turn counted, by turn. Its reply's heading shows them. Not saved. */
   replies: Record<number, number>;
   messages: Message[];
@@ -220,9 +222,12 @@ export function noticeShape(text: string): string {
   return own.replace(/\bT\d+'s\b/g, "its").replace(/\bT\d+\b/g, "it").replace(/^./, (c) => c.toUpperCase());
 }
 
+/** A message with the shell commands you ran before it, from takeShell, in front. */
+export const withShellOutput = (ran: string, text: string) => (ran ? "[The user ran these shell commands in the repo root]\n" + ran + "\n\n" + text : text);
+
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, helpers: [], reloading: false, outOfDate: false, listed: false, commands: [], items: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, opened: {}, walkOpen: false, comment: null, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
+    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, helpers: [], reloading: false, outOfDate: false, listed: false, commands: [], items: [], queued: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, opened: {}, walkOpen: false, comment: null, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
   });
 
   /** Moves the picker's cursor to the 0-based row, kept to the view's list. */
@@ -512,6 +517,7 @@ export function createModel(init: Partial<State> = {}) {
       set("modelPicker", "efforts", p.agent, next.value);
     },
     say(text: string) { push({ kind: "you", text, at: Date.now() }); touched(); },
+    setQueued(texts: string[]) { set("queued", texts); },
     notice(text: string, tone?: Tone) {
       // The same notice for another task, right after the last one, joins it.
       const last = state.items[state.items.length - 1];
@@ -535,12 +541,10 @@ export function createModel(init: Partial<State> = {}) {
       push({ kind: "shell", command, output: kept, code, at: Date.now() });
       touched();
     },
+    /** The commands you ran since your last message, and what they printed. Taken once: "" until you run another. */
+    takeShell(): string { return ran.splice(0).map((r) => "$ " + r.command + (r.output ? "\n" + r.output : "")).join("\n\n"); },
     /** Puts the commands you ran since your last message, and what they printed, in front of that message. */
-    withShell(text: string): string {
-      if (!ran.length) return text;
-      const head = ran.splice(0).map((r) => "$ " + r.command + (r.output ? "\n" + r.output : "")).join("\n\n");
-      return "[The user ran these shell commands in the repo root]\n" + head + "\n\n" + text;
-    },
+    withShell(text: string): string { return withShellOutput(this.takeShell(), text); },
     openReply,
     /** Appends streamed orchestrator text to its open reply, or starts a new one. */
     stream(text: string) {

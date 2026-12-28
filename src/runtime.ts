@@ -1,4 +1,4 @@
-import { createModel, recordDecision, recordReply, agentCommand, namesOption, type SavedChat } from "./tui/model.ts";
+import { createModel, recordDecision, recordReply, agentCommand, namesOption, withShellOutput, type SavedChat } from "./tui/model.ts";
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, skillFolders, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
@@ -157,8 +157,16 @@ export type Routed = { to: "spec agent" | "orchestrator" | "worker"; sent: boole
 /** The words of a command line. Quotes keep a word with spaces together. */
 const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["'])+/g)].map(([w]) => w.replace(/"([^"]*)"|'([^']*)'/g, (_, a, b) => a ?? b));
 
-/** An orchestrator turn that hasn't started. No text: a wake-up, which only carries news. */
-type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean };
+/**
+ * An orchestrator turn that hasn't started. text is the prompt. No text: a wake-up, which only carries news.
+ * typed: what you typed, while it's a queued message: it isn't in the chat until the turn starts. shell and plan are
+ * what else its prompt holds, kept apart so a message that joins it is put in the right place.
+ * closed: a command, /setup or a plan answer was sent from the chat after it, so no message joins it.
+ */
+type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean; typed?: string; shell?: string; plan?: string; closed?: boolean };
+/** A chat message's prompt: the shell commands run before it, your words, and the plan question they leave open. */
+const messagePrompt = (typed: string, shell?: string, plan?: string) => withShellOutput(shell ?? "", typed)
+  + (plan ? `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${plan}` : "");
 /** helper: the record of the helper it tells the outcome of. */
 type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
@@ -494,7 +502,7 @@ export async function startRuntime(opts: {
       return;
     }
     log("tui", "orchestrator_compact", { used: lastUsed, compactAt: limit });
-    void turn(COMPACT, undefined, undefined, true);
+    void turn({ text: COMPACT, command: true });
   };
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
   const endTurn = () => {
@@ -524,23 +532,37 @@ export async function startRuntime(opts: {
     // A stopped task it was handed, and left where it was, gets its card.
     engine.stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : []))).catch((e) => logError("engine", "stopped_turn_ended", e)),
   ]);
-  /** command: userText is one of the agent's slash commands. It goes alone, and news waits for the next turn. */
-  const turn = (userText?: string, thread?: string, images?: Image[], command = false) => {
+  /** What each waiting turn resolves to, and why the orchestrator hadn't started when its message was sent. Not saved. */
+  const sent = new WeakMap<Queued, { said: Promise<string>; failed?: string }>();
+  /** Shows the queued messages above the input, as they stand. */
+  const showQueued = () => model.setQueued(waiting.flatMap((q) => q.typed ?? []));
+  /** Queues a turn behind the others. With command, its text is one of the agent's slash commands: it goes alone, and news waits for the next turn. */
+  const turn = (queued: Queued = {}) => {
+    const { thread, command = false } = queued;
     pending++;
-    const queued: Queued = { text: userText, thread, images, command };
     waiting.push(queued);
     save();
-    /** Takes this turn off the saved queue: it's being sent, or never will be. */
-    const leave = () => { waiting.splice(waiting.indexOf(queued), 1); taken = []; };
+    if (queued.typed !== undefined) showQueued();
+    /** Takes this turn off the saved queue: it's being sent, or never will be. Its queued message moves to the chat. */
+    const leave = () => {
+      waiting.splice(waiting.indexOf(queued), 1);
+      taken = [];
+      if (queued.typed === undefined) return;
+      chunks.flush();
+      model.say(queued.typed);
+      showQueued();
+      log("engine", "queued_message_starts", { chars: queued.typed.length });
+    };
     // Read as you send, so a message sent while the orchestrator is still starting gets only the start's own notice.
-    const failed = userText ? startError : undefined;
-    return (queue = queue.then(async () => {
+    const entry: { said: Promise<string>; failed?: string } = { said: queue, failed: queued.text ? startError : undefined };
+    sent.set(queued, entry);
+    return (entry.said = queue = queue.then(async () => {
       // Counted as a turn while it may run, so a drain waits for it.
       let end = inFlight.begin("turn");
       try {
         if (reloading) return "";
         const news = command ? [] : updates.splice(0);
-        if (!userText && news.length === 0 && !store.idleWake().length) { leave(); save(); return ""; }
+        if (!queued.text && news.length === 0 && !store.idleWake().length) { leave(); save(); return ""; }
         taken = news;
         await ready;
         /** Whether a reload has begun. The next runtime sends the turn, since this one no longer waits for it to end. */
@@ -551,12 +573,12 @@ export async function startRuntime(opts: {
           save();
           // The news is gone with the turn and nobody read it, so a spec it held goes to the user.
           void handBack(news, false);
-          if (failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${failed}. Fix that, then /reload or restart Orbit.`, "bad");
+          if (entry.failed) note(`Couldn't start the orchestrator, so it didn't get your message: ${entry.failed}. Fix that, then /reload or restart Orbit.`, "bad");
           setBusy(false);
           return "";
         }
         // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
-        if (images?.length && !orchestrator.images) { leave(); save(); noImages(); setBusy(false); return ""; }
+        if (queued.images?.length && !orchestrator.images) { leave(); save(); noImages(); setBusy(false); return ""; }
         // A restart waits for running turns only, so this one holds until it's cancelled.
         if (restarting) {
           end();
@@ -571,7 +593,7 @@ export async function startRuntime(opts: {
         const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await movesOf(u.task) : "")));
         if (handedOn()) return "";
         // An idle wake-up another prompt has given already, or work has started since.
-        if (!userText && !lines.length && !idle.length) { leave(); save(); return ""; }
+        if (!queued.text && !lines.length && !idle.length) { leave(); save(); return ""; }
         if (idle.length) {
           lines.push(idleText(idle, !!store.planQuestion()));
           store.dropIdleWake(idle);
@@ -584,7 +606,7 @@ export async function startRuntime(opts: {
         orchestratorTurn = "";
         leave();
         // A compact is a command turn, so its text and tools stay out of the chat. Saved, so a reload keeps them out.
-        const compact = command && userText === COMPACT;
+        const compact = command && queued.text === COMPACT;
         const before = lastUsed;
         compacting = compact;
         running = { thread, ...(compact ? { compact } : {}) };
@@ -598,13 +620,13 @@ export async function startRuntime(opts: {
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
         let ended = false;
-        await orchestrator.prompt(remind + header + (userText ?? where + wakeUp(news, idle)), images, { command })
+        await orchestrator.prompt(remind + header + (queued.text ?? where + wakeUp(news, idle)), queued.images, { command })
           // A slash command may run no model, so it has no tokens to report.
           .then(() => { ended = true; if (memory !== undefined) memoryGiven = memory; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
         if (supervisor && stopped && reloading) return "";
         // A compaction may drop the memory from the session's context.
-        if (command && userText?.split(/\s/)[0] === COMPACT) memoryGiven = undefined;
+        if (command && queued.text?.split(/\s/)[0] === COMPACT) memoryGiven = undefined;
         // A spec this turn was told to read, and still holds, is approved when the turn ended normally. A turn that failed never read it, so it goes to the user.
         await handBack(news, ended);
         compacting = false;
@@ -630,7 +652,7 @@ export async function startRuntime(opts: {
   }
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
   if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
-  for (const q of saved.turns) void turn(q.text, q.thread, q.images, q.command);
+  for (const q of saved.turns) void turn(q);
   const noImages = () => note(`The orchestrator (${agentName(settings.orchestrator)}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Orbit's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
@@ -929,6 +951,11 @@ export async function startRuntime(opts: {
   const orchestratorName = agentName(settings.orchestrator);
   const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
+  /** The queued message a new one joins: the last one, unless something else was sent from the chat after it. */
+  const joinable = () => waiting.findLast((q) => q.typed !== undefined && !q.command && !q.closed);
+  /** A command, /setup or a plan answer is being sent: later messages queue behind it, so turns keep the order you sent them. */
+  const closeQueued = () => { for (const q of waiting) if (q.typed !== undefined) q.closed = true; };
+
   /** Sends your answer to the plan question to the orchestrator. Resolves to what it said, or "" when the answer was refused. */
   const answerPlan = async (text: string, images?: Image[]): Promise<string> => {
     // Refused before it's recorded, so the question stays open.
@@ -943,7 +970,8 @@ export async function startRuntime(opts: {
     const changed = opts.demo ? undefined : settlePending(opts.cwd, about.id, text, home);
     if (changed) note(changed);
     setBusy(true);
-    return turn(model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), undefined, images);
+    closeQueued();
+    return turn({ text: model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), images });
   };
 
   /** What the orchestrator gets for /setup: prompts/setup.md, with the folders skills load from. */
@@ -960,6 +988,8 @@ export async function startRuntime(opts: {
   /**
    * A message in the chat: the orchestrator answers it there. picked: it came from the plan question's picker.
    * /setup is Orbit's own: the chat shows it, and the orchestrator gets the setup guidance in its place.
+   * Sent while the orchestrator isn't idle, it's a queued message: it waits above the input, later ones join it, and it
+   * goes in the chat when its turn starts. /setup and plan answers go in the chat at once.
    * Resolves to what the orchestrator said, when its turn ends.
    */
   const say = (text: string, images?: Image[], picked?: boolean) => {
@@ -974,15 +1004,33 @@ export async function startRuntime(opts: {
     if (restarting) { note("Orbit is restarting, so the orchestrator didn't get that. Send it again once it's back."); return Promise.resolve(""); }
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check.
     if (images?.length && orchestrator && !orchestrator.images) { noImages(); return Promise.resolve(""); }
-    chunks.flush();
-    model.say(text);
+    const held = !setup && !isIdle();
+    if (!held) { chunks.flush(); model.say(text); }
     setBusy(true);
+    const typed = held ? { typed: text } : {};
+    if (command || setup) closeQueued();
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
-    if (command) return turn(text, undefined, images, true);
+    if (command) return turn({ text, images, command, ...typed });
+    if (setup) {
+      const said = turn({ text: messagePrompt(setupText(), model.takeShell(), open?.text), images });
+      return startSetup().then(() => said);
+    }
     // Any other message leaves the plan question open, and the orchestrator hears that it is.
-    const still = open ? `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${open.text}` : "";
-    const said = turn(model.withShell(setup ? setupText() : text) + still, undefined, images);
-    return setup ? startSetup().then(() => said) : said;
+    const shell = model.takeShell();
+    const joins = held ? joinable() : undefined;
+    if (!joins) return turn({ text: messagePrompt(text, shell, open?.text), images, ...typed, ...(held && shell ? { shell } : {}), ...(held && open ? { plan: open.text } : {}) });
+    joins.typed += "\n\n" + text;
+    if (shell) joins.shell = joins.shell ? joins.shell + "\n\n" + shell : shell;
+    // As it is now: one closed since the first message has no note.
+    joins.plan = open?.text;
+    joins.text = messagePrompt(joins.typed!, joins.shell, joins.plan);
+    if (images?.length) joins.images = [...(joins.images ?? []), ...images];
+    const entry = sent.get(joins)!;
+    entry.failed ??= startError;
+    save();
+    showQueued();
+    log("engine", "queued_message_joined", { chars: text.length });
+    return entry.said;
   };
 
   /** The autonomy level now, from the config files, so a change takes effect on the next reply. */
@@ -1024,7 +1072,7 @@ export async function startRuntime(opts: {
     log("tui", "thread_route", { to: "orchestrator", message: about?.id }, taskId);
     if (about && isQuestion(about) && !opts.demo) await engine.questionAnswered(taskId);
     setBusy(true);
-    const said = await turn(model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), taskId, images);
+    const said = await turn({ text: model.withShell(`[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`), thread: taskId, images });
     return { to: "orchestrator", sent: true, text: said };
   };
 
@@ -1419,8 +1467,8 @@ export async function startRuntime(opts: {
     /** Orbit owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {
       stopped = true;
-      // Whatever came since reload(), such as the turn's own text, goes to disk before this process exits.
-      if (reloading) saveChat();
+      // Whatever came since the last save, such as the turn's own text, goes to disk before this process exits.
+      if (reloading || restarting?.committed) saveChat();
       clearTimeout(chatTimer);
       chunks.flush();
       clearInterval(watcher);
@@ -1430,7 +1478,14 @@ export async function startRuntime(opts: {
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
       if (!(supervisor && reloading)) { engine.closeAll(); helpers?.closeAll(); orchestrator?.close(); }
-      if (supervisor && !reloading) rmSync(queueFile(opts.cwd), { force: true });
+      if (supervisor && !reloading) {
+        // A restart keeps the messages and commands still queued in the chat. A quit keeps nothing.
+        const kept = restarting?.committed ? waiting.filter((q) => q.typed !== undefined) : [];
+        try {
+          if (kept.length) writeState(queueFile(opts.cwd), { turns: kept, news: [] } satisfies Saved);
+          else rmSync(queueFile(opts.cwd), { force: true });
+        } catch (e) { logError("engine", "save_orchestrator_queue", e); }
+      }
       killAgents(); stopChecks(); mcp?.stop();
       log("engine", "exit");
       flushLog();

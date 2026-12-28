@@ -184,6 +184,17 @@ The chat is in sections by turn. `YOU` (spec colour) holds your messages and the
 
 **The worker's reply** in a thread (hands-on, after your message to it) is its own item under a `Worker` heading in the build colour, its words drawn as the orchestrator's are. Your message to it is under `You`. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
 
+**Queued messages** are yours, sent while the orchestrator is busy. They wait between the chat and the input's rule, in `dim`, indented as the chat's text is, with no label or key. The area takes at most 4 rows: the last 3 drawn lines, under one `↑ N more lines` when lines are hidden. N counts wrapped lines at the current width. A blank line sits between messages. The rows come from the chat, and the `/` list gives up as many of its own. An open plan question that was in view stays in view. The area shows on the Chat tab only. When a turn starts, its message leaves the area and is an ordinary `YOU` message at the end of the chat.
+
+```
+   I'm reading how list builds its rows now
+   ↑ 2 more lines
+   And use a semicolon as the separator
+
+   Keep the header row in the same order
+ ─────────────────────────────────── claude (opus) · 48k tokens ──
+```
+
 **The plan question** is the orchestrator's question about the plan, with no task. It's in the chat, in the `ORCHESTRATOR` section, on a left rail: a `Plan question` heading, then the question and its recommendation line, then the options as the question picker's rows. While it waits on you the rail and heading are the Needs you colour, the heading starts with `◆`, and the input rule's left end says `plan question open`. With the input empty the picker takes `↑`/`↓` and `enter` (see the question picker, under the dock). Letters, `j` and `k` included, type into the input. A new question scrolls into view and the chat stops following until you send a message, which leaves the question open unless it names an option. Your answer shows under it as your message, and the question draws whole, with no picker. The rail turns faint and the `◆` goes. A question the orchestrator closes draws the same way, with one notice line giving its reason. The Tasks tab and `Tasks ◆ N` leave it out. A code block of more than 20 lines in it, open or answered, is one dim line behind the gutter: `│ 118 added, 0 removed · ctrl+o open` for a diff, `│ 40 lines · ctrl+o open` for any other. Its path stays above it. See Code blocks in prose.
 
 **Its pin.** While no row of the open question is on screen, the chat's top row is one line: `◆` in the Needs you colour, then the question in the foreground, cut with `…`. It leaves out the options, code blocks and Markdown's marks. Any row of the question in view, the options included, and there's no pin. It's drawn over the chat's top row on the terminal's background, so no chat line moves when it comes and goes. `PgUp` and `PgDn` move one row less than the chat's height while a question is open, so the pin never hides a line you haven't seen. A left click scrolls the question to the top, or to its end when it's taller than the chat, so its options show. It also focuses the input and keeps a draft. The chat then stops following until you send a message, as with a new question. One with no options stops only while you're off the bottom. The pin has no key, and it's never on the Tasks or Orbit tab.

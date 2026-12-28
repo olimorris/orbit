@@ -8,6 +8,8 @@ The chat has a section for each turn:
 - `ORCHESTRATOR` holds its replies.
 - `ORBIT` holds notices and a line for each answer you gave.
 
+A message you send while the orchestrator is replying waits in grey above the input. Send more and they join it. It goes in the chat, as one message, when the orchestrator starts on it. It waits through `/reload` and `/restart`, but quitting drops it.
+
 When the orchestrator acts on a stopped task, one line says so, such as `The orchestrator sent T34 back. A worker is starting.` The full reason is in the task's thread.
 
 The orchestrator can read Orbit's README and these guides, so ask it how to configure something.
