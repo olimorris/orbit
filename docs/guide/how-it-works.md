@@ -71,6 +71,7 @@ Orbit keeps everything in plain files you can open.
 | `~/.config/orbit/memory.md` | What you asked it to remember for every repo |
 | `.orbit/state/` | Orbit's own record of the work |
 | `~/.config/orbit/places/` | Which tasks and checks your open Orbits are running. Only there if you set [`workers.maxAcrossRepos`](configuration.md#one-limit-for-every-open-orbit) or [`workers.maxAcrossReposWhenQuiet`](configuration.md#go-past-the-limits-while-the-machine-is-quiet) |
+| `~/.config/orbit/adapters/` | The newer versions of the Claude and Codex [adapters](agents.md#agents-and-logins) that Orbit installs to keep them up to date |
 
 Orbit keeps `.orbit/config.json`, `.orbit/memory.md` and `.orbit/state/` out of git. These are the parts of `.orbit/state/` you might open:
 
