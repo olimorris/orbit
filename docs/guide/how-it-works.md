@@ -36,6 +36,7 @@ What holds an agent depends on which one it is:
 | Claude | A hook refuses an edit outside the owned paths when Claude uses its edit tools. In a read-only role it refuses every edit. Shell commands are checked against a forbidden list | A script can write elsewhere on your machine, or push, without Orbit seeing it |
 | Codex | Codex's own sandbox mode, set by Orbit: `workspace-write` for a worker, `read-only` for any other role. There's no hook | Nothing holds a worker to its owned paths while it works. Parts of this [haven't been checked live](../findings.md#codex-acp) |
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
+| OpenCode | It can only review. Orbit runs it as an agent with tools to read and search files and Orbit's own tools, with no edits and no shell | OpenCode enforces this, not Orbit |
 
 **The forbidden list** blocks git and GitHub commands that commit, push or merge. It also blocks obvious writes outside the worktree, such as an `rm` or a redirect. It's a best effort: Orbit reads the command line, not the scripts it runs.
 

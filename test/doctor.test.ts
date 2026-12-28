@@ -140,7 +140,7 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
       failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
-      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini or antigravity.`),
+      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini, antigravity or opencode.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
   } finally {
@@ -189,7 +189,7 @@ lifecycles:
 });
 
 test("doctor's Helper line passes or fails on the guard start_helper checks", async () => {
-  for (const [agent, ok] of [["claude", true], ["codex", true], ["antigravity", false], ["gemini", false]] as const) {
+  for (const [agent, ok] of [["claude", true], ["codex", true], ["antigravity", false], ["opencode", false], ["gemini", false]] as const) {
     const dir = await tempRepo();
     try {
       await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ helper: { agent } }));
@@ -385,7 +385,7 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
 test("no agent is named in doctor, session or the config outside the registry", async () => {
   for (const f of ["src/acp/session.ts", "src/tasks/engine.ts", "src/commands/run.ts", "src/commands/doctor.ts", "src/runtime.ts", "src/config/workflow.ts"]) {
     const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
-    expect(text.match(/["'](claude|codex|gemini|antigravity)["']/g) ?? []).toEqual([]);
+    expect(text.match(/["'](claude|codex|gemini|antigravity|opencode)["']/g) ?? []).toEqual([]);
   }
 });
 
@@ -753,6 +753,34 @@ lifecycles:
     const broken = await report("stages: [\n# agent: antigravity\n");
     expect(line(broken, "Workflow")).toMatchObject({ ok: false, detail: "isn't valid YAML" });
     expect(antigravity(broken)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor passes OpenCode as a reviewer with a login, and doesn't fail an effort only its models list", async () => {
+  const dir = await tempRepo();
+  const bin = join(dir, "bin");
+  await Bun.write(join(bin, "opencode"), "#!/bin/sh\n");
+  await chmod(join(bin, "opencode"), 0o755);
+  const realPath = process.env.PATH;
+  const report = async (workflow: string, auth: string) => {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
+    process.env.PATH = `${bin}:${realPath}`;
+    const exec = async (cmd: string[], cwd: string) => (cmd[0] === "opencode" ? { ok: true, out: cmd[1] === "auth" ? auth : "1.19.6" } : offline(cmd, cwd));
+    const offers = async (agent: string) => (agent === "opencode" ? [{ id: "model", values: ["anthropic/claude-haiku-5-5"] }] : probe(agent));
+    try { return await doctor(dir, undefined, offers, exec, join(dir, "home")); } finally { process.env.PATH = realPath; }
+  };
+  const line = (checks: Check[], label: string) => checks.find((c) => c.label === label);
+  const reviewer = "stages:\n  review:\n    reviewers:\n      - { agent: opencode, model: anthropic/claude-haiku-5-5, effort: high }\n";
+  try {
+    const good = await report(reviewer, "└  4 credentials\n");
+    expect(line(good, "OpenCode")).toMatchObject({ ok: true, detail: "login found" });
+    expect(line(good, "Reviewer 1")).toMatchObject({ ok: true, detail: expect.stringContaining("a read-only agent Orbit defines") });
+    // It has no skill tool, so there are no skills for it to keep.
+    expect(line(good, "Skills (opencode)")).toBeUndefined();
+    expect(line(await report(reviewer, "└  0 credentials\n"), "OpenCode")).toMatchObject({ ok: false, fix: expect.stringContaining("opencode auth login") });
+    expect(line(await report("stages:\n  spec:\n    agent: opencode\n", "└  1 credentials\n"), "Spec agent")).toMatchObject({ ok: false, fix: expect.stringContaining("OpenCode can only review") });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

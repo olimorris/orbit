@@ -1,6 +1,6 @@
 # Adding an agent
 
-Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role, and Antigravity can only review. To add one:
+Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role. Antigravity and OpenCode can only review. To add one:
 
 1. Add its entry to the registry, `AGENTS` in `src/acp/agents.ts`.
 2. Give it a [guard](#pick-a-guard), and prove the guard live.
@@ -17,6 +17,7 @@ Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover e
 - `protocol`: `1` for an agent that only speaks ACP v1. Leave it out for v2.
 - `guard`: what keeps it in bounds. See below.
 - `effortId`: the config option that sets effort.
+- `effortByModel`: it offers efforts only once a model is picked, so doctor can't check them.
 - `echoesPrompt`: it sends each prompt's message back.
 - `keepsMcp`: it can keep its own MCP servers in a session Orbit starts.
 - `meta`: its adapter reads the system prompt and settings from `_meta`, as Claude's does.
@@ -32,6 +33,7 @@ Set the ones about behaviour from what you see live, not from the agent's docs.
 - `hook`: Claude's PreToolUse hook, set from the owned paths. Orbit passes it through `_meta`, so it needs `meta` too. Covers workers and read-only roles.
 - `sandbox`: the agent's `mode` config option, set from the role's access (`read-only` or `workspace-write`).
 - `read-only-hook`: a `PreToolUse` hook that denies everything but file reads and Orbit's own tools (`src/guard/antigravity.ts`). It covers a reviewer and nothing else, so `roleRefusal` in `agents.ts` turns every other role away. Orbit passes it with `--add-dir`, in a folder outside the worktree, and the session has to prove the hook runs before it starts (ADR 0040). It knows Antigravity's tool names. An agent with other names needs its own list.
+- `locked-agent`: an agent defined in OpenCode's config, with only read tools and Orbit's own (`src/guard/opencode.ts`, ADR 0065). It covers a reviewer and nothing else. It uses OpenCode's config format, so another agent needs its own.
 - `none`: nothing verified. Every role fails closed, when a session starts and in doctor.
 
 Never set a guard from docs or `--help`. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Ask the session to write a file and run `touch`, and check both were stopped. Use a path outside `/tmp` and `$TMPDIR`, because Orbit's command guard lets some roles write there. Record the evidence in `docs/findings.md`. If a guard only holds read-only, gate roles by what it covers, as `read-only-hook` does. If a broken guard lets a write through, make the session prove the guard first.

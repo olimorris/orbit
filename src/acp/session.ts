@@ -6,6 +6,7 @@ import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import { callsOrbit, hookFolder } from "../guard/antigravity.ts";
+import { lockedAgent } from "../guard/opencode.ts";
 import { guardSettings, pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { agentCommand, DEFAULT_AGENT, isAgent, roleRefusal, spec, type AgentKind } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
@@ -508,11 +509,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
-  const readOnly = opts.readOnly || agent.guard === "read-only-hook" || (agent.guard === "sandbox" && opts.access === "read-only");
+  const readOnly = opts.readOnly || agent.guard === "read-only-hook" || agent.guard === "locked-agent" || (agent.guard === "sandbox" && opts.access === "read-only");
+  const locked = agent.guard === "locked-agent" ? lockedAgent() : undefined;
   // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
-  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env };
+  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env, ...locked?.env };
   const hook = agent.guard === "read-only-hook" ? hookFolder() : undefined;
-  const command = [...(opts.command ?? await agentCommand(kind, { cwd: opts.cwd })), ...(hook?.args ?? [])];
+  const command = [...(opts.command ?? await agentCommand(kind, { cwd: opts.cwd })), ...(hook?.args ?? []), ...(locked?.args ?? [])];
   const spawn = () => Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
   let proc: ReturnType<typeof spawn>;
   try { proc = spawn(); } catch (e) { hook?.remove(); throw e; }
@@ -626,6 +628,14 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     }
     // The mode comes first: a session that can't be made safe never gets as far as its model. A resumed session gets the same, so a changed setting applies.
     if (agent.guard === "sandbox" && opts.access) await chooseMode(session, opts.access);
+    if (locked) {
+      try { await chooseMode(session, locked.name); }
+      catch (e) {
+        log("acp", "guard_unproven", { ...who, sessionId: session.sessionId, why: String(e) }, opts.task);
+        throw new GuardError(`${agent.label} didn't take the read-only agent Orbit gave it, so Orbit won't start the session.`);
+      }
+      log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence: { mode: locked.name } }, opts.task);
+    }
     if (opts.model) await chooseModel(session, opts.model);
     if (opts.effort) await chooseEffort(session, kind, opts.effort);
   };
@@ -636,7 +646,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     await Promise.race([began, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`The agent didn't start within ${span(startMs)}.`)), startMs); })]);
   } catch (e) {
     stopProcess();
-    throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
+    const message = withStderr(e instanceof Error ? e.message : String(e), await stderr.settled());
+    throw e instanceof GuardError ? new GuardError(message) : new Error(message);
   } finally { clearTimeout(timer); }
 
   // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
@@ -884,7 +895,9 @@ async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
  * agent can't start, such as when it isn't logged in. commandsMs: how long to wait for an agent that lists no commands.
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000, commandsMs = 2000): Promise<Probed> {
-  const proc = Bun.spawn(command ?? await agentCommand(kind, { cwd }), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
+  // Some agents run a project's own code as they start, so a probe has the guard too.
+  const locked = spec(kind).guard === "locked-agent" ? lockedAgent() : undefined;
+  const proc = Bun.spawn([...(command ?? await agentCommand(kind, { cwd })), ...(locked?.args ?? [])], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: { ...headlessEnv(), ...locked?.env } });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
   const stderr = watchStderr(proc, { agent: kind, probe: true });

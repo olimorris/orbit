@@ -17,7 +17,9 @@ const agentCapabilities = {
   sessionCapabilities: { ...(env.FAKE_SYSTEM_PROMPT === "1" ? { systemPrompt: {} } : {}), ...(env.FAKE_RESUME === "1" ? { resume: {} } : {}) },
 };
 // The values of each config option. An option with none isn't offered. The first is the current one.
-const values: Record<string, string[]> = { mode: list(env.FAKE_MODES), model: list(env.FAKE_MODELS), effort: list(env.FAKE_EFFORTS) };
+// OpenCode offers the agents its config defines as modes. FAKE_LOCKED=skip leaves out the one Orbit defines.
+const defined = env.OPENCODE_CONFIG_CONTENT && env.FAKE_LOCKED !== "skip" ? [JSON.parse(env.OPENCODE_CONFIG_CONTENT).default_agent] : [];
+const values: Record<string, string[]> = { mode: [...list(env.FAKE_MODES), ...defined], model: list(env.FAKE_MODELS), effort: list(env.FAKE_EFFORTS) };
 const current: Record<string, string | undefined> = Object.fromEntries(Object.entries(values).map(([id, v]) => [id, v[0]]));
 const configOptions = () => Object.entries(values).filter(([, v]) => v.length).map(([id, v]) => ({ id, name: id, type: "select", currentValue: current[id], options: v.map((value) => ({ value, name: value })) }));
 const configured = () => (configOptions().length ? { configOptions: configOptions() } : {});

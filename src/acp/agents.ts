@@ -10,9 +10,10 @@ import { fileURLToPath } from "node:url";
 
 /**
  * How an agent is kept in bounds: Claude's PreToolUse hook, a sandbox set through its "mode" config option, a hook that allows
- * only reads and Orbit's own tools (src/guard/antigravity.ts), or not at all. A "read-only-hook" agent can only review (ADR 0040).
+ * only reads and Orbit's own tools (src/guard/antigravity.ts), an agent defined with only those tools (src/guard/opencode.ts), or
+ * not at all. A "read-only-hook" or "locked-agent" agent can only review (ADR 0040).
  */
-export type Guard = "hook" | "sandbox" | "read-only-hook" | "none";
+export type Guard = "hook" | "sandbox" | "read-only-hook" | "locked-agent" | "none";
 
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
@@ -26,6 +27,8 @@ export type AgentSpec = {
   protocol?: 1 | 2;
   /** The config option ID that sets how hard the agent thinks. */
   effortId: string;
+  /** Whether it offers efforts only once a model is picked, so a probe can't check them. */
+  effortByModel?: boolean;
   /** Whether the agent echoes a prompt's user message back, so a turn can be tied to its prompt. */
   echoesPrompt: boolean;
   /** Whether it can keep its own MCP servers in a session Orbit starts. */
@@ -39,7 +42,7 @@ export type AgentSpec = {
   /** Whether a normal turn whose last words are a limit message is the agent's usage limit. */
   limitInReply?: boolean;
   /** How doctor finds out the agent is logged in. */
-  login: "claude" | "codex" | "gemini" | "antigravity";
+  login: "claude" | "codex" | "gemini" | "antigravity" | "opencode";
 };
 
 export const AGENTS = {
@@ -63,6 +66,11 @@ export const AGENTS = {
     label: "Antigravity", command: ["agy", "acp"], protocol: 1, guard: "read-only-hook", effortId: "thought_level",
     echoesPrompt: false, keepsMcp: false, limitInReply: true, login: "antigravity",
   },
+  // Its config defines an agent with only the tools a reviewer needs (docs/findings.md, "OpenCode as a reviewer").
+  opencode: {
+    label: "OpenCode", command: ["opencode", "acp"], protocol: 1, guard: "locked-agent", effortId: "effort", effortByModel: true,
+    echoesPrompt: false, keepsMcp: false, login: "opencode",
+  },
 } as const satisfies Record<string, AgentSpec>;
 
 export type AgentKind = keyof typeof AGENTS;
@@ -80,8 +88,8 @@ export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
  */
 export function roleRefusal(kind: AgentKind, role: string | undefined): string | undefined {
   const a = spec(kind);
-  if (a.guard !== "read-only-hook" || role === "review") return undefined;
-  return `${a.label} can only review. Orbit's hook lets it read files and call Orbit's own tools, and gives it no edits and no shell. Only a reviewer can work like that, because its prompt already carries the diff.`;
+  if ((a.guard !== "read-only-hook" && a.guard !== "locked-agent") || role === "review") return undefined;
+  return `${a.label} can only review. Orbit lets it read files and call Orbit's own tools, and gives it no edits and no shell. Only a reviewer can work like that, because its prompt already carries the diff.`;
 }
 
 /** The names as a sentence list: "claude, codex or gemini". */

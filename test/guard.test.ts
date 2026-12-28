@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
+import { lockedAgent } from "../src/guard/opencode.ts";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
@@ -338,4 +339,21 @@ test("Antigravity's hook answers deny when its script is missing, crashes, says 
     writeFileSync(join(dir, "crash.ts"), 'console.log(JSON.stringify({ decision: "allow" })); process.exit(1);');
     expect(runHook(hookCommand(evidence, join(dir, "crash.ts")), read).answer.decision).toBe("deny");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("OpenCode's agent is denied everything but reading, searching and Orbit's own tools, with the project's config off", () => {
+  const { name, env, args } = lockedAgent();
+  const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
+  expect(config.default_agent).toBe(name);
+  for (const permission of [config.permission, config.agent[name].permission]) {
+    // OpenCode takes the last rule that matches, so the denial has to come first.
+    expect(Object.entries(permission)[0]).toEqual(["*", "deny"]);
+    const allowed = Object.keys(permission).filter((k) => permission[k] === "allow");
+    expect(allowed).toEqual(expect.arrayContaining(["read", "grep", "glob", "orbit_submit_verdict"]));
+    for (const no of ["edit", "write", "bash", "task", "webfetch", "skill", "external_directory", "orbit_*", "orbit_submit_build"]) expect(allowed).not.toContain(no);
+  }
+  // A repo's .opencode folder holds code that runs as OpenCode starts.
+  expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+  expect(args).toContain("--pure");
+  expect(lockedAgent().name).not.toBe(name);
 });

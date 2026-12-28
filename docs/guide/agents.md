@@ -11,6 +11,7 @@ Orbit never signs you in. It uses the login each agent already has:
 | Claude Code | `claude` | Any role | Run `claude` and log in, or set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` |
 | Codex | `codex` | Any role | Run `codex login`, or set `CODEX_API_KEY` |
 | Antigravity | `antigravity` | [Reviewer only](#antigravity) | Run `agy` and log in |
+| OpenCode | `opencode` | [Reviewer only](#opencode) | Run `opencode auth login` |
 
 Run `orbit doctor` to check that each agent you use is installed and logged in, and can run the roles you gave it. For Codex it accepts `CODEX_API_KEY`, `OPENAI_API_KEY` or an `auth.json`, which it looks for in `CODEX_HOME` when that's set, else in `~/.codex`.
 
@@ -51,6 +52,25 @@ stages:
 - It can't be limited to a list of skills. A [`skills`](skills-and-tools.md#skills) entry that reaches reviewers stops it starting.
 - Each time its session starts, Orbit asks it to try a write, which its guard must block. This takes one short prompt. If the guard doesn't block it, the session doesn't start. The review goes to the `fallback`, or the task blocks when there's none.
 
+## OpenCode
+
+OpenCode can review and nothing else. It gives you a reviewer on any model your OpenCode login reaches:
+
+```yaml
+stages:
+  review:
+    reviewers:
+      - agent: opencode
+        model: anthropic/claude-haiku-5-5   # as `opencode models` lists it
+        effort: high
+```
+
+- `opencode` must be on your PATH.
+- Set a `model`. Without one, OpenCode picks its own default, which may be a free model.
+- It can read and search files, and hand in its verdict. It can't edit, run commands, use skills or use your [MCP servers](skills-and-tools.md#mcp-servers).
+- Orbit turns off the project's own OpenCode config for the review, because that config can hold code. Your logins still work.
+- The efforts on offer depend on the model. `orbit doctor` can't check them, so a wrong one stops the review from starting.
+
 ## Review fallback
 
 `fallback` on a review stage names one agent to take over from a reviewer that can't give a verdict. It takes an `agent`, `model` and `effort`, as a reviewer does. It's unset by default, and then a reviewer that fails blocks the task.
@@ -59,7 +79,7 @@ The fallback takes over when a reviewer:
 
 - hits its [usage limit](#usage-limits)
 - fails twice: it ends with no verdict or an error, says it can't review, or can't start
-- fails its guard check, which only Antigravity has
+- fails its guard check, which only Antigravity and OpenCode have
 
 A network or agent error at the start is [tried again](troubleshooting.md#restarts-and-outside-errors) first.
 

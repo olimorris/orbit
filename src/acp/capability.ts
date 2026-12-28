@@ -53,6 +53,12 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
     const ok = await exec(["agy", "models"], repo).then((r) => r.ok, () => false);
     return { ok, detail: ok ? "logged in" : "not logged in, or `agy models` can't reach Google", fix: "Run `agy` and log in, then check that `agy models` lists the models. Orbit never signs in for you." };
   },
+  // It exits 0 with no login, so the count is what says so. Its free models need none, but a review shouldn't rest on them.
+  async opencode({ exec, repo }) {
+    const out = await exec(["opencode", "auth", "list"], repo).then((r) => (r.ok ? r.out : ""), () => "");
+    const ok = [...out.matchAll(/(\d+) (?:credential|environment variable)s?\b/g)].some((m) => Number(m[1]) > 0);
+    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `opencode auth login`. Orbit never signs in for you." };
+  },
 };
 
 /**
@@ -111,6 +117,10 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
       kept = "Orbit's hook, which each session proves is running before it reviews";
       refused = roleRefusal(kind, needs.reviewer ? "review" : undefined);
       if (refused) problems.push(refused);
+    } else if (a.guard === "locked-agent") {
+      kept = "a read-only agent Orbit defines";
+      refused = roleRefusal(kind, needs.reviewer ? "review" : undefined);
+      if (refused) problems.push(refused);
     } else {
       kept = "nothing";
       refused = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (https://github.com/olimorris/orbit/blob/main/docs/adding-an-agent.md).`;
@@ -118,7 +128,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     }
     const models = values("model");
     if (needs.model && models && !models.includes(needs.model)) problems.push(`It doesn't offer the model ${needs.model}. Its models: ${models.join(", ")}.`);
-    if (needs.effort) {
+    if (needs.effort && !a.effortByModel) {
       const efforts = values(a.effortId);
       if (!efforts) problems.push("It offers no effort option.");
       else if (!efforts.includes(needs.effort)) problems.push(`It doesn't offer the effort ${needs.effort}. Its efforts: ${efforts.join(", ")}.`);

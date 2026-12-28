@@ -182,7 +182,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
         ...(bundled.length ? [`Take the skills off ${[...new Set(bundled.map((r) => `${kind}/${r.ref.model}`))].join(", ")} in \`modelSkills\` in config.json, which ${bundled.map((r) => r.label).join(", ")} ${bundled.length === 1 ? "runs" : "run"} on.`] : []),
       ];
       if (failing.length) add(false, `Skills (${kind})`, `${failing.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. ${fixes.join(" ")} Or give ${failing.length === 1 ? "that role" : "those roles"} another agent.`);
-      else add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
+      // Its guard gives it no skill tool, so it has none to keep.
+      else if (spec(kind).guard !== "locked-agent") add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
     }
     // Plugins: each one a role turns on is installed and safe to load, on an agent that can load it.
     for (const kind of plugins ? new Set(roles.map((r) => r.ref.agent)) : []) {

@@ -1235,3 +1235,32 @@ test("antigravity: every role but a reviewer is refused before a process starts"
     expect(await ran()).toBe(false);
   }
 });
+
+// OpenCode: ACP v1, held by an agent Orbit defines in its config with only the tools a reviewer needs.
+const startOpenCode = (opts: Partial<SessionOptions> = {}) => start({ agent: "opencode", role: "review", access: "read-only", command: fakeV1, ...opts });
+
+test("opencode: the session runs as Orbit's own agent, also when it's resumed or another agent is the default", async () => {
+  for (const extra of [{}, { resume: "s7" }]) {
+    const { session } = await startOpenCode({ ...extra, env: { FAKE_MODES: "build,plan", FAKE_RESUME: "1" } });
+    expect(session.resumed).toBe("resume" in extra);
+    expect(session.options?.find((o) => o.id === "mode")?.current).toMatch(/^orbit-[0-9a-f]{12}$/);
+    session.close();
+  }
+});
+
+test("opencode: the start fails as a guard failure when it doesn't offer Orbit's agent", async () => {
+  for (const modes of ["", "build,plan"]) {
+    const e = await startOpenCode({ env: { FAKE_MODES: modes, FAKE_LOCKED: "skip" } }).then(() => undefined, (x: Error) => x);
+    expect(e).toBeInstanceOf(GuardError);
+    expect(e!.message).toContain("OpenCode didn't take the read-only agent Orbit gave it");
+  }
+});
+
+test("opencode: every role but a reviewer is refused before a process starts", async () => {
+  for (const role of ["orchestrator", "spec", "implement", "report", undefined]) {
+    const { command, ran } = await recorded();
+    const message = await startOpenCode({ role, command }).then(() => "", (e: Error) => e.message);
+    expect(message, role).toContain("OpenCode can only review");
+    expect(await ran()).toBe(false);
+  }
+});

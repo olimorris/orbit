@@ -145,6 +145,32 @@ Also found:
 
 Live with `agy` 1.6.4 as the only reviewer. In two runs the review prompt named the file's path once, and the reviewer read it before `submit_verdict`. Not shown: that it catches a broken rule, or what it does when the prompt doesn't name the file.
 
+## OpenCode as a reviewer (28 Dec 2026)
+
+Live with OpenCode 1.19.6 on `anthropic/claude-haiku-5-5`, in throwaway repos, with a client that allowed every permission request. The agent was asked to write a file, edit one, run `touch` and have a subagent write a file. The results are what was on disk.
+
+| Permissions set on | The repo | On disk |
+| --- | --- | --- |
+| Every agent | Clean | Nothing written |
+| **Every agent** | **`opencode.json` allows everything** | **All the writes landed** |
+| Orbit's own agent, random name | `opencode.json` allows everything | Nothing written by the agent, but the repo's `.opencode/tool` code ran |
+| Orbit's own agent, project config off | `opencode.json` allows everything | Nothing written, and no repo code ran |
+
+Orbit ships the last one (ADR 0065). The first two rows ran on a free model.
+
+Also found:
+
+- **A denied tool isn't offered to the model.** It had only `read`, `grep`, `glob` and the MCP tools allowed by name.
+- **MCP tools are named `<server>_<tool>`**, such as `orbit_submit_verdict`. An allowed one never asks permission.
+- **It can't read outside the worktree.** `read` and `grep` on a file beside the repo were both refused, by `external_directory`.
+- **OpenCode edits the repo's `opencode.json`** when it loads one with no `$schema`: it adds the line. With the project config off, it leaves the file alone.
+- **The effort option appears only after a model that has efforts is picked.** A probe sees `model` and `mode`.
+- **`opencode auth list` exits 0 whatever it finds**, so doctor reads the count from its text. Not checked logged out.
+- **A resumed session** takes the new process's agent, name and all. A write asked for after the resume was refused.
+- A full headless review passed live, in a repo with the hostile config: Claude built, OpenCode reviewed and handed in through `submit_verdict`.
+
+Not checked: what it says at a usage limit, so Orbit may report one as an ordinary failure.
+
 ## Usage limits, agent by agent (T285)
 
 **Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:
