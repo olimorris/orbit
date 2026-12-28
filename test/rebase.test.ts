@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as git from "../src/tasks/git.ts";
 import { isOwned } from "../src/guard/owned.ts";
+import type { Forge } from "../src/merge/forge.ts";
+import { Moves } from "../src/tasks/moves.ts";
 import { Rebase, type RebaseRejoin, type RebaseTurn } from "../src/tasks/rebase.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { fromSeed, initBare } from "./repo.ts";
@@ -46,7 +48,7 @@ async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: num
   let runs = 0;
   const rebase: Rebase = new Rebase({
     store,
-    moves: { update: async (t, patch) => { Object.assign(t, patch); return true; } },
+    moves: new Moves({ repo: store.repo, store, on: { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, forge: {} as Forge, cleanUp: async () => {} }),
     on: { notice: (n) => notices.push(n), thread: (_id, text) => thread.push(text) },
     worker: { turn: async (_t, turn) => { turns.push(turn); await o.worker?.(wt, turn); return "Done."; } },
     widen: async (_t, files) => files,
@@ -244,4 +246,19 @@ test("after a reload in a turn fixing the checks, the checks carry on from the n
   expect(h.runs()).toBe(3);
   expect(await h.head()).toBe(before);
   expect(await h.rebase.unchecked(h.task)).toEqual([]);
+});
+
+test("an owned path renamed on main during the worker's turn counts under its new name", async () => {
+  let h: Awaited<ReturnType<typeof setup>>;
+  h = await setup({ worker: async (wt, turn) => {
+    await resolves(wt, turn);
+    await Bun.write(join(wt, "new.txt"), "x\n");
+    await h.store.change("T1", () => ({ owned: ["a.txt", "new.txt"] }));
+  } });
+  await h.mine("a.txt", "mine\n");
+  await h.theirs("a.txt", "theirs\n");
+  expect(await h.rebase.onto(h.task, "main")).toBe(true);
+  expect(await h.read("new.txt")).toBe("x\n");
+  expect(await h.rebase.resolvedOutside(h.task)).toEqual([]);
+  expect((await h.store.load("T1"))!.owned).toEqual(["a.txt", "new.txt"]);
 });

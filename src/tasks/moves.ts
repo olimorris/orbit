@@ -131,11 +131,14 @@ type Deps = {
 type Handed = { token: string; stage: Stage; status: Task["status"]; post: () => void };
 let handing = 0;
 
+/** A change with the rules applied. moved: the stage or status differs. closed: a question closed. waited: a usage-limit wait ended. from: the stage it was at. */
+type Ruled = { fields: Partial<Task>; moved: boolean; closed: boolean; waited: boolean; from: Stage };
+
 type Waiter = { id: string; test: (t: Task) => boolean; resolve: (t: Task) => void };
 
 /**
- * Every change to a task goes through here, so the rules for a move hold everywhere. A save is refused or adjusted by
- * them, then written to the store and its events, logged, synced to the roadmap and shown through the Listener.
+ * Every change to a task goes through here, so the rules for a move hold everywhere. A change is refused or adjusted by
+ * them, applied to the saved task, then written to the store and its events, logged, synced to the roadmap and shown through the Listener.
  */
 export class Moves {
   /** The note of the last block each task told you and the orchestrator about. Cleared when the task works again, so an unchanged block is never announced twice. */
@@ -147,6 +150,8 @@ export class Moves {
   private handed = new Map<string, Handed>();
   /** Copies a lifecycle switch left behind. */
   private stale = new WeakSet<Task>();
+  /** Each task's last change under way. */
+  private turns = new Map<string, Promise<void>>();
 
   constructor(private d: Deps) {}
 
@@ -155,59 +160,83 @@ export class Moves {
   retired(copy: Task): boolean { return this.stale.has(copy); }
 
   /**
-   * Saves the task with the patch. It's refused for a dropped task and for a stale copy of a task that has left spec.
-   * Returns whether it was saved. A plain field update, such as tokens or rounds, goes through here too.
+   * Changes these fields of the saved task, and nothing else on it. holds: what the change expects of the saved task,
+   * such as that it's still at spec. It's refused when that isn't so, for a dropped task, and for a spec-stage copy of a
+   * task that has left spec: nothing is saved and nobody is told. Returns whether it was saved.
+   * The copy then has what was saved. An edit made on the copy itself isn't saved here, and stays on it.
    */
-  async update(task: Task, patch: Partial<Task> = {}): Promise<boolean> {
-    if (this.stale.has(task)) return false;
-    // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
-    const saved = await this.d.store.load(task.id);
-    if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return false;
-    // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
-    if (task.stage === "spec" && saved && saved.stage !== "spec") return false;
-    // Only a switch changes a task's lifecycle, so an older copy never puts the one before it back.
-    if (saved?.lifecycleName && !("lifecycleName" in patch)) Object.assign(task, { lifecycle: saved.lifecycle, lifecycleName: saved.lifecycleName });
-    // The saved question wins over the caller's copy, which may be older than the question.
-    if (saved && !("question" in patch)) task.question = saved.question;
+  change(task: Task, fields: Partial<Task>, holds?: (saved: Task) => boolean): Promise<boolean> {
+    return this.apply(task, () => fields, holds);
+  }
+
+  /**
+   * As change(), for a caller that edits its copy directly, as the engine does with tokens and models. It also saves what
+   * was edited on the copy since that copy was last loaded or saved.
+   */
+  update(task: Task, patch: Partial<Task> = {}): Promise<boolean> {
+    return this.apply(task, () => ({ ...this.d.store.edits(task), ...patch }));
+  }
+
+  private apply(task: Task, fields: () => Partial<Task>, holds?: (saved: Task) => boolean): Promise<boolean> {
+    return this.inTurn(task.id, async () => {
+      if (this.stale.has(task)) return false;
+      let ruled: Ruled | undefined;
+      const now = await this.d.store.change(task.id, (saved) => {
+        const patch = fields();
+        // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
+        if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return undefined;
+        // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
+        if (task.stage === "spec" && saved && saved.stage !== "spec") return undefined;
+        if (holds && !holds(saved ?? task)) return undefined;
+        ruled = this.rules(saved ?? task, patch);
+        return ruled.fields;
+      }, task);
+      if (!now || !ruled) return false;
+      const { moved, closed, waited, from } = ruled;
+      // A task that works again has nothing announced.
+      if (ruled.fields.status === "working") this.announced.delete(now.id);
+      await this.d.store.event(now.id, { type: "task", stage: now.stage, status: now.status, note: now.note });
+      log("engine", "state", { stage: now.stage, status: now.status, note: now.note, ...(ruled.fields.pr ? { pr: ruled.fields.pr } : {}) }, now.id);
+      if (moved && (now.status === "done" || now.status === "dropped")) await this.syncRoadmap(now);
+      this.d.on.task({ ...now });
+      if (closed) this.d.on.answered?.(now.id, "Orbit moved the task on, so the question is closed.", "orbit");
+      if (waited && now.status === "working") this.tryingAgain(now.id, from);
+      this.saved({ ...now });
+      return true;
+    });
+  }
+
+  /** What else changes with these fields, going by the task as it's saved. */
+  private rules(saved: Task, patch: Partial<Task>): Ruled {
+    const fields = { ...patch };
+    const stageMoved = patch.stage !== undefined && patch.stage !== saved.stage;
+    const moved = stageMoved || (patch.status !== undefined && patch.status !== saved.status);
     // A question is about a stopped task. Once Orbit moves the task on, it's closed.
-    const closed = !("question" in patch) && !!task.question && (patch.status === "working" || patch.status === "queued");
-    if (closed) patch = { ...patch, question: undefined };
-    // A task that works again has nothing announced.
-    if (patch.status === "working") this.announced.delete(task.id);
-    const moved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.status !== undefined && patch.status !== task.status);
+    const closed = !("question" in patch) && !!saved.question && (patch.status === "working" || patch.status === "queued");
+    if (closed) fields.question = undefined;
     // The dock's live line counts the time on the step from here.
-    const stepMoved = (patch.stage !== undefined && patch.stage !== task.stage) || (patch.step !== undefined && patch.step !== task.step);
-    if (stepMoved) patch = { ...patch, stepAt: Date.now() };
-    // A running task holds its own copy. Owned paths can change in the store (a file renamed on main), so keep the stored list.
-    if (saved && !("owned" in patch)) task.owned = saved.owned;
-    // A task can be prioritised while its spec agent drafts, so an older copy never loses its place in line.
-    if (saved && !("priority" in patch)) task.priority = saved.priority;
-    // Your retry or a model change can end a wait while the queue holds an older copy.
-    if (saved && !("limited" in patch)) task.limited = saved.limited;
-    if (saved && !("tryLimited" in patch)) task.tryLimited = saved.tryLimited;
+    if (stageMoved || (patch.step !== undefined && patch.step !== saved.step)) fields.stepAt = Date.now();
     // The wait ends when the task starts or stops. What takes over from its card is the caller's, except a start.
-    const waited = !!task.limited && patch.status !== undefined && patch.status !== "queued";
-    if (waited) patch = { ...patch, limited: undefined };
-    const waitedAt = task.stage;
-    // A spec review can be asked for while the spec agent drafts, and nothing takes it back.
-    if (saved?.reviewSpec) task.reviewSpec = true;
+    const waited = !!saved.limited && patch.status !== undefined && patch.status !== "queued";
+    if (waited) fields.limited = undefined;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
-    Object.assign(task, moved && !("note" in patch) ? { ...patch, note: undefined } : patch);
+    if (moved && !("note" in patch)) fields.note = undefined;
+    const status = patch.status ?? saved.status;
     // After park(), a task still working (a merge waiting on CI) stays marked, so the new Orbit carries it on.
-    if (this.parkedAll && task.status === "working") task.parked = true;
+    if (this.parkedAll && status === "working") fields.parked = true;
     // A blocked task waits for a retry or a send-back, so no restart carries it on.
-    if (task.status === "blocked") task.parked = undefined;
+    if (status === "blocked") fields.parked = undefined;
     // An approval covers one merge. Once the task stops for you again, it's spent.
-    if (task.status === "blocked" || task.status === "needs-you") task.approved = undefined;
-    await this.d.store.save(task);
-    await this.d.store.event(task.id, { type: "task", stage: task.stage, status: task.status, note: task.note });
-    log("engine", "state", { stage: task.stage, status: task.status, note: task.note, ...(patch.pr ? { pr: patch.pr } : {}) }, task.id);
-    if (moved && (task.status === "done" || task.status === "dropped")) await this.syncRoadmap(task);
-    this.d.on.task({ ...task });
-    if (closed) this.d.on.answered?.(task.id, "Orbit moved the task on, so the question is closed.", "orbit");
-    if (waited && task.status === "working") this.tryingAgain(task.id, waitedAt);
-    this.saved({ ...task });
-    return true;
+    if (status === "blocked" || status === "needs-you") fields.approved = undefined;
+    return { fields, moved, closed, waited, from: saved.stage };
+  }
+
+  /** Runs one change to a task at a time, so what's said of each comes in the order they were saved. */
+  private inTurn<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const turn = (this.turns.get(id) ?? Promise.resolve()).then(run);
+    const over = turn.then(() => {}, () => {}).then(() => { if (this.turns.get(id) === over) this.turns.delete(id); });
+    this.turns.set(id, over);
+    return turn;
   }
 
   /** Closes the card of a task that waited for a usage limit: its stage is starting again. */
@@ -395,7 +424,12 @@ export class Moves {
   /** Marks every task that's working, and every one saved as working from now on, so the new Orbit carries it on. */
   async park() {
     this.parkedAll = true;
-    for (const t of await this.d.store.list()) if (t.status === "working") { t.parked = true; await this.d.store.save(t); log("engine", "parked", { stage: t.stage, step: t.step }, t.id); }
+    for (const { id, status } of await this.d.store.list()) {
+      if (status !== "working") continue;
+      // It may have stopped since it was listed.
+      const t = await this.d.store.change(id, (saved) => (saved?.status === "working" ? { parked: true } : undefined));
+      if (t) log("engine", "parked", { stage: t.stage, step: t.step }, id);
+    }
   }
 
   /**

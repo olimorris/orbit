@@ -295,7 +295,7 @@ export class MergeStage {
     for (const t of held) {
       await this.guard(t, "release_held", (m) => "Couldn't merge the PR. " + m, async () => {
         this.line(t, `${fix.id} ${fix.status === "done" ? "merged" : "was dropped"}. Bringing this PR up to ${t.prBase ?? "the base"} and running the merge gate again.`);
-        await this.d.moves.update(t, { heldBy: undefined, status: "working", note: undefined });
+        await this.d.moves.change(t, { heldBy: undefined, status: "working", note: undefined });
         this.toGate(t.id, []);
         const head = fix.status === "done" ? await this.unconflict(t, t.prBase) : undefined;
         await this.gate(t, "", false, head);
@@ -343,7 +343,7 @@ export class MergeStage {
         try {
           // A push during the build replaced the commit its checks are for.
           await this.pushed(task);
-          await moves.update(task, { stage: "merge", status: "working" });
+          await moves.change(task, { stage: "merge", status: "working" });
         } finally { this.claimed.delete(task.id); }
         const verdicts = given ?? (await latestVerdicts(this.d.store, task.id));
         const spec = (await this.d.store.read(task.id, "spec.md")) ?? "";
@@ -392,7 +392,7 @@ export class MergeStage {
           const pr = await this.d.forge.open(task.worktree ?? this.d.repo, task.branch!, git.taskMessage(task, this.d.workflow.commits), body, base);
           // Dropped while the PR was opening: the drop saw no PR, so it's closed here.
           if ((await this.d.store.load(task.id))?.status === "dropped") return moves.closePr({ ...task, pr });
-          await moves.update(task, { pr, prBase: base });
+          await moves.change(task, { pr, prBase: base });
           await this.pushed(task);
           await this.keepBody(task, body).catch((e) => logError("engine", "pr_body_unsaved", e, task.id));
           this.d.on.notice(`${task.id} draft PR opened: ${pr}`);
@@ -400,7 +400,7 @@ export class MergeStage {
           head = await this.updatePr(task);
           await this.redescribe(task, newBody, withShots, !!shots.length);
           // The held PR changed, so what the gate saw about it is stale.
-          if (head && task.gate) await moves.update(task, { gate: undefined });
+          if (head && task.gate) await moves.change(task, { gate: undefined });
         }
         opened();
         await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
@@ -453,7 +453,7 @@ export class MergeStage {
     this.claimed.add(task.id);
     try {
       await this.guard(task, "merge_held", (m) => "Couldn't merge the PR. " + m, async () => {
-        await this.d.moves.update(task, { stage: "merge", status: "working", approved: true });
+        await this.d.moves.change(task, { stage: "merge", status: "working", approved: true });
         this.toGate(task.id, []);
         await this.gate(task, "", true);
       });
@@ -478,7 +478,7 @@ export class MergeStage {
   /** Saves your approval on the rebase's own copy, so a reload keeps it. Set at once, as the rebase may end during the save. */
   private async keepApproval(task: Task) {
     task.approved = true;
-    try { await this.d.moves.update(task); } catch (e) { logError("engine", "approval_unsaved", e, task.id); }
+    try { await this.d.moves.change(task, { approved: true }); } catch (e) { logError("engine", "approval_unsaved", e, task.id); }
   }
 
   /** Takes a waiting task for a check of its PR. */
@@ -730,7 +730,7 @@ export class MergeStage {
         log("engine", "check_rerun_failed", { pr: task.pr, checks: failed.checks, error: err }, task.id);
         return { result, spent: false };
       }
-      await this.d.moves.update(task, { checkReruns: { head: failed.head, count: used + 1 } });
+      await this.d.moves.change(task, { checkReruns: { head: failed.head, count: used + 1 } });
       log("engine", "check_rerun", { pr: task.pr, checks: failed.checks, head: failed.head, count: used + 1 }, task.id);
       this.line(task, `Reran failed ${failed.checks.length > 1 ? "checks" : "check"} ${failed.checks.join(", ")} (rerun ${used + 1} of ${retries}).`);
       result = await attempt(failed.head);
@@ -776,7 +776,7 @@ export class MergeStage {
     const commits = await this.unreviewed(task);
     const gate: GateEvidence = { ...(changed ? { files: changed.length, lines } : {}), checks: result.checks ?? [], reasons: result.reasons, ...(commits ? { commits } : {}), ...(bot ? { bot: true as const } : {}) };
     const walkthrough = await currentWalkthrough(this.d.store, task, async () => result.head ?? (await this.d.forge.view(this.d.repo, task.pr!))?.sha);
-    if (walkthrough || task.walkthrough) await this.d.moves.update(task, { walkthrough });
+    if (walkthrough || task.walkthrough) await this.d.moves.change(task, { walkthrough });
     await this.markReady(task);
     // Read first, so nothing waits between the task showing as held and its message.
     const text = await this.d.moves.heldMessage(task, gate);
@@ -872,7 +872,7 @@ export class MergeStage {
     const note = `Waiting for ${fixId}, which fixes the broken main`;
     log("engine", "main_hold", { fix: fixId, pr: task.pr }, task.id);
     if (task.heldBy !== fixId) this.line(task, note + ".");
-    await this.d.moves.update(task, { stage: "merge", status: "working", note, heldBy: fixId });
+    await this.d.moves.change(task, { stage: "merge", status: "working", note, heldBy: fixId });
   }
 
   /**
@@ -921,7 +921,8 @@ export class MergeStage {
         try {
           if (!(await this.d.rebase.originKept(task))) continue;
           this.toGate(task.id);
-          if (!(await moves.update(task, { status: "working" }))) continue;
+          // Checked again, as origin was asked in between.
+          if (!(await moves.change(task, { status: "working" }, (saved) => saved.stage === "merge" && saved.status === "needs-you"))) continue;
           this.claimed.delete(task.id);
           // From here an approval goes on the task. One saved while it was still needs-you would be cleared.
           check.task = task;
@@ -935,11 +936,11 @@ export class MergeStage {
           if (r.head) {
             const why = tip ? `origin/${on} moved to ${tip}, so this PR conflicted with its base.` : `${merged!.id}'s merge made this PR conflict with its base.`;
             this.line(task, `${why} Orbit rebased it and pushed it.`);
-            await moves.update(task, { gate: undefined });
+            await moves.change(task, { gate: undefined });
           } else if (!task.approved) {
             // Nothing was rebased. The task is held again, so an approval from here is tried when the check ends.
             check.task = undefined;
-            await moves.update(task, { status: "needs-you" });
+            await moves.change(task, { status: "needs-you" });
             continue;
           }
           check.at = "gate";

@@ -76,3 +76,21 @@ test("a PR's checks are kept in their own file, so a save of an older copy of th
   expect(store.current("T1")!.prChecks).toBeUndefined();
   await rm(repo, { recursive: true, force: true });
 });
+
+test("a change is applied to the task on disk, so tokens kept meanwhile stay", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "orbit-store-"));
+  const store = new TaskStore(repo);
+  const tokens = (input: number) => ({ build: { input, output: 0, cacheRead: 0, cacheWrite: 0 } });
+  const task: Task = { id: "T1", title: "a", stage: "build", status: "working", owned: [], tokens: tokens(1) };
+  await store.save(task);
+  const copy = (await store.load("T1"))!;
+  const saving = store.change("T1", () => ({ note: "x" }), copy);
+  store.keepTokens({ ...task, tokens: tokens(9) });
+  await saving;
+  expect(await store.load("T1")).toMatchObject({ note: "x", tokens: tokens(9) });
+  // Undefined changes nothing, and nor does a change to a task that isn't there.
+  expect(await store.change("T1", () => undefined, copy)).toBeUndefined();
+  expect(await store.change("T2", () => ({ note: "x" }))).toBeUndefined();
+  expect(await store.load("T2")).toBeUndefined();
+  await rm(repo, { recursive: true, force: true });
+});

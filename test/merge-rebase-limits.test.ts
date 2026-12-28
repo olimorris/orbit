@@ -58,10 +58,10 @@ test("a merge whose wait ends just as its PR is found merged on GitHub is taken 
   const runs = spyOn(stage, "run");
   // The merge is held just before it's saved as working, so its file still says it waits.
   const taking = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
-  const update = s.engine.moves.update.bind(s.engine.moves);
-  const held = spyOn(s.engine.moves, "update").mockImplementation(async (task, change) => {
-    if (task.id === "T2" && change?.stage === "merge" && change.status === "working") { taking.resolve(); await go.promise; }
-    return update(task, change);
+  const save = s.engine.moves.change.bind(s.engine.moves);
+  const held = spyOn(s.engine.moves, "change").mockImplementation(async (task, change, holds) => {
+    if (task.id === "T2" && change.stage === "merge" && change.status === "working") { taking.resolve(); await go.promise; }
+    return save(task, change, holds);
   });
   try {
     await taking.promise;

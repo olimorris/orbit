@@ -48,7 +48,7 @@ export type RebaseReload = Pick<Reload, "noTurns" | "handedOver">;
 
 export type RebaseDeps = {
   store: TaskStore;
-  moves: Pick<Moves, "update">;
+  moves: Pick<Moves, "change">;
   on: Pick<Listener, "notice" | "thread">;
   worker: RebaseWorker;
   /** The engine's done checks and its commit of the worker's changes. extra: files outside the owned paths they allow. */
@@ -132,6 +132,7 @@ export class Rebase {
    * branch with commits the task lacks isn't rebased.
    */
   async beforeBuild(task: Task, branch: string, rejoin?: RebaseRejoin) {
+    // The base before the rebase, which changes it on the task.
     const wt = task.worktree!, from = task.base;
     if (!rejoin) {
       await this.drop(task);
@@ -143,7 +144,7 @@ export class Rebase {
     if (!task.pr || (!rejoin && task.base === from) || !(await git.remoteHead(wt, task.branch!))) return;
     await git.push(wt, task.branch!);
     // The PR changed, so what the gate saw about it is stale.
-    await this.d.moves.update(task, { gate: undefined });
+    await this.d.moves.change(task, { gate: undefined });
   }
 
   /**
@@ -208,12 +209,18 @@ export class Rebase {
       throw e;
     }
     await this.d.store.write(task.id, REBASING, "");
-    const outside = [...resolved].filter((f) => !isOwned(wt, f, task.owned));
+    const owned = await this.owned(task);
+    const outside = [...resolved].filter((f) => !isOwned(wt, f, owned));
     if (outside.length) await this.d.store.write(task.id, RESOLVED, JSON.stringify([...new Set([...(await this.resolvedOutside(task)), ...outside])]));
     const base = still ? task.base! : await git.revParse(wt, onto);
-    await this.d.moves.update(task, { base });
+    await this.d.moves.change(task, { base });
     log("engine", "rebased", { onto, base: base.slice(0, 7) }, task.id);
     return true;
+  }
+
+  /** The task's owned paths as they're saved now. A file renamed on main can change them during a worker's turn. */
+  private async owned(task: Task): Promise<string[]> {
+    return (await this.d.store.load(task.id))?.owned ?? task.owned;
   }
 
   /** Aborts an unfinished rebase and removes what it left behind, such as a new file the worker made, which an abort keeps. */
@@ -243,11 +250,14 @@ export class Rebase {
     const ended = !(await git.rebasing(wt));
     const left = before ? await git.unmoved(wt, task.branch!, ended ? { pushed: before.pushed } : before, task.id) : await git.dirtyFiles(wt);
     if (ended) throw new Error(`The worker ended the rebase of ${task.branch} onto ${onto}, so Orbit couldn't carry it on. Retry, or resolve it by hand.`);
-    const allowed = (f: string) => isOwned(wt, f, task.owned) || files.includes(f);
+    let owned = await this.owned(task);
+    const allowed = (f: string) => isOwned(wt, f, owned) || files.includes(f);
     const outside = await this.d.widen(task, left.filter((f) => !dirty.has(f) && !allowed(f)));
+    // widen may have added to them.
+    owned = await this.owned(task);
     if (outside.length) {
       await git.revertPaths(wt, outside);
-      log("engine", "reverted_outside_owned", { files: outside, owned: task.owned }, task.id);
+      log("engine", "reverted_outside_owned", { files: outside, owned }, task.id);
     }
     return (await git.unstagedFiles(wt)).filter(allowed);
   }
