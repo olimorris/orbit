@@ -42,9 +42,9 @@ An open spec shows what changed since the version before. An open review has its
 
 ## Waiting messages
 
-When a task needs you, its message is pinned above the keys with its evidence. A held PR shows its size, checks and reviews. A failed check shows the command and its first errors. A spec shows what changed since the last version. If the text is cut short, `x` shows the rest.
+When a task needs you, its message is in the dock, just above the keys, with its evidence. A held PR shows its size, checks and reviews. A failed check shows the command and its first errors. A spec shows what changed since the last version. If the text is cut short, `x` shows the rest.
 
-Why a PR is held isn't in the pinned message. The reasons are in the thread, under the merge stage. [Merging](merging.md) explains them.
+Why a PR is held isn't in the dock. The reasons are in the thread, under the merge stage. [Merging](merging.md) explains them.
 
 Answer with a key:
 
@@ -71,11 +71,11 @@ Press `i` or `enter`, type and press `enter`. Your reply goes to:
 - the task's worker, on a build stage at `hands-on` (see [Messaging a worker](#messaging-a-worker))
 - the orchestrator, the rest of the time
 
-A reply doesn't answer the message. It stays open, and its keys still work, until you press one or a newer message replaces it. It moves from above the keys to its place in the thread.
+A reply doesn't answer the message. It stays open, and its keys still work, until you press one or a newer message replaces it. It moves from the dock to its place in the thread.
 
 ### Answering a question
 
-The orchestrator can ask you a question about a stopped task. Its options are rows in the pinned message: `a) text`, `b) text`, then `c) Write your own…`. The one it recommends is highlighted.
+The orchestrator can ask you a question about a stopped task. Its options are rows in the dock: `a) text`, `b) text`, then `c) Write your own…`. The one it recommends is highlighted.
 
 | Key | What it does |
 | --- | --- |
@@ -176,7 +176,7 @@ A task starts from the default branch on `origin`, so you don't need to pull. On
 
 Orbit rebases a task for you, and its worker resolves any conflicts:
 
-- **When a held PR conflicts with its base.** After Orbit merges another PR, this happens at once. After any other change to the base, such as a merge on GitHub, Orbit notices within about 5 minutes. The PR then goes through the merge gate again.
+- **When a held PR conflicts with its base.** Orbit checks as soon as it sees another task's PR merge. It notices any other change to the base, such as a PR of your own, within about 5 minutes. The PR then goes through the merge gate again.
 - **When a task stopped at build is retried or sent back**, so the worker sees what has landed since. A task built on another's unmerged branch isn't rebased here.
 
 If you approve a PR while it's being rebased, it merges once the rebase ends. If the rebase fails, nothing merges and the task blocks, with the reason. You can also [merge a waiting PR on GitHub](merging.md#merging-on-github).

@@ -127,7 +127,7 @@ This works for a task waiting for you at merge, and for one blocked there with a
 
 ## Your local branch after a merge
 
-After Orbit merges a PR, it fast-forwards your local copy of the base branch, such as main, if you have it checked out. Your uncommitted changes are put back afterwards. This is the default [`postMerge` hook](checks-and-hooks.md#hooks).
+After a task's PR merges, by Orbit or by you on GitHub, Orbit fast-forwards your local copy of the base branch, such as main, if you have it checked out. Your uncommitted changes are put back afterwards. This is the default [`postMerge` hook](checks-and-hooks.md#hooks).
 
 Some of your changes may clash with what was merged:
 
