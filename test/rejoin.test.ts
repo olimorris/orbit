@@ -87,23 +87,23 @@ async function tempRepo() {
   return dir;
 }
 
-function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge) {
+function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge, limits: { workers: number; sharePaths?: boolean } = { workers: 3 }) {
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const feed: string[] = [];
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }), store, start,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: (_, i) => feed.push(i.kind === "text" ? i.text : i.title), notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, prs);
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, limits, prs);
   servers.push(serveMcp(engine, store));
   return { engine, store, cards, tasks, feed, status: (id: string) => tasks.get(id)?.status };
 }
 
 /** The old engine hands over, as a reload would, and a new one on the same repo takes the live sessions. */
-async function reload(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}) {
+async function reload(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}, limits?: { workers: number; sharePaths?: boolean }) {
   await old.engine.handOver();
   await old.engine.park();
-  const next = engineOn(repo, sup.start, workflow);
+  const next = engineOn(repo, sup.start, workflow, forge, limits);
   await next.engine.resume(sup.live(next.engine));
   return next;
 }
@@ -777,4 +777,131 @@ test("a spec revision that outlived a reload and then hit a usage limit is given
   await next.engine.decide(next.cards[0]!.id, "approve");
   await until(() => spec.prompts.length === 3);
   expect(spec.prompts[2]).toContain("The user replied:\n\nShorter");
+});
+
+/** A dropped task whose worktree is kept for its uncommitted changes. Cleaning it up starts the queue early in resume(). */
+async function keptWorktree(repo: string, h: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>) {
+  const { id } = await h.engine.createTask({ title: "Old", brief: "Old", owned: ["old.txt"] });
+  await until(() => !!workerOf(sup, id)?.running);
+  await Bun.write(join(workerOf(sup, id)!.o.cwd, "old.txt"), "unsaved\n");
+  await h.engine.dropTask(id, "Not needed");
+  await until(() => workerOf(sup, id) === undefined);
+  await h.engine.pump();
+  const kept = (await h.store.load(id))!;
+  expect(kept.status).toBe("dropped");
+  expect(existsSync(kept.worktree!)).toBe(true);
+}
+const workerOf = (sup: ReturnType<typeof supervisor>, id: string) => sup.held.find((h) => h.meta.role === "implement" && h.meta.task === id && !h.closed);
+const queuedWith = (h: ReturnType<typeof engineOn>, id: string, note: string) => until(() => h.tasks.get(id)?.status === "queued" && !!h.tasks.get(id)?.note?.includes(note));
+
+test("a reload with a kept worktree starts no queued task over workers.max until the rejoined one gives up its slot", async () => {
+  const repo = await tempRepo();
+  const sup = supervisor(specsOnly);
+  const limits = { workers: 1 };
+  const old = engineOn(repo, sup.start, {}, forge, limits);
+  await keptWorktree(repo, old, sup);
+  const a = await old.engine.createTask(task);
+  await until(() => !!workerOf(sup, a.id)?.running);
+  const b = await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+  await queuedWith(old, b.id, "free worker");
+
+  const next = await reload(repo, old, sup, {}, limits);
+  // Every pump asked for so far has run.
+  await next.engine.pump();
+  expect((await next.store.load(b.id))!.status).toBe("queued");
+  expect(workerOf(sup, b.id)).toBeUndefined();
+  expect(workerOf(sup, a.id)!.prompts).toHaveLength(1);
+
+  await next.engine.dropTask(a.id, "Not needed");
+  await until(() => !!workerOf(sup, b.id)?.running);
+});
+
+test("a reload with a kept worktree keeps a queued task off the paths of a rejoined one", async () => {
+  const repo = await tempRepo();
+  const sup = supervisor(specsOnly);
+  const limits = { workers: 3, sharePaths: false };
+  const old = engineOn(repo, sup.start, {}, forge, limits);
+  await keptWorktree(repo, old, sup);
+  const a = await old.engine.createTask(task);
+  await until(() => !!workerOf(sup, a.id)?.running);
+  const b = await old.engine.createTask({ ...task, title: "Change a" });
+  await queuedWith(old, b.id, a.id);
+
+  const next = await reload(repo, old, sup, {}, limits);
+  await next.engine.pump();
+  expect(await next.store.load(b.id)).toMatchObject({ status: "queued", note: `Waiting for ${a.id}, which owns some of the same paths.` });
+  expect(workerOf(sup, b.id)).toBeUndefined();
+
+  await next.engine.dropTask(a.id, "Not needed");
+  await until(() => !!workerOf(sup, b.id)?.running);
+});
+
+for (const sharePaths of [false, true]) {
+  test(`after a restart, tasks that were building start before one that was only queued${sharePaths ? ", even when they share paths" : ""}`, async () => {
+    const repo = await tempRepo();
+    const sup = supervisor(specsOnly);
+    const limits = { workers: sharePaths ? 2 : 1, sharePaths };
+    const old = engineOn(repo, sup.start, {}, forge, limits);
+    // Holds every worker while the lower ID is queued.
+    const holders = [];
+    for (let i = 0; i < limits.workers; i++) holders.push(await old.engine.createTask({ title: `Hold ${i}`, brief: "Hold", owned: [`hold${i}.txt`] }));
+    for (const h of holders) await until(() => !!workerOf(sup, h.id)?.running);
+    const waiting = await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+    await queuedWith(old, waiting.id, "free worker");
+    const building = [];
+    for (let i = 0; i < limits.workers; i++) {
+      const t = await old.engine.createTask({ ...task, title: `Add a ${i}` });
+      await queuedWith(old, t.id, "free worker");
+      building.push(t);
+    }
+    // Saved as an Orbit that was killed leaves them: the later tasks working, the lower ID queued.
+    await old.engine.handOver();
+    for (const h of holders) await old.store.save({ ...(await old.store.load(h.id))!, status: "dropped" });
+    for (const t of building) await old.store.save({ ...(await old.store.load(t.id))!, status: "working", stage: "build", note: undefined });
+    for (const h of sup.held) h.closed = true;
+
+    const next = engineOn(repo, sup.start, {}, forge, limits);
+    await next.engine.resume();
+    for (const t of building) await until(() => !!workerOf(sup, t.id)?.running);
+    await next.engine.pump();
+    expect((await next.store.load(waiting.id))!.status).toBe("queued");
+    expect(workerOf(sup, waiting.id)).toBeUndefined();
+
+    for (const t of building) await next.engine.dropTask(t.id, "Not needed");
+    await until(() => !!workerOf(sup, waiting.id)?.running);
+  });
+}
+
+test("a reload that lifts a halt finishes, and what the halt stopped waits for the rejoined task", async () => {
+  const repo = await tempRepo();
+  const sup = supervisor(specsOnly);
+  const limits = { workers: 1 };
+  const old = engineOn(repo, sup.start, {}, forge, limits);
+  const a = await old.engine.createTask(task);
+  await until(() => !!workerOf(sup, a.id)?.running);
+  const b = await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+  await queuedWith(old, b.id, "free worker");
+  await old.engine.handOver();
+  await old.engine.park();
+  await old.store.save({ ...(await old.store.load(b.id))!, status: "blocked", halted: true });
+
+  const next = engineOn(repo, sup.start, {}, forge, limits);
+  await next.engine.resume(sup.live(next.engine));
+  await next.engine.pump();
+  expect((await next.store.load(b.id))!.status).toBe("queued");
+  expect(workerOf(sup, b.id)).toBeUndefined();
+  await next.engine.dropTask(a.id, "Not needed");
+  await until(() => !!workerOf(sup, b.id)?.running);
+});
+
+test("the queue still starts when resume() fails", async () => {
+  const repo = await tempRepo();
+  const sup = supervisor(specsOnly);
+  const { engine, store } = engineOn(repo, sup.start);
+  const planQuestion = store.planQuestion;
+  store.planQuestion = () => { throw new Error("unreadable"); };
+  await expect(engine.resume()).rejects.toThrow("unreadable");
+  store.planQuestion = planQuestion;
+  const { id } = await engine.createTask(task);
+  await until(() => !!workerOf(sup, id)?.running);
 });

@@ -327,6 +327,10 @@ export class Engine {
   private base = new Map<string, string>();
   /** Tasks holding a worker slot, from the start of build until they finish, block or need you. */
   private active = new Set<string>();
+  /** Set while resume() runs. pump() waits for it, so nothing starts before the tasks under way have their slots back. */
+  private resuming?: PromiseWithResolvers<void>;
+  /** Tasks resume() queued again because their worker is gone. They start before tasks that were only queued. */
+  private carriedOn = new Set<string>();
   private runStopped = false;
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
   private lastBudget: { task?: number; run?: number } = {};
@@ -854,7 +858,10 @@ export class Engine {
     // A task that moves on waits for no approval.
     await this.store.write(task.id, APPROVAL, "");
     await this.moves.update(task, { stage, status: "queued", note: undefined, limited: undefined });
-    const started = await this.pump(task.id);
+    const pumped = this.pump(task.id);
+    // resume() queues tasks with no message, and pump() waits for resume(), so waiting here would never end.
+    if (said === false && this.resuming) return;
+    const started = await pumped;
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
     const why = started ? starting : `It's queued: ${note?.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.`;
@@ -864,13 +871,15 @@ export class Engine {
   /**
    * Starts every queued task that can run: its dependencies are done, a worker slot is free, and no running task
    * owns the same paths. With `sharePaths`, workers still free then take the tasks that share paths (ADR 0052).
-   * Runs one at a time, so two calls never start the same task. Returns whether `id` started.
+   * Runs one at a time, so two calls never start the same task. During resume() it waits for that to end, so resume()
+   * must never wait for it. Returns whether `id` started.
    */
   pump(id?: string): Promise<boolean> {
     let started = false;
     // Counted as work, so a handover can't miss a build it starts.
     const end = this.reload.begin("flow");
     this.pumping = this.pumping.then(async () => {
+      await this.resuming?.promise;
       if (this.reload.draining) return;
       const all = await this.store.list();
       const byId = new Map(all.map((t) => [t.id, t]));
@@ -888,15 +897,18 @@ export class Engine {
         }
       }
       const running = all.filter((t) => this.active.has(t.id));
-      // Tasks the orchestrator put first go first, the latest first. Then by ID.
+      for (const id of this.carriedOn) if (byId.get(id)?.status !== "queued") this.carriedOn.delete(id);
+      const carried = (t: Task) => Number(this.carriedOn.has(t.id));
+      // Tasks a reload or restart carried on go first. Then those the orchestrator put first, the latest first. Then by ID.
       const queued = all.filter((t) => t.status === "queued" && !this.active.has(t.id))
-        .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+        .sort((a, b) => carried(b) - carried(a) || (b.priority ?? 0) - (a.priority ?? 0) || a.id.localeCompare(b.id, undefined, { numeric: true }));
       /** Tasks put first that are waiting only for a worker or for paths. Later tasks don't take those paths before them. */
       const first: Task[] = [];
       /** With sharePaths: ready tasks held back only by their paths. They get the workers left once the others have started. */
       const sharing: Task[] = [];
       const start = (task: Task) => {
         this.active.add(task.id);
+        this.carriedOn.delete(task.id);
         running.push(task);
         if (task.id === id) started = true;
         void this.build(task);
@@ -945,7 +957,8 @@ export class Engine {
           : clash ? `Waiting for ${clash.id}, which owns some of the same paths.`
           : ahead ? `Waiting for ${ahead.id}, which is first in line for some of the same paths.`
           : undefined;
-        if (note) {
+        // One carried on doesn't wait for tasks that share no paths to take the free workers first.
+        if (note && !(!held && this.limits.sharePaths && carried(task))) {
           if (task.priority && !runOver && !waiting.length) first.push(task);
           if (!held && this.limits.sharePaths) { sharing.push(task); continue; }
           if (task.note !== note) await this.moves.update(task, { note });
@@ -2993,8 +3006,10 @@ export class Engine {
       else if (task.stage === "merge") void this.mergeStage.run(task);
       else await this.queue(task, false);
     }
+    const pumped = this.pump();
     this.on.notice(stopped.length ? `Halt lifted. ${stopped.map((t) => t.id).join(", ")} ${stopped.length === 1 ? "carries" : "carry"} on from where ${stopped.length === 1 ? "it was" : "they were"}.` : "Halt lifted.");
-    await this.pump();
+    // As in queue(): resume() calls this, and pump() waits for resume().
+    if (!this.resuming) await pumped;
   }
 
   /**
@@ -3002,11 +3017,25 @@ export class Engine {
    * A task that was running when Orbit closed has no worker now, so its stage starts again.
    * live: the stage sessions that outlived a reload. They're taken over, and the step each one was on carries on from
    * its turn's end. Set stages.base first. It returns once every grant is restored, without waiting for any turn.
+   * No queued task starts until it's done, whatever calls pump() meanwhile.
    */
   async resume(live: LiveSession[] = []) {
+    const resuming = (this.resuming = Promise.withResolvers<void>());
+    try { await this.restore(live); }
+    finally {
+      this.resuming = undefined;
+      resuming.resolve();
+    }
+    await this.pump();
+  }
+
+  /** resume()'s work, with the queue held. It must not wait for pump(). */
+  private async restore(live: LiveSession[]) {
     const planned = this.store.planQuestion();
     if (planned) this.on.plan?.(planned);
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
+    // Their agents are already running, so they take their slots whatever the limit.
+    for (const { task } of rejoining.values()) if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     // The session IDs are kept: the sessions started again can resume them.
     if (!live.length) for (const t of await this.store.list()) {
@@ -3046,7 +3075,7 @@ export class Engine {
         // No card of its own: it carries on when the halt is lifted, below if it already has been. An open question still shows.
         if (task.question) await this.moves.restore(task);
       } else if (task.status === "queued" && task.limited) {
-        // The last pump() of this resume starts it if it's due.
+        // The pump() after this starts it if it's due.
         await this.moves.restore(task);
       } else if (task.status === "blocked") {
         if (task.parked) await this.moves.update(task, { parked: undefined });
@@ -3076,9 +3105,7 @@ export class Engine {
     }
     // The copies their steps carry on with, so the next save doesn't mark one parked again.
     const joined = [...rejoining.values()].map((r) => r.task);
-    // Their slots are taken before anything queued can start.
     for (const task of joined) {
-      if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
       await this.moves.update(task, { parked: undefined });
       log("engine", "rejoined", { stage: task.stage, step: task.step }, task.id);
     }
@@ -3091,7 +3118,10 @@ export class Engine {
       // A reload that stopped a small task's checks leaves its brief to be tried again.
       if (task.stage === "spec") void ((await this.store.read(task.id, FROM_BRIEF)) ? this.briefThenDraft(task, (await this.store.read(task.id, "brief.md")) ?? "") : this.draftSpec(task));
       else if (task.stage === "merge") void this.mergeStage.run(task);
-      else await this.queue(task, false);
+      else {
+        this.carriedOn.add(task.id);
+        await this.queue(task, false);
+      }
     }
     const went = [...joined, ...carried];
     if (went.length) this.on.update?.(`Orbit reloaded on new code. ${went.map((t) => t.id).join(", ")} carried on from where they were.`);
@@ -3101,7 +3131,6 @@ export class Engine {
       this.unwatch();
       this.unwatch = this.watchHeld();
     }
-    await this.pump();
   }
 
   /**

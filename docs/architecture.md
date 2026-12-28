@@ -173,6 +173,11 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 1. Tasks that share no owned paths with a running task, or with a task first in line that is waiting.
 2. With `workers.sharePaths` on, the tasks left over, whatever paths they share ([ADR 0052](adr/0052-let-tasks-that-share-paths-build-at-once.md)). With it off, they wait, and each one's note names the task it waits for.
 
+After a reload or restart, tasks that carry on get their slots before any queued task starts. `Engine.resume` holds every `pump` until it's done:
+
+- A task whose agent session outlived the reload takes its slot back at once, whatever `workers.max` says, because it's already running.
+- A task that was working and has no live session is queued again, ahead of tasks that were only queued. The usual rules still decide whether it can start.
+
 `shared` and `done.docs` never count as shared owned paths (`neverClash`). Orbit adds each `done.docs` file to every task's owned paths.
 
 A worker may also edit files that match `owned.alsoEditable`. `Engine.widen` adds each file it changed there to the task's owned paths, never the glob, and says so in the thread.
