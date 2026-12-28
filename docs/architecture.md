@@ -200,7 +200,7 @@ The orchestrator's prompts are your messages, your replies in a **Thread**, and 
 
 ## How an agent answers
 
-Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator, every helper and every stage session. One with `roles` reaches only those: `orchestrator`, `helper`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
+Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator, every helper and every stage session. One with `roles` reaches only those: `orchestrator`, `helper`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. `/mcp add` and `/mcp agent` check everything that could stop the orchestrator starting before they write the config, such as a command that doesn't exist or an agent that can't keep its own servers. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
 
 Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
 
@@ -354,7 +354,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
-| A reload | Counters of work in flight in the engine, and short sleep loops in `src/runtime.ts`. Agent turns and checks aren't waited for. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call, 10 seconds for hooks |
+| A reload | Counters of work in flight (`src/tasks/reload.ts`). Agent turns and checks aren't waited for. Every queued hook is. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call. None for hooks. Without a supervisor, turns and checks are waited for first, then hooks for at most 10 seconds |
 
 The task list shows how a PR's GitHub checks are going. No request is made for it alone:
 
@@ -365,7 +365,7 @@ The task list shows how a PR's GitHub checks are going. No request is made for i
 
 After each push, `MergeStage.pushed` clears the counts and keeps the replaced head in the file, so a late answer about it is ignored. It also looks for a push made during the build when the task comes back to merge. The merge gate never reads the file, and a failure to save or show a reading is only logged (`pr_checks`).
 
-Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a waiting check never starts.
+Every check goes through `git.runCheck`, which takes a check slot from one pool shared by all tasks. `checks.concurrency` sizes it, 1 by default. Waiting checks start in the order they asked, and each logs `check`/`wait`. The pool lives in the reloadable part, so it starts empty after a reload. When Orbit quits, a running check is stopped and a waiting one never starts.
 
 A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
 
@@ -382,6 +382,18 @@ A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts
 An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
 
 A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage session's identical tool calls (same title, same input), once per call ID when it completes or fails. A completed edit, delete or move clears the counts. A `run_checks` call that ended while its run was still going isn't counted, whether Orbit said so or the agent gave up on it. One that got a result is. At the 4th identical call Orbit cancels the turn and the session's next prompt is a nudge, in place of the reminder and without using it up. At the 8th the stage stops and the task blocks, retryable, naming the call. Both log `repeat_nudge` and `repeat_stop`. The counts are in memory, so a reload starts them at zero. The orchestrator's session isn't watched.
+
+### A check that fails after a build
+
+`Engine.judgeFailure` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit (`checkOnBase`), set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it.
+
+### Hooks
+
+`runHooks` (`src/hooks.ts`) runs an event's commands, and logs `hook_started`, then `hook_done` or `hook_failed`.
+
+- **`postMerge`, `taskDone` and `taskBlocked`** go through one queue (`Engine.serial`), the default `postMerge` included. A merge waits for its `postMerge` before it cleans up the task, so the next task starts from the updated branch. Nothing in the task's flow waits for the other two.
+- **`worktreeSetup`** isn't in the queue. It runs as part of the task's build.
+- **A restart** drains turns and Orbit's own work first, a build's `worktreeSetup` and a merge's `postMerge` included. It then gives the queue at most 10 seconds.
 
 ### Outside errors and restarts
 
