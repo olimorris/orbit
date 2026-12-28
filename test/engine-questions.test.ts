@@ -121,7 +121,7 @@ test("a done or dropped task's open question shows after a restart, and a stale 
     await h.store.save({ id, title: "a", stage: "build", status, owned: ["src"] });
     const stale = (await h.store.load(id))!;
     await h.engine.askUser(id, "Q?", ["x", "y"]);
-    await h.engine.moves.update(stale, { rounds: 1 });
+    await h.engine.moves.change(stale, { rounds: 1 });
     expect((await h.store.load(id))!.question?.text).toBe("Q?\na) x\nb) y");
   }
   h.cards.length = 0;

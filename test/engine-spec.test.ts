@@ -384,7 +384,7 @@ test("a save from an older copy of the task keeps the review request", async () 
   const h = harness(await tempRepo(), fakeAgents({ write: [] }));
   const old: Task = { id: "T1", title: "a", stage: "spec", status: "working", owned: ["src/a.ts"] };
   await h.store.save({ ...old, reviewSpec: true });
-  await h.engine.moves.update(old, { note: "x" });
+  await h.engine.moves.change(old, { note: "x" });
   expect(old.reviewSpec).toBe(true);
   expect((await h.store.load("T1"))!.reviewSpec).toBe(true);
 });

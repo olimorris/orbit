@@ -65,7 +65,7 @@ function agents(hold: string[] = []) {
   return { start, sessions, specs, release };
 }
 
-async function setup(o: { workflow?: Workflow; hold?: string[] } = {}) {
+async function setup(o: { workflow?: Workflow; hold?: string[]; /** Runs before each agent's session opens. */ starting?: () => Promise<void> } = {}) {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   await initRepo(repo);
   const store = new TaskStore(repo);
@@ -73,7 +73,7 @@ async function setup(o: { workflow?: Workflow; hold?: string[] } = {}) {
   const cards: Card[] = [];
   const notices: string[] = [];
   const fake = agents(o.hold);
-  const engine = new Engine(repo, o.workflow ?? named, store, fake.start, {
+  const engine = new Engine(repo, o.workflow ?? named, store, async (options) => { await o.starting?.(); return fake.start(options); }, {
     task: (t) => model.upsertTask(t),
     card: (c) => { cards.push(c); model.message(c); },
     feed: () => {},
@@ -145,6 +145,57 @@ test("a switch mid-draft stands the old draft down, and nothing it does late is 
   expect(h.specs()[0]!.closed).toBe(true);
   expect(h.specs()[0]!.prompts).toHaveLength(1);
   expect(await h.store.read("T1", "spec.md")).toContain("CHORE DRAFT");
+});
+
+test("a switch away and back mid-draft leaves the first draft stood down, though the task runs its lifecycle again", async () => {
+  const h = await setup({ hold: ["FEATURE", "CHORE"] });
+  await h.make();
+  await until(() => h.release.length === 1);
+  await h.engine.switchLifecycle("T1", "chore");
+  await until(() => h.release.length === 2);
+  await h.engine.switchLifecycle("T1", "feature");
+  await until(() => h.release.length === 3);
+  const [first, second, third] = h.specs();
+  const before = await h.load(), step = h.store.state("T1"), lines = h.lines();
+  const events = async () => (await h.store.read("T1", "events.jsonl"))!;
+  const had = await events();
+  // The first two drafts end late. Both are for a task that's at spec, and the first is for the lifecycle it runs.
+  h.release[0]!();
+  h.release[1]!();
+  await until(() => !!first!.ended && !!second!.ended);
+  await Bun.sleep(100);
+  expect([first!.prompts.length, second!.prompts.length]).toEqual([1, 1]);
+  expect(await h.load()).toEqual(before);
+  expect(h.store.state("T1")).toEqual(step);
+  expect(await events()).toBe(had);
+  expect(h.lines()).toEqual(lines);
+  expect(h.cards).toEqual([]);
+  expect(third!.closed).toBe(false);
+  // The draft in hand is the only one that lands.
+  h.release[2]!();
+  await until(() => h.cards.length === 1);
+  expect(h.cards[0]!.summary).toContain("FEATURE DRAFT 1");
+  expect(await h.load()).toMatchObject({ stage: "spec", status: "needs-you", lifecycleName: "feature" });
+});
+
+for (const [how, move] of [
+  ["a switch away and back", async (h) => { await h.engine.switchLifecycle("T1", "chore"); await h.engine.switchLifecycle("T1", "feature"); }],
+  ["a drop", async (h) => { await h.engine.dropTask("T1", "not needed"); }],
+  ["the task leaving spec", async (h) => { await h.engine.moves.change(await h.load(), { stage: "build", status: "blocked", note: "elsewhere" }); }],
+] as [string, (h: Awaited<ReturnType<typeof setup>>) => Promise<void>][]) test(`a spec agent still starting at ${how} is closed with no prompt`, async () => {
+  const opening: (() => void)[] = [];
+  const h = await setup({ starting: () => new Promise((r) => opening.push(r)) });
+  await h.make();
+  await until(() => opening.length === 1);
+  await move(h);
+  const before = await h.load();
+  opening[0]!();
+  await until(() => h.specs().length === 1 && h.specs()[0]!.closed);
+  await Bun.sleep(100);
+  expect(h.specs()[0]!.prompts).toEqual([]);
+  expect(await h.load()).toEqual(before);
+  expect(h.store.state("T1").seats?.["spec agent"]).toBeUndefined();
+  expect(h.cards).toEqual([]);
 });
 
 test("a reply the spec agent hadn't finished with goes to the new spec stage", async () => {

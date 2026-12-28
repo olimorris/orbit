@@ -46,8 +46,8 @@ test("a task saved when build was called implement reads as build, with no count
   expect(t.models).toEqual({ build: ["claude/sonnet", "claude/opus"] });
   expect(t.lifecycle).toBeUndefined();
 
-  // keepTokens reads the old file the same way, so the old count isn't added twice or dropped.
-  store.keepTokens({ ...t, tokens: { build: n(12) } });
+  // keepTokens reads the old file the same way, so the old count isn't dropped.
+  expect(store.keepTokens("T1", { build: n(1) })).toBe(true);
   const saved = await Bun.file(file).json();
   expect(saved.tokens).toEqual({ build: n(12) });
   expect(saved.step).toBe("build");
@@ -83,14 +83,14 @@ test("a change is applied to the task on disk, so tokens kept meanwhile stay", a
   const tokens = (input: number) => ({ build: { input, output: 0, cacheRead: 0, cacheWrite: 0 } });
   const task: Task = { id: "T1", title: "a", stage: "build", status: "working", owned: [], tokens: tokens(1) };
   await store.save(task);
-  const copy = (await store.load("T1"))!;
-  const saving = store.change("T1", () => ({ note: "x" }), copy);
-  store.keepTokens({ ...task, tokens: tokens(9) });
+  const saving = store.change("T1", () => ({ note: "x" }));
+  store.keepTokens("T1", tokens(8));
   await saving;
   expect(await store.load("T1")).toMatchObject({ note: "x", tokens: tokens(9) });
   // Undefined changes nothing, and nor does a change to a task that isn't there.
-  expect(await store.change("T1", () => undefined, copy)).toBeUndefined();
+  expect(await store.change("T1", () => undefined)).toBeUndefined();
   expect(await store.change("T2", () => ({ note: "x" }))).toBeUndefined();
+  expect(store.keepTokens("T2", tokens(1))).toBe(false);
   expect(await store.load("T2")).toBeUndefined();
   await rm(repo, { recursive: true, force: true });
 });

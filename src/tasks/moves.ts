@@ -10,7 +10,7 @@ import { parseWaivers } from "./spec.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
 import { AGENTS } from "../acp/agents.ts";
-import type { GateEvidence, Limited, Task, TaskStore } from "./store.ts";
+import { addTokens, type GateEvidence, type Limited, type StageTokens, type Task, type TaskStore, type Tokens } from "./store.ts";
 
 /** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
 export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question" | "warning";
@@ -134,6 +134,9 @@ let handing = 0;
 /** A change with the rules applied. moved: the stage or status differs. closed: a question closed. waited: a usage-limit wait ended. from: the stage it was at. */
 type Ruled = { fields: Partial<Task>; moved: boolean; closed: boolean; waited: boolean; from: Stage };
 
+/** What a change expects of the saved task. */
+export type Holds = (saved: Task) => boolean;
+
 type Waiter = { id: string; test: (t: Task) => boolean; resolve: (t: Task) => void };
 
 /**
@@ -148,62 +151,84 @@ export class Moves {
   private waiters = new Set<Waiter>();
   /** The stopped tasks the orchestrator has first, at hands-off, by task. */
   private handed = new Map<string, Handed>();
-  /** Copies a lifecycle switch left behind. */
-  private stale = new WeakSet<Task>();
   /** Each task's last change under way. */
   private turns = new Map<string, Promise<void>>();
+  /** The tokens counted on each task that aren't saved yet. */
+  private counted = new Map<string, StageTokens>();
+  /** Changes whose write failed, by the copy they were made with. */
+  private unsaved = new WeakMap<Task, Partial<Task>>();
 
   constructor(private d: Deps) {}
 
-  /** Refuses every later save from this copy of a task: its work stood down, as when a switch replaced its spec stage. */
-  retire(copy: Task) { this.stale.add(copy); }
-  retired(copy: Task): boolean { return this.stale.has(copy); }
-
-  /**
-   * Changes these fields of the saved task, and nothing else on it. holds: what the change expects of the saved task,
-   * such as that it's still at spec. It's refused when that isn't so, for a dropped task, and for a spec-stage copy of a
-   * task that has left spec: nothing is saved and nobody is told. Returns whether it was saved.
-   * The copy then has what was saved. An edit made on the copy itself isn't saved here, and stays on it.
-   */
-  change(task: Task, fields: Partial<Task>, holds?: (saved: Task) => boolean): Promise<boolean> {
-    return this.apply(task, () => fields, holds);
-  }
-
-  /**
-   * As change(), for a caller that edits its copy directly, as the engine does with tokens and models. It also saves what
-   * was edited on the copy since that copy was last loaded or saved.
-   */
-  update(task: Task, patch: Partial<Task> = {}): Promise<boolean> {
-    return this.apply(task, () => ({ ...this.d.store.edits(task), ...patch }));
-  }
-
-  private apply(task: Task, fields: () => Partial<Task>, holds?: (saved: Task) => boolean): Promise<boolean> {
+  /** Saves a new task whole. Any other change names its fields: change(). */
+  create(task: Task): Promise<void> {
     return this.inTurn(task.id, async () => {
-      if (this.stale.has(task)) return false;
-      let ruled: Ruled | undefined;
-      const now = await this.d.store.change(task.id, (saved) => {
-        const patch = fields();
-        // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
-        if (saved?.status === "dropped" && task.status !== "dropped" && patch.status !== "dropped") return undefined;
-        // A spec agent's copy of a task that has left spec is stale, such as a draft approved mid-revision. Saving it would pull the task back.
-        if (task.stage === "spec" && saved && saved.stage !== "spec") return undefined;
-        if (holds && !holds(saved ?? task)) return undefined;
-        ruled = this.rules(saved ?? task, patch);
-        return ruled.fields;
-      }, task);
+      const ruled = this.rules(task, {});
+      Object.assign(task, ruled.fields);
+      await this.d.store.save(task);
+      await this.applied({ ...task }, ruled);
+    });
+  }
+
+  /**
+   * Changes these fields of the saved task, and nothing else on it. fields: a function gets the task as it's saved, for
+   * a value that builds on the saved one, such as a count or a list. holds: what the change expects of the saved task,
+   * such as that it's still at spec. It's refused when that isn't so, and for a dropped task: nothing is saved and
+   * nobody is told. Returns whether it was saved. The caller's copy then has the task as it's saved.
+   */
+  change(task: Task, fields: Partial<Task> | ((saved: Task) => Partial<Task>), holds?: Holds): Promise<boolean> {
+    return this.inTurn(task.id, async () => {
+      let ruled: Ruled | undefined, patch: Partial<Task> | undefined, counted: StageTokens | undefined;
+      let now: Task | undefined;
+      try {
+        now = await this.d.store.change(task.id, (saved) => {
+          const failed = this.unsaved.get(task);
+          const wanted = { ...failed, ...(typeof fields === "function" ? fields({ ...saved, ...failed }) : fields) };
+          // A dropped task stays dropped, even if its worker was mid-turn when it was dropped.
+          if (saved.status === "dropped" && task.status !== "dropped" && wanted.status !== "dropped") return undefined;
+          if (holds && !holds(saved)) return undefined;
+          patch = wanted;
+          ruled = this.rules(saved, patch);
+          counted = this.counted.get(task.id);
+          this.counted.delete(task.id);
+          return counted ? { ...ruled.fields, tokens: addTokens(saved.tokens, counted) } : ruled.fields;
+        });
+      } catch (e) {
+        // The task's next change saves them, such as the block that follows.
+        if (counted) this.counted.set(task.id, addTokens(this.counted.get(task.id), counted));
+        if (patch) { this.unsaved.set(task, patch); Object.assign(task, patch); }
+        throw e;
+      }
       if (!now || !ruled) return false;
-      const { moved, closed, waited, from } = ruled;
-      // A task that works again has nothing announced.
-      if (ruled.fields.status === "working") this.announced.delete(now.id);
-      await this.d.store.event(now.id, { type: "task", stage: now.stage, status: now.status, note: now.note });
-      log("engine", "state", { stage: now.stage, status: now.status, note: now.note, ...(ruled.fields.pr ? { pr: ruled.fields.pr } : {}) }, now.id);
-      if (moved && (now.status === "done" || now.status === "dropped")) await this.syncRoadmap(now);
-      this.d.on.task({ ...now });
-      if (closed) this.d.on.answered?.(now.id, "Orbit moved the task on, so the question is closed.", "orbit");
-      if (waited && now.status === "working") this.tryingAgain(now.id, from);
-      this.saved({ ...now });
+      this.unsaved.delete(task);
+      for (const k of Object.keys(task) as (keyof Task)[]) if (now[k] === undefined) delete task[k];
+      Object.assign(task, structuredClone(now));
+      await this.applied(now, ruled);
       return true;
     });
+  }
+
+  /** Counts tokens a stage of the task used. The task's next change adds them to what's saved, whichever flow makes it. */
+  count(id: string, stage: string, tokens: Tokens) {
+    this.counted.set(id, addTokens(this.counted.get(id), { [stage]: tokens }));
+  }
+
+  /** Puts every token counted so far on disk at once, for a reload. */
+  keepTokens() {
+    for (const [id, counted] of this.counted) if (this.d.store.keepTokens(id, counted)) this.counted.delete(id);
+  }
+
+  /** Records and shows a task that was just saved. */
+  private async applied(now: Task, { fields, moved, closed, waited, from }: Ruled) {
+    // A task that works again has nothing announced.
+    if (fields.status === "working") this.announced.delete(now.id);
+    await this.d.store.event(now.id, { type: "task", stage: now.stage, status: now.status, note: now.note });
+    log("engine", "state", { stage: now.stage, status: now.status, note: now.note, ...(fields.pr ? { pr: fields.pr } : {}) }, now.id);
+    if (moved && (now.status === "done" || now.status === "dropped")) await this.syncRoadmap(now);
+    this.d.on.task({ ...now });
+    if (closed) this.d.on.answered?.(now.id, "Orbit moved the task on, so the question is closed.", "orbit");
+    if (waited && now.status === "working") this.tryingAgain(now.id, from);
+    this.saved({ ...now });
   }
 
   /** What else changes with these fields, going by the task as it's saved. */
@@ -246,7 +271,7 @@ export class Moves {
 
   /** Drop: the task ends without merging. Orbit frees what it holds, closes its open PR and deletes its remote branch. */
   async drop(task: Task, note: string, said: Said) {
-    if (await this.update(task, { status: "dropped", note, question: undefined })) this.ended(task);
+    if (await this.change(task, { status: "dropped", note, question: undefined })) this.ended(task);
     this.tell(task, said);
     await this.d.cleanUp(task);
     await this.closePr(task);
@@ -254,7 +279,7 @@ export class Moves {
 
   /** Done: the task ends with its work merged or left for you. extra is saved with it. */
   async done(task: Task, note: string, said: Said, extra: Partial<Task> = {}) {
-    if (await this.update(task, { ...extra, status: "done", note })) this.ended(task);
+    if (await this.change(task, { ...extra, status: "done", note })) this.ended(task);
     this.tell(task, said);
   }
 
@@ -275,15 +300,16 @@ export class Moves {
   /**
    * Blocked: the task can't go on without you. It comes to you as a card, and the orchestrator hears of it. A block
    * whose note was already told is only saved. quiet saves it and tells nobody, as while Orbit closes.
+   * holds: as in change(). A refused block tells nobody.
    * Returns whether it was told.
    */
-  async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean; final?: boolean } = {}): Promise<boolean> {
+  async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean; final?: boolean; holds?: Holds } = {}): Promise<boolean> {
     const again = task.note === note && task.status === "blocked";
     const unchanged = this.announced.get(task.id) === note;
     this.announced.set(task.id, note);
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
-    // A refused save is from a stale copy, such as of a task dropped since, so nothing stopped and nobody is told.
-    if (!(await this.update(task, { status: "blocked", note })) || unchanged || o.quiet) return false;
+    // Refused, such as for a task dropped since, so nothing stopped and nobody is told.
+    if (!(await this.change(task, { status: "blocked", note }, o.holds)) || unchanged || o.quiet) return false;
     const post = () => {
       this.blockedCard(task, again);
       this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
@@ -294,11 +320,11 @@ export class Moves {
 
   /**
    * The task waits at its stage for a usage limit to reset: it's queued, and Orbit starts it when it's due (ADR 0056, ADR
-   * 0058). Its card is for a retry before then, or a drop. Nothing stopped, so the orchestrator isn't woken.
+   * 0058). Its card is for a retry before then, or a drop. Nothing stopped, so the orchestrator isn't woken. holds: as in change().
    */
-  async waitForQuota(task: Task, limited: Limited) {
+  async waitForQuota(task: Task, limited: Limited, holds?: Holds) {
     const note = limitedNote(limited);
-    if (!(await this.update(task, { status: "queued", limited, note }))) return;
+    if (!(await this.change(task, { status: "queued", limited, note }, holds))) return;
     log("engine", "waiting_for_quota", { stage: task.stage, ...limited }, task.id);
     this.d.on.thread?.(task.id, note, task.stage);
     this.quotaCard(task, note);
@@ -345,13 +371,13 @@ export class Moves {
 
   /** Needs you: the task waits at stage for you to open its PR anyway or stop it. news is what the orchestrator hears. */
   async needsYou(task: Task, stage: Stage, title: string, summary: string, news: string) {
-    if (!(await this.update(task, { stage, status: "needs-you", note: title }))) return;
+    if (!(await this.change(task, { stage, status: "needs-you", note: title }))) return;
     this.stopped(task, () => this.reviewCard(task, stage, title, summary), news, true);
   }
 
   /** A stage passed and its advance is approve: the task waits for you with its result. */
   async awaitApproval(task: Task, approval: Approval) {
-    if (!(await this.update(task, { stage: "build", step: approval.stage, status: "needs-you", note: `Approve the ${approval.stage} stage` }))) return;
+    if (!(await this.change(task, { stage: "build", step: approval.stage, status: "needs-you", note: `Approve the ${approval.stage} stage` }))) return;
     this.stageCard(task, approval);
     this.wake(task, `${task.id} needs the user: approve its ${approval.stage} stage.`);
   }
@@ -375,7 +401,7 @@ export class Moves {
 
   /** Held: the merge gate held the PR for you. note is why in short, text is heldMessage's. gate is what it saw. */
   async hold(task: Task, h: { note: string; gate: GateEvidence; text: string; news: string }) {
-    if (!(await this.update(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate }))) return;
+    if (!(await this.change(task, { stage: "merge", status: "needs-you", note: h.note, gate: h.gate }))) return;
     this.heldCard(task, h.text);
     this.wake(task, h.news);
   }
@@ -383,7 +409,7 @@ export class Moves {
   /** The orchestrator's question about a stopped task: saved on it, and posted in place of what it was waiting with. */
   async ask(task: Task, text: string) {
     const question = { id: cardId(task.id, "question"), text };
-    await this.update(task, { question });
+    await this.change(task, { question });
     this.questionCard(task, question.id, text);
   }
 

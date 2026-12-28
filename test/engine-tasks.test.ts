@@ -87,7 +87,7 @@ test("a task starts from main, not the branch of an after task whose PR merged",
   // Cleanup saves the task again after it's done, so the PR is set once the worktree is gone.
   await until(() => ["T1", "T2"].every((id) => done(h, id) && !h.tasks.get(id)!.worktree));
   // T1's PR merged. T2's work is only on its branch. Neither is on this repo's main, so each shows where T3 started.
-  await h.engine.moves.update((await h.store.load("T1"))!, { pr: "https://example.test/pr/1" });
+  await h.engine.moves.change((await h.store.load("T1"))!, { pr: "https://example.test/pr/1" });
   await h.engine.createTask({ title: "c", brief: "c", owned: ["src/T3.ts"], after: ["T1"] });
   await h.engine.decide(await h.specCard("T3"), "approve");
   await until(() => done(h, "T3"));

@@ -77,7 +77,7 @@ test("a task shown after its PR's checks changed carries the newest ones", async
   // The checks are read between the save and the task being shown.
   const event = h.store.event.bind(h.store);
   h.store.event = async (id, e) => { h.store.patchPrChecks(id, (c) => { c.counts = { passed: 1, failed: 0, total: 1 }; }); await event(id, e); };
-  await h.engine.moves.update(task, { note: "x" });
+  await h.engine.moves.change(task, { note: "x" });
   expect(shown).toEqual([{ passed: 1, failed: 0, total: 1 }]);
 });
 

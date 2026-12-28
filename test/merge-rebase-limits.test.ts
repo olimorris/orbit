@@ -60,7 +60,7 @@ test("a merge whose wait ends just as its PR is found merged on GitHub is taken 
   const taking = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
   const save = s.engine.moves.change.bind(s.engine.moves);
   const held = spyOn(s.engine.moves, "change").mockImplementation(async (task, change, holds) => {
-    if (task.id === "T2" && change.stage === "merge" && change.status === "working") { taking.resolve(); await go.promise; }
+    if (task.id === "T2" && typeof change === "object" && change.stage === "merge" && change.status === "working") { taking.resolve(); await go.promise; }
     return save(task, change, holds);
   });
   try {

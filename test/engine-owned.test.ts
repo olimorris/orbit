@@ -230,7 +230,7 @@ test("a running task's own copy keeps the renamed owned path when it saves", asy
   try {
     await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ ...running, id: "T9", owned: [] }, "main", "abc");
   } finally { spy.mockRestore(); }
-  await h.engine.moves.update(running, { note: "going" });
+  await h.engine.moves.change(running, { note: "going" });
   expect((await h.store.load("T1"))!.owned).toEqual(["docs/SPEC.md"]);
   expect(running.owned).toEqual(["docs/SPEC.md"]);
 });
