@@ -1,58 +1,90 @@
 # Checks and hooks
 
+Run your own commands as tasks move along. Checks are commands a task must pass before it moves on. Red-green proof makes sure its tests really test the change. Hooks run your commands when a worktree is made, a PR merges, or a task finishes or blocks.
+
+All of them go in `.orbit/workflow.yaml`, except the [check limits](#check-limits).
+
+## Checks
+
+List the commands every build must pass:
+
+```yaml
+done:
+  checks:
+    - bun run typecheck
+    - bun test
+  checkRetries: 1       # the default
+```
+
+Orbit runs each one in the task's worktree. A command passes when it exits 0. When a stage needs more, give it [its own `checks`](lifecycles.md#your-own-lifecycle).
+
+Workers run `done.checks` too, before they hand in. If the last run passed and no file has changed since, Orbit doesn't run them again.
+
 ## When a check fails
 
-When a `done.checks` command fails after a worker's build, Orbit first finds out whether the task broke it. It reruns the command up to `done.checkRetries` times (default 1). If it still fails, Orbit runs it on a clean checkout of the commit the task started from, set up with your `worktreeSetup` commands, and removes the checkout afterwards. There are three outcomes:
+When one of `done.checks` fails after a build, Orbit first finds out whether the task broke it:
 
-- **It passes on a rerun.** It counts as passed. There's no fix round.
-- **It fails on the base commit too.** The task didn't break it. Orbit creates one fix task, first in line, or uses the one already open. The worker gets no fix round and the task goes on to review. Its PR waits for the fix task before Orbit merges it.
-- **It fails only on the task's branch.** The worker gets a fix round with the output. This is also what happens when Orbit can't run it on the base, or can't create the fix task.
+1. It reruns the command, up to `done.checkRetries` times. A pass counts, and nothing more happens.
+2. If it still fails, Orbit runs it on a clean checkout of the commit the task started from.
+   - **It fails there too.** The task didn't break it. Orbit creates one fix task, first in line, or uses the one already open. Your task goes on to review, but its PR doesn't merge before the fix, unless you approve it.
+   - **It passes there.** The worker gets a fix round with the output. It gets one too if Orbit can't run the command there.
 
-Each time, the orchestrator and the task's thread hear the command, its failing lines and the outcome. A fix task's own checks fail on the base to begin with, so Orbit reruns them and then gives it a fix round. `checkRetries: 0` skips the reruns and goes straight to the base commit. Checks after a review or a rebase aren't handled this way.
+The task's thread shows the command, its failing lines and the outcome. `checkRetries: 0` skips the reruns.
+
+Two cases are simpler:
+
+- A stage's own `checks` go straight to a fix round.
+- A check that fails after a review fix brings the task to you.
 
 ## Check limits
 
-`checks.concurrency` is how many checks run at once, across all tasks. It's a positive whole number, and the default is 1. A check with no free slot waits its turn, so several workers don't swamp your machine. Checks also run at a lower CPU priority (`nice`), so agents and the TUI stay responsive. This covers the checks Orbit runs, not commands an agent runs in its own shell. A change takes effect after a restart or `/reload`.
+These go in either `config.json`, and your personal file wins. A change takes effect after `/reload`.
 
-Workers run the checks with Orbit's `run_checks` tool, so those runs use the same slots, priority and time limit. A call answers when the checks finish. If they take over 30 minutes (50 seconds on Codex), it says they're still running, and the worker calls again and waits on the same run. Waiting like this never counts as the worker repeating itself. When the worker's last run passed and no file has changed since, Orbit doesn't run the checks in `done.checks` again at hand-in. Checks a build stage adds of its own still run.
+| Setting | What it does | Default |
+| --- | --- | --- |
+| `checks.minutes` | How long each check gets, from when it starts. Any number above 0 | `15` |
+| `checks.concurrency` | How many checks run at once, across all tasks. A whole number above 0 | `1` |
 
-`checks.minutes` is how long each check gets, counted from when it starts, not while it waits for a slot. The default is 15. A check still running then is stopped, with everything it started, and counts as failed: the task goes back to the worker with the check's output and "Timed out after 15 minutes". Each check runs apart from Orbit's terminal, and Orbit stops any check still running when it quits or reloads. A check a `/reload` stopped doesn't count as failed: the new Orbit runs it again, with its full time. `/restart` waits for checks to finish.
+A check that runs out of time is stopped, with everything it started, and fails. Its output ends with `Timed out after 15 minutes, so Orbit stopped it.`
+
+With no free slot, a check waits its turn. Checks also run at a lower CPU priority, so your machine stays usable. Neither covers commands an agent runs in its own shell.
+
+A `/reload` stops running checks, and the new Orbit runs them again from the start. `/restart` waits for them to finish.
 
 ## Red-green proof
 
-A worker's tests can pass without testing anything. Red-green proof makes code check that they do. It's off until you add a `proof:` block to `.orbit/workflow.yaml`, because Orbit needs your test command and which files are tests:
+A worker's tests can pass without testing anything. With a `proof:` block, Orbit checks that they fail without the change and pass with it. It's off until you add one:
 
 ```yaml
 proof:
-  test: bun test {file}            # runs one test file; {file} is its repo-relative path
-  tests: ["test/**/*.test.ts"]     # globs that say which changed files are tests
-  exempt: [docs]                   # commit types that skip the proof. Default: none
+  test: bun test {file}            # runs one test file. {file} is its path from the repo root
+  tests: ["test/**/*.test.ts"]     # which changed files are tests
+  exempt: [docs]                   # commit types that skip the proof. The default is none
 ```
 
-After a build's checks pass, Orbit takes each test file the task added or changed:
+**It only understands `bun test` output.** A failing test in another runner usually counts as broken, and that fails the proof.
 
-1. It runs the file 3 times on a clean checkout of the task's base commit, with only those test files applied. Each run must fail for a real reason: a failed assertion, or a missing export, module or symbol.
-2. It runs the file 3 times on the task's branch. Each run must pass.
+Once a build's checks pass, Orbit takes each test file the task added or changed:
 
-These fail the proof:
+1. It runs the file 3 times on the commit the task started from, with only the task's test files added. Every run must fail for a real reason: a failed test, or an import of a module or export that isn't there yet.
+2. It runs the file 3 times on the task's branch. Every run must pass.
 
-- A test that passes on the base.
-- A mixed result on either side, which is a flake.
-- A "red" that is really a syntax error, a file that collected no test or a timeout.
-- Output Orbit can't read. It counts as broken, so the proof fails closed. The defaults read `bun test` output. A command that prints something else counts as broken unless it passes.
-- A task with no new or changed tests, unless its commit type is exempt.
+The proof fails when:
 
-A failed proof gets the worker a fix round with the reason, like a failed check. The proof runs again after each fix round, review fix rounds included. The task's thread gets one line with the result, which is saved in the task's folder as `proof.json`.
+- a test passes without the change
+- the 3 runs disagree on either side
+- the file has a syntax error, runs no tests or hits the `checks.minutes` limit
+- the task adds or changes no tests, unless its commit type is in `exempt`
 
-A task whose commit type (the `type` in its commit message) is in `exempt` skips the proof and is recorded as exempt. No type is exempt unless you list it, `docs` included.
+A failed proof gets the worker a fix round with the reason. After a review fix, it brings the task to you instead. The result is a line in the task's thread.
 
-With the proof on, the merge gate holds a PR whose latest proof isn't a pass or an exemption, or whose proved commit isn't the PR's head. So a rebase that moves the head holds the PR for you until the task is retried.
+Orbit holds a PR for you when its latest commit has no passing or exempt proof. A rebase makes a new commit, so it holds the PR too. Retry the task to prove it again.
 
-A `proof:` block that doesn't parse stops Orbit launching, and `orbit doctor` says why. `orbit config` shows the proof settings, or that it's off.
+A mistake in the `proof:` block stops Orbit launching, and `orbit doctor` says what it is.
 
 ## Hooks
 
-Run your own commands from `workflow.yaml`:
+Each event takes one command or a list:
 
 ```yaml
 hooks:
@@ -61,36 +93,44 @@ hooks:
   taskBlocked: notify-send "$ORBIT_TASK blocked" "$ORBIT_NOTE"
 ```
 
-Each event takes one command or a list. Any other shape counts as unset.
-
 | Event | Runs |
 | --- | --- |
-| `worktreeSetup` | In each new task worktree, before the first build step |
-| `postMerge` | After Orbit merges a task's PR, whether the merge policy passed it or you approved it. Not when you merge it yourself |
-| `taskDone` | Each time a task is done: merged, its PR left open for you, or no remote |
-| `taskBlocked` | Each time Orbit announces a block. Not when it restores an unchanged one |
+| `worktreeSetup` | In each new task worktree, before the first build step. Also in the clean checkouts that checks and proofs use |
+| `postMerge` | After a task's PR merges, by Orbit or by you on GitHub while the task waits. Not for a PR you chose to leave open |
+| `taskDone` | Each time a task is done: merged, its PR left open for you, or no remote. After `postMerge` on a merge |
+| `taskBlocked` | Each time a task blocks. Not again when Orbit restarts with it still blocked |
 
-`worktreeSetup` gets a fresh worktree ready, since it has no `.env`, installed packages or submodules. Its commands run in the worktree, and get only `ORBIT_EVENT`, `ORBIT_TASK`, `ORBIT_TITLE` and `ORBIT_BRANCH`. If one fails, the rest don't run and the task blocks with the command, exit code and last 10 lines of output, before any agent starts. A retry runs them again. Once they've passed, a retry that reuses the worktree skips them.
+Commands run with `sh -c` in the repo root, or in the worktree for `worktreeSetup`. They get no input. They have Orbit's environment, plus these when they apply:
 
-What they or your checks write outside a task's owned paths stays in the worktree. Orbit never commits it, and only puts it back if a worker's turn changes it. Gitignore what you can: otherwise the finished task's worktree is kept.
+| Variable | Holds | Events |
+| --- | --- | --- |
+| `ORBIT_EVENT` | The event's name | All |
+| `ORBIT_TASK` | The task's ID, like `T38` | All |
+| `ORBIT_TITLE` | The task's title | All |
+| `ORBIT_BRANCH` | The task's branch | All, but not in a clean checkout |
+| `ORBIT_PR` | The PR's URL | All but `worktreeSetup` |
+| `ORBIT_NOTE` | The task's note, such as why it blocked | All but `worktreeSetup` |
+| `ORBIT_BASE` | The PR's base branch | `postMerge` |
+| `ORBIT_SHA` | The commit at the head of the merged PR | `postMerge` |
 
-On a merge, `postMerge` runs first, then `taskDone`.
+### Setting up a worktree
 
-By default, `postMerge` brings your local copy of the PR's base branch up to origin. It only fast-forwards, and only when that branch is checked out and it has no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged. Untracked files are never stashed. If putting them back conflicts, the branch is still updated, the changes stay in the stash, and the merged task moves to Needs you with a warning. It names the files and the stash and says how to get them back, and it stays until you dismiss it. Orbit says in the chat when it updates the branch, and reloads if its own source changed. Setting `postMerge` to anything, `[]` included, replaces that. The other events have no default.
+A new worktree has no `.env`, installed packages or submodules. Use `worktreeSetup` to add them.
 
-Each command runs with `sh -c` in the repo root (`worktreeSetup`: in the worktree), with no input. It gets Orbit's environment plus these, each when it applies:
+If a command fails, the rest don't run. The task blocks before any agent starts, and shows the command, exit code and last 10 lines of output. A retry runs them all again. Once they've passed, they don't run again in that worktree.
 
-| Variable | Holds |
-| --- | --- |
-| `ORBIT_EVENT` | The event |
-| `ORBIT_TASK` | The task ID, like `T38` |
-| `ORBIT_TITLE` | The task's title |
-| `ORBIT_BRANCH` | The task's branch |
-| `ORBIT_PR` | The PR's URL |
-| `ORBIT_BASE` | The PR's base branch, on `postMerge` only |
-| `ORBIT_SHA` | The merged head sha, on `postMerge` only |
-| `ORBIT_NOTE` | The task's note, such as why it blocked |
+Gitignore what your setup and checks write. Orbit never commits files outside the task's owned paths, but it keeps a finished task's worktree if they're left there.
 
-Hooks run one at a time. Orbit waits for `postMerge` before it cleans up the task, and so does a reload. It doesn't wait for `taskDone` or `taskBlocked`, but a reload waits for every queued hook. Quitting doesn't wait, so queued hooks don't run. There's no timeout: a hook that hangs holds the ones behind it, and a reload. Quit to get out.
+### After a merge
 
-Apart from `worktreeSetup`, a hook never fails or blocks a task. When a command exits non-zero or can't start, the chat shows a red line with the event, command, exit code and last 10 lines of output, and the rest still run. `.orbit/state/log.jsonl` records `hook_started`, then `hook_done` or `hook_failed`.
+With `postMerge` unset, Orbit brings your local copy of the PR's base branch up to date. It does this only when that branch is checked out and has no commits that origin lacks. When it can't update the branch, the chat says why. [Your local branch after a merge](merging.md#your-local-branch-after-a-merge) says what happens to your uncommitted changes. Setting `postMerge` to anything replaces this, and `[]` turns it off. The other events have no default.
+
+### When a hook fails or hangs
+
+`postMerge`, `taskDone` and `taskBlocked` never fail or block a task. If a command fails, the chat shows a red line with the exit code and last 10 lines of output, and the rest still run. `.orbit/state/log.jsonl` records every hook.
+
+These three share one queue and run one at a time, with no time limit. One that hangs holds up the rest:
+
+- **`/reload`** waits for every queued hook, however long it takes.
+- **`/restart`** waits at most 10 seconds for hooks once running turns have finished, then restarts. It has no limit for `worktreeSetup` or `postMerge`, which are part of a build and a merge.
+- **Quitting** doesn't wait, and queued hooks never run. Quit to get out of a hang.
