@@ -721,8 +721,33 @@ test("doctor checks agy and its login when a role uses Antigravity, passes it as
 
     const others = await report("stages:\n  spec:\n    agent: antigravity\n  build:\n    research:\n      agent: antigravity\n    design:\n      agent: antigravity\n    implement:\n      agent: antigravity\n      escalate:\n        agent: antigravity\n");
     for (const label of ["Spec agent", "Research", "Design", "Implement", "Escalate"]) expect(line(others, label), label).toMatchObject({ ok: false, fix: expect.stringContaining("Antigravity can only review") });
-    // With no role on it, doctor says nothing about it.
-    expect((await report("")).filter((c) => c.label.startsWith("Antigravity"))).toEqual([]);
+    // With no role on it, doctor says nothing about it. A comment that names it gives it no role.
+    const antigravity = (checks: Check[]) => checks.filter((c) => c.label.startsWith("Antigravity")).map((c) => c.label);
+    expect(antigravity(await report(""))).toEqual([]);
+    const commented = "# Then put back { agent: antigravity, model: gemini-4-neon }\nstages:\n  review:\n    reviewers:\n      - agent: claude # or agent: antigravity\n";
+    expect(antigravity(await report(commented, { onPath: false, loggedIn: false }))).toEqual([]);
+
+    // Named only in the lifecycle that isn't the default, in any of its places, it's checked.
+    const other = (stages: string) => `defaultLifecycle: feature
+lifecycles:
+  feature:
+    when: New behaviour.
+    stages: [{ kind: spec }, { kind: build }, { kind: review, reviewers: [{ agent: claude }] }, { kind: merge }]
+  bugfix:
+    when: A fix.
+    stages: [{ kind: spec }, ${stages}, { kind: merge }]
+`;
+    for (const stages of [
+      "{ kind: build, agent: antigravity }",
+      "{ kind: build }, { kind: review, reviewers: [{ agent: antigravity }] }",
+      "{ kind: build }, { kind: review, reviewers: [{ agent: claude }], fallback: { agent: antigravity } }",
+      "{ kind: build, escalate: { agent: antigravity } }",
+    ]) expect(antigravity(await report(other(stages))), stages).toEqual(["Antigravity adapter", "Antigravity"]);
+
+    // A workflow that can't be loaded still gets its report, and the config problem.
+    const broken = await report("stages: [\n# agent: antigravity\n");
+    expect(line(broken, "Workflow")).toMatchObject({ ok: false, detail: "isn't valid YAML" });
+    expect(antigravity(broken)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
