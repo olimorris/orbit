@@ -8,8 +8,24 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  static:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 docs/adr/adr.py check
+      - run: bun run typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      # Let every shard finish, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       # Tests make throwaway repos and commit in them.
       GIT_AUTHOR_NAME: ci
@@ -22,6 +38,19 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 docs/adr/adr.py check
-      - run: bun run typecheck
-      - run: bun test --parallel
+      # The timings even out the shards. docs/development.md says how to refresh them.
+      - run: bun test --parallel --shard=${{ matrix.shard }}/4 --timings=test/timings.json
+
+  # The ruleset and Orbit's merge gate need a check with this exact name.
+  # A skipped check counts as passed, so this always runs and tests each result.
+  check:
+    needs: [static, test]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      STATIC: ${{ needs.static.result }}
+      TEST: ${{ needs.test.result }}
+    steps:
+      - run: |
+          echo "static: $STATIC, test: $TEST"
+          [ "$STATIC" = success ] && [ "$TEST" = success ]
