@@ -323,6 +323,8 @@ test("after the orchestrator fails to start, every message gets the reason again
 
 test("a question has no choices over the socket, decide refuses it, and a reply answers it", async () => {
   const { dir, s } = await start();
+  // pump() waits for start-up restoring to end. Until then T1 could be taken for the last run's, and its question posted again under a new ID.
+  await s.runtime.engine.pump();
   await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: ["src/a.ts"], note: "No tests." });
   await s.runtime.engine.askUser("T1", "Which?", ["keep", "remove"]);
   const status = (await remote(dir, "status", [])).out;
