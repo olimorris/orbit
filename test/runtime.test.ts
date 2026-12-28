@@ -2356,3 +2356,20 @@ for (const unset of [false, true]) {
     expect(sharedPlaces(dir)).toEqual(unset ? [] : [{ repo: dir, tasks: ["T1"] }]);
   });
 }
+
+test("Orbit starts while the npm lookup for a newer adapter hangs, and stopping ends the lookup", async () => {
+  const dir = await repo();
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const looked: { pkg: string; signal: AbortSignal }[] = [];
+  const latest = (pkg: string, signal: AbortSignal) => { looked.push({ pkg, signal }); return new Promise<string>(() => {}); };
+  const a = agent();
+  let started = 0;
+  const rt = await startRuntime({ cwd: dir, demo: false, home, adapters: { latest }, agents: { orchestrator: async () => { started++; return a.session; } } });
+  for (let i = 0; i < 400 && !started; i++) await Bun.sleep(25);
+  expect(started).toBe(1);
+  expect(looked).toHaveLength(1);
+  expect(looked[0]!.signal.aborted).toBe(false);
+  rt.stop();
+  expect(looked[0]!.signal.aborted).toBe(true);
+  expect(existsSync(join(home, ".config/orbit/adapters"))).toBe(false);
+});

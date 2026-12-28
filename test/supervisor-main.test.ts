@@ -22,6 +22,8 @@ import { initRepo } from "./repo.ts";
 setDefaultTimeout(60_000);
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+/** The child is a process of its own, so the preload's block on npm doesn't reach it. */
+const noNpm = fileURLToPath(new URL("no-npm.ts", import.meta.url));
 const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(!!f()).toBe(true); };
 
 async function tempRepo() {
@@ -73,7 +75,7 @@ async function serve(source?: string, before?: (dir: string) => Promise<unknown>
   const a = agents();
   const done = supervise({
     repo: dir, args: ["serve"], source, start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
-    command: ["sh", "-c", 'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"', process.execPath, cli, "serve"],
+    command: ["sh", "-c", 'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"', process.execPath, "--preload", noNpm, cli, "serve"],
   });
   repos.push({ dir, done });
   await until(() => runningServe(dir) !== undefined && a.sessions.length);

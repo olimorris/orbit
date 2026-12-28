@@ -115,7 +115,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   const capabilities = new Map<AgentKind, Capability>();
   // An adapter bundled with Orbit is always checked. An agent started from PATH only when a role uses it.
   for (const kind of agentNames.filter((k) => used(k) || spec(k).package)) {
-    const cap = await checkAgent(kind, { exec, repo, used: used(kind), root });
+    const cap = await checkAgent(kind, { exec, repo, used: used(kind), root, home });
     capabilities.set(kind, cap);
     for (const l of cap.lines) add(l.ok, l.label, l.detail, l.fix);
   }
