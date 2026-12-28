@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
-import { App, chatEntries, chatSections, reuseSections } from "../src/tui/app.tsx";
+import { App } from "../src/tui/app.tsx";
+import { chatEntries, chatSections, reuseSections } from "../src/tui/chat-view.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { renderUntil } from "./poll.ts";
 
