@@ -602,26 +602,31 @@ export function editorCommand(home = homedir(), fallback = process.env.EDITOR): 
 const editorProblems = (raw: unknown): string[] =>
   raw === undefined || raw === null || commandWords(raw) ? [] : [`editor is ${JSON.stringify(raw)}. It must be a command, as text or a list of text, so $EDITOR is used.`];
 
-/** Whether a writeFolders entry names a folder in full: absolute, or from the home folder. */
+/** Whether an orchestrator.editableFolders entry names a folder in full: absolute, or from the home folder. */
 const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
 
 /**
- * writeFolders from the personal config only: the folders outside the repo Orbit may write in after a yes (ADR 0041),
- * as written. Read each time it's needed, so a change counts at once. A file that doesn't parse grants nothing.
+ * orchestrator.editableFolders from the personal config only: the folders outside the repo where the orchestrator may
+ * propose file changes, which Orbit writes after a yes (ADR 0041). They're as the user wrote them. Read each time it's
+ * needed, so a change counts at once. A file that doesn't parse grants nothing.
  */
-export function writeFolders(home = homedir()): string[] {
+export function editableFolders(home = homedir()): string[] {
   try {
-    const raw = mySettings(home).writeFolders;
+    const raw = mySettings(home).orchestrator?.editableFolders;
     return Array.isArray(raw) ? raw.filter(isFullFolder) : [];
   } catch { return []; }
 }
 
-/** What's wrong with writeFolders, each as one plain line. */
-function writeFolderProblems(raw: unknown): string[] {
+/** What's wrong with orchestrator.editableFolders, each as one plain line. */
+function editableFolderProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) return ["writeFolders isn't a list, so Orbit can write in no folder outside the repo."];
-  return raw.flatMap((v, i) => (isFullFolder(v) ? [] : [`writeFolders[${i}] is ${JSON.stringify(v)}. It must be a folder that is absolute or starts with ~/, so it's skipped.`]));
+  if (!Array.isArray(raw)) return ["orchestrator.editableFolders isn't a list, so Orbit can write in no folder outside the repo."];
+  return raw.flatMap((v, i) => (isFullFolder(v) ? [] : [`orchestrator.editableFolders[${i}] is ${JSON.stringify(v)}. It must be a folder that is absolute or starts with ~/, so it's skipped.`]));
 }
+
+/** The name orchestrator.editableFolders had in 0.1.0. It grants nothing now, so it's one line whatever it holds. */
+const oldFolderProblems = (raw: unknown): string[] =>
+  raw === undefined ? [] : ["writeFolders is now orchestrator.editableFolders, so it's skipped. Move its folders there."];
 
 /** What's wrong with tui.icons, each as one plain line. */
 function iconProblems(raw: unknown): string[] {
@@ -974,7 +979,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems, ...maxProblems(c.workers)]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...editableFolderProblems(c.orchestrator?.editableFolders), ...oldFolderProblems(c.writeFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
   }
   return found;
 }

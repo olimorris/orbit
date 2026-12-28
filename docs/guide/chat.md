@@ -158,10 +158,10 @@ Stage agents don't get the memory. Facts about a repo go in its [knowledge notes
 
 Ask for something like "put #112 in my demos folder and load it in ai.lua". The chat shows one plan question with every file's full path and diff. Yes writes them all, and anything else writes nothing. There's no task, branch, PR or review.
 
-First list the folders Orbit may write in, with `writeFolders` in your personal `config.json`:
+First list the folders where the orchestrator may propose changes, with `orchestrator.editableFolders` in your personal `config.json`:
 
 ```json
-{ "writeFolders": ["~/.dotfiles", "~/Code/demos"] }
+{ "orchestrator": { "editableFolders": ["~/.dotfiles", "~/Code/demos"] } }
 ```
 
 The default is none. Each folder is absolute or starts with `~/`. Any other entry is skipped, and `orbit doctor` says so. The repo's own config is never read for it, so a repo can't give itself a folder. A change counts at once.

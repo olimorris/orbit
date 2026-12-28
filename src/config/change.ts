@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
+import { isMap } from "./lifecycle.ts";
 import { checkConfig } from "./workflow.ts";
 
 /**
@@ -218,9 +219,19 @@ export async function proposeChange(repo: string, file: unknown, sent: { content
   return { file: target, content, text: lines.join("\n"), options: [YES, NO] };
 }
 
-/** Settings Orbit reads again as it runs. writeFolders and editor count only in the personal file, the one place they're read from. */
+const EDITABLE = "orchestrator.editableFolders";
+
+/** A personal config with orchestrator.editableFolders as a key of its own, since it's live and the rest of orchestrator isn't. */
+function splitFolders(config: Record<string, unknown>): Record<string, unknown> {
+  const { orchestrator, ...others } = config;
+  if (!isMap(orchestrator)) return config;
+  const { editableFolders, ...rest } = orchestrator as Record<string, unknown>;
+  return { ...others, ...(Object.keys(rest).length ? { orchestrator: rest } : {}), [EDITABLE]: editableFolders };
+}
+
+/** Settings Orbit reads again as it runs. orchestrator.editableFolders and editor count only in the personal file, the one place they're read from. */
 const isLive = (file: ConfigFile, key: string) =>
-  (file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget")) || (file === "~/.config/orbit/config.json" && (key === "writeFolders" || key === "editor"));
+  (file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget")) || (file === "~/.config/orbit/config.json" && (key === EDITABLE || key === "editor"));
 
 /** Settings Orbit reads each time it starts a stage agent's session, from either config.json. */
 const isPerSession = (file: ConfigFile, key: string) => file !== ".orbit/workflow.yaml" && (key === "skills" || key === "models" || key === "plugins");
@@ -234,8 +245,11 @@ export function takesEffect(file: ConfigFile, before: string | undefined, after:
   const load = (t: string | undefined): Record<string, unknown> => {
     try { const v = file.endsWith(".yaml") ? parse(t ?? "") : JSON.parse(t ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
   };
-  const a = load(before), b = load(after);
-  const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  const mine = file === "~/.config/orbit/config.json";
+  const [a, b] = [load(before), load(after)].map((c) => (mine ? splitFolders(c) : c)) as [Record<string, unknown>, Record<string, unknown>];
+  // writeFolders is the old name and grants nothing, so taking it out while moving its folders needs no reload.
+  const dead = (k: string) => mine && k === "writeFolders" && !(k in b);
+  const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !dead(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   const live = changed.filter((k) => isLive(file, k));
   const perSession = changed.filter((k) => isPerSession(file, k));
   const later = changed.length > live.length + perSession.length;
