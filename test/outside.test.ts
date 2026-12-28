@@ -20,7 +20,7 @@ for (const [message, from] of outside) {
 }
 
 const own = [
-  "T1 has used 2.0M tokens and its budget is 1.0M. Raise budget.task in .orbit/config.json, then retry. Or drop the task.",
+  "T1 has used 2.0M tokens and its budget is 1.0M. Raise budget.tokensPerTask in .orbit/config.json, then retry. Or drop the task.",
   "Couldn't merge the PR. GraphQL: Pull Request has merge conflicts (mergePullRequest)",
   "Couldn't merge the PR. Pull request #3 is not mergeable: the base branch policy prohibits the merge.",
   "The spec agent is read-only, but HEAD in your checkout moved from abc1234 to def5678 during its turn. This may be your own commit or pull, or a hook. Check it, then retry.",

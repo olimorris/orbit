@@ -1,5 +1,5 @@
 // Whether this machine is short of CPU or memory (ADR 0061), or quiet (ADR 0062). It knows nothing about tasks or checks:
-// it reads, and says which. Only made with holdWhenBusy or workers.maxWhenQuiet set.
+// it reads, and says which. Only made with holdNewWorkWhenMachineBusy or workers.maxAcrossReposWhenQuiet set.
 
 import { cpus } from "node:os";
 import { readFile } from "node:fs/promises";

@@ -430,7 +430,7 @@ test("opening a PR past failing checks from the review card holds it as overrule
   const repo = await remoteRepo();
   const f = fakeForge();
   // The worker's src.txt fails this check every round, so the task stops at a review card.
-  const h = engineWith(repo, { maxRisk: "high" }, f.forge, agents, { done: { checks: ["! test -f src.txt"], criteria: [], docs: [] } });
+  const h = engineWith(repo, { maxRisk: "high" }, f.forge, agents, { done: { checks: ["! test -f src.txt"], criteria: [], docsToKeepCurrent: [] } });
   await approvedTask(h);
   await until(() => h.cards.some((c) => c.id.includes("-review-")));
   expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
@@ -798,7 +798,7 @@ test("only a change under the running Orbit's src/ counts as its own source", as
 
 // Red-green proof reaches the gate from the task's folder
 
-async function withProof(proof: unknown | undefined, workflow = "proof:\n  test: bun test {file}\n  tests: [\"test/**\"]\n") {
+async function withProof(proof: unknown | undefined, workflow = "proof:\n  command: bun test {file}\n  testFiles: [\"test/**\"]\n") {
   const repo = await tmp();
   if (workflow) await Bun.write(join(repo, ".orbit/workflow.yaml"), workflow);
   if (proof !== undefined) await Bun.write(join(repo, ".orbit/state/tasks/T1/proof.json"), JSON.stringify(proof));

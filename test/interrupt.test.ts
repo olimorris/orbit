@@ -256,7 +256,7 @@ test("status().needsYou counts a held PR only once nothing is running, and the l
 test("at hands-off a task over its token budget posts its blocked card at once, and the engine wakes the orchestrator without the decide line", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-interrupt-budget-"));
   await $`git init -q -b main`.cwd(dir);
-  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off", budget: { task: 1000 } }));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off", budget: { tokensPerTask: 1000 } }));
   const store = new TaskStore(dir);
   await store.save({ id: "T1", title: "Old", stage: "build", status: "queued", owned: ["a"], tokens: { implement: { input: 5000, output: 0, cacheRead: 0 } } });
   await store.write("T1", "spec.md", "# Old");

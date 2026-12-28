@@ -59,7 +59,7 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
   const workflow: Workflow = {
     ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" },
     // Passes on the base commit, where there's no a.txt, so a failure is the task's own.
-    done: { checks: ["test -f ok.txt || ! test -f a.txt"], criteria: [], docs: [] },
+    done: { checks: ["test -f ok.txt || ! test -f a.txt"], criteria: [], docsToKeepCurrent: [] },
     reviewers: opts.reviewers ?? [{ agent: "claude", model: "opus" }],
     implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
   };

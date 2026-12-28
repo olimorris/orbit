@@ -65,13 +65,13 @@ test("roadmap defaults to docs/ROADMAP.md, and your own config overrides the tea
 
 test("checks get 15 minutes by default, your own config overrides the team's, and a bad value is ignored", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
-  expect((await loadSettings(repo, home)).checks.minutes).toBe(15);
-  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ checks: { minutes: 30 } }));
-  expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
-  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { minutes: 5 } }));
-  expect((await loadSettings(repo, home)).checks.minutes).toBe(5);
-  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { minutes: "soon" } }));
-  expect((await loadSettings(repo, home)).checks.minutes).toBe(30);
+  expect((await loadSettings(repo, home)).checks.timeoutMinutes).toBe(15);
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ checks: { timeoutMinutes: 30 } }));
+  expect((await loadSettings(repo, home)).checks.timeoutMinutes).toBe(30);
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { timeoutMinutes: 5 } }));
+  expect((await loadSettings(repo, home)).checks.timeoutMinutes).toBe(5);
+  await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ checks: { timeoutMinutes: "soon" } }));
+  expect((await loadSettings(repo, home)).checks.timeoutMinutes).toBe(30);
 });
 
 test("checks run one at a time by default, your own config overrides the team's, and a bad value is ignored", async () => {
@@ -101,19 +101,19 @@ test("keepAwake is on by default, your own config overrides the team's, and a ba
   expect((await loadSettings(repo, home)).keepAwake).toBe(true);
 });
 
-test("workers.sharePaths is on by default, your own config overrides the team's, and a bad value is ignored", async () => {
+test("workers.startOverlappingTasks is on by default, your own config overrides the team's, and a bad value is ignored", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
   const workers = async () => (await loadSettings(repo, home)).workers;
-  expect(await workers()).toEqual({ max: 3, sharePaths: true });
-  await Bun.write(team, JSON.stringify({ workers: { max: 5, sharePaths: "no" } }));
-  expect(await workers()).toEqual({ max: 5, sharePaths: true });
-  await Bun.write(team, JSON.stringify({ workers: { sharePaths: false } }));
-  expect(await workers()).toEqual({ max: 3, sharePaths: false });
-  await Bun.write(mine, JSON.stringify({ workers: { sharePaths: 1 } }));
-  expect((await workers()).sharePaths).toBe(false);
-  await Bun.write(mine, JSON.stringify({ workers: { sharePaths: true } }));
-  expect((await workers()).sharePaths).toBe(true);
+  expect(await workers()).toEqual({ max: 3, startOverlappingTasks: true });
+  await Bun.write(team, JSON.stringify({ workers: { max: 5, startOverlappingTasks: "no" } }));
+  expect(await workers()).toEqual({ max: 5, startOverlappingTasks: true });
+  await Bun.write(team, JSON.stringify({ workers: { startOverlappingTasks: false } }));
+  expect(await workers()).toEqual({ max: 3, startOverlappingTasks: false });
+  await Bun.write(mine, JSON.stringify({ workers: { startOverlappingTasks: 1 } }));
+  expect((await workers()).startOverlappingTasks).toBe(false);
+  await Bun.write(mine, JSON.stringify({ workers: { startOverlappingTasks: true } }));
+  expect((await workers()).startOverlappingTasks).toBe(true);
 });
 
 test("a bad workers.max in either config file gives the default of 3 and is reported", async () => {
@@ -144,7 +144,7 @@ test("a bad workers.max in either config file gives the default of 3 and is repo
   expect(await skipped()).toEqual([]);
 });
 
-for (const key of ["maxAcrossRepos", "maxWhenQuiet"] as const) {
+for (const key of ["maxAcrossRepos", "maxAcrossReposWhenQuiet"] as const) {
   test(`workers.${key} is read from your own config only, and a bad value counts as unset and is reported`, async () => {
     const [repo, home] = await Promise.all([temp(), temp()]);
     const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
@@ -164,23 +164,23 @@ for (const key of ["maxAcrossRepos", "maxWhenQuiet"] as const) {
   });
 }
 
-test("holdWhenBusy is off by default, read from your own config only, and a bad value is off and reported", async () => {
+test("holdNewWorkWhenMachineBusy is off by default, read from your own config only, and a bad value is off and reported", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
-  const on = async () => (await loadSettings(repo, home)).holdWhenBusy;
+  const on = async () => (await loadSettings(repo, home)).holdNewWorkWhenMachineBusy;
   const skipped = async () => (await checkConfig(repo, home)).skipped.map((p) => p.message);
   expect(await on()).toBe(false);
-  await Bun.write(team, JSON.stringify({ holdWhenBusy: true }));
+  await Bun.write(team, JSON.stringify({ holdNewWorkWhenMachineBusy: true }));
   expect(await on()).toBe(false);
   for (const value of [true, false]) {
-    await Bun.write(mine, JSON.stringify({ holdWhenBusy: value }));
+    await Bun.write(mine, JSON.stringify({ holdNewWorkWhenMachineBusy: value }));
     expect(await on()).toBe(value);
     expect(await skipped()).toEqual([]);
   }
   for (const bad of ["true", 1, []]) {
-    await Bun.write(mine, JSON.stringify({ holdWhenBusy: bad }));
+    await Bun.write(mine, JSON.stringify({ holdNewWorkWhenMachineBusy: bad }));
     expect(await on()).toBe(false);
-    expect(await skipped()).toEqual([`~/.config/orbit/config.json: holdWhenBusy is ${JSON.stringify(bad)}. It must be true or false, so it's off.`]);
+    expect(await skipped()).toEqual([`~/.config/orbit/config.json: holdNewWorkWhenMachineBusy is ${JSON.stringify(bad)}. It must be true or false, so it's off.`]);
   }
 });
 
@@ -237,7 +237,7 @@ test("orbit and orbit serve exit 1 with one plain line for an unknown agent", as
 
 test("a badly shaped entry is a chat notice at launch, and Orbit runs without it", async () => {
   const { repo, home } = await setup({
-    workflow: "hooks:\n  postMerge: 3\n  taskDone: [a, 1]\nstages:\n  review:\n    maxReviews: 0\nshared: docs\ndone:\n  docs: README.md\n",
+    workflow: "hooks:\n  postMerge: 3\n  taskDone: [a, 1]\nstages:\n  review:\n    maxReviews: 0\nsharedDocs: docs\ndone:\n  docsToKeepCurrent: README.md\n",
     team: { orchestrator: { mcpServers: [{ url: "http://nameless" }, { name: "empty" }] } },
     mine: { orchestrator: { mcpServers: [{ name: "orbit", url: "http://x" }] } },
   });
@@ -246,7 +246,7 @@ test("a badly shaped entry is a chat notice at launch, and Orbit runs without it
     await rt.ready;
     const bad = rt.model.state.items.flatMap((i) => (i.kind === "notice" && i.tone === "bad" ? [i.text] : []));
     const wanted = [
-      ".orbit/workflow.yaml: hooks.postMerge", ".orbit/workflow.yaml: hooks.taskDone", ".orbit/workflow.yaml: stages.review.maxReviews", ".orbit/workflow.yaml: shared", ".orbit/workflow.yaml: done.docs",
+      ".orbit/workflow.yaml: hooks.postMerge", ".orbit/workflow.yaml: hooks.taskDone", ".orbit/workflow.yaml: stages.review.maxReviews", ".orbit/workflow.yaml: sharedDocs", ".orbit/workflow.yaml: done.docsToKeepCurrent",
       ".orbit/config.json: orchestrator.mcpServers[0]", ".orbit/config.json: orchestrator.mcpServers[1]", "~/.config/orbit/config.json: orchestrator.mcpServers[0]",
     ];
     expect(bad).toHaveLength(wanted.length);
@@ -254,7 +254,7 @@ test("a badly shaped entry is a chat notice at launch, and Orbit runs without it
     expect(bad[0]).toContain("falls back to its default");
   } finally { rt.stop(); }
   const w = await loadWorkflow(repo, home);
-  expect(w).toMatchObject({ maxReviews: 3, shared: defaultWorkflow.shared, done: { docs: [] } });
+  expect(w).toMatchObject({ maxReviews: 3, sharedDocs: defaultWorkflow.sharedDocs, done: { docsToKeepCurrent: [] } });
   expect(w.hooks.postMerge).toBeUndefined();
   expect((await loadSettings(repo, home)).orchestrator.mcpServers).toBeUndefined();
   expect((await checkConfig(repo, home)).unknownAgents).toEqual([]);
@@ -378,14 +378,14 @@ test("stages.review.fallback is one agent ref, and unset when the key is absent"
   expect((await loadWorkflow(set.repo, set.home)).reviewFallback).toEqual({ agent: "codex", model: "gpt", effort: "high" });
 });
 
-test("done.docs is empty by default, keeps only text entries and adds to the paths that never clash", async () => {
+test("done.docsToKeepCurrent is empty by default, keeps only text entries and adds to the paths that never clash", async () => {
   const unset = await setup();
-  expect((await loadWorkflow(unset.repo, unset.home)).done.docs).toEqual([]);
-  const { repo, home } = await setup({ workflow: "done:\n  docs: [README.md, 1]\n" });
+  expect((await loadWorkflow(unset.repo, unset.home)).done.docsToKeepCurrent).toEqual([]);
+  const { repo, home } = await setup({ workflow: "done:\n  docsToKeepCurrent: [README.md, 1]\n" });
   const w = await loadWorkflow(repo, home);
-  expect(w.done.docs).toEqual(["README.md"]);
-  expect(neverClash(w)).toEqual([...defaultWorkflow.shared, "README.md"]);
-  expect((await checkConfig(repo, home)).skipped.map((p) => p.message)).toEqual([".orbit/workflow.yaml: done.docs holds entries that aren't text, so they're skipped."]);
+  expect(w.done.docsToKeepCurrent).toEqual(["README.md"]);
+  expect(neverClash(w)).toEqual([...defaultWorkflow.sharedDocs, "README.md"]);
+  expect((await checkConfig(repo, home)).skipped.map((p) => p.message)).toEqual([".orbit/workflow.yaml: done.docsToKeepCurrent holds entries that aren't text, so they're skipped."]);
 });
 
 const kinds = async (repo: string, home: string) => (await loadWorkflow(repo, home)).lifecycle.map((s) => [s.kind, s.name]);
@@ -464,7 +464,7 @@ lifecycle:
   - kind: merge
     maxRisk: low
     protect: [".github/**", ".orbit/**"]
-    required: [ci]
+    requiredChecks: [ci]
 `;
 test("a written lifecycle is read in order and passes the rules", async () => {
   const { repo, home } = await setup({ workflow: example });
@@ -580,7 +580,7 @@ test("done.checkRetries defaults to 1, keeps 0, and a bad value is skipped with 
 // ADR 0022's named workflow.
 const named = `workflows:
   pr:
-    on: pr
+    target: pr
     post: comment
     steps:
       - name: context
@@ -600,7 +600,7 @@ const named = `workflows:
         instructions:
           skills: [security-review]
   quiet:
-    on: pr
+    target: pr
     steps:
       - kind: review
 `;
@@ -610,7 +610,7 @@ test("a valid workflows: block loads each workflow with its steps in order, and 
   const { workflows } = await loadWorkflow(repo, home);
   expect(Object.keys(workflows)).toEqual(["pr", "quiet"]);
   expect(workflows.pr).toEqual({
-    on: "pr", post: "comment", steps: [
+    target: "pr", post: "comment", steps: [
       { kind: "report", name: "context", agent: "claude", instructions: "Use these skills: code-map.", checks: [] },
       { kind: "report", name: "report", agent: "claude", model: "opus", effort: "high", checks: ["bun run lint"] },
       { kind: "review", name: "security", reviewers: [{ agent: "codex" }], fallback: { agent: "claude" }, maxReviews: 1, instructions: "Use these skills: security-review.", checks: [] },
@@ -634,15 +634,15 @@ test("with no workflows: block there are no workflows", async () => {
 
 const onlyRead = "a named workflow edits and merges nothing, so only report and review steps are allowed.";
 const oneStep = "steps must be a list with at least one step.";
-const steps = (list: string) => `workflows:\n  pr:\n    on: pr\n    steps: ${list}\n`;
+const steps = (list: string) => `workflows:\n  pr:\n    target: pr\n    steps: ${list}\n`;
 const badWorkflows: [string, string, string][] = [
   ["build step", steps("[{ kind: build, name: fix }]"), `workflow "pr" step "fix": ${onlyRead}`],
   ["merge step", steps("[{ kind: merge }]"), `workflow "pr" step "merge": ${onlyRead}`],
   ["not a map", "workflows: [pr]\n", "workflows: must be a map of name to workflow."],
-  ["no on", "workflows:\n  pr:\n    steps: [{ kind: report }]\n", `workflow "pr": on must be pr.`],
-  ["bad on", "workflows:\n  pr:\n    on: push\n    steps: [{ kind: report }]\n", `workflow "pr": on must be pr.`],
+  ["no target", "workflows:\n  pr:\n    steps: [{ kind: report }]\n", `workflow "pr": target must be pr.`],
+  ["bad target", "workflows:\n  pr:\n    target: push\n    steps: [{ kind: report }]\n", `workflow "pr": target must be pr.`],
   ["bad post", steps("[{ kind: report }]") + "    post: approve\n", `workflow "pr": post must be comment, or unset.`],
-  ["no steps", "workflows:\n  pr:\n    on: pr\n", `workflow "pr": ${oneStep}`],
+  ["no steps", "workflows:\n  pr:\n    target: pr\n", `workflow "pr": ${oneStep}`],
   ["empty steps", steps("[]"), `workflow "pr": ${oneStep}`],
   ["unknown kind", steps("[{ kind: spec }]"), `workflow "pr" step "spec": kind must be report or review.`],
   ["no kind or name", steps("[{}]"), `workflow "pr" step 1: kind must be report or review.`],
@@ -766,54 +766,54 @@ test("a workflow that writes only the old owned key ignores it and keeps the def
 
 test("a budget that isn't a number of 0 or more stops launch, naming the file and key", async () => {
   const bad: [string, object, string][] = [
-    ["team", { budget: { task: "2M" } }, `.orbit/config.json: budget.task is "2M". It must be a number of 0 or more.`],
-    ["team", { budget: { task: -1 } }, `.orbit/config.json: budget.task is -1. It must be a number of 0 or more.`],
-    ["team", { budget: { run: -1 } }, `.orbit/config.json: budget.run is -1. It must be a number of 0 or more.`],
-    ["mine", { budget: { task: "2M" } }, `~/.config/orbit/config.json: budget.task is "2M". It must be a number of 0 or more.`],
-    ["mine", { budget: { run: -1 } }, `~/.config/orbit/config.json: budget.run is -1. It must be a number of 0 or more.`],
-    ["team", { budget: 5 }, `.orbit/config.json: budget is 5. It must be an object with task and run, each a number of 0 or more.`],
+    ["team", { budget: { tokensPerTask: "2M" } }, `.orbit/config.json: budget.tokensPerTask is "2M". It must be a number of 0 or more.`],
+    ["team", { budget: { tokensPerTask: -1 } }, `.orbit/config.json: budget.tokensPerTask is -1. It must be a number of 0 or more.`],
+    ["team", { budget: { totalTokens: -1 } }, `.orbit/config.json: budget.totalTokens is -1. It must be a number of 0 or more.`],
+    ["mine", { budget: { tokensPerTask: "2M" } }, `~/.config/orbit/config.json: budget.tokensPerTask is "2M". It must be a number of 0 or more.`],
+    ["mine", { budget: { totalTokens: -1 } }, `~/.config/orbit/config.json: budget.totalTokens is -1. It must be a number of 0 or more.`],
+    ["team", { budget: 5 }, `.orbit/config.json: budget is 5. It must be an object with tokensPerTask and totalTokens, each a number of 0 or more.`],
   ];
   for (const [who, cfg, message] of bad) {
     const { repo, home } = await setup({ [who === "team" ? "team" : "mine"]: cfg });
     expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message)).toEqual([message]);
   }
-  for (const budget of [{ task: 2000000 }, { task: 0, run: 5 }, undefined]) {
+  for (const budget of [{ tokensPerTask: 2000000 }, { tokensPerTask: 0, totalTokens: 5 }, undefined]) {
     const { repo, home } = await setup({ team: budget ? { budget } : {} });
     expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
   }
 });
 
 test("a personal budget layers over the team's", async () => {
-  const { repo, home } = await setup({ team: { budget: { task: 1, run: 2 } }, mine: { budget: { task: 3 } } });
-  expect((await loadSettings(repo, home)).budget).toEqual({ task: 3, run: 2 });
+  const { repo, home } = await setup({ team: { budget: { tokensPerTask: 1, totalTokens: 2 } }, mine: { budget: { tokensPerTask: 3 } } });
+  expect((await loadSettings(repo, home)).budget).toEqual({ tokensPerTask: 3, totalTokens: 2 });
 });
 
-test("orchestrator.useRelevantSkills is off by default, loads from either file with the personal one winning, and a bad value is off and skipped", async () => {
+test("orchestrator.pickSkillsForTasks is off by default, loads from either file with the personal one winning, and a bad value is off and skipped", async () => {
   const at = async (files: { team?: object; mine?: object }) => {
     const { repo, home } = await setup(files);
-    return { on: (await loadSettings(repo, home)).orchestrator.useRelevantSkills ?? false, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
+    return { on: (await loadSettings(repo, home)).orchestrator.pickSkillsForTasks ?? false, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
   };
-  const set = (useRelevantSkills: unknown) => ({ orchestrator: { useRelevantSkills } });
+  const set = (pickSkillsForTasks: unknown) => ({ orchestrator: { pickSkillsForTasks } });
   expect(await at({})).toEqual({ on: false, skipped: [] });
   expect(await at({ team: set(true) })).toEqual({ on: true, skipped: [] });
   expect(await at({ mine: set(true) })).toEqual({ on: true, skipped: [] });
   expect(await at({ team: set(true), mine: set(false) })).toEqual({ on: false, skipped: [] });
   expect(await at({ team: set(false), mine: set(true) })).toEqual({ on: true, skipped: [] });
-  expect(await at({ mine: set("yes") })).toEqual({ on: false, skipped: ["~/.config/orbit/config.json: orchestrator.useRelevantSkills isn't true or false, so it's off."] });
+  expect(await at({ mine: set("yes") })).toEqual({ on: false, skipped: ["~/.config/orbit/config.json: orchestrator.pickSkillsForTasks isn't true or false, so it's off."] });
 });
 
-test("orchestrator.compactAt loads from either file with the personal one winning, 0 is off, and a bad value is skipped", async () => {
+test("orchestrator.compactAtTokens loads from either file with the personal one winning, 0 is off, and a bad value is skipped", async () => {
   const at = async (files: { team?: object; mine?: object }) => {
     const { repo, home } = await setup(files);
-    return { value: (await loadSettings(repo, home)).orchestrator.compactAt, skipped: (await checkConfig(repo, home)).skipped };
+    return { value: (await loadSettings(repo, home)).orchestrator.compactAtTokens, skipped: (await checkConfig(repo, home)).skipped };
   };
   expect(await at({})).toEqual({ value: 120000, skipped: [] });
-  expect((await at({ team: { orchestrator: { compactAt: 50000 } } })).value).toBe(50000);
-  expect((await at({ team: { orchestrator: { compactAt: 50000 } }, mine: { orchestrator: { compactAt: 0 } } })).value).toBe(0);
+  expect((await at({ team: { orchestrator: { compactAtTokens: 50000 } } })).value).toBe(50000);
+  expect((await at({ team: { orchestrator: { compactAtTokens: 50000 } }, mine: { orchestrator: { compactAtTokens: 0 } } })).value).toBe(0);
   for (const bad of [-1, 1.5, "20k"]) {
-    const got = await at({ mine: { orchestrator: { compactAt: bad } } });
+    const got = await at({ mine: { orchestrator: { compactAtTokens: bad } } });
     expect(got.value).toBe(120000);
-    expect(got.skipped.map((p) => p.message)).toEqual([`~/.config/orbit/config.json: orchestrator.compactAt is ${JSON.stringify(bad)}. It must be a whole number of 0 or more, so the default 120000 applies.`]);
+    expect(got.skipped.map((p) => p.message)).toEqual([`~/.config/orbit/config.json: orchestrator.compactAtTokens is ${JSON.stringify(bad)}. It must be a whole number of 0 or more, so the default 120000 applies.`]);
   }
 });
 
@@ -855,13 +855,13 @@ test("a skills entry with no name or roles that isn't a list is skipped, and an 
   expect(said[3]).toContain("~/.config/orbit/config.json: skills isn't a list");
 });
 
-test("models entries merge by agent and model, the personal one winning, and match the model exactly", async () => {
+test("modelSkills entries merge by agent and model, the personal one winning, and match the model exactly", async () => {
   const { repo, home } = await setup({
-    team: { models: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "codex", model: "haiku", skills: ["codex"] }, { agent: "claude", model: "sonnet", skills: ["off"] }] },
-    mine: { models: [{ agent: "claude", model: "haiku", skills: ["mine", "mine", "tdd"] }, { agent: "claude", model: "sonnet", skills: [] }] },
+    team: { modelSkills: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "codex", model: "haiku", skills: ["codex"] }, { agent: "claude", model: "sonnet", skills: ["off"] }] },
+    mine: { modelSkills: [{ agent: "claude", model: "haiku", skills: ["mine", "mine", "tdd"] }, { agent: "claude", model: "sonnet", skills: [] }] },
   });
   const rules = loadModelRules(repo, home);
-  expect((await loadSettings(repo, home)).models).toEqual(rules);
+  expect((await loadSettings(repo, home)).modelSkills).toEqual(rules);
   expect(modelSkills(rules, { agent: "claude", model: "haiku" })).toEqual(["mine", "tdd"]);
   expect(modelSkills(rules, { agent: "codex", model: "haiku" })).toEqual(["codex"]);
   expect(modelSkills(rules, { agent: "claude", model: "sonnet" })).toEqual([]);
@@ -873,19 +873,19 @@ test("models entries merge by agent and model, the personal one winning, and mat
   expect(modelSkills(loadModelRules(repo, home), { agent: "claude", model: "haiku" })).toEqual(["team"]);
 });
 
-test("a bad models entry is skipped with a warning, and the rest count", async () => {
+test("a bad modelSkills entry is skipped with a warning, and the rest count", async () => {
   const { repo, home } = await setup({
-    team: { models: [{ model: "haiku", skills: ["a"] }, { agent: "aider", model: "m", skills: ["a"] }, { agent: "claude", skills: ["a"] }, { agent: "claude", model: "opus", skills: "a" }, { agent: "claude", model: "haiku", skills: ["a", 3] }] },
-    mine: { models: {} },
+    team: { modelSkills: [{ model: "haiku", skills: ["a"] }, { agent: "aider", model: "m", skills: ["a"] }, { agent: "claude", skills: ["a"] }, { agent: "claude", model: "opus", skills: "a" }, { agent: "claude", model: "haiku", skills: ["a", 3] }] },
+    mine: { modelSkills: {} },
   });
   expect(loadModelRules(repo, home)).toEqual([{ agent: "claude", model: "haiku", skills: ["a"] }]);
   expect((await checkConfig(repo, home)).skipped.map((s) => s.message)).toEqual([
-    ".orbit/config.json: models[0] is skipped: it has no agent.",
-    '.orbit/config.json: models[1] is skipped: Orbit doesn\'t run the agent "aider".',
-    ".orbit/config.json: models[2] (claude) is skipped: it has no model.",
-    ".orbit/config.json: models[3] (claude/opus) is skipped: skills isn't a list.",
-    ".orbit/config.json: models[4] (claude/haiku) has skills that aren't names, so they're ignored.",
-    "~/.config/orbit/config.json: models isn't a list, so it's skipped.",
+    ".orbit/config.json: modelSkills[0] is skipped: it has no agent.",
+    '.orbit/config.json: modelSkills[1] is skipped: Orbit doesn\'t run the agent "aider".',
+    ".orbit/config.json: modelSkills[2] (claude) is skipped: it has no model.",
+    ".orbit/config.json: modelSkills[3] (claude/opus) is skipped: skills isn't a list.",
+    ".orbit/config.json: modelSkills[4] (claude/haiku) has skills that aren't names, so they're ignored.",
+    "~/.config/orbit/config.json: modelSkills isn't a list, so it's skipped.",
   ]);
 });
 
@@ -929,7 +929,7 @@ test("an unknown key under instructions.rules is left out of the prompt and repo
 
   const named = await setup({ workflow: JSON.stringify({
     lifecycles: { quick: { when: "small", stages: list } }, defaultLifecycle: "quick",
-    workflows: { pr: { on: "pr", steps: [{ kind: "review", instructions: bad }] } },
+    workflows: { pr: { target: "pr", steps: [{ kind: "review", instructions: bad }] } },
   }) });
   const loadedNamed = await loadWorkflow(named.repo, named.home);
   expect([loadedNamed.spec.instructions, (loadedNamed.workflows!.pr!.steps[0] as { instructions?: string }).instructions]).toEqual([loaded, loaded]);

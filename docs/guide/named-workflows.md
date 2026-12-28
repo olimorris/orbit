@@ -20,7 +20,7 @@ Saved to .orbit/state/runs/<id>.json
 ```yaml
 workflows:
   pr:
-    on: pr
+    target: pr
     steps:
       - name: context
         kind: report
@@ -37,7 +37,7 @@ workflows:
 
 | Key | Values |
 | --- | --- |
-| `on` | `pr`, required |
+| `target` | `pr`, required |
 | `post` | `comment`, to [post the result on the PR](#posting-the-result), or unset (the default) |
 | `steps` | A list with at least one step |
 | A step's `kind` | `report` or `review` |
@@ -56,7 +56,7 @@ It runs in the foreground, with no TUI or `orbit serve`. The result goes to stdo
 - **Agents run in your checkout, read-only.** So the PR can't change the config or skills that review it. If a file or HEAD there changes during a step, even by you, the run stops.
 - **Checks** run in the PR's worktree once the step's agents finish. A failing one stops the run. Nothing is installed there and `worktreeSetup` doesn't run, so a check installs what it needs.
 - **Forks.** Checks run the PR's code, so Orbit refuses to run a workflow with checks on a PR from a fork.
-- **Budget and halt.** A run spends from `budget.run`. It won't start when that's spent or Orbit is halted. `orbit halt` also stops a run part way, and a spent budget stops it before the next step.
+- **Budget and halt.** A run spends from `budget.totalTokens`. It won't start when that's spent or Orbit is halted. `orbit halt` also stops a run part way, and a spent budget stops it before the next step.
 - **The saved file** has the PR, each step's result, checks and tokens, and the exit code. A run that stops early saves the steps that ran.
 
 | Exit code | When |
@@ -72,7 +72,7 @@ Add `post: comment`:
 ```yaml
 workflows:
   pr:
-    on: pr
+    target: pr
     post: comment
     steps:
       - kind: review

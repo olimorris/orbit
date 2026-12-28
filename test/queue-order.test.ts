@@ -15,7 +15,7 @@ setUpQueue();
 
 test("opening a PR past failed checks commits the worker's changes first", async () => {
   const repo = await repoWith();
-  const h = harness(repo, {}, { workflow: { done: { checks: ["! test -f T1.txt"], criteria: [], docs: [] } } });
+  const h = harness(repo, {}, { workflow: { done: { checks: ["! test -f T1.txt"], criteria: [], docsToKeepCurrent: [] } } });
   const t = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.cards.some((c) => c.id.includes("-review-")));
   const saved = (await h.store.load(t.id))!;
@@ -193,16 +193,16 @@ test("prioritise refuses a task that's finished or unknown", async () => {
   await expect(h.engine.prioritise("T1")).rejects.toThrow("already done");
 });
 
-// workers.sharePaths: a worker that would sit idle takes a task that shares paths with a running one.
+// workers.startOverlappingTasks: a worker that would sit idle takes a task that shares paths with a running one.
 
 const workersOf = (h: ReturnType<typeof harness>) => h.seen.filter((s) => s.role === "worker").map((s) => s.task);
 const building = (h: ReturnType<typeof harness>, id: string) => until(() => workersOf(h).includes(id));
 const queuedUp = (h: ReturnType<typeof harness>, ...ids: string[]) => until(() => ids.every((id) => h.status(id) === "queued" && !!h.tasks.get(id)?.note));
 
-test("with sharePaths, a free worker takes a task that shares paths with a running one, and nobody is asked", async () => {
+test("with startOverlappingTasks, a free worker takes a task that shares paths with a running one, and nobody is asked", async () => {
   const repo = await repoWith();
   const t1 = gate();
-  const h = harness(repo, { hold: { T1: t1.p } }, { sharePaths: true });
+  const h = harness(repo, { hold: { T1: t1.p } }, { startOverlappingTasks: true });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
   await building(h, "T1");
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "x"] });
@@ -214,10 +214,10 @@ test("with sharePaths, a free worker takes a task that shares paths with a runni
   await until(() => h.status("T1") === "done" && h.status("T2") === "done");
 });
 
-test("with sharePaths, a task that shares no paths takes the one free worker before a prioritised one that does", async () => {
+test("with startOverlappingTasks, a task that shares no paths takes the one free worker before a prioritised one that does", async () => {
   const repo = await repoWith();
   const [t1, t2, t4] = [gate(), gate(), gate()];
-  const h = harness(repo, { hold: { T1: t1.p, T2: t2.p, T4: t4.p } }, { workers: 2, sharePaths: true });
+  const h = harness(repo, { hold: { T1: t1.p, T2: t2.p, T4: t4.p } }, { workers: 2, startOverlappingTasks: true });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt"] });
   await until(() => ["T1", "T2"].every((id) => workersOf(h).includes(id)));
@@ -240,10 +240,10 @@ test("with sharePaths, a task that shares no paths takes the one free worker bef
   expect(h.notes.filter((n) => n.includes("same paths"))).toEqual([]);
 });
 
-test("with sharePaths, the prioritised one of two tasks that share paths gets the next free worker", async () => {
+test("with startOverlappingTasks, the prioritised one of two tasks that share paths gets the next free worker", async () => {
   const repo = await repoWith();
   const [t1, t2, t4] = [gate(), gate(), gate()];
-  const h = harness(repo, { hold: { T1: t1.p, T2: t2.p, T4: t4.p } }, { workers: 2, sharePaths: true });
+  const h = harness(repo, { hold: { T1: t1.p, T2: t2.p, T4: t4.p } }, { workers: 2, startOverlappingTasks: true });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt"] });
   await until(() => ["T1", "T2"].every((id) => workersOf(h).includes(id)));
@@ -261,11 +261,11 @@ test("with sharePaths, the prioritised one of two tasks that share paths gets th
   await until(() => ["T1", "T3", "T4"].every((id) => h.status(id) === "done"));
 });
 
-test("with sharePaths, a task still waits for its after tasks, halt and the budget", async () => {
+test("with startOverlappingTasks, a task still waits for its after tasks, halt and the budget", async () => {
   const repo = await repoWith();
   const t1 = gate();
-  const budget = { run: 1_000_000 };
-  const h = harness(repo, { hold: { T1: t1.p } }, { sharePaths: true, budget });
+  const budget = { totalTokens: 1_000_000 };
+  const h = harness(repo, { hold: { T1: t1.p } }, { startOverlappingTasks: true, budget });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
   await building(h, "T1");
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "x"], after: ["T1"] });
@@ -276,10 +276,10 @@ test("with sharePaths, a task still waits for its after tasks, halt and the budg
   expect(await h.engine.pump("T3")).toBe(false);
   expect(h.tasks.get("T3")!.note).toContain("orbit halt is on");
   lift(repo);
-  budget.run = 0;
+  budget.totalTokens = 0;
   expect(await h.engine.pump("T3")).toBe(false);
   expect(h.tasks.get("T3")!.note).toBe("Waiting: the run's token budget is spent.");
-  budget.run = 1_000_000;
+  budget.totalTokens = 1_000_000;
   expect(await h.engine.pump("T3")).toBe(true);
   await building(h, "T3");
   expect(workersOf(h)).toEqual(["T1", "T3"]);
@@ -301,7 +301,7 @@ test("two tasks that change the same file at once: the later one's worker resolv
     work: async ({ task, prompt, cwd }) => {
       await Bun.write(join(cwd, "README.md"), prompt.includes("Orbit is rebasing") ? "one\ntwo\n" : task === "T1" ? "one\n" : "two\n");
     },
-  }, { sharePaths: true, forge: f.forge, workflow: { done: { checks: [`(tr '\\n' ' ' < README.md; echo) >> ${ran}`], criteria: [], docs: [] } } });
+  }, { startOverlappingTasks: true, forge: f.forge, workflow: { done: { checks: [`(tr '\\n' ' ' < README.md; echo) >> ${ran}`], criteria: [], docsToKeepCurrent: [] } } });
   await h.engine.createTask({ title: "One", brief: "a", owned: ["README.md"] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: ["README.md"] });
   // Both workers are held mid-turn, so both being there means they build at once.
@@ -378,16 +378,16 @@ test("a refused command declines rather than cancelling the turn", () => {
 // Shared docs.
 
 test("tasks that share only GLOSSARY.md run at once", () => {
-  expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/b.ts", "GLOSSARY.md"], defaultWorkflow.shared)).toBe(false);
+  expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/b.ts", "GLOSSARY.md"], defaultWorkflow.sharedDocs)).toBe(false);
   expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/a.ts"], ["GLOSSARY.md"])).toBe(true);
   expect(overlaps(["src/a.ts", "docs/GLOSSARY.md"], ["src/b.ts", "docs/GLOSSARY.md"], ["docs/GLOSSARY.md"])).toBe(false);
   expect(overlaps(["GLOSSARY.md"], ["GLOSSARY.md"])).toBe(true);
 });
 
-test("every task owns done.docs, and two tasks sharing only one run at once", async () => {
+test("every task owns done.docsToKeepCurrent, and two tasks sharing only one run at once", async () => {
   const repo = await repoWith();
   const hold = gate();
-  const h = harness(repo, { hold: { T1: hold.p, T2: hold.p } }, { workflow: { done: { checks: [], criteria: [], docs: ["README.md"] } } });
+  const h = harness(repo, { hold: { T1: hold.p, T2: hold.p } }, { workflow: { done: { checks: [], criteria: [], docsToKeepCurrent: ["README.md"] } } });
   const a = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   const b = await h.engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt", "./README.md"] });
   expect(a.owned).toEqual(["T1.txt", "README.md"]);

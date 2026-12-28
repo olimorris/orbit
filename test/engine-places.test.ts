@@ -88,7 +88,7 @@ for (const [what, max, workers] of [["set", 2, 3], ["unset", undefined, 0]] as c
     const [go, order] = [join(shared, "go"), join(shared, "order")];
     const repos = await Promise.all([repoWith(3), repoWith(3), repoWith(3)]);
     const all = repos.map((repo, i) => {
-      const options: OrbitOptions = { home, repo, name: "abc"[i]!, max, maxWhenQuiet: 3, workers, together: 3, go, order };
+      const options: OrbitOptions = { home, repo, name: "abc"[i]!, max, maxAcrossReposWhenQuiet: 3, workers, together: 3, go, order };
       const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/orbit.ts"), JSON.stringify(options)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
       onTestFinished(() => p.kill("SIGKILL"));
       return p;

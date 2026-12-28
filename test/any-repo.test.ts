@@ -26,8 +26,8 @@ async function instructions(files: Record<string, string> = {}) {
 
 test("the orchestrator is told the repo's own shared docs", async () => {
   expect(await instructions()).toContain("Shared docs, GLOSSARY.md, never make tasks wait");
-  expect(await instructions({ ".orbit/workflow.yaml": "shared: [docs/API.md, CHANGELOG.md]\n" })).toContain("Shared docs, docs/API.md, CHANGELOG.md, never");
-  const none = await instructions({ ".orbit/workflow.yaml": "shared: []\n" });
+  expect(await instructions({ ".orbit/workflow.yaml": "sharedDocs: [docs/API.md, CHANGELOG.md]\n" })).toContain("Shared docs, docs/API.md, CHANGELOG.md, never");
+  const none = await instructions({ ".orbit/workflow.yaml": "sharedDocs: []\n" });
   expect(none).not.toMatch(/shared docs/i);
   expect(none).not.toContain("{{");
 });

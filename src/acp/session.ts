@@ -487,9 +487,9 @@ const chooseEffort = (session: LiveSession, kind: AgentKind, effort: string) =>
 
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
   // Fails closed, before anything is spawned.
-  if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.`);
+  if (opts.agentMcp && !keepsAgentMcp(kind)) throw new Error(`${kind} can't keep its own MCP servers. Turn off orchestrator.useAgentsOwnMcpServers or switch agent.`);
   if (!isAgent(kind)) throw new Error(`Orbit doesn't run the agent "${kind}".`);
-  if (Array.isArray(opts.skills) && opts.skills.length && !filtersSkills(kind)) throw new Error(`${kind} can only keep all its skills or none, so it can't be limited to ${opts.skills.map((n) => `"${n}"`).join(", ")}. Take ${opts.skills.length === 1 ? "that skill" : "those skills"} out of the \`skills\` list for this role, its stage's instructions.skills or its model's entry in \`models\`, or give the role another agent or model.`);
+  if (Array.isArray(opts.skills) && opts.skills.length && !filtersSkills(kind)) throw new Error(`${kind} can only keep all its skills or none, so it can't be limited to ${opts.skills.map((n) => `"${n}"`).join(", ")}. Take ${opts.skills.length === 1 ? "that skill" : "those skills"} out of the \`skills\` list for this role, its stage's instructions.skills or its model's entry in \`modelSkills\`, or give the role another agent or model.`);
   if (opts.plugins?.length && !loadsPlugins(kind)) throw new Error(`${kind} can't load Claude Code plugins, so it can't run a role that has ${opts.plugins.map((n) => `"${n}"`).join(", ")} on. Take the role off ${opts.plugins.length === 1 ? "that entry" : "those entries"} in \`plugins\` in config.json, or give the role another agent.`);
   const agent = spec(kind);
   // An agent with neither a hook nor a sandbox can't be kept to its owned paths.

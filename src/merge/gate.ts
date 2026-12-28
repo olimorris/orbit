@@ -7,7 +7,7 @@ export type Risk = "low" | "medium" | "high";
 export type MaxRisk = Risk | "none";
 const RISKS: Risk[] = ["low", "medium", "high"];
 
-/** The `merge:` block of .orbit/workflow.yaml. */
+/** The `merge:` block of .orbit/workflow.yaml. A task saves it in task.json, so cooldown and required keep the names those files have (ADR 0063). */
 export type MergeConfig = {
   /** The highest risk Orbit merges by itself. "none" means you merge every PR. */
   maxRisk: MaxRisk;
@@ -16,9 +16,9 @@ export type MergeConfig = {
   maxLines?: number;
   /** The most files a PR may change. Unset, there's no limit. */
   maxFiles?: number;
-  /** Minutes Orbit waits after a merge before the next one. */
+  /** cooldownMinutes: minutes Orbit waits after a merge before the next one. */
   cooldown: number;
-  /** Checks that must pass. Unset, they're read from GitHub's rules for the base branch. */
+  /** requiredChecks: checks that must pass. Unset, they're read from GitHub's rules for the base branch. */
   required?: string[];
   /** Times Orbit reruns a failed check on a PR's head before sending the task back. 0 means no rerun. */
   checkRetries: number;
@@ -59,9 +59,9 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     return n instanceof Error ? new Error(`${n.message}, or none for no limit`) : n;
   };
   const maxLines = limit("maxLines"), maxFiles = limit("maxFiles"), checkRetries = count("checkRetries", 0);
-  const cooldown = m.cooldown === undefined ? base.cooldown : m.cooldown;
+  const cooldown = m.cooldownMinutes === undefined ? base.cooldown : m.cooldownMinutes;
   for (const v of [maxLines, maxFiles, checkRetries]) if (v instanceof Error) return bad(v.message);
-  if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldown must be a number of minutes, 0 or more");
+  if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldownMinutes must be a number of minutes, 0 or more");
   const list = (key: string): string[] | undefined | Error => {
     const v = m[key];
     if (v === undefined) return undefined;
@@ -70,7 +70,7 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
   if (m.withoutReview !== undefined && typeof m.withoutReview !== "boolean") return bad("merge.withoutReview must be true or false");
   const reviewBot = m.reviewBot === undefined ? undefined : parseReviewBot(m.reviewBot);
   if (typeof reviewBot === "string") return bad(reviewBot);
-  const protect = list("protect"), required = list("required");
+  const protect = list("protect"), required = list("requiredChecks");
   for (const v of [protect, required]) if (v instanceof Error) return bad(v.message);
   return {
     ...base,
@@ -255,8 +255,8 @@ export function reasonText(r: Reason): string {
     case "overruled": return r.note;
     case "no-review": return "no reviewer gave a verdict on it";
     case "max-risk": return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
-    case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.required to name the checks)";
-    case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.required, or require one in the repo's rules)";
+    case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.requiredChecks to name the checks)";
+    case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.requiredChecks, or require one in the repo's rules)";
     case "missing-checks": return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
     case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");
     case "failed-checks": return checkList(r.checks, "failed", "failed");
@@ -276,7 +276,7 @@ export function reasonText(r: Reason): string {
     case "lines-uncounted": return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;
     case "max-files": return `it changes ${r.files} files (merge.maxFiles is ${r.max})`;
     case "merges-unreadable": return "the record of Orbit's merges (.orbit/state/merges.jsonl) couldn't be read";
-    case "cooldown": return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldown is ${r.minutes})`;
+    case "cooldown": return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldownMinutes is ${r.minutes})`;
   }
 }
 
@@ -292,8 +292,8 @@ export function tryText(r: Reason): string {
     case "overruled": return "Read the PR and anything under Not re-reviewed before you merge it.";
     case "no-review": return "Review the PR yourself before you merge it.";
     case "max-risk": return "Read the PR closely before you merge it.";
-    case "required-unreadable": return "Look at the PR's checks on GitHub yourself, or set merge.required to name them.";
-    case "no-required-checks": return "Test the PR yourself, or set merge.required so later PRs are checked.";
+    case "required-unreadable": return "Look at the PR's checks on GitHub yourself, or set merge.requiredChecks to name them.";
+    case "no-required-checks": return "Test the PR yourself, or set merge.requiredChecks so later PRs are checked.";
     case "missing-checks": return `See on GitHub why ${andList(r.checks)} didn't run, or reply to have the task sent back.`;
     case "pending-checks": return `Wait for ${andList(r.checks)} to finish on GitHub, then merge it.`;
     case "failed-checks": return `Rerun ${andList(r.checks)} on GitHub, or reply to have the task sent back.`;

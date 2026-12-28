@@ -340,7 +340,7 @@ test("a failed red-green proof gives the worker a fix round with the reason, and
   const prompts: string[] = [];
   const thread: string[] = [];
   // The test is src/a.ts. It passes only where src/b.ts exists, so the first turn's branch fails it and the base always does.
-  const proof = { test: "test -f src/b.ts || { echo '(fail) needs b'; exit 1; } #{file}", tests: ["src/a.ts"], exempt: [] };
+  const proof = { command: "test -f src/b.ts || { echo '(fail) needs b'; exit 1; } #{file}", testFiles: ["src/a.ts"], exemptCommitTypes: [] };
   const h = harness(repo, fakeAgents({ write: (p) => { prompts.push(p); return prompts.length === 1 ? ["src/a.ts"] : ["src/a.ts", "src/b.ts"]; } }), 3, undefined, { advance: "auto" }, offline, thread, { proof });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => h.tasks.get("T1")?.status === "done");

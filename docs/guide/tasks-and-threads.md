@@ -183,7 +183,7 @@ If you approve a PR while it's being rebased, it merges once the rebase ends. If
 
 ## Order, notes and waivers
 
-**Order.** Queued tasks start in ID order, as workers come free. Tasks that share owned paths with a running one go after those that don't. If two change the same lines, the later one is rebased and its worker resolves the conflict, which costs tokens. With [`workers.sharePaths`](configuration.md#settings) off, a task waits until its paths are free. Ask the orchestrator to put a task first and it goes ahead of the others, but it still waits for a free worker and the tasks it builds on. After a reload or restart, tasks that were already under way start before the rest.
+**Order.** Queued tasks start in ID order, as workers come free. Tasks that share owned paths with a running one go after those that don't. If two change the same lines, the later one is rebased and its worker resolves the conflict, which costs tokens. With [`workers.startOverlappingTasks`](configuration.md#settings) off, a task waits until its paths are free. Ask the orchestrator to put a task first and it goes ahead of the others, but it still waits for a free worker and the tasks it builds on. After a reload or restart, tasks that were already under way start before the rest.
 
 **Notes.** Agents save what they learn about the repo in `.orbit/state/knowledge/`, and later tasks read it. How you like to work goes in the orchestrator's [memory](chat.md#memory) instead.
 

@@ -290,7 +290,7 @@ const written = `lifecycle:
     reviewers: [{ agent: claude, model: judge }]
   - kind: merge
     maxRisk: low
-    required: [ci]
+    requiredChecks: [ci]
 `;
 
 test("a written lifecycle: runs one task from spec to the merge gate", async () => {
@@ -399,7 +399,7 @@ lifecycles:
       - { kind: spec, advance: auto }
       - { kind: build, model: small }
       - { kind: review, reviewers: [{ agent: claude, model: judge }] }
-      - { kind: merge, maxRisk: low, required: [ci] }
+      - { kind: merge, maxRisk: low, requiredChecks: [ci] }
 `;
 
 test("two lifecycles run end to end: a task with no name gets the default, and each merges on its own policy", async () => {

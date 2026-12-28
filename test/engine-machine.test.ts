@@ -1,4 +1,4 @@
-// The queue and checks of an engine on a machine that's short of memory or CPU (holdWhenBusy, ADR 0061).
+// The queue and checks of an engine on a machine that's short of memory or CPU (holdNewWorkWhenMachineBusy, ADR 0061).
 import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

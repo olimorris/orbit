@@ -7,12 +7,18 @@ import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
 import { flushLog } from "../src/log.ts";
+import * as runtime from "../src/runtime.ts";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
 
 skipOriginCheck();
+
+// serve takes no home, and your own config would add its warnings to the chat.
+const { startRuntime } = runtime;
+const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+spyOn(runtime, "startRuntime").mockImplementation((o) => startRuntime({ home, ...o }));
 
 // A spec agent that drafts "SPEC", a spec agent that never finishes, and an orchestrator that echoes.
 const drafts: StartAgent = async (o) => ({ async prompt() { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });

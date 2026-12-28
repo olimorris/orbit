@@ -111,7 +111,7 @@ function failedChecks(result: Attempt): { checks: string[]; head: string } | und
 export class MergeStage {
   /** How each task's merge got where it is, so a worker's turn in its rebase can be carried on after a reload. */
   private flows = new Map<string, MergeFlow>();
-  /** When this run began. merge.cooldown counts the gate's merges since. */
+  /** When this run began. merge.cooldownMinutes counts the gate's merges since. */
   private runStart = Date.now();
   /** Merges run one at a time, so two PRs finishing together can't both pass the cooldown. */
   private merging: Promise<unknown> = Promise.resolve();

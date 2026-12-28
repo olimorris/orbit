@@ -8,7 +8,7 @@ import { setUpEngine, until, tempRepo, fakeAgents, harness } from "./fixtures/en
 setUpEngine();
 
 test("with a task budget, an agent that reports no usage gets one notice across its turns", async () => {
-  const h = harness(await tempRepo(), fakeAgents({ write: ["src/a.ts"] }), 3, { task: 1_000_000 });
+  const h = harness(await tempRepo(), fakeAgents({ write: ["src/a.ts"] }), 3, { tokensPerTask: 1_000_000 });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await h.reach("T1", "done");
@@ -16,7 +16,7 @@ test("with a task budget, an agent that reports no usage gets one notice across 
 });
 
 test("with no budget, or with usage reported, there's no notice about tokens", async () => {
-  for (const [tokens, budget] of [[0, {}], [5, { task: 1_000_000 }]] as const) {
+  for (const [tokens, budget] of [[0, {}], [5, { tokensPerTask: 1_000_000 }]] as const) {
     const base = fakeAgents({ write: ["src/a.ts"] });
     const agents: StartAgent = async (o) => {
       const s = await base(o);
@@ -49,7 +49,7 @@ test("saved orchestrator tokens count toward the run budget and Engine.usage()",
   const inner = fakeAgents({ write: ["a.txt"], tokens: 100 });
   const starts: string[] = [];
   const agents: StartAgent = async (o) => { if (!o.instructions?.includes("You are a spec agent")) starts.push(o.role ?? "?"); return inner(o); };
-  const h = harness(repo, agents, 3, { run: 1000 });
+  const h = harness(repo, agents, 3, { totalTokens: 1000 });
   await h.store.addOrchestratorTokens({ input: 700, output: 200, cacheRead: 99_999, cacheWrite: 100 });
   expect((await h.engine.usage()).tokens).toBe(1000);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -65,7 +65,7 @@ test("saved orchestrator tokens count toward the run budget and Engine.usage()",
 
 test("the run count starts from the budget reset's baseline, never below zero", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { run: 1000 });
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { totalTokens: 1000 });
   h.store.addOrchestratorTokens({ input: 1500, output: 0, cacheRead: 0 });
   h.store.saveBaseline(1200);
   expect((await h.engine.usage()).tokens).toBe(300);
@@ -83,7 +83,7 @@ test("the run count starts from the budget reset's baseline, never below zero", 
 
 test("a task that hits its token budget is blocked, with a message in the Inbox", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { task: 500 });
+  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { tokensPerTask: 500 });
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "blocked");
@@ -102,7 +102,7 @@ test("a task that hits its token budget is blocked, with a message in the Inbox"
 
 test("a retry after a budget block in review resumes at review without re-running implement", async () => {
   const repo = await tempRepo();
-  const budget: { task?: number } = { task: 2500 };
+  const budget: { tokensPerTask?: number } = { tokensPerTask: 2500 };
   const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
   const started: string[] = [];
   const agents: StartAgent = async (o) => { started.push(o.role ?? "?"); return inner(o); };
@@ -112,7 +112,7 @@ test("a retry after a budget block in review resumes at review without re-runnin
   await h.reach(t.id, "blocked");
   expect(h.tasks.get(t.id)).toMatchObject({ stage: "review", step: "review" });
   expect(started.filter((r) => r === "implement")).toHaveLength(1);
-  budget.task = 100_000;
+  budget.tokensPerTask = 100_000;
   await h.engine.decide(h.cards.at(-1)!.id, "approve");
   await h.reach(t.id, "done");
   expect(started.filter((r) => r === "implement")).toHaveLength(1);
@@ -120,7 +120,7 @@ test("a retry after a budget block in review resumes at review without re-runnin
 
 test("a budget block in review waits for the other reviewer, so its late turn can't undo a retry", async () => {
   const repo = await tempRepo();
-  const budget: { task?: number } = { task: 2500 };
+  const budget: { tokensPerTask?: number } = { tokensPerTask: 2500 };
   const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
   let release!: () => void;
   const hold = new Promise<void>((r) => (release = r));
@@ -140,7 +140,7 @@ test("a budget block in review waits for the other reviewer, so its late turn ca
   expect(h.tasks.get(t.id)?.status).toBe("working");
   release();
   await h.reach(t.id, "blocked");
-  budget.task = 100_000;
+  budget.tokensPerTask = 100_000;
   await h.engine.decide(h.cards.at(-1)!.id, "approve");
   await h.reach(t.id, "done");
 });
@@ -149,7 +149,7 @@ test("a config that fails to parse keeps the last good budgets and posts one not
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["a.txt"] }));
   const config = join(repo, ".orbit/config.json");
-  await Bun.write(config, JSON.stringify({ budget: { run: 777 } }));
+  await Bun.write(config, JSON.stringify({ budget: { totalTokens: 777 } }));
   expect((await h.engine.usage()).budget).toBe(777);
   await Bun.write(config, "{ budget: ");
   expect((await h.engine.usage()).budget).toBe(777);
@@ -158,13 +158,13 @@ test("a config that fails to parse keeps the last good budgets and posts one not
   expect(posted).toHaveLength(1);
   expect(posted[0]).toContain("JSON");
   // Once it parses again, the file is picked up.
-  await Bun.write(config, JSON.stringify({ budget: { run: 888 } }));
+  await Bun.write(config, JSON.stringify({ budget: { totalTokens: 888 } }));
   expect((await h.engine.usage()).budget).toBe(888);
 });
 
 test("a run that hits its token budget starts no new work", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { run: 500 });
+  const h = harness(repo, fakeAgents({ write: ["a.txt"], tokens: 600 }), 3, { totalTokens: 500 });
   const a = await h.engine.createTask({ title: "A", brief: "a", owned: ["a"] });
   const b = await h.engine.createTask({ title: "B", brief: "b", owned: ["b"] });
   await h.engine.decide(await h.specCard(a.id), "approve");
@@ -177,10 +177,10 @@ test("a run that hits its token budget starts no new work", async () => {
   expect(h.notices.some((n) => n.includes("token budget"))).toBe(true);
 });
 
-test("a task that has spent exactly budget.task tokens blocks with the budget note, and one token under doesn't", async () => {
+test("a task that has spent exactly budget.tokensPerTask tokens blocks with the budget note, and one token under doesn't", async () => {
   for (const [spentTokens, blocks] of [[1000, true], [999, false]] as const) {
     const repo = await tempRepo();
-    const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { task: 1000 });
+    const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { tokensPerTask: 1000 });
     await h.store.save({ id: "T1", title: "a", stage: "build", status: "queued", owned: ["a.txt"], tokens: { build: { input: spentTokens, output: 0, cacheRead: 0, cacheWrite: 0 } } });
     await h.engine.pump();
     if (blocks) {
@@ -198,7 +198,7 @@ test("a task blocked at the round cap gets fresh rounds on retry: 2 fix prompts 
   const prompts: string[] = [];
   let reviews = 0;
   // Each turn counts 1011 tokens. The budget runs out on the third review, after both fix rounds.
-  const budget: { task?: number } = { task: 8500 };
+  const budget: { tokensPerTask?: number } = { tokensPerTask: 8500 };
   const inner = fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; }, verdict: "changes", tokens: 1 });
   const agents: StartAgent = async (o) => {
     const s = await inner(o);
@@ -212,7 +212,7 @@ test("a task blocked at the round cap gets fresh rounds on retry: 2 fix prompts 
   expect(fixes()).toBe(MAX_ROUNDS);
   expect((await h.store.load("T1"))!.rounds).toBe(MAX_ROUNDS);
   const before = reviews;
-  budget.task = 1_000_000;
+  budget.tokensPerTask = 1_000_000;
   await h.engine.decide(h.cards.at(-1)!.id, "approve");
   // Retry resets rounds, so the reviewers' next "changes" gets 2 more fix prompts, not an instant cap.
   await until(() => fixes() === 2 * MAX_ROUNDS);

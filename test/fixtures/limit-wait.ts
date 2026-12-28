@@ -81,7 +81,7 @@ export function engineOn(repo: string, w: World, review: { reviewers: AgentRef[]
   const tasks = new Map<string, Task>(), thread: string[] = [], cards: Card[] = [], answered: string[] = [], woke: string[] = [];
   let idle = 0;
   const store = new TaskStore(repo);
-  const workflow: Workflow = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] }, implement: { agent: "claude", model: "sonnet" }, ...review, ...o.flow });
+  const workflow: Workflow = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docsToKeepCurrent: [] }, implement: { agent: "claude", model: "sonnet" }, ...review, ...o.flow });
   const engine = new Engine(repo, workflow, store, agents(w), {
     task: (t) => tasks.set(t.id, structuredClone(t)), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (id, text) => thread.push(`${id}: ${text}`),
     answered: (id, text) => answered.push(`${id}: ${text}`), update: (text, wake) => { if (wake) woke.push(text); }, idle: () => { idle++; },

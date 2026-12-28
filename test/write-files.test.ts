@@ -106,17 +106,17 @@ test("with no editableFolders every path is refused and the setting is named, wh
 test("a repo's editableFolders grants nothing beside other personal orchestrator settings, and its other settings still apply", async () => {
   const { repo, home, propose } = setup(null);
   put(join(home, ".config/orbit/config.json"), '{"orchestrator":{"effort":"low"}}');
-  put(join(repo, ".orbit/config.json"), '{"orchestrator":{"editableFolders":["~/demos"],"compactAt":5}}');
+  put(join(repo, ".orbit/config.json"), '{"orchestrator":{"editableFolders":["~/demos"],"compactAtTokens":5}}');
   expect(editableFolders(home)).toEqual([]);
   expect(() => propose(["~/demos/a", "x"])).toThrow("No folder is listed in orchestrator.editableFolders in ~/.config/orbit/config.json");
-  expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ effort: "low", compactAt: 5 });
+  expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ effort: "low", compactAtTokens: 5 });
 });
 
 test("the old name writeFolders grants nothing and is reported once, in the personal file alone", async () => {
   const { repo, home, propose } = setup(null);
   const mine = (v: object) => put(join(home, ".config/orbit/config.json"), JSON.stringify(v));
   const skipped = async () => (await checkConfig(repo, home)).skipped.map((s) => s.message);
-  const line = "~/.config/orbit/config.json: writeFolders is now orchestrator.editableFolders, so it's skipped. Move its folders there.";
+  const line = "~/.config/orbit/config.json: writeFolders is now orchestrator.editableFolders, so it's skipped. Move its value there.";
   put(join(repo, ".orbit/config.json"), '{"writeFolders":["~/demos"]}');
   expect(await skipped()).toEqual([]);
   for (const old of [["~/demos", "~/more", "rel"], [], "~/demos"]) {

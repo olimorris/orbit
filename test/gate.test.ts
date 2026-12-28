@@ -71,7 +71,7 @@ test("required checks must have run and passed", () => {
   expect(why(ok({ required: [] }))).toEqual(["no-required-checks"]);
 });
 
-test("merge.required wins over what GitHub says", () => {
+test("merge.requiredChecks wins over what GitHub says", () => {
   expect(mergeGate(ok({ required: [], checks: [{ name: "lint", state: "pass" }] }, { required: ["lint"] }))).toEqual({ verdict: "allow" });
 });
 
@@ -95,7 +95,7 @@ test("a halt holds everything, and every broken rule is named", () => {
 });
 
 test("a merge: block that doesn't read turns merging off", () => {
-  for (const raw of [{ maxRisk: "hihg" }, { maxRisk: "low", maxLines: 0 }, { cooldown: -1 }, { protect: "src" }, "yes", []]) {
+  for (const raw of [{ maxRisk: "hihg" }, { maxRisk: "low", maxLines: 0 }, { cooldownMinutes: -1 }, { protect: "src" }, "yes", []]) {
     const m = parseMerge(raw);
     expect(m.maxRisk).toBe("none");
     expect(m.problem).toBeTruthy();
@@ -106,7 +106,7 @@ test("a merge: block that doesn't read turns merging off", () => {
 test("parseMerge reads every setting and defaults to the user merging", () => {
   expect(parseMerge(undefined)).toEqual(defaultMerge);
   expect(defaultMerge.maxRisk).toBe("none");
-  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
+  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldownMinutes: 10, requiredChecks: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
     maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, withoutReview: false, checkRetries: 3,
   });
 });
@@ -141,9 +141,9 @@ test("numstat output becomes changes, with binary files uncounted", () => {
   expect(parseNumstat("junk\0")).toBeUndefined();
 });
 
-test("an unreadable ruleset is put down to permissions or the plan, with merge.required as the fix", () => {
+test("an unreadable ruleset is put down to permissions or the plan, with merge.requiredChecks as the fix", () => {
   const text = reasonText({ why: "required-unreadable" });
-  for (const word of ["permission", "plan", "merge.required"]) expect(text).toContain(word);
+  for (const word of ["permission", "plan", "merge.requiredChecks"]) expect(text).toContain(word);
   expect(text).not.toContain("gh auth status");
 });
 

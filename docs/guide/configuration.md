@@ -15,11 +15,13 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 **Which file wins.** Your personal `config.json` wins over the repo's, one setting at a time.
 
-- `skills`, `plugins` and MCP servers merge by name, and `models` by agent and model. Your personal entry replaces the repo's.
+- `skills`, `plugins` and MCP servers merge by name, and `modelSkills` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `tui`, `editor`, `pruneAfterDays`, `orchestrator.editableFolders`, `workers.maxAcrossRepos`, `workers.maxWhenQuiet` and `holdWhenBusy` are read from your personal file only.
+- `tui`, `editor`, `pruneTasksAfterDays`, `orchestrator.editableFolders`, `workers.maxAcrossRepos`, `workers.maxAcrossReposWhenQuiet` and `holdNewWorkWhenMachineBusy` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
+
+**Old names.** Orbit never reads a setting by a name it used to have. It [tells you the new one](troubleshooting.md#a-setting-has-a-new-name).
 
 ## When a change takes effect
 
@@ -27,7 +29,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 | --- | --- |
 | `budget`, `orchestrator.editableFolders` | Now |
 | `editor` | The next time you press the key |
-| `skills`, `models`, `plugins` | When the next stage agent session starts. An open session keeps what it has |
+| `skills`, `modelSkills`, `plugins` | When the next stage agent session starts. An open session keeps what it has |
 | `skills` entries that name `orchestrator` | After `/reload` or a restart, in the orchestrator's next session. `/new` starts one |
 | `autonomy` | Partly now. Who gets a stopped task and where your reply in a thread goes change at once. The [switches the level fills](autonomy.md) change after `/reload` or a restart: `advance`, the merge limits, `foundIssues`, `reviewNits` and `owned.alsoEditable` |
 | Everything else | After `/reload` or a restart |
@@ -46,30 +48,30 @@ These go in either `config.json`, unless the row says personal file only.
 | `orchestrator.model` | A [model](chat.md#orchestrator-model) the agent offers | The agent's own |
 | `orchestrator.effort` | An effort the agent offers, such as `"low"`, `"medium"` or `"high"` | The agent's own |
 | `orchestrator.instructions` | [Instructions](lifecycles.md#instructions), as text or a block | None |
-| `orchestrator.compactAt` | Tokens, a whole number of 0 or more. Past it, Orbit compacts the orchestrator's context. `0` turns it off | `120000` |
+| `orchestrator.compactAtTokens` | Tokens, a whole number of 0 or more. Past it, Orbit compacts the orchestrator's context. `0` turns it off | `120000` |
 | `orchestrator.foundIssues` | `"ask"`, `"roadmap"` or `"task"`: what happens to [issues found along the way](autonomy.md#issues-found-along-the-way) | The [autonomy](autonomy.md) level's: `"roadmap"` at `balanced` |
 | `orchestrator.reviewNits` | `"ignore"`, `"roadmap"` or `"task"`: what happens to [review nits](autonomy.md#review-nits) | `"roadmap"` |
-| `orchestrator.useRelevantSkills` | `true` or `false`: whether it [picks skills for a task](skills-and-tools.md#skills-for-one-task) itself | `false` |
+| `orchestrator.pickSkillsForTasks` | `true` or `false`: whether it [picks skills for a task](skills-and-tools.md#skills-for-one-task) itself | `false` |
 | `orchestrator.mcpServers` | A list of [MCP servers for the orchestrator](skills-and-tools.md#mcp-servers-for-the-orchestrator) only | None |
-| `orchestrator.agentMcpServers` | `true` or `false`: whether it keeps [the agent's own MCP servers](skills-and-tools.md#mcp-servers-from-the-agent-itself) | `false` |
+| `orchestrator.useAgentsOwnMcpServers` | `true` or `false`: whether it keeps [the agent's own MCP servers](skills-and-tools.md#mcp-servers-from-the-agent-itself) | `false` |
 | `orchestrator.editableFolders` | A list of folders [outside the repo](chat.md#files-outside-the-repo) where the orchestrator may propose file changes, each absolute or starting with `~/`. You always see the diff and say yes before Orbit writes. With none listed, nothing outside the repo can be written. Personal file only | None |
 | `helper.agent` | `"claude"` or `"codex"`. Runs the orchestrator's [helpers](chat.md#helpers) | `defaultAgent` |
 | `helper.model` | A model the agent offers | The agent's own |
 | `helper.effort` | An effort the agent offers | The agent's own |
 | `mcpServers` | A list of [MCP servers](skills-and-tools.md#mcp-servers), each for every role or the `roles` it names | None |
 | `skills` | A list of `{ name, roles? }`: the [skills](skills-and-tools.md#skills) each role gets | None: stage agents get no skills, the orchestrator all |
-| `models` | A list of `{ agent, model, skills }`: the [skills that come with a model](skills-and-tools.md#skills-for-a-model) | None |
+| `modelSkills` | A list of `{ agent, model, skills }`: the [skills that come with a model](skills-and-tools.md#skills-for-a-model) | None |
 | `plugins` | A list of `{ name, roles? }`: the [Claude Code plugins](skills-and-tools.md#plugins) stage agents turn on | None |
 | `workers.max` | How many tasks are worked on at once | `3` |
-| `workers.sharePaths` | `true` or `false`: whether an idle worker takes a task that [shares paths with a running one](tasks-and-threads.md#order-notes-and-waivers) | `true` |
+| `workers.startOverlappingTasks` | `true` or `false`: whether an idle worker takes a task that [shares paths with a running one](tasks-and-threads.md#order-notes-and-waivers) | `true` |
 | `workers.maxAcrossRepos` | A whole number above 0: how many tasks are worked on at once [across every open Orbit](#one-limit-for-every-open-orbit). Personal file only | No shared limit |
-| `workers.maxWhenQuiet` | A whole number above 0: how many tasks, across every open Orbit, Orbit may go up to [while your machine is quiet](#go-past-the-limits-while-the-machine-is-quiet). Personal file only | Off |
-| `budget.task` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
-| `budget.run` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
-| `checks.minutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
+| `workers.maxAcrossReposWhenQuiet` | A whole number above 0: how many tasks, across every open Orbit, Orbit may go up to [while your machine is quiet](#go-past-the-limits-while-the-machine-is-quiet). Personal file only | Off |
+| `budget.tokensPerTask` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
+| `budget.totalTokens` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
+| `checks.timeoutMinutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
 | `checks.concurrency` | A whole number above 0: [how many checks run at once](checks-and-hooks.md#check-limits) | `1` |
 | `keepAwake` | `true` or `false`: whether your machine stays awake while a task is working. macOS only. On battery it stops idle sleep only | `true` |
-| `holdWhenBusy` | `true` or `false`: whether new work waits [while your machine is short of CPU or memory](#hold-new-work-while-the-machine-is-busy). Personal file only | `false` |
+| `holdNewWorkWhenMachineBusy` | `true` or `false`: whether new work waits [while your machine is short of CPU or memory](#hold-new-work-while-the-machine-is-busy). Personal file only | `false` |
 | `roadmap` | A path from the repo root: where the orchestrator writes the [roadmap](getting-started.md#your-first-task). Orbit never commits it | `"docs/ROADMAP.md"` |
 | `adr` | The folder your architecture decision records are in, from the repo root. Spec, design and review agents then check a task against them. A task that needs a new one writes it there | Unset |
 | `tui.threads` | `"full"` or `"quiet"`: how [threads](tasks-and-threads.md) open. Personal file only | `"quiet"` |
@@ -78,14 +80,14 @@ These go in either `config.json`, unless the row says personal file only.
 | `tui.icons` | An object that swaps the TUI's [icons](tui.md#icons). Personal file only | The built-in icons |
 | `tui.keys` | An object that [changes the TUI's keys](keys.md#changing-a-key). Personal file only | The built-in keys |
 | `editor` | The [command that opens a task's files](tui.md#your-editor), as text or a list, such as `"nvim"`. Personal file only | `$EDITOR` |
-| `pruneAfterDays` | A whole number of 0 or more: how many days Orbit keeps a done or dropped task before it [removes it at start](commands.md). `0` turns it off. Personal file only | `30` |
+| `pruneTasksAfterDays` | A whole number of 0 or more: how many days Orbit keeps a done or dropped task before it [removes it at start](commands.md). `0` turns it off. Personal file only | `30` |
 
 For example:
 
 ```json
 {
   "orchestrator": { "agent": "claude", "model": "opus", "effort": "medium" },
-  "budget": { "task": 2000000, "run": 20000000 },
+  "budget": { "tokensPerTask": 2000000, "totalTokens": 20000000 },
   "workers": { "max": 3 },
   "adr": "docs/adr/"
 }
@@ -111,7 +113,7 @@ For example:
 Orbit can start extra tasks when your machine has room to spare. Set the most you'd want at once in your personal `config.json`:
 
 ```json
-{ "workers": { "max": 3, "maxAcrossRepos": 4, "maxWhenQuiet": 6 } }
+{ "workers": { "max": 3, "maxAcrossRepos": 4, "maxAcrossReposWhenQuiet": 6 } }
 ```
 
 `workers.max` and `workers.maxAcrossRepos` are your normal limits. A task that fits them starts as usual. One they hold back can still start while the machine is quiet, until 6 tasks are being worked on across every open Orbit.
@@ -125,7 +127,7 @@ With the numbers above:
 
 - **Quiet** means a full minute with CPU at 50% or less and at least 40% of memory available.
 - Extra tasks start one at a time. Orbit waits 2 minutes after any task starts, so its load shows first.
-- `maxWhenQuiet` counts every open Orbit together, even if you don't set `maxAcrossRepos`.
+- `maxAcrossReposWhenQuiet` counts every open Orbit together, even if you don't set `maxAcrossRepos`.
 - It never holds a task back. At or below your normal limits, it adds nothing.
 - Checks don't scale up. `checks.concurrency` still applies.
 
@@ -140,7 +142,7 @@ It works on macOS and Linux. If Orbit can't read your CPU or memory, no extra ta
 Orbit can look at your machine before it starts something. Turn it on in your personal `config.json`, then run `/reload`:
 
 ```json
-{ "holdWhenBusy": true }
+{ "holdNewWorkWhenMachineBusy": true }
 ```
 
 | Your machine is short of | What waits |
@@ -171,18 +173,18 @@ These go in `.orbit/workflow.yaml`. The defaults are for `balanced` [autonomy](a
 | `done.checks` | A list of commands every build must pass. See [When a check fails](checks-and-hooks.md#when-a-check-fails) | None |
 | `done.checkRetries` | A whole number of 0 or more: [reruns of a failed check](checks-and-hooks.md#when-a-check-fails) | `1` |
 | `done.criteria` | A list of sentences reviewers judge every task against, on top of its spec | None |
-| `done.docs` | A list of docs every task keeps in step. Any worker may edit them, and reviewers check them | None |
-| `shared` | A list of docs any number of tasks may own at once, without waiting for each other | `[GLOSSARY.md]` |
+| `done.docsToKeepCurrent` | A list of docs every task keeps in step. Any worker may edit them, and reviewers check them | None |
+| `sharedDocs` | A list of docs any number of tasks may own at once, without waiting for each other | `[GLOSSARY.md]` |
 | `owned.alsoEditable` | A list of paths or globs a worker may edit outside its [owned paths](how-it-works.md#owned-paths). `[]` turns it off | The [test globs](autonomy.md) |
 | `hooks.worktreeSetup` | A command or a list, run in [each new worktree](checks-and-hooks.md#hooks) | Unset |
 | `hooks.postMerge` | A command or a list, run [after a task's PR merges](checks-and-hooks.md#hooks) | [Updates your local branch](merging.md#your-local-branch-after-a-merge) |
 | `hooks.taskDone`, `hooks.taskBlocked` | A command or a list, run when [a task is done or blocks](checks-and-hooks.md#hooks) | Unset |
-| `proof.test` | The command that runs one test file, with `{file}` in it. See [Red-green proof](checks-and-hooks.md#red-green-proof) | Unset, so the proof is off |
-| `proof.tests` | A list of globs that match your test files. Needed with `proof.test` | Unset |
-| `proof.exempt` | A list of commit types that skip the proof | None |
+| `proof.command` | The command that runs one test file, with `{file}` in it. See [Red-green proof](checks-and-hooks.md#red-green-proof) | Unset, so the proof is off |
+| `proof.testFiles` | A list of globs that match your test files. Needed with `proof.command` | Unset |
+| `proof.exemptCommitTypes` | A list of commit types that skip the proof | None |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions` and `checks` of the [spec stage](lifecycles.md#stages) | `defaultAgent`, with no instructions or checks |
 | `stages.spec.advance` | `approve`, `auto` or `delegate`: [who approves a spec](lifecycles.md#stages) | `approve` |
-| `stages.spec.smallTasks` | `true` or `false`: whether a [small task's brief](lifecycles.md#stages) can be its spec | `true` |
+| `stages.spec.useBriefForSmallTasks` | `true` or `false`: whether a [small task's brief](lifecycles.md#stages) can be its spec | `true` |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions` and `checks` of a [step before the build](lifecycles.md#stages) | Unset, so skipped |
 | `stages.build.implement` | `agent`, `model`, `effort` and `instructions` of the [worker](lifecycles.md#stages) | `defaultAgent`, with no instructions |
 | `stages.build.implement.escalate` | `agent`, `model` and `effort` for [fix rounds](lifecycles.md#stages) | Unset, so the same worker carries on |
@@ -193,7 +195,7 @@ These go in `.orbit/workflow.yaml`. The defaults are for `balanced` [autonomy](a
 | `lifecycle` | A list of stages: [your own lifecycle](lifecycles.md#your-own-lifecycle), instead of `stages` | Unset |
 | `lifecycles` | A map of names, each with `when` and `stages`: [several lifecycles](lifecycles.md#several-lifecycles), instead of `stages` or `lifecycle` | Unset |
 | `defaultLifecycle` | The name of one of your [`lifecycles`](lifecycles.md#several-lifecycles). Needed with them | Unset |
-| `workflows` | A map of names, each with `on`, `post` and `steps`: your [named workflows](named-workflows.md) | None |
+| `workflows` | A map of names, each with `target`, `post` and `steps`: your [named workflows](named-workflows.md) | None |
 
 For example:
 
@@ -205,7 +207,7 @@ done:
     - bun run test
   criteria:
     - New behaviour has a test.
-  docs: [README.md]
+  docsToKeepCurrent: [README.md]
 
 stages:
   build:
@@ -223,12 +225,12 @@ stages:
 
 ## Budgets
 
-`budget.task` limits each task's tokens, and `budget.run` everything Orbit runs. Neither is set by default.
+`budget.tokensPerTask` limits each task's tokens, and `budget.totalTokens` everything Orbit runs. Neither is set by default.
 
 - **What counts.** Input, cache writes and output. Cache reads don't. The run's count includes the orchestrator, its helpers and every [`orbit run`](named-workflows.md).
-- **When a task spends its budget,** it stops and comes to you in its thread. Raise `budget.task` and retry, or drop it.
-- **When the run spends its budget,** no new work starts. Raise `budget.run`, or run `orbit budget reset` to count from now.
-- **`0`** isn't the same in both. `budget.task: 0` is no limit. `budget.run: 0` starts no work.
+- **When a task spends its budget,** it stops and comes to you in its thread. Raise `budget.tokensPerTask` and retry, or drop it.
+- **When the run spends its budget,** no new work starts. Raise `budget.totalTokens`, or run `orbit budget reset` to count from now.
+- **`0`** isn't the same in both. `budget.tokensPerTask: 0` is no limit. `budget.totalTokens: 0` starts no work.
 - **An agent that reports no token usage** isn't counted, so a budget can't stop it. The chat tells you.
 
 The line above the chat input shows the orchestrator's tokens and how full its context is. Press `c` in a thread to see a task's tokens by stage.

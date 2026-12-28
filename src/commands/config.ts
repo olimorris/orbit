@@ -58,7 +58,7 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
   const bot = merge.reviewBot;
   if (bot) out.push(`Each PR waits for the review bot's check, ${bot.check}. If it fails, the bot's comments go back to the worker, up to ${bot.rounds} ${bot.rounds === 1 ? "time" : "times"} a task.`);
   out.push(proof
-    ? `Red-green proof is on: each new or changed test (${proof.tests.join(", ")}) must fail on the base commit and pass on the branch, using \`${proof.test}\`. ${proof.exempt.length ? `Commit types ${proof.exempt.join(", ")} skip it.` : "No commit type skips it."}`
+    ? `Red-green proof is on: each new or changed test (${proof.testFiles.join(", ")}) must fail on the base commit and pass on the branch, using \`${proof.command}\`. ${proof.exemptCommitTypes.length ? `Commit types ${proof.exemptCommitTypes.join(", ")} skip it.` : "No commit type skips it."}`
     : "Red-green proof is off.");
   out.push("Run `orbit config --verbose` for every setting and where it came from.");
   return out;
@@ -162,8 +162,8 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     else {
       const entry = written ? written.find((s: any) => s.kind === "merge") : y.stages?.merge ?? y.merge;
       const own = obj(entry);
-      for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "withoutChecks", "withoutReview", "checkRetries"] as const) {
-        const value = key === "required" ? (w.merge.required ?? "GitHub's required checks") : w.merge[key];
+      for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks", "withoutChecks", "withoutReview", "checkRetries"] as const) {
+        const value = key === "requiredChecks" ? (w.merge.required ?? "GitHub's required checks") : key === "cooldownMinutes" ? w.merge.cooldown : w.merge[key];
         const set = ["maxRisk", "protect", "maxLines", "maxFiles"].includes(key);
         // maxRisk written empty is none, the level's value never.
         merge.push(row(key, value, key in own && (own[key] !== undefined || key === "maxRisk") ? REPO_WORKFLOW : set ? byLevel : DEFAULT));
@@ -179,8 +179,8 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
 
     const other: Row[] = [
       row("keep awake", settings.keepAwake, fromFiles((c) => c.keepAwake, settings.keepAwake)),
-      row("agent MCP servers", settings.orchestrator.agentMcpServers === true, fromFiles((c) => obj(c.orchestrator).agentMcpServers, settings.orchestrator.agentMcpServers === true)),
-      row("use relevant skills", settings.orchestrator.useRelevantSkills === true, fromFiles((c) => obj(c.orchestrator).useRelevantSkills, settings.orchestrator.useRelevantSkills === true)),
+      row("orchestrator.useAgentsOwnMcpServers", settings.orchestrator.useAgentsOwnMcpServers === true, fromFiles((c) => obj(c.orchestrator).useAgentsOwnMcpServers, settings.orchestrator.useAgentsOwnMcpServers === true)),
+      row("orchestrator.pickSkillsForTasks", settings.orchestrator.pickSkillsForTasks === true, fromFiles((c) => obj(c.orchestrator).pickSkillsForTasks, settings.orchestrator.pickSkillsForTasks === true)),
     ];
     const jsonOf = (s: unknown) => JSON.stringify(s);
     for (const s of settings.orchestrator.mcpServers ?? []) {
@@ -205,25 +205,25 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       other.push(row(`plugin ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
     }
     const myModels = mergeModels(mine);
-    for (const m of settings.models ?? []) other.push(row(`skills for ${who(m)}`, m.skills, myModels.some((x) => x.agent === m.agent && x.model === m.model) ? MY_CONFIG : REPO_CONFIG));
+    for (const m of settings.modelSkills ?? []) other.push(row(`skills for ${who(m)}`, m.skills, myModels.some((x) => x.agent === m.agent && x.model === m.model) ? MY_CONFIG : REPO_CONFIG));
     const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;
-    if (w.proof) other.push(row("proof.test", w.proof.test, proofFrom), row("proof.tests", w.proof.tests, proofFrom), row("proof.exempt", w.proof.exempt.length ? w.proof.exempt : "none", proofFrom));
+    if (w.proof) other.push(row("proof.command", w.proof.command, proofFrom), row("proof.testFiles", w.proof.testFiles, proofFrom), row("proof.exemptCommitTypes", w.proof.exemptCommitTypes.length ? w.proof.exemptCommitTypes : "none", proofFrom));
     else other.push(row("proof", "off", proofFrom));
     other.push(
       row("workers.max", settings.workers.max, fromFiles((c) => obj(c.workers).max, settings.workers.max)),
-      row("workers.sharePaths", settings.workers.sharePaths, fromFiles((c) => obj(c.workers).sharePaths, settings.workers.sharePaths)),
+      row("workers.startOverlappingTasks", settings.workers.startOverlappingTasks, fromFiles((c) => obj(c.workers).startOverlappingTasks, settings.workers.startOverlappingTasks)),
       row("workers.maxAcrossRepos", settings.workers.maxAcrossRepos, settings.workers.maxAcrossRepos === undefined ? DEFAULT : MY_CONFIG),
-      row("workers.maxWhenQuiet", settings.workers.maxWhenQuiet ?? "off", settings.workers.maxWhenQuiet === undefined ? DEFAULT : MY_CONFIG),
-      row("holdWhenBusy", settings.holdWhenBusy, typeof mine.holdWhenBusy === "boolean" ? MY_CONFIG : DEFAULT),
-      row("budget.task", settings.budget.task, fromFiles((c) => obj(c.budget).task, settings.budget.task)),
-      row("budget.run", settings.budget.run, fromFiles((c) => obj(c.budget).run, settings.budget.run)),
-      row("checks.minutes", settings.checks.minutes, fromFiles((c) => obj(c.checks).minutes, settings.checks.minutes)),
+      row("workers.maxAcrossReposWhenQuiet", settings.workers.maxAcrossReposWhenQuiet ?? "off", settings.workers.maxAcrossReposWhenQuiet === undefined ? DEFAULT : MY_CONFIG),
+      row("holdNewWorkWhenMachineBusy", settings.holdNewWorkWhenMachineBusy, typeof mine.holdNewWorkWhenMachineBusy === "boolean" ? MY_CONFIG : DEFAULT),
+      row("budget.tokensPerTask", settings.budget.tokensPerTask, fromFiles((c) => obj(c.budget).tokensPerTask, settings.budget.tokensPerTask)),
+      row("budget.totalTokens", settings.budget.totalTokens, fromFiles((c) => obj(c.budget).totalTokens, settings.budget.totalTokens)),
+      row("checks.timeoutMinutes", settings.checks.timeoutMinutes, fromFiles((c) => obj(c.checks).timeoutMinutes, settings.checks.timeoutMinutes)),
       row("checks.concurrency", settings.checks.concurrency, fromFiles((c) => obj(c.checks).concurrency, settings.checks.concurrency)),
       row("roadmap", settings.roadmap, fromFiles((c) => c.roadmap, settings.roadmap)),
       row("adr", settings.adr, fromFiles((c) => c.adr, settings.adr)),
       row("review.maxReviews", w.maxReviews, y.stages?.review?.maxReviews !== undefined ? REPO_WORKFLOW : DEFAULT),
       row("done.checkRetries", w.done.checkRetries, y.done?.checkRetries !== undefined ? REPO_WORKFLOW : DEFAULT),
-      row("shared", w.shared, y.shared !== undefined ? REPO_WORKFLOW : DEFAULT),
+      row("sharedDocs", w.sharedDocs, y.sharedDocs !== undefined ? REPO_WORKFLOW : DEFAULT),
     );
 
     const drawing: Drawn[] = w.lifecycles

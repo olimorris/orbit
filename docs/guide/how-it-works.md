@@ -70,7 +70,7 @@ Orbit keeps everything in plain files you can open.
 | `.orbit/memory.md` | What you asked the orchestrator to [remember](chat.md#memory) for this repo |
 | `~/.config/orbit/memory.md` | What you asked it to remember for every repo |
 | `.orbit/state/` | Orbit's own record of the work |
-| `~/.config/orbit/places/` | Which tasks and checks your open Orbits are running. Only there if you set [`workers.maxAcrossRepos`](configuration.md#one-limit-for-every-open-orbit) or [`workers.maxWhenQuiet`](configuration.md#go-past-the-limits-while-the-machine-is-quiet) |
+| `~/.config/orbit/places/` | Which tasks and checks your open Orbits are running. Only there if you set [`workers.maxAcrossRepos`](configuration.md#one-limit-for-every-open-orbit) or [`workers.maxAcrossReposWhenQuiet`](configuration.md#go-past-the-limits-while-the-machine-is-quiet) |
 
 Orbit keeps `.orbit/config.json`, `.orbit/memory.md` and `.orbit/state/` out of git. These are the parts of `.orbit/state/` you might open:
 

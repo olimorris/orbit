@@ -88,7 +88,7 @@ async function tempRepo() {
   return dir;
 }
 
-function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge, limits: { workers: number; sharePaths?: boolean } = { workers: 3 }) {
+function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge, limits: { workers: number; startOverlappingTasks?: boolean } = { workers: 3 }) {
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const feed: string[] = [];
@@ -101,7 +101,7 @@ function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> =
 }
 
 /** The old engine hands over, as a reload would, and a new one on the same repo takes the live sessions. */
-async function reload(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}, limits?: { workers: number; sharePaths?: boolean }) {
+async function reload(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}, limits?: { workers: number; startOverlappingTasks?: boolean }) {
   await old.engine.handOver();
   await old.engine.park();
   const next = engineOn(repo, sup.start, workflow, forge, limits);
@@ -339,7 +339,7 @@ async function gated() {
 }
 /** Poll it: on Linux a killed group still shows until init reaps what the check's shell started. */
 const groupAlive = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
-const checksOf = (command: string): Partial<Workflow> => ({ done: { checks: [command], criteria: [], docs: [] } });
+const checksOf = (command: string): Partial<Workflow> => ({ done: { checks: [command], criteria: [], docsToKeepCurrent: [] } });
 
 test("a handover stops a hand-in's check, and the next engine runs it again with no prompt to the worker", async () => {
   const repo = await tempRepo();
@@ -405,7 +405,7 @@ test("a check stopped on the base commit leaves no trace", async () => {
   const repo = await tempRepo();
   const check = await gated();
   // Fails at once in the worktree, where the worker's a.txt is. On the base it waits.
-  const workflow: Partial<Workflow> = { done: { checks: [`test ! -f a.txt && { ${check.command}; }`], criteria: [], docs: [], checkRetries: 0 } };
+  const workflow: Partial<Workflow> = { done: { checks: [`test ! -f a.txt && { ${check.command}; }`], criteria: [], docsToKeepCurrent: [], checkRetries: 0 } };
   const sup = supervisor(specsOnly);
   const old = engineOn(repo, sup.start, workflow);
   await old.engine.createTask(task);
@@ -434,7 +434,7 @@ test("a check stopped on the base commit leaves no trace", async () => {
 test("a proof stopped by a handover writes no result, and the round keeps its record of the commit", async () => {
   const repo = await tempRepo();
   const check = await gated();
-  const workflow: Partial<Workflow> = { proof: { test: `${check.command}; test -f b.txt || { echo "(fail) no b.txt"; exit 1; }`, tests: ["a.txt"], exempt: [] } };
+  const workflow: Partial<Workflow> = { proof: { command: `${check.command}; test -f b.txt || { echo "(fail) no b.txt"; exit 1; }`, testFiles: ["a.txt"], exemptCommitTypes: [] } };
   // The build stage waits for your approval, so no review clears the round's record.
   workflow.lifecycle = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }).lifecycle.map((s) => (s.kind === "build" ? { ...s, advance: "approve" as const } : s));
   const sup = supervisor(specsOnly);
@@ -820,7 +820,7 @@ test("a reload with a kept worktree starts no queued task over workers.max until
 test("a reload with a kept worktree keeps a queued task off the paths of a rejoined one", async () => {
   const repo = await tempRepo();
   const sup = supervisor(specsOnly);
-  const limits = { workers: 3, sharePaths: false };
+  const limits = { workers: 3, startOverlappingTasks: false };
   const old = engineOn(repo, sup.start, {}, forge, limits);
   await keptWorktree(repo, old, sup);
   const a = await old.engine.createTask(task);
@@ -837,11 +837,11 @@ test("a reload with a kept worktree keeps a queued task off the paths of a rejoi
   await until(() => !!workerOf(sup, b.id)?.running);
 });
 
-for (const sharePaths of [false, true]) {
-  test(`after a restart, tasks that were building start before one that was only queued${sharePaths ? ", even when they share paths" : ""}`, async () => {
+for (const startOverlappingTasks of [false, true]) {
+  test(`after a restart, tasks that were building start before one that was only queued${startOverlappingTasks ? ", even when they share paths" : ""}`, async () => {
     const repo = await tempRepo();
     const sup = supervisor(specsOnly);
-    const limits = { workers: sharePaths ? 2 : 1, sharePaths };
+    const limits = { workers: startOverlappingTasks ? 2 : 1, startOverlappingTasks };
     const old = engineOn(repo, sup.start, {}, forge, limits);
     // Holds every worker while the lower ID is queued.
     const holders = [];

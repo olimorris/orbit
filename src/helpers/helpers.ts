@@ -141,7 +141,7 @@ export class Helpers {
     if (guard) throw new Error(`${guard} No helper started. The user can pick another agent under helper in .orbit/config.json.`);
     const skills = this.skills(input.skills ?? [], agent);
     const { tokens, budget } = await this.deps.usage();
-    if (budget !== undefined && tokens >= budget) throw new Error(`The run's token budget is spent (${tokens} of ${budget}), so no helper started. The user can raise budget.run in .orbit/config.json, or run orbit budget reset.`);
+    if (budget !== undefined && tokens >= budget) throw new Error(`The run's token budget is spent (${tokens} of ${budget}), so no helper started. The user can raise budget.totalTokens in .orbit/config.json, or run orbit budget reset.`);
     // The budget took a moment to read.
     this.mayStart();
     const at = Date.now();

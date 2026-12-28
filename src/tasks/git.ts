@@ -395,7 +395,7 @@ export const CHECK_SLOTS = 1;
  */
 let slots = CHECK_SLOTS;
 let shared: Places | undefined;
-/** Set with holdWhenBusy on: a check that has its slot waits while this is short of memory or CPU (ADR 0061). */
+/** Set with holdNewWorkWhenMachineBusy on: a check that has its slot waits while this is short of memory or CPU (ADR 0061). */
 let machine: Machine | undefined;
 let taken = 0;
 const waiting: (() => void)[] = [];
@@ -511,13 +511,13 @@ function stopGroup(pid: number) {
   try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ }
 }
 
-/** The default time a check gets before Orbit stops it. `checks.minutes` in config.json changes it. */
+/** The default time a check gets before Orbit stops it. `checks.timeoutMinutes` in config.json changes it. */
 export const CHECK_MINUTES = 15;
 
 /**
  * Runs a check, once a slot is free (ADR 0023). It runs at low CPU priority, in a session of its own, with no terminal,
  * so nothing it starts can be paused by Orbit's terminal, and its process group can be stopped whole. With its slot, it
- * waits while the machine is short of memory or CPU, if holdWhenBusy is on (ADR 0061). `minutes` counts from when it
+ * waits while the machine is short of memory or CPU, if holdNewWorkWhenMachineBusy is on (ADR 0061). `minutes` counts from when it
  * starts. Past that it's stopped and fails.
  *
  * Aborting `stop` kills a running check's process group and drops a waiting one, and no check given it starts after.

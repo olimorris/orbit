@@ -378,7 +378,7 @@ test("a speaker's run keeps one heading across the unread marker, and the lines 
 test("two orchestrator replies from different turns don't run together", async () => {
   const { model, renderOnce, captureCharFrame } = await setup(130, 20);
   model.setBusy(true);
-  model.stream("...agentMcpServers: false");
+  model.stream("...useAgentsOwnMcpServers: false");
   model.setBusy(false);
   model.setBusy(true);
   model.stream("Night. I'll keep the tasks moving");

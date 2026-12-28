@@ -42,7 +42,7 @@ These go in either `config.json`, and your personal file wins. A change takes ef
 
 | Setting | What it does | Default |
 | --- | --- | --- |
-| `checks.minutes` | How long each check gets, from when it starts. Any number above 0 | `15` |
+| `checks.timeoutMinutes` | How long each check gets, from when it starts. Any number above 0 | `15` |
 | `checks.concurrency` | How many checks run at once, across all tasks. A whole number above 0 | `1` |
 
 A check that runs out of time is stopped, with everything it started, and fails. Its output ends with `Timed out after 15 minutes, so Orbit stopped it.`
@@ -51,7 +51,7 @@ With no free slot, a check waits its turn. Checks also run at a lower CPU priori
 
 Each open Orbit has its own slots. With [`workers.maxAcrossRepos`](configuration.md#one-limit-for-every-open-orbit) set, they share them: a check starts only while fewer than `checks.concurrency` are running across every open Orbit. At the default of `1`, two repos' checks never run at the same time. If your repos set different numbers, each goes by its own.
 
-With [`holdWhenBusy`](configuration.md#hold-new-work-while-the-machine-is-busy) on, a check whose turn has come also waits while your machine is short of CPU or memory, for 5 minutes at most. That wait doesn't count towards `checks.minutes`.
+With [`holdNewWorkWhenMachineBusy`](configuration.md#hold-new-work-while-the-machine-is-busy) on, a check whose turn has come also waits while your machine is short of CPU or memory, for 5 minutes at most. That wait doesn't count towards `checks.timeoutMinutes`.
 
 A `/reload` stops running checks, and the new Orbit runs them again from the start. `/restart` waits for them to finish.
 
@@ -61,9 +61,9 @@ A worker's tests can pass without testing anything. With a `proof:` block, Orbit
 
 ```yaml
 proof:
-  test: bun test {file}            # runs one test file. {file} is its path from the repo root
-  tests: ["test/**/*.test.ts"]     # which changed files are tests
-  exempt: [docs]                   # commit types that skip the proof. The default is none
+  command: bun test {file}             # runs one test file. {file} is its path from the repo root
+  testFiles: ["test/**/*.test.ts"]     # which changed files are tests
+  exemptCommitTypes: [docs]            # commit types that skip the proof. The default is none
 ```
 
 **It only understands `bun test` output.** A failing test in another runner usually counts as broken, and that fails the proof.
@@ -77,8 +77,8 @@ The proof fails when:
 
 - a test passes without the change
 - the 3 runs disagree on either side
-- the file has a syntax error, runs no tests or hits the `checks.minutes` limit
-- the task adds or changes no tests, unless its commit type is in `exempt`
+- the file has a syntax error, runs no tests or hits the `checks.timeoutMinutes` limit
+- the task adds or changes no tests, unless its commit type is in `exemptCommitTypes`
 
 A failed proof gets the worker a fix round with the reason. After a review fix, it brings the task to you instead. The result is a line in the task's thread.
 

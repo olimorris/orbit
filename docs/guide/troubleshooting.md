@@ -82,14 +82,15 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 ## Config that stops Orbit launching
 
-> .orbit/config.json: budget.run is "20m". It must be a number of 0 or more.
+> .orbit/config.json: budget.totalTokens is "20m". It must be a number of 0 or more.
 
 **Why.** Orbit won't guess at a setting that decides who runs, what merges or what you spend. It prints every problem of this kind and exits. These stop it:
 
 - an agent name Orbit doesn't know, in any role
 - a `lifecycle:`, `lifecycles:` or `workflows:` block that breaks a rule, or `lifecycle:` or `lifecycles:` next to `stages:` or `merge:`
-- a `smallTasks` under `stages.spec` that isn't `true` or `false`
+- a `useBriefForSmallTasks` under `stages.spec` that isn't `true` or `false`
 - a bad `commits`, `proof`, `autonomy` or `budget`
+- some [old names](#a-setting-has-a-new-name)
 
 **What to do.** Fix the file and key it names, then start Orbit again. `orbit doctor` lists the same problems.
 
@@ -111,22 +112,64 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | --- | --- |
 | `hooks.taskDone`, `hooks.taskBlocked` | No hook |
 | `hooks.postMerge` | The built-in one |
-| `maxReviews` on a review stage, `done.checkRetries`, `orchestrator.compactAt` | The default |
-| `shared`, `done.docs` | The default for something that isn't a list. In a list, only the bad entries are skipped |
+| `maxReviews` on a review stage, `done.checkRetries`, `orchestrator.compactAtTokens` | The default |
+| `sharedDocs`, `done.docsToKeepCurrent` | The default for something that isn't a list. In a list, only the bad entries are skipped |
 | `owned.alsoEditable` | An empty list. In a list, only the bad entries are skipped |
-| An entry in `mcpServers`, `orchestrator.mcpServers`, `skills`, `plugins` or `models` | The rest of the list. An unknown role is ignored, and the entry stays |
-| `orchestrator.agentMcpServers`, `orchestrator.useRelevantSkills` | Off |
+| An entry in `mcpServers`, `orchestrator.mcpServers`, `skills`, `plugins` or `modelSkills` | The rest of the list. An unknown role is ignored, and the entry stays |
+| `orchestrator.useAgentsOwnMcpServers`, `orchestrator.pickSkillsForTasks` | Off |
 | An unknown key under `instructions.rules`, such as `nevr` | Nothing for that key. The `always` and `never` rules still apply |
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
 | `orchestrator.editableFolders` | The folders that are written in full |
-| `writeFolders` | Nothing. It's now `orchestrator.editableFolders`, so move its folders there |
+| [An old name](#a-setting-has-a-new-name) | The default, unless the new name is set too |
 | `workers.max` | The default |
 | `workers.maxAcrossRepos` | No shared limit |
-| `workers.maxWhenQuiet` | No extra tasks |
-| `holdWhenBusy` | Off |
+| `workers.maxAcrossReposWhenQuiet` | No extra tasks |
+| `holdNewWorkWhenMachineBusy` | Off |
 
 A bad `hooks.worktreeSetup` is skipped with no warning. If new worktrees aren't set up, check that it's a command or a list of commands.
+
+## A setting has a new name
+
+> .orbit/config.json: budget.task is now budget.tokensPerTask.
+
+**Why.** Orbit never reads a setting's old name, even when the new one is missing. It stops at launch where ignoring your value would loosen a limit, or where any key it doesn't know already stops it. The rest only warn, and Orbit runs as if you hadn't set them.
+
+**What to do.** Change the key in the file the message names. The values are the same as before. If Orbit is running, `/reload`.
+
+These stop Orbit launching:
+
+| File | Old name | New name |
+| --- | --- | --- |
+| Either `config.json` | `budget.task` | `budget.tokensPerTask` |
+| Either `config.json` | `budget.run` | `budget.totalTokens` |
+| `.orbit/workflow.yaml` | `on` in a named workflow | `target` |
+| `.orbit/workflow.yaml` | `proof.test` | `proof.command` |
+| `.orbit/workflow.yaml` | `proof.tests` | `proof.testFiles` |
+| `.orbit/workflow.yaml` | `proof.exempt` | `proof.exemptCommitTypes` |
+| `.orbit/workflow.yaml` | `required` in a merge policy | `requiredChecks` |
+| `.orbit/workflow.yaml` | `cooldown` in a merge policy | `cooldownMinutes` |
+| `.orbit/workflow.yaml` | `smallTasks` on a `spec` stage in `lifecycle:` or `lifecycles:` | `useBriefForSmallTasks` |
+
+These only warn:
+
+| File | Old name | New name |
+| --- | --- | --- |
+| Either `config.json` | `checks.minutes` | `checks.timeoutMinutes` |
+| Either `config.json` | `models` | `modelSkills` |
+| Either `config.json` | `orchestrator.useRelevantSkills` | `orchestrator.pickSkillsForTasks` |
+| Either `config.json` | `orchestrator.agentMcpServers` | `orchestrator.useAgentsOwnMcpServers` |
+| Either `config.json` | `orchestrator.compactAt` | `orchestrator.compactAtTokens` |
+| Either `config.json` | `workers.sharePaths` | `workers.startOverlappingTasks` |
+| Your personal `config.json` | `workers.maxWhenQuiet` | `workers.maxAcrossReposWhenQuiet` |
+| Your personal `config.json` | `holdWhenBusy` | `holdNewWorkWhenMachineBusy` |
+| Your personal `config.json` | `pruneAfterDays` | `pruneTasksAfterDays` |
+| Your personal `config.json` | `writeFolders` | `orchestrator.editableFolders` |
+| `.orbit/workflow.yaml` | `shared` | `sharedDocs` |
+| `.orbit/workflow.yaml` | `done.docs` | `done.docsToKeepCurrent` |
+| `.orbit/workflow.yaml` | `stages.spec.smallTasks` | `stages.spec.useBriefForSmallTasks` |
+
+**Check `pruneAfterDays` before you start Orbit.** With only the old name set, Orbit removes done and dropped tasks after 30 days, the default, each time it starts.
 
 ## The screen stops updating
 

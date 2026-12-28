@@ -25,7 +25,7 @@ test("resets a used test repo and never touches the remote", async () => {
   expect(sh(repo, "git branch --format='%(refname:short)'").split("\n").sort()).toEqual(["main", "other"]);
   expect(sh(repo, "git branch --show-current")).toBe("main");
   expect(await Bun.file(join(repo, ".orbit/workflow.yaml")).text()).toContain("agent: codex");
-  expect(JSON.parse(await Bun.file(join(repo, ".orbit/config.json")).text())).toMatchObject({ budget: { task: 500000, run: 2000000 }, workers: { max: 3 } });
+  expect(JSON.parse(await Bun.file(join(repo, ".orbit/config.json")).text())).toMatchObject({ budget: { tokensPerTask: 500000, totalTokens: 2000000 }, workers: { max: 3 } });
   expect(sh(remote, "git for-each-ref")).toBe(remoteBefore);
   expect(lines.join("\n")).toContain("deleted branch orbit/t1-a");
 });

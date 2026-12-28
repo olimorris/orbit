@@ -96,7 +96,7 @@ _Avoid_: notify, alert
 ## Work
 
 **Prune**:
-Removing old done and dropped **Tasks**, with their worktree and local branch, if any is left: a merged task's branch goes at merge. `orbit prune` does it by hand, and Orbit does it on start by `pruneAfterDays`. It never touches PRs or the remote. A task another unfinished task builds on is kept.
+Removing old done and dropped **Tasks**, with their worktree and local branch, if any is left: a merged task's branch goes at merge. `orbit prune` does it by hand, and Orbit does it on start by `pruneTasksAfterDays`. It never touches PRs or the remote. A task another unfinished task builds on is kept.
 _Avoid_: clean up, archive, gc
 
 **Roadmap**:
@@ -124,7 +124,7 @@ A **Task**'s acceptance criteria and **Owned paths**, approved before **Build** 
 _Avoid_: brief, requirements
 
 **Small task**:
-A **Task** the **Orchestrator** marks `small` in `create_task`: a small change whose **Brief** can already be the **Spec**. The orchestrator writes the brief in the **Spec template**'s shape. If it passes the template check and the **Spec** stage's `checks`, Orbit saves it as `spec.md` and runs no **Spec agent**. If not, the spec agent drafts the spec from it. `smallTasks: false` on the spec stage turns it off.
+A **Task** the **Orchestrator** marks `small` in `create_task`: a small change whose **Brief** can already be the **Spec**. The orchestrator writes the brief in the **Spec template**'s shape. If it passes the template check and the **Spec** stage's `checks`, Orbit saves it as `spec.md` and runs no **Spec agent**. If not, the spec agent drafts the spec from it. `useBriefForSmallTasks: false` on the spec stage turns it off.
 
 **Spec template**:
 The shape every **Spec** follows. A project's template wins over the **User**'s personal one.
@@ -138,7 +138,7 @@ The files a **Task**'s **Worker** may edit. Orbit blocks any edit outside them b
 _Avoid_: scope, allowed files
 
 **Shared docs**:
-Files any number of **Tasks** may own at once without waiting on each other, `GLOSSARY.md` by default. A repo can change the list with `shared:` in `workflow.yaml`. The docs in `done.docs` are shared too: every **Task** owns them. A rebase conflict in one goes to the **Worker** to resolve.
+Files any number of **Tasks** may own at once without waiting on each other, `GLOSSARY.md` by default. A repo can change the list with `sharedDocs:` in `workflow.yaml`. The docs in `done.docsToKeepCurrent` are shared too: every **Task** owns them. A rebase conflict in one goes to the **Worker** to resolve.
 _Avoid_: common files
 
 **Also editable**:
@@ -154,7 +154,7 @@ One more turn for a **Worker** to fix failed checks or review findings. A **Task
 _Avoid_: iteration, retry (a retry is the **User**'s)
 
 **Red-green proof**:
-Code's check that a **Task**'s new and changed tests test the change (`proof:` in `workflow.yaml`). Each test file must fail for a real reason on the task's base commit with only the test files applied, and pass on the branch, 3 runs each. Mixed runs, or a failure that is a syntax error, no collected test or a timeout, fail it. A commit type listed in `proof.exempt` skips it. The result is saved as `proof.json`, and the **Merge gate** holds a PR it doesn't cover.
+Code's check that a **Task**'s new and changed tests test the change (`proof:` in `workflow.yaml`). Each test file must fail for a real reason on the task's base commit with only the test files applied, and pass on the branch, 3 runs each. Mixed runs, or a failure that is a syntax error, no collected test or a timeout, fail it. A commit type listed in `proof.exemptCommitTypes` skips it. The result is saved as `proof.json`, and the **Merge gate** holds a PR it doesn't cover.
 _Avoid_: test proof, mutation check
 
 **Review cap**:
@@ -262,11 +262,11 @@ The most **Tasks** worked on at once across every open Orbit on the machine, set
 _Avoid_: global limit, worker pool
 
 **Extra task**:
-A **Task** started past `workers.max` or the **Shared limit** because the machine is quiet, with `workers.maxWhenQuiet` set. That setting is the ceiling: the most tasks worked on across every open Orbit when an extra starts. Quiet means a minute of readings that all show clear room in CPU and memory. Once started, an extra is like any other task and counts towards the normal limits (ADR 0062).
+A **Task** started past `workers.max` or the **Shared limit** because the machine is quiet, with `workers.maxAcrossReposWhenQuiet` set. That setting is the ceiling: the most tasks worked on across every open Orbit when an extra starts. Quiet means a minute of readings that all show clear room in CPU and memory. Once started, an extra is like any other task and counts towards the normal limits (ADR 0062).
 _Avoid_: burst, overflow, bonus task
 
 **Held**:
-Waiting because the machine is short of CPU or memory, with `holdWhenBusy` on. Low memory holds queued **Tasks** and **Checks**. High CPU holds only checks. After 5 minutes one of them starts anyway, which is a forced start. Running work is never held (ADR 0061). A held PR is different: the merge gate keeps it for the **User**.
+Waiting because the machine is short of CPU or memory, with `holdNewWorkWhenMachineBusy` on. Low memory holds queued **Tasks** and **Checks**. High CPU holds only checks. After 5 minutes one of them starts anyway, which is a forced start. Running work is never held (ADR 0061). A held PR is different: the merge gate keeps it for the **User**.
 _Avoid_: paused, throttled
 
 **Grant**:
@@ -394,7 +394,7 @@ The top-level `skills` in `config.json`: which of your skills each role gets. St
 The skills the **Orchestrator** gave one **Task** with `create_task`, and the roles that get them: the worker, unless it names others. They add to the **Skills list** (ADR 0043).
 
 **Model's skills**:
-The skills bundled with one agent's model, from the top-level `models` in `config.json`. Every stage session that starts on that model gets them, on top of the **Skills list** and the **Task's skills** (ADR 0051).
+The skills bundled with one agent's model, from the top-level `modelSkills` in `config.json`. Every stage session that starts on that model gets them, on top of the **Skills list** and the **Task's skills** (ADR 0051).
 
 **Plugins list**:
 The top-level `plugins` in `config.json`: which Claude Code plugins each stage role loads, hooks and skills together. Stage agents get none unless it names them, and the **Orchestrator** and helpers never do (ADR 0053).

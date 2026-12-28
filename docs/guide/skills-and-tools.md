@@ -34,14 +34,14 @@ Skills: pdf (worker), code-review (reviewer)
 
 These add to what `skills` gives the role. If an agent for the role can't load the skill, no task is created and the orchestrator is told why. On Codex, Orbit can only tell the agent to use the skill. It can't check the name.
 
-By default the orchestrator passes on only the skills you name. Set `orchestrator.useRelevantSkills` to `true` and it also picks ones that clearly fit the task. The default is `false`. After a change, run `/reload` and then `/new`.
+By default the orchestrator passes on only the skills you name. Set `orchestrator.pickSkillsForTasks` to `true` and it also picks ones that clearly fit the task. The default is `false`. After a change, run `/reload` and then `/new`.
 
 ## Skills for a model
 
-A less powerful model can use more help. `models` gives skills to every stage agent that runs on one:
+A less powerful model can use more help. `modelSkills` gives skills to every stage agent that runs on one:
 
 ```json
-"models": [
+"modelSkills": [
   { "agent": "claude", "model": "haiku", "skills": ["typescript-magician", "worthwhile-tests"] }
 ]
 ```
@@ -67,7 +67,7 @@ The agent gets these on top of its other skills, and is told to use each one whe
 - **`name`** is the full ID, `plugin@marketplace`. `claude plugin list` shows yours. Install the plugin in Claude Code first.
 - **`roles`** are `spec`, `report`, `worker` and `reviewer`. With no `roles`, all four get it. The orchestrator and helpers can't.
 - **The whole plugin loads:** its hooks, commands and skills. You don't need a `skills` entry as well.
-- **Its skills are named `plugin:skill`**, such as `engineering:tdd`. Use that name in `instructions.skills`, `models` or the chat. The plugin must be on for the role.
+- **Its skills are named `plugin:skill`**, such as `engineering:tdd`. Use that name in `instructions.skills`, `modelSkills` or the chat. The plugin must be on for the role.
 - **Its MCP servers don't load.** Add the ones you need to [`mcpServers`](#mcp-servers).
 
 A change applies from the next session.
@@ -130,7 +130,7 @@ This saves the server to `orchestrator.mcpServers` in your personal `config.json
 
 You may already have servers set up in Claude Code: in `~/.claude.json`, the repo's `.mcp.json` or your claude.ai connectors. Orbit leaves them out, because they cost tokens in every session.
 
-`/mcp agent on` gives the orchestrator all of them, and `/mcp agent off` takes them away. Each saves `orchestrator.agentMcpServers`, `true` or `false`, to your personal `config.json` and starts a fresh conversation. The default is `false`.
+`/mcp agent on` gives the orchestrator all of them, and `/mcp agent off` takes them away. Each saves `orchestrator.useAgentsOwnMcpServers`, `true` or `false`, to your personal `config.json` and starts a fresh conversation. The default is `false`.
 
 - The orchestrator can then call any tool on them, including ones that send or change things.
 - Claude's stage agents and helpers never get them.

@@ -66,15 +66,14 @@ stages:
         model: opus
       - agent: claude
         model: sonnet
-
-# When Orbit's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
-# merge:
-#   maxRisk: none        # none, low, medium or high: the highest reviewer risk Orbit merges by itself
-#   protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
-#   maxLines: 400
-#   maxFiles: 15
-#   cooldown: 0          # minutes to wait between merges
-#   required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
+  # When Orbit's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
+  # merge:
+  #   maxRisk: none          # none, low, medium or high: the highest reviewer risk Orbit merges by itself
+  #   protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
+  #   maxLines: 400
+  #   maxFiles: 15
+  #   cooldownMinutes: 0     # how long to wait between merges
+  #   requiredChecks: [ci]   # checks that must pass. Unset, Orbit reads GitHub's required checks
 `;
 }
 
@@ -112,12 +111,12 @@ lifecycle:
 
   - kind: merge
     # When Orbit's own code merges a task's PR. Every PR opens as a draft. With maxRisk none, you merge every PR.
-    # maxRisk: none        # none, low, medium or high: the highest reviewer risk Orbit merges by itself
+    # maxRisk: none          # none, low, medium or high: the highest reviewer risk Orbit merges by itself
     # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
     # maxLines: 400
     # maxFiles: 15
-    # cooldown: 0          # minutes to wait between merges
-    # required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
+    # cooldownMinutes: 0     # how long to wait between merges
+    # requiredChecks: [ci]   # checks that must pass. Unset, Orbit reads GitHub's required checks
 `;
 }
 
@@ -166,8 +165,8 @@ lifecycles:
         # protect: [".github/**", "**/migrations/**"]   # a PR touching these always waits for you
         # maxLines: 400
         # maxFiles: 15
-        # cooldown: 0          # minutes to wait between merges
-        # required: [ci]       # checks that must pass. Unset, Orbit reads GitHub's required checks
+        # cooldownMinutes: 0     # how long to wait between merges
+        # requiredChecks: [ci]   # checks that must pass. Unset, Orbit reads GitHub's required checks
 
   bugfix:
     when: A small fix for something broken. One reviewer.
@@ -185,7 +184,7 @@ lifecycles:
 `;
 }
 
-export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { task: 2000000, run: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
+export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { tokensPerTask: 2000000, totalTokens: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
 
 const setupFile = (repo: string) => join(repo, ".orbit/state/setup.json");
 

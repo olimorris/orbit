@@ -1,5 +1,6 @@
 import type { MergeConfig } from "../merge/gate.ts";
 import type { Advance } from "./autonomy.ts";
+import { oldNames, renamedLine } from "./renamed.ts";
 import type { AgentRef } from "./workflow.ts";
 
 /** The lifecycle as an ordered stage list, and the rules a written one must follow (ADR 0022). */
@@ -9,7 +10,7 @@ export type StageKind = (typeof stageKinds)[number];
 /** What every stage but merge takes. */
 type Runs = { name: string; instructions?: string; checks: string[]; advance: Advance };
 export type Stage =
-  /** smallTasks: only a spec stage takes it (ADR 0030). Unset means on. */
+  /** smallTasks: useBriefForSmallTasks, which only a spec stage takes (ADR 0030). Unset means on. A task saves it in task.json, so the field keeps its name (ADR 0063). */
   | (Runs & AgentRef & { kind: "spec" | "report"; smallTasks?: boolean })
   /** escalate: the agent that runs the fix rounds once checks or a review have failed. */
   | (Runs & AgentRef & { kind: "build"; escalate?: AgentRef })
@@ -22,11 +23,11 @@ const TASK_FILES = ["brief", "spec", "build"];
 const everyStage = ["kind", "name"];
 const runs = [...everyStage, "agent", "model", "effort", "instructions", "checks", "advance"];
 const keysOf: Record<StageKind, string[]> = {
-  spec: [...runs, "smallTasks"],
+  spec: [...runs, "useBriefForSmallTasks"],
   report: runs,
   build: [...runs, "escalate"],
   review: [...runs, "reviewers", "fallback", "maxReviews"],
-  merge: [...everyStage, "maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required", "checkRetries", "withoutChecks", "withoutReview", "reviewBot"],
+  merge: [...everyStage, "maxRisk", "protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks", "checkRetries", "withoutChecks", "withoutReview", "reviewBot"],
 };
 
 export const isKind = (raw: unknown): raw is StageKind => stageKinds.includes(raw as StageKind);
@@ -70,9 +71,11 @@ export function lifecycleProblems(raw: unknown, of?: string): string[] {
     if (!kind) continue;
     if (kind === "report" && TASK_FILES.includes(name as string))
       broke(label, `a report stage can't be named ${name}: Orbit keeps its own ${name}.md for each task.`);
-    const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k));
+    const old = kind === "spec" || kind === "merge" ? oldNames("workflow.yaml", kind, s) : [];
+    for (const r of old) broke(label, `${renamedLine(r)}.`);
+    const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k) && !old.some((r) => r.old === k));
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
-    if (kind === "spec" && !unset(s.smallTasks) && typeof s.smallTasks !== "boolean") broke(label, "smallTasks must be true or false.");
+    if (kind === "spec" && !unset(s.useBriefForSmallTasks) && typeof s.useBriefForSmallTasks !== "boolean") broke(label, "useBriefForSmallTasks must be true or false.");
     const advances: unknown[] = kind === "spec" ? ["auto", "approve", "delegate"] : ["auto", "approve"];
     if (keysOf[kind].includes("advance") && !unset(s.advance) && !advances.includes(s.advance))
       broke(label, kind === "spec" ? "advance must be auto, approve or delegate." : "advance must be auto or approve.");

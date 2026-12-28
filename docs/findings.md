@@ -192,7 +192,7 @@ Live with `agy` 1.6.4 as the only reviewer. In two runs the review prompt named 
 
 - **Skills are in the list.** The user's own skills, Claude Code's built-in commands (`compact`, `init`, `model`), plugin skills named `plugin:skill` (`engineering:debug`, `humanizer:humanizer`, `anthropic-skills:computer-use`) and MCP prompts named `mcp:server:prompt` (`mcp:rea:trace_crash`) all arrive. The list changes during startup (MCP prompts come late), and each update replaces the one before.
 - **The log's `clip` would cut the names.** `clip` in `src/log.ts` keeps 50 items per array and 2000 chars per string. The `commands` event now logs `names` as comma-joined chunks of at most 1500 chars, so every name is there. Join the chunks with `,` to read them.
-- **`/compact` works as a normal command turn.** A live headless run on Claude (`orchestrator.compactAt` 20000) logged `used: 40950` at the end of the second turn, then a prompt `/compact`, `compaction_update` updates, and the next `usage_update` at `used: 12024`. So the next usage event does drop, and the turn ends with an ordinary idle and `end_turn`.
+- **`/compact` works as a normal command turn.** A live headless run on Claude (`orchestrator.compactAtTokens` 20000) logged `used: 40950` at the end of the second turn, then a prompt `/compact`, `compaction_update` updates, and the next `usage_update` at `used: 12024`. So the next usage event does drop, and the turn ends with an ordinary idle and `end_turn`.
 - **What it streams back.** No `agent_message_chunk` text and no tool calls: only `compaction_update` session updates (they land in the log as `update`) and the usage updates. Orbit still holds back any text or tool of a compact turn from the chat.
 - **The probe sees `compact` too.** `probeAgent` reads `availableCommands` from the `session/new` reply, and waits up to 2 seconds for an `available_commands_update` if it's empty. `orbit doctor --all` showed the Compact line passing for Claude.
 - **Not run:** other agents, for this or `available_commands`. Only Claude was run live.
@@ -341,7 +341,7 @@ Start-up tokens, first model call, Sonnet in every role. The trimmed figures are
 - Most MCP tools load on demand, so MCP servers cost less than their tool count suggests. The plugins' session-start hooks and skills cost more.
 - `strictMcpConfig` keeps the MCP servers passed over ACP. Turning a plugin off takes `enabledPlugins: { id: false }` in the session's settings, one entry per plugin the user turned on.
 - Leaving out `strictMcpConfig` and `ENABLE_CLAUDEAI_MCP_SERVERS=false` is all it takes for claude-agent-acp to load the user's own servers and claude.ai connectors, beside the ones passed over ACP (live, 10 Dec 2026). Not every configured one showed up: one server in `~/.claude.json` and some once-connected connectors were missing from the model's list, with no error to Orbit.
-- A shell inside Claude Code already has `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and agents inherit Orbit's environment. An Orbit started from one has no connectors even with `orchestrator.agentMcpServers` on. Unset it for live tests.
+- A shell inside Claude Code already has `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and agents inherit Orbit's environment. An Orbit started from one has no connectors even with `orchestrator.useAgentsOwnMcpServers` on. Unset it for live tests.
 
 ### An identical appended prompt isn't read back from the cache (T132)
 
@@ -520,7 +520,7 @@ Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `du
 
 ## Checks that hang or leave processes running
 
-- A `bun run test` check in T108 hung for 16 hours (9 Dec 2026). One bun test worker sat stopped (macOS state `T`) in its own process group on Orbit's terminal, and the check had no time limit, so the task stayed at build with no card. Quitting Orbit left it running. What stopped it isn't known: it didn't happen again under a pseudo-terminal. A check now runs in a session of its own with no terminal, gets `checks.minutes`, and is stopped with its process group on timeout, on quit and on reload.
+- A `bun run test` check in T108 hung for 16 hours (9 Dec 2026). One bun test worker sat stopped (macOS state `T`) in its own process group on Orbit's terminal, and the check had no time limit, so the task stayed at build with no card. Quitting Orbit left it running. What stopped it isn't known: it didn't happen again under a pseudo-terminal. A check now runs in a session of its own with no terminal, gets `checks.timeoutMinutes`, and is stopped with its process group on timeout, on quit and on reload.
 - A check that leaves a background process running keeps its output pipe open, so reading the output waits for that process. Orbit stops the check's process group as soon as the check exits, then reads the output.
 
 ## Unix sockets and processes: the supervisor and headless

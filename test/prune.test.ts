@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { autoPrune, describe, prune, prunePlan } from "../src/commands/prune.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import { pruneAfterDays } from "../src/config/workflow.ts";
+import { pruneTasksAfterDays } from "../src/config/workflow.ts";
 import { initRepo } from "./repo.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
@@ -92,19 +92,19 @@ test("pruned IDs are never reused", async () => {
   expect(await new TaskStore(repo).nextId()).toBe("T4");
 });
 
-test("pruneAfterDays reads the personal config: default 30, 0 is off, junk is unset", () => {
+test("pruneTasksAfterDays reads the personal config: default 30, 0 is off, junk is unset", () => {
   const home = (v: unknown) => {
     const h = mkdtempSync(join(tmpdir(), "orbit-home-"));
     mkdirSync(join(h, ".config/orbit"), { recursive: true });
-    writeFileSync(join(h, ".config/orbit/config.json"), JSON.stringify(v === undefined ? {} : { pruneAfterDays: v }));
+    writeFileSync(join(h, ".config/orbit/config.json"), JSON.stringify(v === undefined ? {} : { pruneTasksAfterDays: v }));
     return h;
   };
-  expect(pruneAfterDays(home(undefined))).toBe(30);
-  expect(pruneAfterDays(home(7))).toBe(7);
-  expect(pruneAfterDays(home(0))).toBe(0);
-  expect(pruneAfterDays(home(-1))).toBe(30);
-  expect(pruneAfterDays(home(1.5))).toBe(30);
-  expect(pruneAfterDays(home("9"))).toBe(30);
+  expect(pruneTasksAfterDays(home(undefined))).toBe(30);
+  expect(pruneTasksAfterDays(home(7))).toBe(7);
+  expect(pruneTasksAfterDays(home(0))).toBe(0);
+  expect(pruneTasksAfterDays(home(-1))).toBe(30);
+  expect(pruneTasksAfterDays(home(1.5))).toBe(30);
+  expect(pruneTasksAfterDays(home("9"))).toBe(30);
 });
 
 test("orbit prune: no terminal and no --yes removes nothing; --yes removes; nothing says so", async () => {
@@ -124,7 +124,7 @@ test("orbit prune: no terminal and no --yes removes nothing; --yes removes; noth
 
 test("orbit prune --days sets the age", async () => {
   const { repo } = await repoWith([{ id: "T1", age: 10 }]);
-  // An empty HOME, so your own pruneAfterDays can't change the default this checks.
+  // An empty HOME, so your own pruneTasksAfterDays can't change the default this checks.
   const env = { ...process.env, HOME: mkdtempSync(join(tmpdir(), "orbit-home-")) };
   expect((await $`bun ${cli} prune --yes`.cwd(repo).env(env).quiet().nothrow()).stdout.toString()).toContain("Nothing to prune");
   await $`bun ${cli} prune --days 5 --yes`.cwd(repo).quiet();

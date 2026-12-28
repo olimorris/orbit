@@ -17,7 +17,7 @@ afterEach(() => stopLog());
 
 const WORKFLOW = `workflows:
   pr:
-    on: pr
+    target: pr
     steps:
       - name: context
         kind: report
@@ -195,7 +195,7 @@ test("report_blocked stops the run with the reason", async () => {
 test("checks run in the PR's worktree, and a failing one stops the run with its output", async () => {
   const ctx = await setup(`workflows:
   pr:
-    on: pr
+    target: pr
     steps:
       - name: first
         kind: report
@@ -219,7 +219,7 @@ test("checks run in the PR's worktree, and a failing one stops the run with its 
 test("a fork's PR is refused when a step has checks, and runs when none has", async () => {
   const checked = await setup(`workflows:
   pr:
-    on: pr
+    target: pr
     steps:
       - kind: report
         checks: [exit 0]
@@ -255,7 +255,7 @@ lifecycles:
 `);
   expect(await refused(["bugfix", "7"], {}, lifecycles)).toBe(`"bugfix" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. It defines: pr.`);
   expect(await refused(["pr", "99"], null)).toContain("Couldn't read PR 99");
-  const bad = await setup("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: build\n");
+  const bad = await setup("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: build\n");
   expect(await refused(["pr", "7"], {}, bad)).toContain("only report and review steps");
   expect(await refused(["pr", "7"], {}, await setup("workflows: [\n"))).toStartWith(".orbit/workflow.yaml:");
   expect(fake.sessions).toHaveLength(0);
@@ -269,7 +269,7 @@ test("a halted Orbit and a spent budget refuse the run, and a budget spent part 
   expect((await go(halted, fake)).err).toContain("Orbit is halted");
   expect(fake.sessions).toHaveLength(0);
 
-  const ctx = await setup(WORKFLOW, { budget: { run: 10 } });
+  const ctx = await setup(WORKFLOW, { budget: { totalTokens: 10 } });
   const part = await go(ctx, fake);
   expect(part.code).toBe(1);
   expect(part.err).toContain("token budget (10) is spent");
@@ -318,7 +318,7 @@ test("a head gh reports that origin doesn't have stops the run before any agent"
   expect(fake.sessions).toHaveLength(0);
 });
 
-const POSTING = WORKFLOW.replace("on: pr\n", "on: pr\n    post: comment\n");
+const POSTING = WORKFLOW.replace("target: pr\n", "target: pr\n    post: comment\n");
 
 /** A fake forge that records each comment, and what was saved when it came. Any other write throws, as it isn't there. */
 function commenting(ctx: Ctx, error?: string) {

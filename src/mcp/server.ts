@@ -331,7 +331,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "prioritise",
-      description: "Put a task first in line. Once it's queued, it starts before other ready tasks, as soon as the tasks it builds on are done, a worker is free and no running task owns the same paths. Tasks behind it don't take its paths first. If it shares paths with a running task, ready tasks that share none start before it. With workers.sharePaths on, the default, it then takes the next free worker before any other task that shares paths. With it off, it waits for its paths. The latest call goes first. It survives a restart.",
+      description: "Put a task first in line. Once it's queued, it starts before other ready tasks, as soon as the tasks it builds on are done, a worker is free and no running task owns the same paths. Tasks behind it don't take its paths first. If it shares paths with a running task, ready tasks that share none start before it. With workers.startOverlappingTasks on, the default, it then takes the next free worker before any other task that shares paths. With it off, it waits for its paths. The latest call goes first. It survives a restart.",
       properties: { id: { type: "string", description: "The task's ID, like 'T3'" } },
       required: ["id"],
       async run(args) {

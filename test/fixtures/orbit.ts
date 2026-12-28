@@ -12,7 +12,7 @@ import { withStages } from "./lifecycle.ts";
 import { fakeMachine } from "./machine.ts";
 import { callTool, verdictArgs } from "./stage.ts";
 
-export type OrbitOptions = { home: string; repo: string; name: string; max?: number; /** Set: extra tasks start with no gap between them, on a machine that is always quiet. */ maxWhenQuiet?: number; workers: number; /** How many tasks the Orbits must have run at once before any worker's turn ends. */ together: number; go: string; order: string };
+export type OrbitOptions = { home: string; repo: string; name: string; max?: number; /** Set: extra tasks start with no gap between them, on a machine that is always quiet. */ maxAcrossReposWhenQuiet?: number; workers: number; /** How many tasks the Orbits must have run at once before any worker's turn ends. */ together: number; go: string; order: string };
 const o = JSON.parse(process.argv[2]!) as OrbitOptions;
 
 /** How long a turn waits for the others, from when this Orbit starts. Past it, too few ever ran at once, and the test says so. */
@@ -48,11 +48,11 @@ const agents: StartAgent = async (s) => ({
   async cancel() {}, close() {},
 });
 const store = new TaskStore(o.repo);
-const places = await Places.open({ home: o.home, repo: o.repo, max: o.max, maxWhenQuiet: o.maxWhenQuiet, startGap: 0 });
-const quiet = o.maxWhenQuiet ? fakeMachine() : undefined;
+const places = await Places.open({ home: o.home, repo: o.repo, max: o.max, maxAcrossReposWhenQuiet: o.maxAcrossReposWhenQuiet, startGap: 0 });
+const quiet = o.maxAcrossReposWhenQuiet ? fakeMachine() : undefined;
 const mark = (sign: string) => `echo "${sign}check ${o.name}" >> ${o.order}`;
 const engine = new Engine(o.repo, withStages({ ...defaultWorkflow, done: { ...defaultWorkflow.done, checks: [`${mark("+")}; sleep 0.1; ${mark("-")}`] } }), store, agents,
-  { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers, sharePaths: true, retryWaits: [], places, quiet: quiet?.machine }, forge);
+  { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers, startOverlappingTasks: true, retryWaits: [], places, quiet: quiet?.machine }, forge);
 const server = serveMcp(engine, store);
 const tasks = await store.list();
 console.log("ready");

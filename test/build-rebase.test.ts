@@ -58,7 +58,7 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
     async merge() { return "no"; },
     async close() { return undefined; },
   };
-  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
+  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docsToKeepCurrent: [] } };
   const engine = new Engine(repo, withStages(workflow), store, agents,
     { task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (t) => notices.push(t) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },

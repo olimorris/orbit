@@ -95,7 +95,7 @@ export function fakeForge(o: { pending?: boolean; view?: (pr: string) => Promise
   return { forge, opened, merged, mergedByUs };
 }
 
-export function harness(repo: string, plan: Plan, o: { workers?: number; sharePaths?: boolean; budget?: { run?: number }; workflow?: Partial<Workflow>; forge?: Forge; checkWait?: { total: number; every: number } } = {}) {
+export function harness(repo: string, plan: Plan, o: { workers?: number; startOverlappingTasks?: boolean; budget?: { totalTokens?: number }; workflow?: Partial<Workflow>; forge?: Forge; checkWait?: { total: number; every: number } } = {}) {
   const seen: Seen[] = [];
   const cards: Card[] = [];
   const notices: { text: string; tone?: string }[] = [];
@@ -107,7 +107,7 @@ export function harness(repo: string, plan: Plan, o: { workers?: number; sharePa
   const engine = new Engine(repo, withStages(workflow), store, agentsFor(plan, seen),
     { task: (t) => { tasks.set(t.id, t); if (t.note) notes.push(`${t.id}: ${t.note}`); }, card: (c) => cards.push(c), feed: () => {}, notice: (text, tone) => notices.push({ text, tone }) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: o.workers ?? 3, sharePaths: o.sharePaths, budget: o.budget, checkWait: o.checkWait ?? { total: 0, every: 1 } }, o.forge ?? fakeForge().forge);
+    { workers: o.workers ?? 3, startOverlappingTasks: o.startOverlappingTasks, budget: o.budget, checkWait: o.checkWait ?? { total: 0, every: 1 } }, o.forge ?? fakeForge().forge);
   servers.push(serveMcp(engine, store));
   const status = (id: string) => tasks.get(id)?.status;
   return { engine, store, seen, cards, notices, notes, tasks, status };
