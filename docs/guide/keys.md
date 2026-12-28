@@ -55,7 +55,7 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 | `down` / `up` | - | The same as `j` and `k` | Thread, Task list |
 | `space` | `openMarked` | [Mark the newest long item](tasks-and-threads.md#opening-a-long-item), then open or close the marked one | Thread |
 | `f` | `toggleQuiet` | Switch every thread between quiet and full. Quiet hides tool calls and the worker's progress lines | Thread |
-| `x` | `expandDock` | Expand or fold a long message in the dock | Thread |
+| `x` | `expandDock` | Expand or fold a long message pinned above the keys | Thread |
 | `w` | `openWalkthrough` | Open or close a held PR's [walkthrough](tasks-and-threads.md#walkthrough-of-a-waiting-pr) | Thread |
 | `n` | `commentOnLine` | [Comment on a line](tasks-and-threads.md#commenting-on-a-line) of an open spec or the walkthrough. `up`/`down` or `j`/`k` pick, `enter` writes the note and `esc` steps back | Thread |
 | `E` | `openEditor` | [Open the task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line | Thread |
@@ -77,7 +77,7 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 
 The [model picker](chat.md#orchestrator-model) has keys of its own, such as `tab` and `shift+tab` to change the effort.
 
-In a thread, pressing `i`, `j`, `k`, `q` or `x` never answers a question, even when it has that many options. Pick those with the arrows and `enter`.
+A few letters never answer a question in a thread. See [Answering a question](tasks-and-threads.md#answering-a-question).
 
 ### Cmd and the arrows
 

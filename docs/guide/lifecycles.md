@@ -53,7 +53,7 @@ Write `lifecycle:` when you want a stage the default doesn't have, such as a thr
 
 Each stage has a kind, which fixes what it may do:
 
-| Kind | What it does | Can edit |
+| Kind | What it does | May edit |
 | --- | --- | --- |
 | `spec` | Writes the task's acceptance criteria and owned paths | Nothing |
 | `report` | Writes notes for later stages, such as research or a design | Nothing |

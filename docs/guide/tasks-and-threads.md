@@ -99,7 +99,7 @@ At `hands-on` [autonomy](autonomy.md), your reply on a build stage goes straight
 - Reviewers see what you told the worker, and so does the message for a held PR.
 - A message can't change the task's owned paths or acceptance criteria. Ask the orchestrator for that.
 
-Owned paths bind a worker's edit tools. A Claude worker's shell commands are checked only against a list of forbidden ones, so a command can still write elsewhere. After the turn, Orbit puts back files changed outside those paths in the worktree. The exception is a file that matches [`owned.alsoEditable`](autonomy.md#what-each-level-sets), which is kept and added to the task's owned paths. [How it works](how-it-works.md) has the rest.
+Owned paths don't stop everything. A worker's shell commands can still write elsewhere. [How it works](how-it-works.md#what-agents-can-do-on-your-machine) says what Orbit checks and what it puts back.
 
 ## Task commands
 
@@ -183,7 +183,7 @@ If you approve a PR while it's being rebased, it merges once the rebase ends. If
 
 ## Order, notes and waivers
 
-**Order.** Queued tasks start in ID order, as workers come free. Tasks that share owned paths with a running one go after those that don't. With [`workers.sharePaths`](configuration.md#settings) off, they wait until the paths are free. Ask the orchestrator to put a task first and it goes ahead of the others, but it still waits for a free worker and the tasks it builds on. After a reload or restart, tasks that were already under way start before the rest.
+**Order.** Queued tasks start in ID order, as workers come free. Tasks that share owned paths with a running one go after those that don't. If two change the same lines, the later one is rebased and its worker resolves the conflict, which costs tokens. With [`workers.sharePaths`](configuration.md#settings) off, a task waits until its paths are free. Ask the orchestrator to put a task first and it goes ahead of the others, but it still waits for a free worker and the tasks it builds on. After a reload or restart, tasks that were already under way start before the rest.
 
 **Notes.** Agents save what they learn about the repo in `.orbit/state/knowledge/`, and later tasks read it. How you like to work goes in the orchestrator's [memory](chat.md#memory) instead.
 

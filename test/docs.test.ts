@@ -68,6 +68,22 @@ test("a doc with every word beats the docs with only some of them", async () => 
   expect(await names("review fallback usage limit")).toEqual(full);
 });
 
+test("the page that explains a thing comes first", async () => {
+  const first = async (query: string) => (await searchDocs(query))[0]?.name;
+  expect(await first("review fallback")).toBe("docs/guide/agents.md");
+  expect(await first("usage limit")).toBe("docs/guide/agents.md");
+  // "a" and "an" are inside other words, so a long page has more of them.
+  expect(await first("add an MCP server")).toBe("docs/guide/skills-and-tools.md");
+  // The page's heading says "Changing a key".
+  expect(await first("change a key")).toBe("docs/guide/keys.md");
+});
+
+test("a query with punctuation is searched as text, not as a pattern", async () => {
+  expect((await searchDocs("tui.keys")).map((h) => h.name)).toContain("docs/guide/keys.md");
+  expect((await searchDocs("/mcp add (")).length).toBeGreaterThan(0);
+  expect(await searchDocs("  ")).toEqual([]);
+});
+
 test("words that are only in different docs find the docs with the most of them", async () => {
   // Words found by reading the guides, so a rewrite of one doesn't break the test.
   const docs = (await lowerDocs()).filter((d) => d.name.startsWith("docs/guide/"));

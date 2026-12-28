@@ -51,7 +51,7 @@ Plan with the orchestrator in the Chat tab while your tasks run beside it:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat.png">
-    <img src="docs/images/chat-light.png" alt="Orbit's Chat tab. The orchestrator has split a request into tasks, and a task panel lists what needs you, what's running, and what's queued" width="900">
+    <img src="docs/images/chat-light.png" alt="Orbit's Chat tab. The orchestrator has split a request into tasks, and the task list shows what needs you, what's running, and what's queued" width="900">
   </picture>
 </p>
 

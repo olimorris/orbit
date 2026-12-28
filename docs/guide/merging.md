@@ -194,7 +194,7 @@ If your repo has a pull request template, the worker fills it in. Orbit adds the
 
 ## Commit messages
 
-`commits`, at the top level of `workflow.yaml`, sets the format of Orbit's commit messages and PR titles. Code fills it in, not a model.
+`commits`, at the top level of `workflow.yaml`, sets the format of Orbit's commit messages and PR titles. Code fills it in, not a model. Orbit squash merges when GitHub allows it, so each task is one commit on main. `orbit doctor` warns when it doesn't.
 
 - `conventional` is the default. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`.
 - `plain` uses the title as written.

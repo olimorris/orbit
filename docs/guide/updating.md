@@ -24,7 +24,7 @@ Then type `/restart` if Orbit is open. The `orbit` command runs the code in the 
 
 `/reload` starts Orbit again on the code and config on disk. The chat says `Reloading. Agents keep working.` and stays where it was. Any check that was running starts again from the beginning.
 
-You don't need it for `autonomy`, budgets or your personal `writeFolders`. Orbit reads those as it runs.
+Some settings don't need it, such as budgets. See [When a change takes effect](configuration.md#when-a-change-takes-effect).
 
 After a reload, the chat may ask for one more step:
 
