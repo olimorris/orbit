@@ -267,7 +267,7 @@ test("skills follow create_task's rules, and an agent that can't limit them is o
 });
 
 test("a helper's tokens count towards the run budget, after a restart too, and a spent budget starts none", async () => {
-  const dir = await repo({ budget: { run: 1000 } });
+  const dir = await repo({ budget: { totalTokens: 1000 } });
   const o = await orbit(dir);
   await o.ask();
   const h = await o.helper();

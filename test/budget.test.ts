@@ -16,7 +16,7 @@ const cli = join(import.meta.dir, "../src/cli.ts");
 async function spentRepo() {
   const repo = mkdtempSync(join(tmpdir(), "orbit-budget-"));
   await initRepo(repo);
-  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ budget: { run: 10_000_000 } }));
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ budget: { totalTokens: 10_000_000 } }));
   const store = new TaskStore(repo);
   await store.save({ id: "T1", title: "Old", stage: "merge", status: "done", owned: ["a"], tokens: { implement: { input: 18_000_000, output: 0, cacheRead: 5 } } });
   store.addOrchestratorTokens({ input: 200_000, output: 0, cacheRead: 7 });
@@ -32,7 +32,7 @@ test("orbit budget reset saves the lifetime total, prints before and after, and 
   const summary = await $`bun ${cli} summary`.cwd(repo).text();
   const r = await $`bun ${cli} budget reset < /dev/null`.cwd(repo).quiet().nothrow();
   expect(r.exitCode).toBe(0);
-  expect(r.stdout.toString()).toBe("Run budget reset: counted 18.2M -> 0 (budget.run 10.0M).\n");
+  expect(r.stdout.toString()).toBe("Run budget reset: counted 18.2M -> 0 (budget.totalTokens 10.0M).\n");
   expect(JSON.parse(read(repo, "budget.json"))).toEqual({ baseline: 18_200_000 });
   expect(history()).toEqual(kept);
   expect(await $`bun ${cli} summary`.cwd(repo).text()).toBe(summary);

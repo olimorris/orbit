@@ -90,7 +90,7 @@ export async function two(mergeable: string[], heldEvery?: number, limits: strin
     async cancel() {},
     close() {},
   });
-  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] } };
+  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docsToKeepCurrent: [] } };
   /** An Orbit on this repo. A second one is what a restart starts. */
   const start = () => new Engine(repo, withStages(workflow), store, agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n), thread: (id, text) => thread.push(id + ": " + text), answered: (id, text) => answered.push(id + ": " + text) },

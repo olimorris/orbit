@@ -106,27 +106,27 @@ for (const [name, w, small] of [["smallTasks: false ignores small", { smallTasks
   });
 }
 
-test("smallTasks: read from stages.spec, and a non-boolean is a config error naming the stage", async () => {
+test("useBriefForSmallTasks: read from stages.spec, and a non-boolean is a config error naming the stage", async () => {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   await $`mkdir -p ${repo}/.orbit`;
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    smallTasks: false\n");
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    useBriefForSmallTasks: false\n");
   expect((await loadWorkflow(repo, home)).spec.smallTasks).toBe(false);
   expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    smallTasks: sometimes\n");
-  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec".*smallTasks must be true or false/);
+  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    useBriefForSmallTasks: sometimes\n");
+  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec".*useBriefForSmallTasks must be true or false/);
 });
 
-test("a written lifecycle's spec stage takes smallTasks, and rejects a non-boolean", async () => {
+test("a written lifecycle's spec stage takes useBriefForSmallTasks, and rejects a non-boolean", async () => {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
   const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   await $`mkdir -p ${repo}/.orbit`;
-  const yaml = (v: string) => `lifecycle:\n  - kind: spec\n    smallTasks: ${v}\n  - kind: build\n  - kind: review\n  - kind: merge\n`;
+  const yaml = (v: string) => `lifecycle:\n  - kind: spec\n    useBriefForSmallTasks: ${v}\n  - kind: build\n  - kind: review\n  - kind: merge\n`;
   await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml("false"));
   expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
   expect((await loadWorkflow(repo, home)).spec.smallTasks).toBe(false);
   await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml("'no'"));
-  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec": smallTasks must be true or false/);
+  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec": useBriefForSmallTasks must be true or false/);
 });
 
 /** A small task switched to another lifecycle while its brief's checks are held. The new spec agent's card is up. Writing `gate` lets the checks end. */

@@ -62,7 +62,7 @@ for (const restarts of [false, true]) {
   const after = restarts ? ", also after a restart" : "";
   test(`a fix round for failed checks goes to the worker again with the same findings${after}`, async () => {
     const w = world(), repo = await tempRepo();
-    const o = { flow: { done: { checks: ["! grep -q bad T1.txt"], criteria: [], docs: [] } } };
+    const o = { flow: { done: { checks: ["! grep -q bad T1.txt"], criteria: [], docsToKeepCurrent: [] } } };
     w.work.does = async (a, text) => {
       if (byWorker(w).length === 1) { await $`echo bad > T1.txt`.cwd(a.cwd); w.work.hits[WORKER] = [SOON]; }
       else await $`echo good > T1.txt`.cwd(a.cwd);

@@ -1450,7 +1450,7 @@ test("after /resume a full restart resumes that session and shows its chat", asy
 });
 
 /** An orchestrator whose prompts each report the context they leave behind, and that advertises commands. */
-function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; compactAt?: number; failCompact?: boolean }) {
+function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; compactAtTokens?: number; failCompact?: boolean }) {
   const prompts: string[] = [];
   const used = [...opts.used];
   const start: StartAgent = async (o: SessionOptions) => {
@@ -1466,11 +1466,11 @@ function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; 
       async cancel() {}, close() {},
     } as never;
   };
-  return { prompts, start, ready: Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAt: opts.compactAt ?? 100_000 } })) };
+  return { prompts, start, ready: Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAtTokens: opts.compactAtTokens ?? 100_000 } })) };
 }
 const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
 
-test("a turn that ends above compactAt is followed by one compact turn, shown as one quiet line", async () => {
+test("a turn that ends above compactAtTokens is followed by one compact turn, shown as one quiet line", async () => {
   const dir = await repo();
   const a = compactAgent(dir, { used: [412_000, 20_000, 30_000], commands: ["compact"] });
   await a.ready;
@@ -1486,10 +1486,10 @@ test("a turn that ends above compactAt is followed by one compact turn, shown as
   expect(a.prompts).toEqual(["one", "/compact", NO_MEMORY + "two"]);
 });
 
-test("no compact turn at or below the limit, or when compactAt is 0", async () => {
-  for (const [used, compactAt] of [[100_000, 100_000], [900_000, 0]] as [number, number][]) {
+test("no compact turn at or below the limit, or when compactAtTokens is 0", async () => {
+  for (const [used, compactAtTokens] of [[100_000, 100_000], [900_000, 0]] as [number, number][]) {
     const dir = await repo();
-    const a = compactAgent(dir, { used: [used], commands: ["compact"], compactAt });
+    const a = compactAgent(dir, { used: [used], commands: ["compact"], compactAtTokens });
     await a.ready;
     const r = await start(dir, undefined, a.start);
     await r.say("one");
@@ -1508,7 +1508,7 @@ test("past the limit with no compact command, nothing is sent and the chat says 
   await r.say("two");
   expect(a.prompts).toEqual(["one", "two"]);
   expect(notices(r).filter((t) => t.includes("offers no compact command"))).toHaveLength(1);
-  expect(notices(r)[0]).toContain("orchestrator.compactAt to 0");
+  expect(notices(r)[0]).toContain("orchestrator.compactAtTokens to 0");
 });
 
 test("the orchestrator's prompt shows the spec template for small tasks, and leaves them out when the spec stage turns them off", async () => {
@@ -1525,12 +1525,12 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
   expect(off).not.toContain("{{small-tasks}}");
 });
 
-test("the orchestrator picks relevant skills only with useRelevantSkills on, and always passes on named ones", async () => {
+test("the orchestrator picks relevant skills only with pickSkillsForTasks on, and always passes on named ones", async () => {
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
   const { defaultSettings, defaultWorkflow } = await import("../src/config/workflow.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
   const cwd = await mkdtemp(join(tmpdir(), "orbit-rt-"));
-  const fill = (useRelevantSkills?: boolean) => fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, { ...defaultSettings, orchestrator: { ...defaultSettings.orchestrator, useRelevantSkills } });
+  const fill = (pickSkillsForTasks?: boolean) => fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, { ...defaultSettings, orchestrator: { ...defaultSettings.orchestrator, pickSkillsForTasks } });
   for (const off of [await fill(), await fill(false)]) {
     expect(off).toContain("Pass on every skill the user names");
     expect(off).toContain("Don't pick any yourself");
@@ -1627,7 +1627,7 @@ test("update_config refuses a file outside the three, and a change that can't lo
   const json = await propose({ file: CONFIG, content: '{ "autonomy": "reckless" }' });
   expect(json.isError).toBe(true);
   expect(json.content[0].text).toContain("autonomy");
-  const budget = await propose({ file: CONFIG, content: '{ "budget": { "task": -1 } }' });
+  const budget = await propose({ file: CONFIG, content: '{ "budget": { "tokensPerTask": -1 } }' });
   expect(budget.isError).toBe(true);
   const bad = await propose({ file: CONFIG, content: "{ nope" });
   expect(bad.isError).toBe(true);
@@ -1670,7 +1670,7 @@ test("update_config opens a plan question with the diff, and writes nothing unti
 test("update_config takes replacements, and a yes changes only that text", async () => {
   const dir = await repo();
   mkdirSync(join(dir, ".orbit"), { recursive: true });
-  const before = '{ "autonomy":   "balanced",\r\n\t"budget": { "task": 5 } }';
+  const before = '{ "autonomy":   "balanced",\r\n\t"budget": { "tokensPerTask": 5 } }';
   writeFileSync(configAt(dir, CONFIG), before);
   const a = agent();
   const r = await start(dir, undefined, async () => a.session);
@@ -1749,9 +1749,9 @@ test("a /compact that rejects posts no Compacted line", async () => {
   expect(r.model.state.busy).toBe(false);
 });
 
-/** A first Orbit over compactAt whose first turn has ended, so its compact turn is in hand. */
+/** A first Orbit over compactAtTokens whose first turn has ended, so its compact turn is in hand. */
 async function compactInHand(dir: string, commands: string[]) {
-  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAt: 100_000 } }));
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAtTokens: 100_000 } }));
   const first = supervisor();
   const a = await start(dir, first);
   first.event({ kind: "commands", commands: commands.map((name) => ({ name, desc: "" })) });
@@ -2169,10 +2169,10 @@ test("work that starts once a halt is lifted discards the idle wake-up", async (
 });
 
 for (const how of ["raised", "reset"]) {
-  test(`a spent budget.run holds the idle wake-up back until it's ${how}`, async () => {
+  test(`a spent budget.totalTokens holds the idle wake-up back until it's ${how}`, async () => {
     const { dir, r, a } = await started("balanced", held, WATCH);
     const store = new TaskStore(dir);
-    const budget = (run: number) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ budget: { run } }));
+    const budget = (run: number) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ budget: { totalTokens: run } }));
     store.addOrchestratorTokens({ input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 });
     await budget(500);
     await leave(r);
@@ -2293,16 +2293,16 @@ test("with workers.maxAcrossRepos unset, or set only in the repo's config, Orbit
   expect(sharedPlaces(dir)).toBeUndefined();
 });
 
-test("the machine is read only with holdWhenBusy on, and not after a quit", async () => {
+test("the machine is read only with holdNewWorkWhenMachineBusy on, and not after a quit", async () => {
   const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
   const stop = spyOn(Machine.prototype, "stop");
   onTestFinished(() => { start.mockRestore(); stop.mockRestore(); });
   const off = await repo();
-  await Bun.write(join(off, ".orbit/config.json"), JSON.stringify({ holdWhenBusy: true }));
+  await Bun.write(join(off, ".orbit/config.json"), JSON.stringify({ holdNewWorkWhenMachineBusy: true }));
   await withWorker(undefined, off);
   expect(start).toHaveBeenCalledTimes(0);
   const on = await repo();
-  await Bun.write(join(on, ".config/orbit/config.json"), JSON.stringify({ holdWhenBusy: true }));
+  await Bun.write(join(on, ".config/orbit/config.json"), JSON.stringify({ holdNewWorkWhenMachineBusy: true }));
   const r = await withWorker(undefined, on);
   expect(start).toHaveBeenCalledTimes(1);
   expect(stop).toHaveBeenCalledTimes(0);
@@ -2310,11 +2310,11 @@ test("the machine is read only with holdWhenBusy on, and not after a quit", asyn
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
-test("workers.maxWhenQuiet alone reads the machine, for extra tasks only, and counts in the shared places", async () => {
+test("workers.maxAcrossReposWhenQuiet alone reads the machine, for extra tasks only, and counts in the shared places", async () => {
   const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
   onTestFinished(() => { start.mockRestore(); });
   const dir = await repo();
-  await myConfig(dir, { maxWhenQuiet: 6 });
+  await myConfig(dir, { maxAcrossReposWhenQuiet: 6 });
   const r = await withWorker(undefined, dir);
   expect(start).toHaveBeenCalledTimes(1);
   const { machine, quiet } = (r.engine as unknown as { limits: { machine?: Machine; quiet?: Machine } }).limits;
@@ -2322,14 +2322,14 @@ test("workers.maxWhenQuiet alone reads the machine, for extra tasks only, and co
   expect(sharedPlaces(dir)).toEqual([{ repo: dir, tasks: ["T1"] }]);
 });
 
-test("a reload that swaps workers.maxAcrossRepos for workers.maxWhenQuiet keeps the shared places", async () => {
+test("a reload that swaps workers.maxAcrossRepos for workers.maxAcrossReposWhenQuiet keeps the shared places", async () => {
   const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
   onTestFinished(() => { start.mockRestore(); });
   const dir = await repo();
   await myConfig(dir, { maxAcrossRepos: 1 });
   const r = await withWorker(supervisor(), dir);
   await until(() => sharedPlaces(dir)?.length === 1);
-  await myConfig(dir, { maxWhenQuiet: 6 });
+  await myConfig(dir, { maxAcrossReposWhenQuiet: 6 });
   await r.reload();
   r.stop();
   expect(sharedPlaces(dir)).toEqual([{ repo: dir, tasks: ["T1"] }]);

@@ -11,7 +11,7 @@ const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 const temp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-proof-")); dirs.push(d); return d; };
 
-const config = { test: "bun test {file}", tests: ["test/**/*.test.ts"], exempt: [] as string[] };
+const config = { command: "bun test {file}", testFiles: ["test/**/*.test.ts"], exemptCommitTypes: [] as string[] };
 
 /** A scratch repo: the base commit holds `base`, the head commit adds `head` on top. The checkout stays at head. */
 async function scratch(base: Record<string, string>, head: Record<string, string>) {
@@ -33,7 +33,7 @@ const headOf = async (repo: string) => (await $`git rev-parse HEAD`.cwd(repo).te
 async function proveIn(s: { repo: string; baseSha: string }, o: { type?: string; exempt?: string[]; minutes?: number } = {}) {
   const dir = await temp();
   return prove({
-    config: { ...config, exempt: o.exempt ?? [] }, commits: git.conventional, task: { id: "T1", title: "Add sub", type: o.type ?? "feat" },
+    config: { ...config, exemptCommitTypes: o.exempt ?? [] }, commits: git.conventional, task: { id: "T1", title: "Add sub", type: o.type ?? "feat" },
     worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
     onBase: (f) => git.withCheckout(s.repo, join(dir, "base"), s.baseSha, () => f(join(dir, "base"))),
     run: (cwd, cmd) => git.runCheck(cwd, cmd, undefined, o.minutes),
@@ -145,7 +145,7 @@ test("an exempt task's tests aren't run", async () => {
   const s = await scratch({ "src/lib.ts": lib }, { "test/x.test.ts": "throw new Error('never')" });
   let ran = 0;
   const r = await prove({
-    config: { ...config, exempt: ["docs"] }, commits: git.conventional, task: { id: "T1", title: "Add notes", type: "docs" }, worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
+    config: { ...config, exemptCommitTypes: ["docs"] }, commits: git.conventional, task: { id: "T1", title: "Add notes", type: "docs" }, worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
     onBase: async () => { ran++; throw new Error("no checkout"); }, run: async () => { ran++; return { ok: true, output: "" }; },
   });
   expect(r.status).toBe("exempt");
@@ -180,13 +180,13 @@ async function repoWith(workflow?: string) {
   return dir;
 }
 
-test("proof: reads test, tests and exempt", async () => {
-  const dir = await repoWith(`proof:\n  test: bun test {file}\n  tests: ["test/**/*.test.ts"]\n  exempt: [docs]\n`);
-  expect((await loadWorkflow(dir, dir)).proof).toEqual({ test: "bun test {file}", tests: ["test/**/*.test.ts"], exempt: ["docs"] });
+test("proof: reads command, testFiles and exemptCommitTypes", async () => {
+  const dir = await repoWith(`proof:\n  command: bun test {file}\n  testFiles: ["test/**/*.test.ts"]\n  exemptCommitTypes: [docs]\n`);
+  expect((await loadWorkflow(dir, dir)).proof).toEqual({ command: "bun test {file}", testFiles: ["test/**/*.test.ts"], exemptCommitTypes: ["docs"] });
   expect((await checkConfig(dir, dir)).lifecycle).toEqual([]);
-  // exempt defaults to none: there's no built-in docs exemption.
-  const bare = await repoWith(`proof:\n  test: bun test {file}\n  tests: ["test/**"]\n`);
-  expect((await loadWorkflow(bare, bare)).proof?.exempt).toEqual([]);
+  // exemptCommitTypes defaults to none: there's no built-in docs exemption.
+  const bare = await repoWith(`proof:\n  command: bun test {file}\n  testFiles: ["test/**"]\n`);
+  expect((await loadWorkflow(bare, bare)).proof?.exemptCommitTypes).toEqual([]);
 });
 
 test("leaving proof: out turns the proof off and changes nothing else", async () => {
@@ -200,12 +200,12 @@ test("leaving proof: out turns the proof off and changes nothing else", async ()
 test("a malformed proof: block is a config error, never a silent off", async () => {
   const bad: [string, string][] = [
     ["proof: yes\n", "proof is"],
-    ["proof:\n  tests: [a]\n", "proof.test must be the command"],
-    ["proof:\n  test: bun test\n  tests: [a]\n", "must hold {file}"],
-    ["proof:\n  test: bun test {file}\n", "proof.tests must be a list"],
-    ["proof:\n  test: bun test {file}\n  tests: []\n", "proof.tests must be a list"],
-    ["proof:\n  test: bun test {file}\n  tests: [a]\n  exempt: docs\n", "proof.exempt must be a list"],
-    ["proof:\n  test: bun test {file}\n  tests: [a]\n  extra: 1\n", "unknown key extra"],
+    ["proof:\n  testFiles: [a]\n", "proof.command must be the command"],
+    ["proof:\n  command: bun test\n  testFiles: [a]\n", "must hold {file}"],
+    ["proof:\n  command: bun test {file}\n", "proof.testFiles must be a list"],
+    ["proof:\n  command: bun test {file}\n  testFiles: []\n", "proof.testFiles must be a list"],
+    ["proof:\n  command: bun test {file}\n  testFiles: [a]\n  exemptCommitTypes: docs\n", "proof.exemptCommitTypes must be a list"],
+    ["proof:\n  command: bun test {file}\n  testFiles: [a]\n  extra: 1\n", "unknown key extra"],
   ];
   for (const [yaml, said] of bad) {
     const dir = await repoWith(yaml);
@@ -214,8 +214,8 @@ test("a malformed proof: block is a config error, never a silent off", async () 
     expect(lifecycle[0]!.file).toBe(".orbit/workflow.yaml");
     expect((await loadWorkflow(dir, dir)).proof).toBeUndefined();
   }
-  expect(proofProblems({ test: "t {file}", tests: ["a"] })).toEqual([]);
-  expect(proofOf({ test: "t {file}", tests: [] })).toBeUndefined();
+  expect(proofProblems({ command: "t {file}", testFiles: ["a"] })).toEqual([]);
+  expect(proofOf({ command: "t {file}", testFiles: [] })).toBeUndefined();
 });
 
 test("with two test files, the reason names the bad one and not the proven one", async () => {

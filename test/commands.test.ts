@@ -67,12 +67,25 @@ test("init --lifecycle writes a lifecycle: with the same settings, and no stages
   expect(Object.keys(y)).toEqual(["done", "lifecycle"]);
   expect(y.lifecycle.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldown", "required"]) expect(text).toContain(`    # ${key}:`);
+  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks"]) expect(text).toContain(`    # ${key}:`);
   const home = join(dir, "home");
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const [wf, old] = [await loadWorkflow(dir, home), await loadWorkflow(plain, home)];
   expect(wf.lifecycle).toEqual(old.lifecycle);
   expect(parse(await Bun.file(join(plain, ".orbit/workflow.yaml")).text()).stages).toBeDefined();
+});
+
+test("uncommenting the default template's merge example gives a merge policy under stages:", async () => {
+  const dir = await repo(), home = await temp();
+  await init(dir, false, false, false, home);
+  const file = join(dir, ".orbit/workflow.yaml");
+  const text = await Bun.file(file).text();
+  const from = text.indexOf("  # merge:\n");
+  expect(from).toBeGreaterThan(text.indexOf("\nstages:\n"));
+  await Bun.write(file, text.slice(0, from) + text.slice(from).replace(/^  # /gm, "  "));
+  expect(Object.keys(parse(await Bun.file(file).text()).stages)).toEqual(["spec", "build", "review", "merge"]);
+  expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
+  expect((await loadWorkflow(dir, home)).merge).toMatchObject({ maxRisk: "none", protect: [".github/**", "**/migrations/**"], maxLines: 400, maxFiles: 15, cooldown: 0, required: ["ci"] });
 });
 
 test("orbit init --lifecycle won't overwrite without --force", async () => {
@@ -124,7 +137,7 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   expect(c?.fix).toContain("holds every PR for you");
   expect((await find([]))?.detail).toContain("no required checks");
   expect(await find(["ci"])).toBeUndefined();
-  expect(await find(undefined, "merge:\n  maxRisk: low\n  required: [ci]\n")).toBeUndefined();
+  expect(await find(undefined, "merge:\n  maxRisk: low\n  requiredChecks: [ci]\n")).toBeUndefined();
   expect(await find(undefined, "merge:\n  maxRisk: none\n")).toBeUndefined();
   scratch.mockRestore();
 });
@@ -233,7 +246,7 @@ test("init --lifecycles writes two named lifecycles that load and pass checkConf
   expect(y.lifecycles.feature.when).toBeTruthy();
   expect(y.lifecycles.bugfix.when).toBeTruthy();
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  for (const key of ["protect", "maxLines", "maxFiles", "cooldown", "required"]) expect(text).toContain(`# ${key}:`);
+  for (const key of ["protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks"]) expect(text).toContain(`# ${key}:`);
   const home = join(dir, "home");
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const wf = await loadWorkflow(dir, home);

@@ -10,6 +10,7 @@ import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.ts";
 import { readKeys, type Keys } from "../tui/keys.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
+import { oldNames, renamedLine, type Block } from "./renamed.ts";
 import { autonomyLevels, autonomyOf, autonomyTable, testGlobs, isAutonomy, type Advance, type Level } from "./autonomy.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
@@ -19,9 +20,9 @@ export type { Stage, StageKind } from "./lifecycle.ts";
  * effort is low, medium, high or whatever else the agent offers (Claude's effort, Codex's reasoning_effort).
  */
 export type AgentRef = { agent: AgentKind; model?: string; effort?: string };
+/** command runs one test file, with {file} its repo-relative path. testFiles are the globs of the files that are tests. exemptCommitTypes skip the proof. */
+export type ProofConfig = { command: string; testFiles: string[]; exemptCommitTypes: string[] };
 /** One entry under lifecycles: (ADR 0025). when says what it's for. */
-/** test runs one test file, with {file} its repo-relative path. tests are the globs of the files that are tests. exempt are the commit types that skip the proof. */
-export type ProofConfig = { test: string; tests: string[]; exempt: string[] };
 export type NamedLifecycle = { when: string; stages: Stage[] };
 /** A build step that runs before implement. Read-only: it hands the next step a written result. */
 export type Step = AgentRef & { instructions?: string; checks: string[] };
@@ -30,13 +31,13 @@ export type WorkflowStep =
   | Omit<Extract<Stage, { kind: "review" }>, "advance">
   | (Omit<Extract<Stage, { kind: "spec" | "report" }>, "advance" | "kind"> & { kind: "report" });
 /** A short list of read-only steps run on demand (ADR 0022). post unset: the result is only printed. */
-export type NamedWorkflow = { on: "pr"; post?: "comment"; steps: WorkflowStep[] };
+export type NamedWorkflow = { target: "pr"; post?: "comment"; steps: WorkflowStep[] };
 export type Workflow = {
-  /** docs: docs every task must keep in step. Each task owns them, they're shared, and the reviewers check them. */
+  /** docsToKeepCurrent: docs every task must keep in step. Each task owns them, they're shared, and the reviewers check them. */
   /** checkRetries: reruns of a check that fails after a worker's build, before Orbit tries it on the base commit. Unset means 1. */
-  done: { checks: string[]; criteria: string[]; docs: string[]; checkRetries?: number };
+  done: { checks: string[]; criteria: string[]; docsToKeepCurrent: string[]; checkRetries?: number };
   /** The spec stage: its own agent drafts each spec from the orchestrator's brief, and checks run on the draft. */
-  /** smallTasks: whether a small task's brief can be its spec (ADR 0030). Unset means yes. */
+  /** smallTasks: useBriefForSmallTasks, whether a small task's brief can be its spec (ADR 0030). Unset means yes. */
   spec: AgentRef & { advance: Advance; instructions?: string; checks: string[]; smallTasks?: boolean };
   /** Build steps not set in workflow.yaml are skipped. */
   research?: Step;
@@ -51,7 +52,7 @@ export type Workflow = {
   /** When Orbit's code merges a task's PR. The default, maxRisk "none", means you merge every PR. */
   merge: MergeConfig;
   /** Docs any number of tasks may own at once, such as GLOSSARY.md. They never make a path clash. A rebase conflict in one goes to the worker to resolve. */
-  shared: string[];
+  sharedDocs: string[];
   /** Paths or globs a worker may edit outside its owned paths. Orbit lets the edit through and adds the changed files to the task's owned paths. */
   owned: { alsoEditable: string[] };
   /** Your own shell commands, run on Orbit's events. An event left unset is undefined: for postMerge that means its default, and [] doesn't. */
@@ -81,31 +82,31 @@ export type RoleServer = McpServer & { roles?: McpRole[] };
 
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ useRelevantSkills?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
+  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAtTokens: number; instructions?: string; mcpServers?: McpServer[]; useAgentsOwnMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ pickSkillsForTasks?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   /** Which agent runs the orchestrator's helpers (ADR 0045). */
   helper: AgentRef;
-  /** max: how many tasks run at once. sharePaths: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. maxWhenQuiet: how many tasks across every open Orbit a quiet machine may go up to, past both limits, from the personal config only (ADR 0062). Unset, none start past them. */
-  workers: { max: number; sharePaths: boolean; maxAcrossRepos?: number; maxWhenQuiet?: number };
+  /** max: how many tasks run at once. startOverlappingTasks: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. maxAcrossReposWhenQuiet: how many tasks across every open Orbit a quiet machine may go up to, past both limits, from the personal config only (ADR 0062). Unset, none start past them. */
+  workers: { max: number; startOverlappingTasks: boolean; maxAcrossRepos?: number; maxAcrossReposWhenQuiet?: number };
   /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
   mcpServers?: RoleServer[];
   /** Every server by role: the top-level list plus orchestrator.mcpServers, which is orchestrator-only. What sessions get. */
   allServers?: RoleServer[];
   /** Token budgets, per task and per run. Unset means no limit. */
-  budget: { task?: number; run?: number };
+  budget: { tokensPerTask?: number; totalTokens?: number };
   /** Where update_roadmap writes the roadmap, relative to the repo root. */
   roadmap: string;
   /** The folder the repo keeps its ADRs in. The spec, design and review agents are told about it. */
   adr?: string;
-  /** minutes: how long a check gets before Orbit stops it and it fails. concurrency: how many checks run at once, across all tasks. */
-  checks: { minutes: number; concurrency: number };
+  /** timeoutMinutes: how long a check gets before Orbit stops it and it fails. concurrency: how many checks run at once, across all tasks. */
+  checks: { timeoutMinutes: number; concurrency: number };
   /** Whether Orbit keeps the machine awake while a task is working. */
   keepAwake: boolean;
   /** Whether new work is held while the machine is short of memory or CPU, from the personal config only (ADR 0061). */
-  holdWhenBusy: boolean;
+  holdNewWorkWhenMachineBusy: boolean;
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
-  /** The skills that come with a model, from the top-level models: list (ADR 0051). Unset: none do. */
-  models?: ModelRule[];
+  /** The skills that come with a model, from the top-level modelSkills: list (ADR 0051). Unset: none do. */
+  modelSkills?: ModelRule[];
   /** The Claude Code plugins each stage role turns on, from the top-level plugins: list (ADR 0053). Unset: none. */
   plugins?: PluginRule[];
 };
@@ -223,21 +224,21 @@ export async function pluginSkillRefusal(names: string[], role: TaskSkillRole, r
   return undefined;
 }
 
-/** One models entry: the skills every stage session on this agent and model gets. */
+/** One modelSkills entry: the skills every stage session on this agent and model gets. */
 export type ModelRule = { agent: AgentKind; model: string; skills: string[] };
 
-/** The models entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
+/** The modelSkills entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
 function readModels(layer: any): { rules: ModelRule[]; problems: string[] } {
-  const list = layer?.models;
+  const list = layer?.modelSkills;
   if (list === undefined || list === null) return { rules: [], problems: [] };
-  if (!Array.isArray(list)) return { rules: [], problems: ["models isn't a list, so it's skipped."] };
+  if (!Array.isArray(list)) return { rules: [], problems: ["modelSkills isn't a list, so it's skipped."] };
   const rules: ModelRule[] = [];
   const problems: string[] = [];
   list.forEach((e, i) => {
-    if (!filled(e?.agent)) return void problems.push(`models[${i}] is skipped: it has no agent.`);
-    if (!isAgent(e.agent)) return void problems.push(`models[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`);
-    if (!filled(e.model)) return void problems.push(`models[${i}] (${e.agent}) is skipped: it has no model.`);
-    const shown = `models[${i}] (${e.agent}/${e.model})`;
+    if (!filled(e?.agent)) return void problems.push(`modelSkills[${i}] is skipped: it has no agent.`);
+    if (!isAgent(e.agent)) return void problems.push(`modelSkills[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`);
+    if (!filled(e.model)) return void problems.push(`modelSkills[${i}] (${e.agent}) is skipped: it has no model.`);
+    const shown = `modelSkills[${i}] (${e.agent}/${e.model})`;
     if (!Array.isArray(e.skills)) return void problems.push(`${shown} is skipped: skills isn't a list.`);
     const names: string[] = e.skills.filter(filled);
     if (names.length < e.skills.length) problems.push(`${shown} has skills that aren't names, so they're ignored.`);
@@ -246,7 +247,7 @@ function readModels(layer: any): { rules: ModelRule[]; problems: string[] } {
   return { rules, problems };
 }
 
-/** The models lists of the config files merged by agent and model. A later layer's entry replaces the whole of an earlier one. */
+/** The modelSkills lists of the config files merged by agent and model. A later layer's entry replaces the whole of an earlier one. */
 export function mergeModels(...layers: any[]): ModelRule[] {
   const byModel = new Map<string, ModelRule>();
   for (const l of layers) for (const r of readModels(l).rules) byModel.set(`${r.agent} ${r.model}`, r);
@@ -258,27 +259,27 @@ export function modelSkills(rules: ModelRule[] | undefined, ref: { agent: string
   return rules?.find((r) => r.agent === ref.agent && r.model === ref.model)?.skills ?? [];
 }
 
-/** The merged models entries of both config files, read now, as loadSkillRules reads skills. */
+/** The merged modelSkills entries of both config files, read now, as loadSkillRules reads skills. */
 export function loadModelRules(repo: string, home = homedir()): ModelRule[] {
   try { return mergeModels(teamSettings(repo), mySettings(home)); } catch { return []; }
 }
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
-  done: { checks: [], criteria: [], docs: [], checkRetries: 1 },
+  done: { checks: [], criteria: [], docsToKeepCurrent: [], checkRetries: 1 },
   spec: { agent: DEFAULT_AGENT, advance: "approve", checks: [] },
   implement: { agent: DEFAULT_AGENT },
   reviewers: [{ agent: DEFAULT_AGENT }, { agent: DEFAULT_AGENT }],
   maxReviews: 3,
   merge: defaultMerge,
-  shared: ["GLOSSARY.md"],
+  sharedDocs: ["GLOSSARY.md"],
   owned: { alsoEditable: testGlobs },
   hooks: {},
   commits: conventional,
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3, sharePaths: true }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true, holdWhenBusy: false };
+export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAtTokens: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3, startOverlappingTasks: true }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { timeoutMinutes: 15, concurrency: 1 }, keepAwake: true, holdNewWorkWhenMachineBusy: false };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -364,7 +365,7 @@ function writtenLifecycle(raw: unknown, fallback: Agent, level: Level = autonomy
       fallback: optionalRef(s.fallback, fallback), maxReviews: maxReviewsOf(s.maxReviews),
     }];
     if (kind === "build") return [{ kind, ...runs, ...refOf(s, fallback), escalate: optionalRef(s.escalate, fallback) }];
-    if (kind === "spec") return [{ kind, ...runs, ...refOf(s, fallback), ...(typeof s.smallTasks === "boolean" ? { smallTasks: s.smallTasks } : {}) }];
+    if (kind === "spec") return [{ kind, ...runs, ...refOf(s, fallback), ...(typeof s.useBriefForSmallTasks === "boolean" ? { smallTasks: s.useBriefForSmallTasks } : {}) }];
     return [{ kind, ...runs, ...refOf(s, fallback) }];
   });
 }
@@ -426,7 +427,7 @@ function namedWorkflows(raw: unknown, fallback: Agent): Record<string, NamedWork
       const { advance: _advance, ...step } = s;
       return [step as WorkflowStep];
     });
-    return [name, { on: "pr", post: w?.post === "comment" ? "comment" : undefined, steps }];
+    return [name, { target: "pr", post: w?.post === "comment" ? "comment" : undefined, steps }];
   }));
 }
 
@@ -443,7 +444,9 @@ function workflowProblems(raw: unknown): string[] {
   const problems: string[] = [];
   for (const [name, w] of Object.entries(raw)) {
     const broke = (rule: string, step = "") => problems.push(`workflow "${name}"${step}: ${rule}`);
-    if (w?.on !== "pr") broke("on must be pr.");
+    const old = oldNames("workflow.yaml", "workflow", w);
+    for (const r of old) broke(`${renamedLine(r)}.`);
+    if (w?.target !== "pr" && !(old.length && w.target === undefined)) broke("target must be pr.");
     if (w?.post !== undefined && w.post !== null && w.post !== "comment") broke("post must be comment, or unset.");
     if (!Array.isArray(w?.steps) || !w.steps.length) { broke("steps must be a list with at least one step."); continue; }
     const seen = new Set<string>();
@@ -486,7 +489,7 @@ export async function loadSpecTemplate(repo: string, home = homedir()): Promise<
 }
 
 /** The paths that never make two tasks wait on each other: the shared docs, and the docs every task keeps in step. */
-export const neverClash = (w: Workflow): string[] => [...w.shared, ...w.done.docs];
+export const neverClash = (w: Workflow): string[] => [...w.sharedDocs, ...w.done.docsToKeepCurrent];
 
 const textsOf = (raw: unknown[]): string[] => raw.filter((p): p is string => typeof p === "string");
 
@@ -503,13 +506,13 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
   const workflow: Omit<Workflow, "lifecycle"> = {
-    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docs: Array.isArray(y.done?.docs) ? textsOf(y.done.docs) : defaultWorkflow.done.docs, checkRetries: count(y.done?.checkRetries) ? y.done.checkRetries : defaultWorkflow.done.checkRetries },
+    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docsToKeepCurrent: Array.isArray(y.done?.docsToKeepCurrent) ? textsOf(y.done.docsToKeepCurrent) : defaultWorkflow.done.docsToKeepCurrent, checkRetries: count(y.done?.checkRetries) ? y.done.checkRetries : defaultWorkflow.done.checkRetries },
     spec: {
       ...ref(y.stages?.spec),
       advance: y.stages?.spec?.advance ?? level.advance.spec,
       instructions: instructionsText(y.stages?.spec?.instructions),
       checks: y.stages?.spec?.checks ?? [],
-      ...(typeof y.stages?.spec?.smallTasks === "boolean" ? { smallTasks: y.stages.spec.smallTasks } : {}),
+      ...(typeof y.stages?.spec?.useBriefForSmallTasks === "boolean" ? { smallTasks: y.stages.spec.useBriefForSmallTasks } : {}),
     },
     research: loadStep(y.stages?.build?.research, fallback),
     design: loadStep(y.stages?.build?.design, fallback),
@@ -522,7 +525,7 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     maxReviews: maxReviewsOf(y.stages?.review?.maxReviews),
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge, level.merge),
-    shared: Array.isArray(y.shared) ? textsOf(y.shared) : defaultWorkflow.shared,
+    sharedDocs: Array.isArray(y.sharedDocs) ? textsOf(y.sharedDocs) : defaultWorkflow.sharedDocs,
     // A written list replaces the level's, [] included. One that isn't a list is empty.
     owned: { alsoEditable: textsOf([y.owned?.alsoEditable ?? level.alsoEditable].find(Array.isArray) ?? []) },
     hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
@@ -624,10 +627,6 @@ function editableFolderProblems(raw: unknown): string[] {
   return raw.flatMap((v, i) => (isFullFolder(v) ? [] : [`orchestrator.editableFolders[${i}] is ${JSON.stringify(v)}. It must be a folder that is absolute or starts with ~/, so it's skipped.`]));
 }
 
-/** The name orchestrator.editableFolders had in 0.1.0. It grants nothing now, so it's one line whatever it holds. */
-const oldFolderProblems = (raw: unknown): string[] =>
-  raw === undefined ? [] : ["writeFolders is now orchestrator.editableFolders, so it's skipped. Move its folders there."];
-
 /** What's wrong with tui.icons, each as one plain line. */
 function iconProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
@@ -642,22 +641,22 @@ function iconProblems(raw: unknown): string[] {
 /** What's wrong with tui.keys, each as one plain line. */
 const keyProblems = (raw: unknown): string[] => readKeys(raw).problems;
 
-/** pruneAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
-export function pruneAfterDays(home = homedir()): number {
-  const v = mySettings(home).pruneAfterDays;
+/** pruneTasksAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
+export function pruneTasksAfterDays(home = homedir()): number {
+  const v = mySettings(home).pruneTasksAfterDays;
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 30;
 }
 
 /**
- * workers.maxAcrossRepos (ADR 0060) and workers.maxWhenQuiet (ADR 0062), from the personal config only. Anything but a
+ * workers.maxAcrossRepos (ADR 0060) and workers.maxAcrossReposWhenQuiet (ADR 0062), from the personal config only. Anything but a
  * whole number above 0 counts as unset.
  */
-export function sharedLimits(home = homedir()): { maxAcrossRepos?: number; maxWhenQuiet?: number } {
-  const { maxAcrossRepos, maxWhenQuiet } = mySettings(home).workers ?? {};
-  return { maxAcrossRepos: isLimit(maxAcrossRepos) ? maxAcrossRepos : undefined, maxWhenQuiet: isLimit(maxWhenQuiet) ? maxWhenQuiet : undefined };
+export function sharedLimits(home = homedir()): { maxAcrossRepos?: number; maxAcrossReposWhenQuiet?: number } {
+  const { maxAcrossRepos, maxAcrossReposWhenQuiet } = mySettings(home).workers ?? {};
+  return { maxAcrossRepos: isLimit(maxAcrossRepos) ? maxAcrossRepos : undefined, maxAcrossReposWhenQuiet: isLimit(maxAcrossReposWhenQuiet) ? maxAcrossReposWhenQuiet : undefined };
 }
 const isLimit = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
-const sharedLimitProblems = (workers: any): string[] => ["maxAcrossRepos", "maxWhenQuiet"].flatMap((key) => {
+const sharedLimitProblems = (workers: any): string[] => ["maxAcrossRepos", "maxAcrossReposWhenQuiet"].flatMap((key) => {
   const v: unknown = workers?.[key];
   return v === undefined || v === null || isLimit(v) ? [] : [`workers.${key} is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`];
 });
@@ -672,9 +671,9 @@ const maxProblems = (workers: any): string[] => {
   return v === undefined || v === null || isLimit(v) ? [] : [`workers.max is ${JSON.stringify(v)}. It must be a whole number of 1 or more, so the default ${defaultSettings.workers.max} applies.`];
 };
 
-/** holdWhenBusy from the personal config only (ADR 0061). Anything but true is off. */
-const holdWhenBusy = (home: string): boolean => mySettings(home).holdWhenBusy === true;
-const holdProblems = (v: unknown): string[] => (v === undefined || v === null || typeof v === "boolean" ? [] : [`holdWhenBusy is ${JSON.stringify(v)}. It must be true or false, so it's off.`]);
+/** holdNewWorkWhenMachineBusy from the personal config only (ADR 0061). Anything but true is off. */
+const holdNewWorkWhenMachineBusy = (home: string): boolean => mySettings(home).holdNewWorkWhenMachineBusy === true;
+const holdProblems = (v: unknown): string[] => (v === undefined || v === null || typeof v === "boolean" ? [] : [`holdNewWorkWhenMachineBusy is ${JSON.stringify(v)}. It must be true or false, so it's off.`]);
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
@@ -724,12 +723,12 @@ export function addMcpServer(repo: string, server: McpServer, home = homedir()):
   return mergeServers(team, mine);
 }
 
-/** Saves orchestrator.agentMcpServers to the personal config, keeping its other keys. */
+/** Saves orchestrator.useAgentsOwnMcpServers to the personal config, keeping its other keys. */
 export function setAgentMcpServers(repo: string, on: boolean, home = homedir()) {
   // As above: a team file that doesn't parse stops this too.
   teamSettings(repo);
   const mine = mySettings(home);
-  mine.orchestrator = { ...mine.orchestrator, agentMcpServers: on };
+  mine.orchestrator = { ...mine.orchestrator, useAgentsOwnMcpServers: on };
   writeMine(home, mine);
 }
 
@@ -748,7 +747,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const topServers = mergeRoleServers([team, mine], false);
   const allServers = mergeRoleServers([team, mine], true);
   const skills = mergeSkills(team, mine);
-  const models = mergeModels(team, mine);
+  const modelRules = mergeModels(team, mine);
   const plugins = mergePlugins(team, mine);
   const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
@@ -759,12 +758,12 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   }, start);
   const orchestrator = merged([team.orchestrator, mine.orchestrator], { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) });
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, agentMcpServers: orchestrator.agentMcpServers === true ? true : undefined, useRelevantSkills: orchestrator.useRelevantSkills === true ? true : undefined, compactAt: [mine.orchestrator?.compactAt, team.orchestrator?.compactAt].find(validCompactAt) ?? defaultSettings.orchestrator.compactAt },
+    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, useAgentsOwnMcpServers: orchestrator.useAgentsOwnMcpServers === true ? true : undefined, pickSkillsForTasks: orchestrator.pickSkillsForTasks === true ? true : undefined, compactAtTokens: [mine.orchestrator?.compactAtTokens, team.orchestrator?.compactAtTokens].find(validCompactAt) ?? defaultSettings.orchestrator.compactAtTokens },
     helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
     workers: {
       ...defaultSettings.workers, ...team.workers, ...mine.workers,
       max: workersMax(team, mine),
-      sharePaths: [mine.workers?.sharePaths, team.workers?.sharePaths].find((v) => typeof v === "boolean") ?? defaultSettings.workers.sharePaths,
+      startOverlappingTasks: [mine.workers?.startOverlappingTasks, team.workers?.startOverlappingTasks].find((v) => typeof v === "boolean") ?? defaultSettings.workers.startOverlappingTasks,
       // Always set, so the team's file can't give either.
       ...sharedLimits(home),
     },
@@ -774,18 +773,19 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
     adr: [mine.adr, team.adr].find(filled),
     checks: {
-      minutes: [mine.checks?.minutes, team.checks?.minutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.minutes,
+      timeoutMinutes: [mine.checks?.timeoutMinutes, team.checks?.timeoutMinutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.timeoutMinutes,
       concurrency: [mine.checks?.concurrency, team.checks?.concurrency].find((n) => Number.isInteger(n) && n > 0) ?? defaultSettings.checks.concurrency,
     },
     keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
-    holdWhenBusy: holdWhenBusy(home),
+    holdNewWorkWhenMachineBusy: holdNewWorkWhenMachineBusy(home),
     ...(skills.length ? { skills } : {}),
-    ...(models.length ? { models } : {}),
+    ...(modelRules.length ? { modelSkills: modelRules } : {}),
     ...(plugins.length ? { plugins } : {}),
   };
 }
 
 export type ConfigProblem = { file: string; message: string };
+const unwritten = (v: unknown) => v === undefined || v === null;
 const wordList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
 
 /** commits: as a format. What commitsProblems reports is read as its default, so a broken one never reaches a commit. */
@@ -804,21 +804,24 @@ export function commitsOf(raw: unknown): CommitFormat {
 export function proofOf(raw: unknown): ProofConfig | undefined {
   if (raw === undefined || raw === null || proofProblems(raw).length) return undefined;
   const o = raw as Record<string, unknown>;
-  return { test: (o.test as string).trim(), tests: (o.tests as string[]).map((t) => t.trim()), exempt: o.exempt === undefined || o.exempt === null ? [] : (o.exempt as string[]).map((t) => t.trim()) };
+  return { command: (o.command as string).trim(), testFiles: (o.testFiles as string[]).map((t) => t.trim()), exemptCommitTypes: unwritten(o.exemptCommitTypes) ? [] : (o.exemptCommitTypes as string[]).map((t) => t.trim()) };
 }
 
 /** What's wrong with proof:, each as one plain line. */
 export function proofProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
-  if (!isMap(raw)) return [`proof is ${JSON.stringify(raw)}. It must be a block with test, tests and exempt.`];
+  if (!isMap(raw)) return [`proof is ${JSON.stringify(raw)}. It must be a block with command, testFiles and exemptCommitTypes.`];
   const o = raw as Record<string, unknown>;
-  const out: string[] = [];
-  if (typeof o.test !== "string" || !o.test.trim()) out.push("proof.test must be the command that runs one test file, like \"bun test {file}\".");
-  else if (!o.test.includes("{file}")) out.push("proof.test must hold {file}, where Orbit puts each test file's path, like \"bun test {file}\".");
-  if (!(wordList(o.tests) && o.tests.length)) out.push("proof.tests must be a list of one or more globs that match the test files, like [\"test/**/*.test.ts\"].");
-  if (o.exempt !== undefined && o.exempt !== null && !wordList(o.exempt)) out.push("proof.exempt must be a list of commit types, like [docs].");
-  const unknown = Object.keys(o).filter((k) => !["test", "tests", "exempt"].includes(k));
-  if (unknown.length) out.push(`proof has the unknown key ${unknown.join(", ")}. It takes test, tests and exempt.`);
+  const old = oldNames("workflow.yaml", "proof", raw);
+  const out = old.map((r) => `${renamedLine(r, "proof")}.`);
+  /** A key still under its old name is reported once, not as missing too. */
+  const waits = (key: string) => unwritten(o[key]) && old.some((r) => r.now === key);
+  if (!waits("command") && (typeof o.command !== "string" || !o.command.trim())) out.push("proof.command must be the command that runs one test file, like \"bun test {file}\".");
+  else if (typeof o.command === "string" && !o.command.includes("{file}")) out.push("proof.command must hold {file}, where Orbit puts each test file's path, like \"bun test {file}\".");
+  if (!waits("testFiles") && !(wordList(o.testFiles) && o.testFiles.length)) out.push("proof.testFiles must be a list of one or more globs that match the test files, like [\"test/**/*.test.ts\"].");
+  if (!unwritten(o.exemptCommitTypes) && !wordList(o.exemptCommitTypes)) out.push("proof.exemptCommitTypes must be a list of commit types, like [docs].");
+  const unknown = Object.keys(o).filter((k) => !["command", "testFiles", "exemptCommitTypes"].includes(k) && !old.some((r) => r.old === k));
+  if (unknown.length) out.push(`proof has the unknown key ${unknown.join(", ")}. It takes command, testFiles and exemptCommitTypes.`);
   return out;
 }
 
@@ -856,6 +859,14 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     for (const key of unknownRules(raw)) skip(file, `${at}.rules.${key} isn't a key Orbit knows, so it's skipped. The keys are always and never.`);
   };
 
+  /** Reports each old name in one block of a file. */
+  const renamed = (file: string, block: Block, raw: unknown, at: string = block) => {
+    for (const r of oldNames(file, block, raw)) {
+      if (r.stops) found.lifecycle.push({ file, message: `${file}: ${renamedLine(r, at)}.` });
+      else skip(file, `${renamedLine(r, at)}, so it's skipped. Move its value there.`);
+    }
+  };
+
   const file = ".orbit/workflow.yaml";
   let y: any = {};
   try { y = parse((await readIf(join(repo, file))) ?? "") ?? {}; } catch {}
@@ -877,8 +888,14 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   found.lifecycle = broken.map((m) => ({ file, message: `${file}: ${m}` }));
   const build = y.stages?.build;
   const reviewers = y.stages?.review?.reviewers;
-  const small = y.stages?.spec?.smallTasks;
-  if (small !== undefined && small !== null && typeof small !== "boolean") found.lifecycle.push({ file, message: `${file}: stage "spec": smallTasks must be true or false.` });
+  // Those in proof:, workflows: and a written lifecycle's stages are reported with each one's other problems, above.
+  renamed(file, "", y);
+  renamed(file, "done", y.done);
+  renamed(file, "spec", y.stages?.spec, "stages.spec");
+  renamed(file, "merge", y.stages?.merge, "stages.merge");
+  renamed(file, "merge", y.merge);
+  const small = y.stages?.spec?.useBriefForSmallTasks;
+  if (small !== undefined && small !== null && typeof small !== "boolean") found.lifecycle.push({ file, message: `${file}: stage "spec": useBriefForSmallTasks must be true or false.` });
   named(file, "spec", y.stages?.spec?.agent);
   named(file, "research", build?.research?.agent);
   named(file, "design", build?.design?.agent);
@@ -920,7 +937,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   const retries = y.done?.checkRetries;
   if (retries !== undefined && retries !== null && !count(retries))
     skip(file, `done.checkRetries isn't a whole number, 0 or above, so it's ${defaultWorkflow.done.checkRetries}.`);
-  for (const [key, list] of [["shared", y.shared], ["done.docs", y.done?.docs]] as const) {
+  for (const [key, list] of [["sharedDocs", y.sharedDocs], ["done.docsToKeepCurrent", y.done?.docsToKeepCurrent]] as const) {
     if (list === undefined || list === null) continue;
     if (!Array.isArray(list)) skip(file, `${key} isn't a list, so the default is used.`);
     else if (textsOf(list).length < list.length) skip(file, `${key} holds entries that aren't text, so they're skipped.`);
@@ -938,13 +955,15 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   for (const [shown, read] of configs) {
     let c: any = {};
     try { c = read(); } catch {}
+    renamed(shown, "", c);
+    for (const block of ["budget", "checks", "workers", "orchestrator"] as const) renamed(shown, block, c[block]);
     if (c.autonomy !== undefined && c.autonomy !== null && !isAutonomy(c.autonomy))
       found.lifecycle.push({ file: shown, message: `${shown}: autonomy is ${JSON.stringify(c.autonomy)}. It must be ${autonomyLevels.join(", ").replace(/, (?=[^,]*$)/, " or ")}.` });
     const b = c.budget;
     if (b !== undefined && b !== null) {
       if (typeof b !== "object" || Array.isArray(b))
-        found.lifecycle.push({ file: shown, message: `${shown}: budget is ${JSON.stringify(b)}. It must be an object with task and run, each a number of 0 or more.` });
-      else for (const k of ["task", "run"] as const) {
+        found.lifecycle.push({ file: shown, message: `${shown}: budget is ${JSON.stringify(b)}. It must be an object with tokensPerTask and totalTokens, each a number of 0 or more.` });
+      else for (const k of ["tokensPerTask", "totalTokens"] as const) {
         const v = b[k];
         if (v !== undefined && v !== null && !(typeof v === "number" && Number.isFinite(v) && v >= 0))
           found.lifecycle.push({ file: shown, message: `${shown}: budget.${k} is ${JSON.stringify(v)}. It must be a number of 0 or more.` });
@@ -954,12 +973,12 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     named(shown, "orchestrator", c.orchestrator?.agent);
     named(shown, "helper", c.helper?.agent);
     ruleKeys(shown, "orchestrator.instructions", c.orchestrator?.instructions);
-    const own = c.orchestrator?.agentMcpServers;
-    if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.agentMcpServers isn't true or false, so it's off.");
-    const picks = c.orchestrator?.useRelevantSkills;
-    if (picks !== undefined && picks !== null && typeof picks !== "boolean") skip(shown, "orchestrator.useRelevantSkills isn't true or false, so it's off.");
-    const at = c.orchestrator?.compactAt;
-    if (at !== undefined && at !== null && !validCompactAt(at)) skip(shown, `orchestrator.compactAt is ${JSON.stringify(at)}. It must be a whole number of 0 or more, so the default ${defaultSettings.orchestrator.compactAt} applies.`);
+    const own = c.orchestrator?.useAgentsOwnMcpServers;
+    if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.useAgentsOwnMcpServers isn't true or false, so it's off.");
+    const picks = c.orchestrator?.pickSkillsForTasks;
+    if (picks !== undefined && picks !== null && typeof picks !== "boolean") skip(shown, "orchestrator.pickSkillsForTasks isn't true or false, so it's off.");
+    const at = c.orchestrator?.compactAtTokens;
+    if (at !== undefined && at !== null && !validCompactAt(at)) skip(shown, `orchestrator.compactAtTokens is ${JSON.stringify(at)}. It must be a whole number of 0 or more, so the default ${defaultSettings.orchestrator.compactAtTokens} applies.`);
     for (const key of ["orchestrator.mcpServers", "mcpServers"]) {
       const list = key === "mcpServers" ? c.mcpServers : c.orchestrator?.mcpServers;
       if (list === undefined || list === null) continue;
@@ -979,7 +998,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems, ...maxProblems(c.workers)]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...editableFolderProblems(c.orchestrator?.editableFolders), ...oldFolderProblems(c.writeFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...editableFolderProblems(c.orchestrator?.editableFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdNewWorkWhenMachineBusy)]) skip(shown, why);
   }
   return found;
 }

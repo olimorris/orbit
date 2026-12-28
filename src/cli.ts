@@ -35,13 +35,13 @@ Usage:
   orbit config     Draw the lifecycle and say what it means (--verbose adds every setting and where it came from)
   orbit halt       Stop the run and turn merging off. --lift turns it back on
   orbit budget reset
-                     Count the run budget (budget.run) from now. Keeps the token history
+                     Count the run budget (budget.totalTokens) from now. Keeps the token history
   orbit summary    Print the morning summary: PRs in review order, what's blocked, tokens spent
   orbit run <name> <PR number or URL>
                      Run a named workflow from workflow.yaml on one PR. Exit 0 approved, 3 changes wanted, 1 not finished
   orbit reset      Remove task worktrees, task branches (orbit/t<n>-...) and task state, after you confirm (--yes skips it).
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Orbit runs here
-  orbit prune      Remove done and dropped tasks older than --days N (default pruneAfterDays, else 30), with their
+  orbit prune      Remove done and dropped tasks older than --days N (default pruneTasksAfterDays, else 30), with their
                      worktrees and local branches, after you confirm (--yes skips it). Refuses while Orbit runs here
 
 Headless, for an agent to run a live test with no TUI:
@@ -134,11 +134,11 @@ if (cmd === "reset") {
 if (cmd === "prune") {
   const { describe, isEmpty, prune, prunePlan } = await import("./commands/prune.ts");
   const { runningOrbit } = await import("./commands/reset.ts");
-  const { pruneAfterDays } = await import("./config/workflow.ts");
+  const { pruneTasksAfterDays } = await import("./config/workflow.ts");
   const repo = process.cwd();
   const raw = flag("--days");
   // 0 turns auto-prune off, so by hand it falls back to 30 rather than meaning "everything".
-  const days = raw === undefined ? pruneAfterDays() || 30 : Number(raw);
+  const days = raw === undefined ? pruneTasksAfterDays() || 30 : Number(raw);
   if (raw !== undefined && !/^\d+$/.test(raw)) { console.error("Usage: orbit prune [--days N] [--yes]  (N is a whole number of 0 or more)"); process.exit(1); }
   const other = runningOrbit(repo);
   if (other !== undefined) { console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then prune.`); process.exit(1); }

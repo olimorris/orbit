@@ -8,7 +8,7 @@ import { isSetUp, markSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settlePending } from "./config/files.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
-import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, setAgentMcpServers, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -63,7 +63,7 @@ const reviewNitsRule: Record<ReviewNits, string> = {
   task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 
-/** Whether the orchestrator picks skills for a task or a helper itself (orchestrator.useRelevantSkills). */
+/** Whether the orchestrator picks skills for a task or a helper itself (orchestrator.pickSkillsForTasks). */
 const relevantSkillsRule = (on: boolean) => on
   ? "Pick one yourself, unasked, only when it clearly fits the work. Most tasks and helpers need few or none, because each skill costs tokens."
   : "Pass on only the skills the user names. Don't pick any yourself, however well one fits.";
@@ -141,11 +141,11 @@ function smallTasksSection(workflow: Workflow, template: string) {
 /** The orchestrator's instructions: its prompt, filled in from the repo and its config. */
 export async function fillOrchestratorPrompt(text: string, cwd: string, workflow: Workflow, settings: Settings) {
   const template = workflow.spec.smallTasks === false ? "" : await loadSpecTemplate(cwd);
-  const filled = (await fitRepo(text, cwd, workflow.shared))
+  const filled = (await fitRepo(text, cwd, workflow.sharedDocs))
     .replace("{{lifecycles}}\n", () => lifecycleSection(workflow))
     .replace("{{small-tasks}}\n", () => smallTasksSection(workflow, template))
     .replaceAll("{{roadmap}}", () => settings.roadmap)
-    .replaceAll("{{relevant-skills}}", () => relevantSkillsRule(settings.orchestrator.useRelevantSkills === true))
+    .replaceAll("{{relevant-skills}}", () => relevantSkillsRule(settings.orchestrator.pickSkillsForTasks === true))
     .replaceAll("{{spec-approval}}", () => (delegates(workflow) ? delegatedSpecRule : "Only the user approves a spec. You see a spec only once it's approved."))
     .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])
     .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
@@ -329,7 +329,7 @@ export async function startRuntime(opts: {
   agents?: { start?: StartAgent; orchestrator?: StartAgent };
   /** Where the personal config lives. Tests pass a temp directory. */
   home?: string;
-  /** How often to look for a halt, a budget reset and a raised budget.run. Tests look sooner. */
+  /** How often to look for a halt, a budget reset and a raised budget.totalTokens. Tests look sooner. */
   watchMs?: number;
   /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Orbit. */
   /** Reads the config options another agent offers, for the /model picker. Tests pass a fake. */
@@ -375,7 +375,7 @@ export async function startRuntime(opts: {
   ] as const;
   // Old done and dropped tasks go on start, with no prompt. It never stops a start.
   if (!opts.demo) {
-    try { await autoPrune(opts.cwd, pruneAfterDays(home)); } catch (e) { logError("engine", "auto_prune", e); }
+    try { await autoPrune(opts.cwd, pruneTasksAfterDays(home)); } catch (e) { logError("engine", "auto_prune", e); }
   }
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
@@ -409,8 +409,8 @@ export async function startRuntime(opts: {
   }
 
   // The places shared with other open Orbits (ADR 0060). A reload replaces this process, so they go by the supervisor, its parent.
-  const { maxAcrossRepos: max, maxWhenQuiet } = opts.demo ? {} : settings.workers;
-  const places = max || maxWhenQuiet ? await Places.open({ home, repo: opts.cwd, max, maxWhenQuiet, owner: supervisor ? process.ppid : process.pid }) : undefined;
+  const { maxAcrossRepos: max, maxAcrossReposWhenQuiet } = opts.demo ? {} : settings.workers;
+  const places = max || maxAcrossReposWhenQuiet ? await Places.open({ home, repo: opts.cwd, max, maxAcrossReposWhenQuiet, owner: supervisor ? process.ppid : process.pid }) : undefined;
 
   for (const p of problems.skipped) model.notice(p.message, "bad");
 
@@ -497,19 +497,19 @@ export async function startRuntime(opts: {
   const COMPACT = "/compact";
   // The memory the live session was last given (ADR 0038, ADR 0048). Undefined after a compaction, a resume or a reload: it's given again.
   let memoryGiven: string | undefined;
-  /** After a turn: past orchestrator.compactAt, queues the agent's own compact command as a turn of its own. */
+  /** After a turn: past orchestrator.compactAtTokens, queues the agent's own compact command as a turn of its own. */
   const maybeCompact = () => {
-    const limit = settings.orchestrator.compactAt;
+    const limit = settings.orchestrator.compactAtTokens;
     if (!limit || !orchestrator || opts.demo || lastUsed <= limit || stopped || reloading) return;
     if (!canCompact) {
       if (!toldNoCompact && !toldNoCompactFor(opts.cwd, chatSession)) {
         toldNoCompact = true;
         if (supervisor && chatSession) { try { writeState(toldFile(opts.cwd), { session: chatSession }); } catch (e) { logError("engine", "save_no_compact", e); } }
-        note(`${settings.orchestrator.agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAt to 0 to turn this off.`);
+        note(`${settings.orchestrator.agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAtTokens to 0 to turn this off.`);
       }
       return;
     }
-    log("tui", "orchestrator_compact", { used: lastUsed, compactAt: limit });
+    log("tui", "orchestrator_compact", { used: lastUsed, compactAtTokens: limit });
     void turn({ text: COMPACT, command: true });
   };
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
@@ -679,7 +679,7 @@ export async function startRuntime(opts: {
   // The demo runs nothing, so it never holds the machine awake.
   const awake = createAwake({ on: !opts.demo && settings.keepAwake });
   // With both settings off, the machine is never read. The demo runs nothing, so it never waits.
-  const machine = !opts.demo && (settings.holdWhenBusy || maxWhenQuiet) ? new Machine() : undefined;
+  const machine = !opts.demo && (settings.holdNewWorkWhenMachineBusy || maxAcrossReposWhenQuiet) ? new Machine() : undefined;
   machine?.start();
   const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
     task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
@@ -698,7 +698,7 @@ export async function startRuntime(opts: {
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
     // The turn takes what ended from the store as it's sent. One that finds nothing sends nothing.
     idle: () => void turn(),
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, places, machine: settings.holdWhenBusy ? machine : undefined, quiet: maxWhenQuiet ? machine : undefined, mcpServers: settings.allServers }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, startOverlappingTasks: settings.workers.startOverlappingTasks, checkMinutes: settings.checks.timeoutMinutes, checkSlots: settings.checks.concurrency, places, machine: settings.holdNewWorkWhenMachineBusy ? machine : undefined, quiet: maxAcrossReposWhenQuiet ? machine : undefined, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   engine.autonomy = () => {
     try {
@@ -764,7 +764,7 @@ export async function startRuntime(opts: {
     }
     const now = haltRefusal(opts.cwd) !== undefined;
     if (now === halted) {
-      // A raised budget.run is only seen by looking. Not as a halt lifts: lifted() restores the tasks it stopped before the queue starts.
+      // A raised budget.totalTokens is only seen by looking. Not as a halt lifts: lifted() restores the tasks it stopped before the queue starts.
       if (!now) void engine.carryOnIfFree().catch((e) => logError("engine", "carry_on_if_free", e));
       return;
     }
@@ -784,7 +784,7 @@ export async function startRuntime(opts: {
   // What the orchestrator's session gets: every top-level server for its role, plus orchestrator.mcpServers.
   const orchestratorServers = (): McpServer[] => [...serversFor(settings.allServers, "orchestrator").filter((s) => !added.has(s.name)), ...servers.filter((s) => added.has(s.name))];
   // Whether it keeps the agent's own MCP servers too. Only the orchestrator's session ever gets this.
-  let agentMcp = settings.orchestrator.agentMcpServers ?? false;
+  let agentMcp = settings.orchestrator.useAgentsOwnMcpServers ?? false;
   const orchestratorInstructions = [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n");
   // What a session started now would get. Only a session the supervisor keeps can fall behind it.
   const current = supervisor && createServer(engine, store, "all", settings.roadmap).respond({ id: 0, method: "tools/list" })
@@ -1151,7 +1151,7 @@ export async function startRuntime(opts: {
   const cantRun = (kind: AgentKind): string | undefined => {
     const refused = guardRefusal(kind, "orchestrator");
     if (refused) return refused;
-    if (agentMcp && !keepsAgentMcp(kind)) return `${AGENTS[kind].label} can't keep its own MCP servers, which orchestrator.agentMcpServers turns on.`;
+    if (agentMcp && !keepsAgentMcp(kind)) return `${AGENTS[kind].label} can't keep its own MCP servers, which orchestrator.useAgentsOwnMcpServers turns on.`;
   };
 
   let pickerRun = 0;
@@ -1521,7 +1521,7 @@ export async function startRuntime(opts: {
       }
       killAgents(); stopChecks(); machine?.stop(); mcp?.stop();
       // A reload keeps its tasks' places for the next runtime, unless that one won't share: nobody would give them back.
-      const shares = () => { try { const next = sharedLimits(home); return !!(next.maxAcrossRepos || next.maxWhenQuiet); } catch { return true; } };
+      const shares = () => { try { const next = sharedLimits(home); return !!(next.maxAcrossRepos || next.maxAcrossReposWhenQuiet); } catch { return true; } };
       places?.close(!!supervisor && reloading && shares());
       log("engine", "exit");
       flushLog();

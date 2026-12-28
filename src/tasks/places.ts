@@ -1,5 +1,5 @@
 // Places shared by every open Orbit on this machine (ADR 0060): which tasks have a worker, which checks are running, and
-// who's next for each. Only used with workers.maxAcrossRepos or workers.maxWhenQuiet set (ADR 0062).
+// who's next for each. Only used with workers.maxAcrossRepos or workers.maxAcrossReposWhenQuiet set (ADR 0062).
 //
 // The state is one small JSON file, replaced whole. Each change is a new file, numbered one above the last, and the
 // highest number is the state. A file is written in full under another name, then linked into place, which fails if the
@@ -20,7 +20,7 @@ type Pool = { held: string[]; line: Spot[] };
  * One open Orbit. owner lives as long as its agents do: the supervisor, when there is one. runner is the reloadable part
  * (ADR 0019). Tasks keep their places while the owner lives. Checks and spots in line count only while the runner does.
  * rev: a new ID for each write, so the writer can tell that its change is in the state. lastStart: when it last started a
- * task, in ms since 1970. Only with workers.maxWhenQuiet set.
+ * task, in ms since 1970. Only with workers.maxAcrossReposWhenQuiet set.
  */
 type Orbit = { repo: string; owner: Proc; runner: Proc; rev: string; tasks: Pool; checks: Pool; lastStart?: number };
 type State = { version: number; orbits: Record<string, Orbit> };
@@ -96,7 +96,7 @@ export class Places {
   /** Set once this Orbit has given its places back. It takes no more. */
   closed = false;
 
-  /** max: workers.maxAcrossRepos. ceiling: workers.maxWhenQuiet. */
+  /** max: workers.maxAcrossRepos. ceiling: workers.maxAcrossReposWhenQuiet. */
   private constructor(private dir: string, private key: string, repo: string, owner: Proc, runner: Proc, readonly max: number | undefined, private ceiling: number | undefined, private gap: number) {
     this.mine = { repo, owner, runner, rev: "", tasks: empty(), checks: empty() };
   }
@@ -106,17 +106,17 @@ export class Places {
    * under one. After a reload, the tasks' places, the spot in line for a worker and the last start are still there. Checks
    * aren't. With no max, places are only counted, for extra tasks. startGap: only tests set it.
    */
-  static async open(o: { home: string; repo: string; max?: number; maxWhenQuiet?: number; owner?: number; startGap?: number }): Promise<Places> {
+  static async open(o: { home: string; repo: string; max?: number; maxAcrossReposWhenQuiet?: number; owner?: number; startGap?: number }): Promise<Places> {
     const pid = o.owner ?? process.pid;
     const started = await startTimes([pid, process.pid]);
     const proc = (n: number): Proc => ({ pid: n, started: started?.get(n) ?? "" });
     const owner = proc(pid);
-    const places = new Places(placesDir(o.home), `${procKey(owner)} ${o.repo}`, o.repo, owner, proc(process.pid), o.max, o.maxWhenQuiet, o.startGap ?? START_GAP_MS);
+    const places = new Places(placesDir(o.home), `${procKey(owner)} ${o.repo}`, o.repo, owner, proc(process.pid), o.max, o.maxAcrossReposWhenQuiet, o.startGap ?? START_GAP_MS);
     // A folder that can't be read is reported when the queue first asks for a place.
     try {
       const before = places.read().orbits[places.key];
       if (before) places.mine.tasks = o.max === undefined ? { held: before.tasks.held, line: [] } : before.tasks;
-      if (before?.lastStart !== undefined && o.maxWhenQuiet) places.mine.lastStart = before.lastStart;
+      if (before?.lastStart !== undefined && o.maxAcrossReposWhenQuiet) places.mine.lastStart = before.lastStart;
     } catch (e) { logError("engine", "read_places", e); }
     return places;
   }

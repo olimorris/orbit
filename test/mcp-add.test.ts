@@ -121,7 +121,7 @@ test("/mcp agent on and off save the setting and start a fresh orchestrator that
     rt.mcpCommand("agent on");
     expect(notices().at(-1)).toBe("The agent's own MCP servers are on. The orchestrator starts a fresh conversation to get them.");
     await rt.ready;
-    expect(await saved()).toEqual({ workers: { max: 2 }, orchestrator: { model: "sonnet", mcpServers: [{ name: "docs", url: "http://docs" }], agentMcpServers: true } });
+    expect(await saved()).toEqual({ workers: { max: 2 }, orchestrator: { model: "sonnet", mcpServers: [{ name: "docs", url: "http://docs" }], useAgentsOwnMcpServers: true } });
     expect(closed).toEqual([1]);
     expect(started[1]!.agentMcp).toBe(true);
     expect(names(started[1]!)).toEqual(["orbit", "docs"]);
@@ -137,7 +137,7 @@ test("/mcp agent on and off save the setting and start a fresh orchestrator that
     rt.mcpCommand("agent off");
     expect(notices().at(-1)).toBe("The agent's own MCP servers are off. The orchestrator starts a fresh conversation without them.");
     await rt.ready;
-    expect((await saved()).orchestrator.agentMcpServers).toBe(false);
+    expect((await saved()).orchestrator.useAgentsOwnMcpServers).toBe(false);
     expect(closed).toEqual([1, 2, 3]);
     expect(started[3]!.agentMcp).toBe(false);
   } finally { rt.stop(); }
@@ -198,18 +198,18 @@ test("/mcp agent is refused, and writes nothing, for a bad argument, a busy orch
   } finally { demo.stop(); }
 });
 
-test("orchestrator.agentMcpServers: the personal file wins, and a value that isn't true or false is off and reported", async () => {
+test("orchestrator.useAgentsOwnMcpServers: the personal file wins, and a value that isn't true or false is off and reported", async () => {
   const repo = await temp(), home = await temp();
   const load = async (team?: unknown, mine?: unknown) => {
-    await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: team } }));
-    await Bun.write(config(home), JSON.stringify({ orchestrator: { agentMcpServers: mine } }));
-    return { on: (await loadSettings(repo, home)).orchestrator.agentMcpServers ?? false, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
+    await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { useAgentsOwnMcpServers: team } }));
+    await Bun.write(config(home), JSON.stringify({ orchestrator: { useAgentsOwnMcpServers: mine } }));
+    return { on: (await loadSettings(repo, home)).orchestrator.useAgentsOwnMcpServers ?? false, skipped: (await checkConfig(repo, home)).skipped.map((p) => p.message) };
   };
   expect(await load()).toEqual({ on: false, skipped: [] });
   expect(await load(true)).toEqual({ on: true, skipped: [] });
   expect(await load(true, false)).toEqual({ on: false, skipped: [] });
   expect(await load(false, true)).toEqual({ on: true, skipped: [] });
-  expect(await load(undefined, "yes")).toEqual({ on: false, skipped: ["~/.config/orbit/config.json: orchestrator.agentMcpServers isn't true or false, so it's off."] });
+  expect(await load(undefined, "yes")).toEqual({ on: false, skipped: ["~/.config/orbit/config.json: orchestrator.useAgentsOwnMcpServers isn't true or false, so it's off."] });
 });
 
 test("with the setting on, only the orchestrator keeps the agent's own MCP servers", async () => {
@@ -217,7 +217,7 @@ test("with the setting on, only the orchestrator keeps the agent's own MCP serve
   const repo = await temp(), home = await temp();
   await initRepo(repo);
   await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    advance: auto\n  build:\n    research: {}\n    design: {}\n    implement: {}\n");
-  await Bun.write(config(home), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
+  await Bun.write(config(home), JSON.stringify({ orchestrator: { useAgentsOwnMcpServers: true } }));
   const started: SessionOptions[] = [];
   const idle = { async prompt() {}, async cancel() {}, close() {} };
   const start: StartAgent = async (o) => {

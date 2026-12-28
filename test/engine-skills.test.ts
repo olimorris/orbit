@@ -269,7 +269,7 @@ test("research and design get their model's skills, and an escalated worker gets
   };
   const step = { agent: "claude" as const, model: "haiku", checks: [] };
   // The check never passes, so the first failure escalates.
-  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { research: step, design: step, implement: { agent: "claude", model: "haiku", escalate: { agent: "claude", model: "opus" } }, done: { checks: ["test ! -f a.txt"], criteria: [], docs: [] } });
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { research: step, design: step, implement: { agent: "claude", model: "haiku", escalate: { agent: "claude", model: "opus" } }, done: { checks: ["test ! -f a.txt"], criteria: [], docsToKeepCurrent: [] } });
   h.engine.skillRules = () => [];
   h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["small"] }, { agent: "claude", model: "opus", skills: ["big"] }];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
@@ -280,13 +280,13 @@ test("research and design get their model's skills, and an escalated worker gets
   expect(of("implement")).toEqual([["haiku", ["small"]], ["opus", ["big"]]]);
 });
 
-test("the models entries are read from the config each time a session starts", async () => {
+test("the modelSkills entries are read from the config each time a session starts", async () => {
   const repo = await tempRepo();
   const { seen, agents } = recorded();
   const ref = { agent: "claude" as const, model: "a-model-only-this-test-names" };
   const h = harness(repo, agents, 3, undefined, ref, offline, [], { implement: ref });
   h.engine.skillRules = () => [];
-  const write = (skills: string[]) => Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ models: [{ ...ref, skills }] }));
+  const write = (skills: string[]) => Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ modelSkills: [{ ...ref, skills }] }));
   await write(["one"]);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   const card = await h.specCard("T1");
@@ -403,7 +403,7 @@ test.each([
   const prompts: string[] = [];
   // Only the escalated model writes the file the check needs. The check passes on the base commit, so it isn't excused.
   const agents = skillAgents([["t280-small"]], prompts, undefined, (model) => (model === "opus" ? ["a.txt", "b.txt"] : ["a.txt"]));
-  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { implement: { ...haiku, escalate: { agent: "claude", model: "opus" } }, ...oneReviewer, done: { checks: ["test ! -f a.txt || test -f b.txt"], criteria: [], docs: [] } });
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { implement: { ...haiku, escalate: { agent: "claude", model: "opus" } }, ...oneReviewer, done: { checks: ["test ! -f a.txt || test -f b.txt"], criteria: [], docsToKeepCurrent: [] } });
   h.engine.skillRules = () => [];
   h.engine.modelRules = () => [{ ...haiku, skills: ["t280-old", "t280-small"] }, { agent: "claude", model: "opus", skills: big }];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt", "b.txt"] });

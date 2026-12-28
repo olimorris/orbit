@@ -23,8 +23,8 @@ These sit under `stages.merge`, or on the `merge` stage of [your own lifecycle](
 | `stages.merge.protect` | It touches one of these paths or globs | None. `.github/**` and `.orbit/**` at `hands-off` |
 | `stages.merge.maxLines` | It adds and removes more lines than this, or has a file whose lines can't be counted, such as an image | No limit. `400` at `hands-off` |
 | `stages.merge.maxFiles` | It changes more files than this | No limit. `15` at `hands-off` |
-| `stages.merge.cooldown` | Orbit last merged a PR by itself fewer than this many minutes ago | `0` |
-| `stages.merge.required` | One of these checks never ran | GitHub's required checks for the base branch. If Orbit can't read them, the PR waits |
+| `stages.merge.cooldownMinutes` | Orbit last merged a PR by itself fewer than this many minutes ago | `0` |
+| `stages.merge.requiredChecks` | One of these checks never ran | GitHub's required checks for the base branch. If Orbit can't read them, the PR waits |
 | `stages.merge.withoutChecks` | It has no required checks. `true` lets it merge if it has no checks at all | `false` |
 | `stages.merge.withoutReview` | No reviewer gave a verdict on it. `true` drops this rule for a lifecycle with no `review` stage | `false` |
 | `stages.merge.checkRetries` | Not a hold: how often [a failed check](#when-a-check-fails) is rerun | `1` |
@@ -180,7 +180,7 @@ Some limits:
 - It never replies to the bot, resolves its comments or asks for another review.
 - A result that arrives once the PR is waiting for you changes nothing.
 - When you approve a waiting PR, Orbit merges it without asking the bot.
-- The bot's check counts as a check, so `withoutChecks` no longer helps a repo with no other. Name the bot's check in `required` instead.
+- The bot's check counts as a check, so `withoutChecks` no longer helps a repo with no other. Name the bot's check in `requiredChecks` instead.
 - Each merge policy has one bot.
 
 ## Pull request description

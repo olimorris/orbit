@@ -17,7 +17,7 @@ type Seat = { start?: (n: number) => unknown; turn?: (o: StageSessionOptions, n:
  * A task on claude/opus with codex as the fallback. Each agent hands in a verdict unless its seat says otherwise. More
  * can set the workflow, the budget and how long an outside error waits.
  */
-async function handing(seats: Record<string, Seat>, more: { workflow?: Partial<Workflow>; budget?: { task?: number }; waits?: number[]; autonomy?: "hands-off"; limits?: Record<string, { until: string }> } = {}) {
+async function handing(seats: Record<string, Seat>, more: { workflow?: Partial<Workflow>; budget?: { tokensPerTask?: number }; waits?: number[]; autonomy?: "hands-off"; limits?: Record<string, { until: string }> } = {}) {
   const base = fakeAgents({ write: ["src/a.ts"] });
   const started: string[] = [], opened: { agent: string; access?: string; prompt: string }[] = [], thread: string[] = [];
   const agents: StartAgent = async (o: StageSessionOptions) => {
@@ -225,7 +225,7 @@ for (const stop of ["budget", "halt", "drop", "quit", "reload"] as const) {
       if (stop === "budget") o.onEvent({ kind: "tokens", input: 5000, output: 10, cacheRead: 0, cacheWrite: 0 });
       else await hold.promise;
       throw new Error("The session was closed.");
-    } } }, { budget: { task: 1000 } });
+    } } }, { budget: { tokensPerTask: 1000 } });
     await until(() => cut);
     if (stop === "halt") { halt(h.repo); h.engine.halt(); hold.resolve(); await h.reach("T1", "blocked"); expect((await h.store.load("T1"))?.halted).toBe(true); }
     else if (stop === "drop") { await h.engine.dropTask("T1", "no longer wanted"); hold.resolve(); }

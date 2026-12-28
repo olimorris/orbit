@@ -115,9 +115,9 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
 
 /** Why the run budget stops the run, or undefined while there's some left. */
 async function budgetSpent(store: TaskStore, settings: Settings): Promise<string | undefined> {
-  const budget = settings.budget.run;
+  const budget = settings.budget.totalTokens;
   if (budget === undefined || Math.max(0, await store.lifetimeTokens() - store.baseline()) < budget) return undefined;
-  return `The run's token budget (${short(budget)}) is spent. Raise budget.run in .orbit/config.json, or run orbit budget reset.`;
+  return `The run's token budget (${short(budget)}) is spent. Raise budget.totalTokens in .orbit/config.json, or run orbit budget reset.`;
 }
 
 /** A step's checks as a list. One command written on its own line is one check. */
@@ -291,7 +291,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
         grant.expect();
         await Promise.race([session.prompt(attempt === 0 ? prompt : `You ended without calling ${grant.tool}. Call it now.`), stopped]);
         const got = grant.take();
-        if (!metered && settings.budget.run !== undefined && counted(step.tokens) === 0 && !unmetered.has(ref.agent)) {
+        if (!metered && settings.budget.totalTokens !== undefined && counted(step.tokens) === 0 && !unmetered.has(ref.agent)) {
           unmetered.add(ref.agent);
           err(`${ref.agent} reports no token usage, so its tokens aren't counted and the budget can't stop it.`);
         }
@@ -338,7 +338,7 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
     for (const command of checksOf(config)) {
       stop.signal.throwIfAborted();
       err(`  check: ${command}`);
-      const r = await git.runCheck(worktree, command, id, settings.checks.minutes);
+      const r = await git.runCheck(worktree, command, id, settings.checks.timeoutMinutes);
       stop.signal.throwIfAborted();
       step.checks.push({ command, ok: r.ok, output: r.output });
       if (!r.ok) throw new Stop(`its check failed: ${command}`);

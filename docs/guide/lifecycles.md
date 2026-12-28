@@ -18,7 +18,7 @@ The keys under `stages`, with their defaults at `balanced` [autonomy](autonomy.m
 | --- | --- | --- |
 | `stages.spec` | `agent`, `model`, `effort`, `instructions`, `checks` | No instructions or checks |
 | `stages.spec.advance` | `approve`: you approve each spec. `auto`: it goes straight on. `delegate`: the orchestrator may approve it for you | `approve` |
-| `stages.spec.smallTasks` | `true`: a task the orchestrator marks small can use its brief as the spec. `false`: the spec agent writes every spec | `true` |
+| `stages.spec.useBriefForSmallTasks` | `true`: a task the orchestrator marks small can use its brief as the spec. `false`: the spec agent writes every spec | `true` |
 | `stages.build.research`, `stages.build.design` | `agent`, `model`, `effort`, `instructions`, `checks`. Each is a read-only step before the build | Unset, so skipped |
 | `stages.build.implement` | `agent`, `model`, `effort`, `instructions` | No instructions |
 | `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail, unless you [picked the worker's model](tasks-and-threads.md#changing-the-model-for-a-task) | Unset, so the same worker carries on |
@@ -96,7 +96,7 @@ lifecycle:
   - kind: merge
     maxRisk: low
     protect: [".github/**", ".orbit/**"]
-    required: [ci]
+    requiredChecks: [ci]
 ```
 
 ### Keys for each stage
@@ -106,16 +106,16 @@ lifecycle:
 | Every stage | `kind`, and `name`, which defaults to the kind |
 | `spec`, `report`, `build` | `agent`, `model` and `effort` |
 | Every stage but `merge` | [`instructions`](#instructions), `checks` and `advance` |
-| `spec` | `smallTasks`, `true` or `false`. `true` by default |
+| `spec` | `useBriefForSmallTasks`, `true` or `false`. `true` by default |
 | `build` | `escalate` |
 | `review` | `reviewers`, `fallback` and `maxReviews`. The defaults are the same as under [`stages`](#stages) |
-| `merge` | The [merge policy's](merging.md#merge-policy) keys: `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldown`, `required`, `checkRetries`, `withoutChecks`, `withoutReview` and `reviewBot` |
+| `merge` | The [merge policy's](merging.md#merge-policy) keys: `maxRisk`, `protect`, `maxLines`, `maxFiles`, `cooldownMinutes`, `requiredChecks`, `checkRetries`, `withoutChecks`, `withoutReview` and `reviewBot` |
 
 - **`name`** is unique and at most 20 characters: lowercase letters, digits and dashes, starting with a letter. It can't be `plan`. A `report` stage can't be named `brief`, `spec` or `build` either.
 - **`advance`** is what happens when the stage passes. `auto` moves on. `approve` waits for you, and rejecting drops the task. `spec` can also be `delegate`. At `balanced`, `spec` defaults to `approve` and the rest to `auto`.
 - **`agent`, `model` and `effort`** go on each reviewer, not on the `review` stage. Orbit ignores them there.
 
-`commits`, `done`, `hooks`, `owned`, `proof`, `shared` and `workflows` stay at the top level. Where another guide names a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
+`commits`, `done`, `hooks`, `owned`, `proof`, `sharedDocs` and `workflows` stay at the top level. Where another guide names a `stages:` key, such as `stages.review.fallback`, write it on the stage instead.
 
 ### Order rules
 
@@ -142,7 +142,7 @@ A task keeps the stages it started with: their agents, models, instructions, che
 
 - A stage with an unknown kind, a bad name or a key its kind doesn't take.
 - A lifecycle that breaks an order rule.
-- An `advance` or `smallTasks` with a value it doesn't take.
+- An `advance` or `useBriefForSmallTasks` with a value it doesn't take.
 - An agent Orbit doesn't know.
 - `lifecycle:` in the same file as `stages:` or a top-level `merge:`.
 
@@ -236,7 +236,7 @@ lifecycle:
   - kind: merge
     maxRisk: none
     protect: ["db/migrations/**"]
-    required: [ci]
+    requiredChecks: [ci]
 ```
 
 `.orbit/config.json`:

@@ -134,7 +134,7 @@ test("places that free up together all go out, one to each Orbit in line", async
 
 test("an extra task's place is counted across Orbits, waits after any start, and that wait outlives a reload", async () => {
   const home = temp();
-  const quiet = (repo: string, startGap?: number, owner?: number, max?: number) => Places.open({ home, repo, max, maxWhenQuiet: 3, startGap, owner });
+  const quiet = (repo: string, startGap?: number, owner?: number, max?: number) => Places.open({ home, repo, max, maxAcrossReposWhenQuiet: 3, startGap, owner });
   const [a, b] = [await quiet("/a", undefined, process.ppid), await quiet("/b")];
   expect(a.takeExtra("T1")).toBe(true);
   // Neither of them may take another for 2 minutes.
@@ -157,7 +157,7 @@ test("a normal start and one that goes back to work make extras wait, and one th
     [5, (p: Places) => p.put(["T1"], true), true], [5, (p: Places) => p.put(["T1"]), false],
   ] as const) {
     const home = temp();
-    const [a, b] = [await Places.open({ home, repo: "/a", max, maxWhenQuiet: 9 }), await Places.open({ home, repo: "/b", max, maxWhenQuiet: 9 })];
+    const [a, b] = [await Places.open({ home, repo: "/a", max, maxAcrossReposWhenQuiet: 9 }), await Places.open({ home, repo: "/b", max, maxAcrossReposWhenQuiet: 9 })];
     start(a);
     expect(b.takeExtra("T1")).toBe(!waits);
   }
@@ -173,7 +173,7 @@ test("without a ceiling nothing about starts is written, and no extra is given",
 
 test("an extra doesn't take a normal place another Orbit is in line for, and keeps its own Orbit's spot", async () => {
   const home = temp();
-  const quiet = (repo: string) => Places.open({ home, repo, max: 2, maxWhenQuiet: 6, startGap: 0 });
+  const quiet = (repo: string) => Places.open({ home, repo, max: 2, maxAcrossReposWhenQuiet: 6, startGap: 0 });
   const [a, b, c] = [await quiet("/a"), await quiet("/b"), await quiet("/c")];
   a.put(["T1", "T2"]);
   expect(b.take("T1")).toBe(false);

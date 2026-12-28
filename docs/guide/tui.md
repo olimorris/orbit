@@ -20,12 +20,12 @@ In the chat and in threads:
 
 ## Header and narrow terminals
 
-The header shows how many tasks need you (`Tasks ◆ 2`) and the run's tokens against `budget.run` (`1.2M / 5M tokens`). A state that stops work shows beside the tokens:
+The header shows how many tasks need you (`Tasks ◆ 2`) and the run's tokens against `budget.totalTokens` (`1.2M / 5M tokens`). A state that stops work shows beside the tokens:
 
 | Header | What to do |
 | --- | --- |
 | `■ halted` | `/halt` again lifts it |
-| `■ budget spent` | Raise `budget.run`, or run `orbit budget reset` |
+| `■ budget spent` | Raise `budget.totalTokens`, or run `orbit budget reset` |
 | `⠋ reloading` | Wait. It takes seconds |
 | `◆ supervisor out of date` | `/restart`. See [Reload](updating.md#reload) |
 

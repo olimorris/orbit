@@ -70,6 +70,14 @@ The user wants a clean, quiet UI. Most of their corrections take something away.
 
 `docs/design-system.md` has the exact glyphs, colours and widths.
 
+## Naming a setting
+
+- Read the name with only the file open. If someone could guess wrong about what it does or who it acts on, rename it.
+- A number says its unit, unless it's a plain count: `timeoutMinutes`, `compactAtTokens`.
+- A true/false starts with a verb, and `true` does what it says: `keepAwake`, `pickSkillsForTasks`.
+- A list says what's in it: `requiredChecks`, not `required`.
+- Say how far it reaches when a neighbour differs: a limit that counts every open Orbit says `AcrossRepos`. Use the glossary's term where there is one.
+
 ## Agent-agnostic
 
 Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 (ADRs 0012 to 0015, 0039 and 0040). Claude and Codex cover every role. Keep it that way:

@@ -92,10 +92,10 @@ export async function prove(o: ProveInput): Promise<ProofResult> {
   const type = taskType(o.task, o.commits);
   const result = (status: ProofResult["status"], files: ProofFile[], reason?: string): ProofResult =>
     ({ status, head, base: o.base, type, files, ...(reason ? { reason } : {}), at: (o.now?.() ?? new Date()).toISOString() });
-  if (o.config.exempt.includes(type)) return result("exempt", []);
-  const tests = await changedTests(o.worktree, o.base, head, o.config.tests);
+  if (o.config.exemptCommitTypes.includes(type)) return result("exempt", []);
+  const tests = await changedTests(o.worktree, o.base, head, o.config.testFiles);
   if (!tests.length) return result("fail", [], `No new or changed tests, and commit type \`${type}\` isn't exempt from red-green proof.`);
-  const command = (file: string) => o.config.test.replaceAll("{file}", file);
+  const command = (file: string) => o.config.command.replaceAll("{file}", file);
   const times = (f: () => Promise<ProofRun>) => (async () => { const runs: ProofRun[] = []; for (let n = 0; n < PROOF_RUNS; n++) runs.push(await f()); return runs; })();
   const contents = new Map<string, Uint8Array>();
   for (const f of tests) contents.set(f, new Uint8Array(await $`git show ${head}:${f}`.cwd(o.worktree).quiet().arrayBuffer()));

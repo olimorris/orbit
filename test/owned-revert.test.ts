@@ -187,9 +187,9 @@ test("hands-off, with no owned.alsoEditable written, keeps test/x.test.ts and RE
   expect(r.task.owned).toEqual(["src", "README.md", "test/x.test.ts"]);
 });
 
-test("a done.docs file the spec didn't list is kept and committed", async () => {
+test("a done.docsToKeepCurrent file the spec didn't list is kept and committed", async () => {
   const r = await run({
-    workflow: { done: { ...defaultWorkflow.done, docs: ["docs/guide.md"] } },
+    workflow: { done: { ...defaultWorkflow.done, docsToKeepCurrent: ["docs/guide.md"] } },
     first: async (cwd) => { await Bun.write(join(cwd, "docs/guide.md"), "guide\nupdated\n"); await Bun.write(join(cwd, "README.md"), "hi\nno\n"); },
   });
   // README.md isn't a doc here, so it goes back and the doc stays.

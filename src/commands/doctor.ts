@@ -90,19 +90,19 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let roles: Role[] = [];
   let orchestrator: Settings["orchestrator"] | undefined;
   let keepAwake: boolean | undefined;
-  let holdWhenBusy = false;
-  let maxWhenQuiet: number | undefined;
+  let holdNewWorkWhenMachineBusy = false;
+  let maxAcrossReposWhenQuiet: number | undefined;
   let skills: Settings["skills"];
-  let models: Settings["models"];
+  let models: Settings["modelSkills"];
   let plugins: Settings["plugins"];
   try {
     const settings = await loadSettings(repo, home);
     orchestrator = settings.orchestrator;
     keepAwake = settings.keepAwake;
-    holdWhenBusy = settings.holdWhenBusy;
-    maxWhenQuiet = settings.workers.maxWhenQuiet;
+    holdNewWorkWhenMachineBusy = settings.holdNewWorkWhenMachineBusy;
+    maxAcrossReposWhenQuiet = settings.workers.maxAcrossReposWhenQuiet;
     skills = settings.skills;
-    models = settings.models;
+    models = settings.modelSkills;
     plugins = settings.plugins;
     roles = rolesOf(await loadWorkflow(repo, home), settings);
   } catch {}
@@ -149,10 +149,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     }
     // Whether the orchestrator keeps its agent's own MCP servers. An agent that can't never starts with the setting on.
     if (orchestrator && isAgent(orchestrator.agent)) {
-      const on = orchestrator.agentMcpServers === true;
+      const on = orchestrator.useAgentsOwnMcpServers === true;
       const ok = !on || keepsAgentMcp(orchestrator.agent);
       add(ok, "Agent MCP", ok ? "the orchestrator can keep its agent's own MCP servers" : "on · the orchestrator can't keep its agent's own MCP servers",
-        ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.agentMcpServers to false, or switch the orchestrator's agent.`);
+        ok ? undefined : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.useAgentsOwnMcpServers to false, or switch the orchestrator's agent.`);
     }
     // Skills: Claude limits each role to its list. An agent that can only keep all or none fails when a role on it is given skills.
     for (const kind of new Set(roles.map((r) => r.ref.agent))) {
@@ -167,7 +167,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
           wrong.set(why, [...(wrong.get(why) ?? []), r.label]);
         }
         if (wrong.size) add(false, `Skills (${kind})`, `${[...new Set([...wrong.values()].flat())].join(", ")} · given a plugin's skill that can't load`, [...wrong.keys()].join(" "));
-        else add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: or models: names them");
+        else add(true, `Skills (${kind})`, "limits each role to the skills it's given · stage agents get none unless skills: or modelSkills: names them");
         continue;
       }
       const limited = roles.filter((r) => r.ref.agent === kind).filter((r) => { const got = r.skill ? skillsFor(skills, r.skill, instructionSkills(r.instructions)) : []; return got !== "all" && got.length > 0; });
@@ -176,7 +176,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
       const failing = roles.filter((r) => limited.includes(r) || bundled.includes(r));
       const fixes = [
         ...(limited.length ? [`Take the skills entries off ${limited.map((r) => r.label).join(", ")}.`] : []),
-        ...(bundled.length ? [`Take the skills off ${[...new Set(bundled.map((r) => `${kind}/${r.ref.model}`))].join(", ")} in \`models\` in config.json, which ${bundled.map((r) => r.label).join(", ")} ${bundled.length === 1 ? "runs" : "run"} on.`] : []),
+        ...(bundled.length ? [`Take the skills off ${[...new Set(bundled.map((r) => `${kind}/${r.ref.model}`))].join(", ")} in \`modelSkills\` in config.json, which ${bundled.map((r) => r.label).join(", ")} ${bundled.length === 1 ? "runs" : "run"} on.`] : []),
       ];
       if (failing.length) add(false, `Skills (${kind})`, `${failing.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. ${fixes.join(" ")} Or give ${failing.length === 1 ? "that role" : "those roles"} another agent.`);
       else add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
@@ -199,12 +199,12 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
       else add(true, label, `turns on ${ids.map((id) => `${id} (${named(id)})`).join(", ")}`);
     }
     // Compacting needs the agent's own `compact` command.
-    if (orchestrator && isAgent(orchestrator.agent) && orchestrator.compactAt > 0) {
+    if (orchestrator && isAgent(orchestrator.agent) && orchestrator.compactAtTokens > 0) {
       const offered = commands.get(orchestrator.agent);
-      const at = `compacts past ${orchestrator.compactAt} tokens`;
+      const at = `compacts past ${orchestrator.compactAtTokens} tokens`;
       if (!offered) add("warn", "Compact", `${at} · not checked`, "Run orbit doctor with the agent installed, to see if it offers a compact command.");
       else if (offered.includes("compact")) add(true, "Compact", `${at} · ${orchestrator.agent} offers a compact command`);
-      else add("warn", "Compact", `${at} · ${orchestrator.agent} offers no compact command`, `Set orchestrator.compactAt to 0, or switch the orchestrator's agent.`);
+      else add("warn", "Compact", `${at} · ${orchestrator.agent} offers no compact command`, `Set orchestrator.compactAtTokens to 0, or switch the orchestrator's agent.`);
     }
     // Orbit's own tools, such as submit_*, reach an agent over http, so an agent without it can't hand anything in. stdio is only for the user's own MCP servers.
     for (const [kind, caps] of mcp) {
@@ -220,10 +220,10 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
 
   group = "Config";
   if (keepAwake && !awake) add("warn", "Keep awake", "on · Orbit can't keep this machine awake", "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.");
-  const unread = holdWhenBusy ? await unreadable(machine) : [];
-  if (unread.length) add("warn", "Hold when busy", `on · Orbit can't read this machine's ${unread.join(" or ")}`, `Orbit carries on as if there's room, so nothing waits for ${unread.join(" or ")}.`);
-  const unknown = maxWhenQuiet ? await unreadable(machine, undefined, true) : [];
-  if (unknown.length) add("warn", "Max when quiet", `${maxWhenQuiet} · Orbit can't read this machine's ${unknown.join(" or ")}`, "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual.");
+  const unread = holdNewWorkWhenMachineBusy ? await unreadable(machine) : [];
+  if (unread.length) add("warn", "Hold new work", `on · Orbit can't read this machine's ${unread.join(" or ")}`, `Orbit carries on as if there's room, so nothing waits for ${unread.join(" or ")}.`);
+  const unknown = maxAcrossReposWhenQuiet ? await unreadable(machine, undefined, true) : [];
+  if (unknown.length) add("warn", "Max when quiet", `${maxAcrossReposWhenQuiet} · Orbit can't read this machine's ${unknown.join(" or ")}`, "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual.");
   const problems = await checkConfig(repo, home);
   const wf = Bun.file(join(repo, ".orbit/workflow.yaml"));
   let y: any = {};
@@ -231,14 +231,14 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   try { y = parse(await wf.text().catch(() => "")) ?? {}; } catch (e) { invalid = String(e instanceof Error ? e.message : e).split("\n")[0]; }
   // Read as loadWorkflow does: stages.merge, else a top-level merge.
   const merge = y.stages?.merge ?? y.merge ?? {};
-  // Merging is off at maxRisk none, and merge.required names the checks itself, so GitHub's list only matters otherwise.
-  if (!origin && !scratch && merge.maxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
+  // Merging is off at maxRisk none, and merge.requiredChecks names the checks itself, so GitHub's list only matters otherwise.
+  if (!origin && !scratch && merge.maxRisk && merge.maxRisk !== "none" && !merge.requiredChecks && !merge.withoutChecks) {
     const base = await defaultBranch(repo).catch((e: Error) => e);
     const required = base instanceof Error ? undefined : await forge.required(repo, base);
     if (base instanceof Error) add("warn", "Required checks", "can't read GitHub's required checks", base.message);
     else if (!required) add("warn", "Required checks", `can't read GitHub's required checks for ${base} (no permission, no branch protection, or gh isn't logged in)`,
-      "Until it can, the merge gate holds every PR for you. Name the checks in merge.required, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
-    else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.required, require one in the repo's rules, or set merge.withoutChecks: true.");
+      "Until it can, the merge gate holds every PR for you. Name the checks in merge.requiredChecks, set merge.withoutChecks: true for a repo with no CI, or fix gh access.");
+    else if (!required.length) add("warn", "Required checks", `${base} has no required checks on GitHub`, "The merge gate holds every PR for you. Name the checks in merge.requiredChecks, require one in the repo's rules, or set merge.withoutChecks: true.");
   }
   if (!origin && !scratch && forge.squashAllowed && (await forge.squashAllowed(repo)) === false)
     add("warn", "Squash merges", "the repo doesn't allow squash merges", "main won't get one conventional commit per task. Turn on \"Allow squash merging\" in the repo's settings.");

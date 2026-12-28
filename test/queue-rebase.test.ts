@@ -28,7 +28,7 @@ async function docsConflict(files: { t1: Record<string, string>; t2: Record<stri
       for (const [p, text] of Object.entries(edits)) await Bun.write(join(cwd, p), text);
       if (prompt.includes("Orbit is rebasing")) await o.during?.(cwd);
     },
-  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [], docs: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
+  }, { forge: f.forge, workflow: { done: { checks: o.checks ?? [], criteria: [], docsToKeepCurrent: [] }, ...(o.worker ? { implement: o.worker } : {}) } });
   await h.engine.createTask({ title: "One", brief: "a", owned: [...Object.keys(files.t1)] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: o.owned ?? [...Object.keys(files.t2)] });
   // Both own GLOSSARY.md, and both build at once.

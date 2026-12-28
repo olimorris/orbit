@@ -368,8 +368,8 @@ test("a skill is found in the user's folder or the repo's, by its folder or its 
 
 test("an agent that can only keep all skills or none doesn't start with a skill list, and starts with none", async () => {
   await expect(start({ agent: "codex", skills: ["code-review"] })).rejects.toThrow('codex can only keep all its skills or none, so it can\'t be limited to "code-review"');
-  // The names may come from a models entry, so the error points there too.
-  await expect(start({ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] })).rejects.toThrow(/limited to "pdf", "tdd"\..*its model's entry in `models`/);
+  // The names may come from a modelSkills entry, so the error points there too.
+  await expect(start({ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] })).rejects.toThrow(/limited to "pdf", "tdd"\..*its model's entry in `modelSkills`/);
   const { session } = await start({ agent: "codex", skills: [], access: "read-only", env: { FAKE_MODES: "agent,read-only,workspace-write" } });
   expect(session.sessionId).toBeDefined();
 });
@@ -406,7 +406,7 @@ test("agentMcp keeps the agent's own MCP servers and connectors, with plugins st
 
 test("an agent that can't keep its own MCP servers doesn't start with agentMcp", async () => {
   expect([keepsAgentMcp("claude"), keepsAgentMcp("codex"), keepsAgentMcp("other" as never)]).toEqual([true, true, false]);
-  await expect(start({ agent: "other" as never, agentMcp: true })).rejects.toThrow("other can't keep its own MCP servers. Turn off orchestrator.agentMcpServers or switch agent.");
+  await expect(start({ agent: "other" as never, agentMcp: true })).rejects.toThrow("other can't keep its own MCP servers. Turn off orchestrator.useAgentsOwnMcpServers or switch agent.");
 });
 
 test("a session that isn't lean keeps the user's whole setup", async () => {

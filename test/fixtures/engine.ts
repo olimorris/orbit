@@ -91,7 +91,7 @@ export function fakeAgents(opts: Fake): StartAgent {
   };
 }
 
-export function harness(repo: string, agents: StartAgent, workers = 3, budget?: { task?: number; run?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}, forge: Forge = offline, thread: string[] = [], workflow: Partial<Workflow> = {}, retryWaits?: number[]) {
+export function harness(repo: string, agents: StartAgent, workers = 3, budget?: { tokensPerTask?: number; totalTokens?: number }, spec: Partial<typeof defaultWorkflow.spec> = {}, forge: Forge = offline, thread: string[] = [], workflow: Partial<Workflow> = {}, retryWaits?: number[]) {
   const cards: Card[] = [];
   /** What the orchestrator dealt with, as "<task> <text>". */
   const answered: string[] = [];

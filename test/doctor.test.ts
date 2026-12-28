@@ -52,7 +52,7 @@ test("doctor keeps the Agent MCP check, which passes while every agent can keep 
   const line = async () => (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Agent MCP");
   try {
     expect(await line()).toMatchObject({ ok: true, group: "Agents" });
-    await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
+    await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ orchestrator: { useAgentsOwnMcpServers: true } }));
     expect(await line()).toMatchObject({ ok: true });
     // Every agent Orbit runs keeps them today, so the line never fails.
   } finally {
@@ -73,25 +73,25 @@ test("doctor prints keep-awake only when the machine can't keep awake", async ()
   }
 });
 
-test("doctor warns about holdWhenBusy only when it's on and the machine can't be read", async () => {
+test("doctor warns about holdNewWorkWhenMachineBusy only when it's on and the machine can't be read", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
   const line = async (cpu: boolean, memory: boolean) => (await doctor(dir, undefined, probe, offline, home, true, undefined, {
     cpu() { if (!cpu) throw new Error("no"); return { busy: 0, total: 1 }; },
     async memory() { if (!memory) throw new Error("no"); return { kind: "level", value: 1 }; },
-  })).filter((c) => c.label === "Hold when busy");
+  })).filter((c) => c.label === "Hold new work");
   try {
     expect(await line(false, false)).toEqual([]);
-    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ holdWhenBusy: true }));
+    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ holdNewWorkWhenMachineBusy: true }));
     expect(await line(true, true)).toEqual([]);
-    expect(await line(true, false)).toEqual([{ ok: "warn", group: "Config", label: "Hold when busy", detail: "on · Orbit can't read this machine's memory", fix: "Orbit carries on as if there's room, so nothing waits for memory." }]);
+    expect(await line(true, false)).toEqual([{ ok: "warn", group: "Config", label: "Hold new work", detail: "on · Orbit can't read this machine's memory", fix: "Orbit carries on as if there's room, so nothing waits for memory." }]);
     expect((await line(false, false))[0]!.detail).toBe("on · Orbit can't read this machine's CPU or memory");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("doctor warns about workers.maxWhenQuiet only when it's set and the machine can't be read in full", async () => {
+test("doctor warns about workers.maxAcrossReposWhenQuiet only when it's set and the machine can't be read in full", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
   const line = async (cpu: boolean, available?: number) => (await doctor(dir, undefined, probe, offline, home, true, undefined, {
@@ -100,7 +100,7 @@ test("doctor warns about workers.maxWhenQuiet only when it's set and the machine
   })).filter((c) => c.label === "Max when quiet");
   try {
     expect(await line(false)).toEqual([]);
-    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers: { maxWhenQuiet: 6 } }));
+    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers: { maxAcrossReposWhenQuiet: 6 } }));
     expect(await line(true, 70)).toEqual([]);
     expect(await line(true)).toEqual([{ ok: "warn", group: "Config", label: "Max when quiet", detail: "6 · Orbit can't read this machine's memory", fix: "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual." }]);
     expect((await line(false))[0]!.detail).toBe("6 · Orbit can't read this machine's CPU or memory");
@@ -135,14 +135,14 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
   };
   const failed = (message: string) => [false, "Config", `.orbit/workflow.yaml: ${message}`];
   try {
-    expect(await lines("workflows:\n  pr:\n    on: push\n    steps:\n      - kind: build\n")).toEqual([
-      failed(`workflow "pr": on must be pr.`),
+    expect(await lines("workflows:\n  pr:\n    target: push\n    steps:\n      - kind: build\n")).toEqual([
+      failed(`workflow "pr": target must be pr.`),
       failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
     ]);
-    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
+    expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
       failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini or antigravity.`),
     ]);
-    expect(await lines("workflows:\n  pr:\n    on: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
+    expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -395,9 +395,9 @@ test("doctor's Compact line passes with a compact command, warns without one, an
     expect(await line(["init", "compact"])).toMatchObject({ ok: true, group: "Agents" });
     const none = await line(["init"]);
     expect(none).toMatchObject({ ok: "warn", group: "Agents" });
-    expect(none!.fix).toContain("orchestrator.compactAt to 0");
+    expect(none!.fix).toContain("orchestrator.compactAtTokens to 0");
     expect(await line(undefined)).toMatchObject({ ok: "warn", detail: expect.stringContaining("not checked") });
-    expect(await line(["init"], { orchestrator: { compactAt: 0 } })).toBeUndefined();
+    expect(await line(["init"], { orchestrator: { compactAtTokens: 0 } })).toBeUndefined();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -525,10 +525,10 @@ test("doctor fails a Codex stage whose instructions.skills names a skill", async
   }
 });
 
-test("doctor fails a Codex stage role whose model has a models entry with skills, and names the role and models", async () => {
+test("doctor fails a Codex stage role whose model has a modelSkills entry with skills, and names the role and models", async () => {
   const dir = await tempRepo();
   const line = async (models: unknown[], more: object = {}) => {
-    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ ...more, models }));
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ ...more, modelSkills: models }));
     return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Skills (codex)")!;
   };
   try {
@@ -537,7 +537,7 @@ test("doctor fails a Codex stage role whose model has a models entry with skills
     expect(got.ok).toBe(false);
     expect(got.detail).toContain("Reviewer 1");
     expect(got.detail).not.toContain("Reviewer 2");
-    expect(got.fix).toContain("codex/gpt-x in `models`");
+    expect(got.fix).toContain("codex/gpt-x in `modelSkills`");
     expect(got.fix).not.toContain("skills entries");
     // Another model, another agent, an empty entry, and the orchestrator or helper on the model don't fail it.
     expect((await line([{ agent: "codex", model: "gpt-z", skills: ["pdf"] }, { agent: "claude", model: "gpt-x", skills: ["pdf"] }, { agent: "codex", model: "gpt-y", skills: [] }])).ok).toBe("warn");

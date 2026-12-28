@@ -39,7 +39,7 @@ export function combine(verdicts: Verdict[]) {
   return { pass, risk };
 }
 
-/** The skills from `models` that a task's latest worker session started with, and every skill its worker sessions opened. */
+/** The skills from `modelSkills` that a task's latest worker session started with, and every skill its worker sessions opened. */
 export type WorkerSkills = { given: string[]; opened: string[] };
 /** A file of its own, since step.json isn't read after a full restart. */
 const WORKER_SKILLS = "worker-skills.json";

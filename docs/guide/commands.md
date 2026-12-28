@@ -75,13 +75,13 @@ Both lifecycle flags use the built-in template, never your personal file.
 
 ## Prune
 
-`orbit prune` removes done and dropped tasks that haven't changed for 30 days, or for your [`pruneAfterDays`](configuration.md#settings). It lists them, then asks you to type `yes`. `--yes` skips the question, and `--days N` sets the age for this run.
+`orbit prune` removes done and dropped tasks that haven't changed for 30 days, or for your [`pruneTasksAfterDays`](configuration.md#settings). It lists them, then asks you to type `yes`. `--yes` skips the question, and `--days N` sets the age for this run.
 
 - **Removes** each old task, with its worktree and local branch.
 - **Keeps** a task that an unfinished one lists in `after`, and one with a warning you haven't dismissed. It never touches PRs, the remote, the roadmap, knowledge notes or the log.
 - **Refuses** in the same cases as `orbit reset`.
 
-Orbit also prunes each time it starts, without asking. Set `pruneAfterDays` to `0` in your personal `config.json` to stop that. `orbit prune` by hand then uses 30 days. Task IDs aren't reused after a prune.
+Orbit also prunes each time it starts, without asking. Set `pruneTasksAfterDays` to `0` in your personal `config.json` to stop that. `orbit prune` by hand then uses 30 days. Task IDs aren't reused after a prune.
 
 ## Environment variables
 

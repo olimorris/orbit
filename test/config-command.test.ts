@@ -80,7 +80,7 @@ test("config sources autonomy switches from the level, and a written one from it
   expect(balanced.at("Autonomy", "spec advance")).toBe("approve | autonomy balanced");
   expect(balanced.at("Autonomy", "orchestrator.foundIssues")).toBe("roadmap | autonomy balanced");
   expect(balanced.at("Merge policy", "maxRisk")).toBe("none | autonomy balanced");
-  expect(balanced.at("Merge policy", "cooldown")).toBe("0 | the default");
+  expect(balanced.at("Merge policy", "cooldownMinutes")).toBe("0 | the default");
 
   const { at } = await groups({ team: { autonomy: "hands-off", orchestrator: { reviewNits: "ignore" } }, workflow: "stages:\n  merge:\n    maxRisk: none\n" });
   expect(at("Autonomy", "level")).toBe("hands-off | .orbit/config.json");
@@ -108,15 +108,15 @@ test("config shows a size limit set to none as no limit, from the file that set 
 
 test("a value in the personal file shows it as the source, even when the repo's file sets it too", async () => {
   const { at } = await groups({
-    team: { autonomy: "hands-off", keepAwake: false, workers: { max: 5, sharePaths: true }, orchestrator: { foundIssues: "ask" } },
-    mine: { autonomy: "hands-on", keepAwake: true, workers: { max: 2, sharePaths: false }, orchestrator: { foundIssues: "task" } },
+    team: { autonomy: "hands-off", keepAwake: false, workers: { max: 5, startOverlappingTasks: true }, orchestrator: { foundIssues: "ask" } },
+    mine: { autonomy: "hands-on", keepAwake: true, workers: { max: 2, startOverlappingTasks: false }, orchestrator: { foundIssues: "task" } },
   });
   expect(at("Autonomy", "level")).toBe("hands-on | ~/.config/orbit/config.json");
   expect(at("Autonomy", "orchestrator.foundIssues")).toBe("task | ~/.config/orbit/config.json");
   expect(at("Autonomy", "build advance")).toBe("approve | autonomy hands-on");
   expect(at("Other settings", "keep awake")).toBe("on | ~/.config/orbit/config.json");
   expect(at("Other settings", "workers.max")).toBe("2 | ~/.config/orbit/config.json");
-  expect(at("Other settings", "workers.sharePaths")).toBe("off | ~/.config/orbit/config.json");
+  expect(at("Other settings", "workers.startOverlappingTasks")).toBe("off | ~/.config/orbit/config.json");
 });
 
 test("workers.maxAcrossRepos shows with its source, and one in the repo's file doesn't count", async () => {
@@ -126,28 +126,28 @@ test("workers.maxAcrossRepos shows with its source, and one in the repo's file d
   expect(team.at("Other settings", "workers.maxAcrossRepos")).toBe("no limit | the default");
 });
 
-test("workers.maxWhenQuiet shows with its source, and one in the repo's file doesn't count", async () => {
-  const mine = await groups({ mine: { workers: { maxWhenQuiet: 6 } } });
-  expect(mine.at("Other settings", "workers.maxWhenQuiet")).toBe("6 | ~/.config/orbit/config.json");
-  const team = await groups({ team: { workers: { maxWhenQuiet: 6 } } });
-  expect(team.at("Other settings", "workers.maxWhenQuiet")).toBe("off | the default");
+test("workers.maxAcrossReposWhenQuiet shows with its source, and one in the repo's file doesn't count", async () => {
+  const mine = await groups({ mine: { workers: { maxAcrossReposWhenQuiet: 6 } } });
+  expect(mine.at("Other settings", "workers.maxAcrossReposWhenQuiet")).toBe("6 | ~/.config/orbit/config.json");
+  const team = await groups({ team: { workers: { maxAcrossReposWhenQuiet: 6 } } });
+  expect(team.at("Other settings", "workers.maxAcrossReposWhenQuiet")).toBe("off | the default");
 });
 
-test("holdWhenBusy shows with its source, and one in the repo's file doesn't count", async () => {
+test("holdNewWorkWhenMachineBusy shows with its source, and one in the repo's file doesn't count", async () => {
   for (const [value, shown] of [[true, "on"], [false, "off"]] as const)
-    expect((await groups({ mine: { holdWhenBusy: value } })).at("Other settings", "holdWhenBusy")).toBe(`${shown} | ~/.config/orbit/config.json`);
-  expect((await groups({ team: { holdWhenBusy: true } })).at("Other settings", "holdWhenBusy")).toBe("off | the default");
+    expect((await groups({ mine: { holdNewWorkWhenMachineBusy: value } })).at("Other settings", "holdNewWorkWhenMachineBusy")).toBe(`${shown} | ~/.config/orbit/config.json`);
+  expect((await groups({ team: { holdNewWorkWhenMachineBusy: true } })).at("Other settings", "holdNewWorkWhenMachineBusy")).toBe("off | the default");
 });
 
 test("a value set in neither file shows the default", async () => {
   const { at } = await groups({ team: { workers: { max: 5 } } });
   expect(at("Other settings", "workers.max")).toBe("5 | .orbit/config.json");
-  expect(at("Other settings", "workers.sharePaths")).toBe("on | the default");
+  expect(at("Other settings", "workers.startOverlappingTasks")).toBe("on | the default");
   expect(at("Other settings", "keep awake")).toBe("on | the default");
-  expect(at("Other settings", "checks.minutes")).toBe("15 | the default");
-  expect(at("Other settings", "budget.run")).toBe("no limit | the default");
-  expect(at("Other settings", "agent MCP servers")).toBe("off | the default");
-  expect(at("Other settings", "use relevant skills")).toBe("off | the default");
+  expect(at("Other settings", "checks.timeoutMinutes")).toBe("15 | the default");
+  expect(at("Other settings", "budget.totalTokens")).toBe("no limit | the default");
+  expect(at("Other settings", "orchestrator.useAgentsOwnMcpServers")).toBe("off | the default");
+  expect(at("Other settings", "orchestrator.pickSkillsForTasks")).toBe("off | the default");
   expect(at("Commit format", "format")).toBe("{type}({scope}): {subject} | the default");
 });
 
@@ -282,7 +282,7 @@ test("config reads the spec approval, checks, reviewers and merge policy in plai
   expect(approve).toContain("PRs that touch 1 protected path wait for you.");
   expect(approve).not.toContain("src/auth");
   expect(approve.trimEnd().split("\n").at(-1)).toContain("orbit config --verbose");
-  expect(await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: low\n    required: []\n" })).toContain("with no checks required");
+  expect(await text({ workflow: "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: low\n    requiredChecks: []\n" })).toContain("with no checks required");
   expect(await text({ workflow: w("delegate") })).toContain("The orchestrator may approve specs for you.");
   expect(await text({ workflow: w("auto") })).toContain("Specs go ahead without approval.");
   expect(await text()).toContain("You merge every PR.");
@@ -355,10 +355,10 @@ test("config counts done.checks on build stages, each command once", async () =>
 test("config shows the proof settings, or that it's off", async () => {
   const off = await groups();
   expect(off.at("Other settings", "proof")).toBe("off | the default");
-  const on = await groups({ workflow: 'proof:\n  test: bun test {file}\n  tests: ["test/**/*.test.ts"]\n  exempt: [docs]\n' });
-  expect(on.at("Other settings", "proof.test")).toBe("bun test {file} | .orbit/workflow.yaml");
-  expect(on.at("Other settings", "proof.tests")).toBe("test/**/*.test.ts | .orbit/workflow.yaml");
-  expect(on.at("Other settings", "proof.exempt")).toBe("docs | .orbit/workflow.yaml");
+  const on = await groups({ workflow: 'proof:\n  command: bun test {file}\n  testFiles: ["test/**/*.test.ts"]\n  exemptCommitTypes: [docs]\n' });
+  expect(on.at("Other settings", "proof.command")).toBe("bun test {file} | .orbit/workflow.yaml");
+  expect(on.at("Other settings", "proof.testFiles")).toBe("test/**/*.test.ts | .orbit/workflow.yaml");
+  expect(on.at("Other settings", "proof.exemptCommitTypes")).toBe("docs | .orbit/workflow.yaml");
   expect(on.r.reading.join("\n")).toContain("Red-green proof is on");
   expect(on.r.reading.join("\n")).toContain("docs skip it");
   expect(off.r.reading.join("\n")).toContain("Red-green proof is off.");
@@ -440,9 +440,9 @@ test("takesEffect needs no reload for moving writeFolders to its new name", asyn
   expect(takesEffect(MINE, '{"writeFolders":["~/demos"]}', '{"orchestrator":{"editableFolders":["~/demos"]}}')).toStartWith("It takes effect now");
 });
 
-test("takesEffect says skills, models and plugins count from the next stage agent session, in either config.json", async () => {
+test("takesEffect says skills, modelSkills and plugins count from the next stage agent session, in either config.json", async () => {
   const { takesEffect } = await import("../src/config/change.ts");
-  const values = { skills: [{ name: "pdf", roles: ["worker"] }], models: [{ agent: "claude", model: "haiku", skills: ["pdf"] }], plugins: [{ name: "house@team" }] };
+  const values = { skills: [{ name: "pdf", roles: ["worker"] }], modelSkills: [{ agent: "claude", model: "haiku", skills: ["pdf"] }], plugins: [{ name: "house@team" }] };
   for (const file of [MINE, TEAM] as const) for (const [key, value] of Object.entries(values)) {
     expect(takesEffect(file, undefined, JSON.stringify({ [key]: value }))).toBe(`It takes effect ${NEXT_SESSION}`);
     expect(takesEffect(file, JSON.stringify({ [key]: value }), "{}")).toBe(`It takes effect ${NEXT_SESSION}`);
@@ -480,10 +480,10 @@ test("takesEffect names each timing of a mixed change", async () => {
   const { takesEffect } = await import("../src/config/change.ts");
   const change = (c: object) => takesEffect(MINE, undefined, JSON.stringify(c));
   const own = [{ name: "pdf", roles: ["orchestrator"] }];
-  expect(change({ editor: "nvim", models: [] })).toBe(`editor takes effect now. models takes effect ${NEXT_SESSION}`);
+  expect(change({ editor: "nvim", modelSkills: [] })).toBe(`editor takes effect now. modelSkills takes effect ${NEXT_SESSION}`);
   expect(change({ skills: [], plugins: [], roadmap: "x.md" })).toBe(`skills and plugins take effect ${NEXT_SESSION} The rest takes effect ${AFTER_RELOAD}`);
   expect(change({ editor: "nvim", keepAwake: false })).toBe(`editor takes effect now. The rest takes effect ${AFTER_RELOAD}`);
-  expect(change({ budget: { run: 1 }, autonomy: "hands-on", skills: own, roadmap: "x.md" })).toBe(
+  expect(change({ budget: { totalTokens: 1 }, autonomy: "hands-on", skills: own, roadmap: "x.md" })).toBe(
     `budget and autonomy take effect now. skills takes effect ${NEXT_SESSION} The orchestrator's part of skills takes effect ${AFTER_RELOAD} The rest takes effect ${AFTER_RELOAD}`);
 });
 
@@ -506,10 +506,10 @@ test("config --verbose shows each plugins entry, its roles and the file it came 
   expect(await text(files, false, { verbose: true })).toMatch(/plugin house@team\s+every stage role/);
 });
 
-test("config --verbose shows each models entry's skills and the file it came from", async () => {
+test("config --verbose shows each modelSkills entry's skills and the file it came from", async () => {
   const files = {
-    team: { models: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "claude", model: "sonnet", skills: ["house"] }] },
-    mine: { models: [{ agent: "claude", model: "haiku", skills: ["pdf", "tdd"] }, { agent: "claude", model: "sonnet" }] },
+    team: { modelSkills: [{ agent: "claude", model: "haiku", skills: ["team"] }, { agent: "claude", model: "sonnet", skills: ["house"] }] },
+    mine: { modelSkills: [{ agent: "claude", model: "haiku", skills: ["pdf", "tdd"] }, { agent: "claude", model: "sonnet" }] },
   };
   const { at } = await groups(files);
   expect(at("Other settings", "skills for claude/haiku")).toBe("pdf, tdd | ~/.config/orbit/config.json");

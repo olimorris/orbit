@@ -7,7 +7,7 @@ import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
 import { filtersSkills, GuardError, isChecksCall, liveModelName, loadsPlugins, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, pluginSkillRefusal, pluginsFor, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type PluginRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Workflow, neverClash } from "../config/workflow.ts";
+import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, pluginSkillRefusal, pluginsFor, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type PluginRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Settings, type Workflow, neverClash } from "../config/workflow.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
@@ -342,7 +342,7 @@ export class Engine {
   private carriedOn = new Set<string>();
   private runStopped = false;
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
-  private lastBudget: { task?: number; run?: number } = {};
+  private lastBudget: Settings["budget"] = {};
   private agents = new WeakMap<Grant, AgentKind>();
   private metered = new WeakSet<Grant>();
   /** What each stage session has repeated, so its turn can be nudged or stopped (src/tasks/repeats.ts). */
@@ -404,7 +404,7 @@ export class Engine {
   readonly moves: Moves;
   /** The top-level skills: entries of the config files, read each time a session starts. Only tests set it. */
   skillRules: () => SkillRule[] = () => loadSkillRules(this.repo);
-  /** The top-level models: entries, read the same way. Only tests set it. */
+  /** The top-level modelSkills: entries, read the same way. Only tests set it. */
   modelRules: () => ModelRule[] = () => loadModelRules(this.repo);
   /** The top-level plugins: entries of the config files, read each time a session starts. Only tests set it. */
   pluginRules: () => PluginRule[] = () => loadPluginRules(this.repo);
@@ -421,7 +421,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.sharePaths). Unset is false. */ sharePaths?: boolean; checkMinutes?: number; checkSlots?: number; /** The places shared with every other open Orbit (workers.maxAcrossRepos or maxWhenQuiet). Unset, this Orbit goes by its own limits. */ places?: Places; /** What says the machine is short of memory or CPU (settings.holdWhenBusy). Unset, nothing waits for it. */ machine?: Machine; /** What says the machine is quiet (settings.workers.maxWhenQuiet, which places holds). Unset, no extra task starts. */ quiet?: Machine; budget?: { task?: number; run?: number }; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.startOverlappingTasks). Unset is false. */ startOverlappingTasks?: boolean; checkMinutes?: number; checkSlots?: number; /** The places shared with every other open Orbit (workers.maxAcrossRepos or maxAcrossReposWhenQuiet). Unset, this Orbit goes by its own limits. */ places?: Places; /** What says the machine is short of memory or CPU (settings.holdNewWorkWhenMachineBusy). Unset, nothing waits for it. */ machine?: Machine; /** What says the machine is quiet (settings.workers.maxAcrossReposWhenQuiet, which places holds). Unset, no extra task starts. */ quiet?: Machine; budget?: Settings["budget"]; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -576,7 +576,7 @@ export class Engine {
    * The budgets. Read from .orbit/config.json each time, so raising one takes effect on the next retry. A config that
    * doesn't parse keeps the last good budgets and posts one notice naming the file, until it parses again.
    */
-  private async budget(): Promise<{ task?: number; run?: number }> {
+  private async budget(): Promise<Settings["budget"]> {
     if (this.limits.budget) return this.limits.budget;
     try {
       this.lastBudget = (await loadSettings(this.repo)).budget;
@@ -594,7 +594,7 @@ export class Engine {
 
   /** Tokens spent so far this run, and the run's budget. The TUI can show these. */
   async usage(): Promise<{ tokens: number; budget?: number }> {
-    return { tokens: await this.runTokens(), budget: (await this.budget()).run };
+    return { tokens: await this.runTokens(), budget: (await this.budget()).totalTokens };
   }
 
   /** Counted tokens this run: every task's plus the orchestrator's saved total, above the last budget reset's baseline. */
@@ -604,7 +604,7 @@ export class Engine {
 
   private overTask(task: Task, budget: number | undefined): string | undefined {
     const n = spent(task);
-    return budget && n >= budget ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.task in .orbit/config.json, then retry. Or drop the task.` : undefined;
+    return budget && n >= budget ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.tokensPerTask in .orbit/config.json, then retry. Or drop the task.` : undefined;
   }
 
   /** Adds a turn's tokens to the task under a stage's name. */
@@ -628,14 +628,14 @@ export class Engine {
   /** After a turn: saves the task's tokens, and stops the task if it's over budget. */
   private async settle(task: Task) {
     await this.moves.update(task);
-    const over = this.overTask(task, (await this.budget()).task);
+    const over = this.overTask(task, (await this.budget()).tokensPerTask);
     if (over) throw new BudgetError(over);
   }
 
   /** A task's owned paths plus the docs every task keeps in step, each listed once. */
   private withDocs(owned: string[]): string[] {
     const all = [...owned];
-    for (const doc of this.workflow.done.docs) if (!all.some((p) => normPath(p) === normPath(doc))) all.push(doc);
+    for (const doc of this.workflow.done.docsToKeepCurrent) if (!all.some((p) => normPath(p) === normPath(doc))) all.push(doc);
     return all;
   }
 
@@ -890,7 +890,7 @@ export class Engine {
 
   /**
    * Starts every queued task that can run: its dependencies are done, a worker slot is free, and no running task
-   * owns the same paths. With `sharePaths`, workers still free then take the tasks that share paths (ADR 0052). While the
+   * owns the same paths. With `startOverlappingTasks`, workers still free then take the tasks that share paths (ADR 0052). While the
    * machine is quiet, one task that only the limits hold back may then start as an extra (ADR 0062).
    * Runs one at a time, so two calls never start the same task. During resume() it waits for that to end, so resume()
    * must never wait for it. Returns whether `id` started.
@@ -913,8 +913,8 @@ export class Engine {
       const all = await this.store.list();
       const byId = new Map(all.map((t) => [t.id, t]));
       const budget = await this.budget();
-      const runOver = budget.run !== undefined && (await this.runTokens(all)) >= budget.run;
-      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.run!)}) is spent, so no new work starts. Raise budget.run in .orbit/config.json, or run orbit budget reset, to go on.`, "bad");
+      const runOver = budget.totalTokens !== undefined && (await this.runTokens(all)) >= budget.totalTokens;
+      if (runOver && !this.runStopped) this.on.notice(`The run's token budget (${short(budget.totalTokens!)}) is spent, so no new work starts. Raise budget.totalTokens in .orbit/config.json, or run orbit budget reset, to go on.`, "bad");
       this.runStopped = runOver;
       const halted = haltRefusal(this.repo);
       // Only a task building or in review holds a slot. Anything that stopped gives it back, so it can't hold the queue.
@@ -933,7 +933,7 @@ export class Engine {
         .sort((a, b) => carried(b) - carried(a) || (b.priority ?? 0) - (a.priority ?? 0) || a.id.localeCompare(b.id, undefined, { numeric: true }));
       /** Tasks put first that are waiting only for a worker or for paths. Later tasks don't take those paths before them. */
       const first: Task[] = [];
-      /** With sharePaths: ready tasks held back only by their paths. They get the workers left once the others have started. */
+      /** With startOverlappingTasks: ready tasks held back only by their paths. They get the workers left once the others have started. */
       const sharing: Task[] = [];
       /** Ready tasks that only a limit on workers holds back, in order. */
       const over: Task[] = [];
@@ -985,7 +985,7 @@ export class Engine {
           continue;
         }
         const deps = (task.after ?? []).map((d) => byId.get(d));
-        const spent = this.overTask(task, budget.task);
+        const spent = this.overTask(task, budget.tokensPerTask);
         if (spent) { await this.blocked(task, spent, true); continue; }
         // A spec agent, or a merge's worker, needs no free worker, and waits for no other task and no paths.
         if (slotless(task)) {
@@ -1014,9 +1014,9 @@ export class Engine {
           : ahead ? `Waiting for ${ahead.id}, which is first in line for some of the same paths.`
           : undefined;
         // One carried on doesn't wait for tasks that share no paths to take the free workers first.
-        if (note && !(!held && this.limits.sharePaths && carried(task))) {
+        if (note && !(!held && this.limits.startOverlappingTasks && carried(task))) {
           if (task.priority && !runOver && !waiting.length) first.push(task);
-          if (!held && this.limits.sharePaths) { sharing.push(task); continue; }
+          if (!held && this.limits.startOverlappingTasks) { sharing.push(task); continue; }
           if (busy) over.push(task);
           if (task.note !== note) await this.moves.update(task, { note });
           continue;
@@ -1075,7 +1075,7 @@ export class Engine {
     // Those that share no paths go first, as for a free worker.
     const [sharing, clear] = [over.filter(clashes), over.filter((t) => !clashes(t))];
     let due = Infinity;
-    for (const task of [...clear, ...(this.limits.sharePaths ? sharing : [])]) {
+    for (const task of [...clear, ...(this.limits.startOverlappingTasks ? sharing : [])]) {
       const until = await this.startLimit(task);
       if (until !== undefined) { due = Math.min(due, until); continue; }
       if (unread) { this.watchQuiet(PLACE_ERROR_POLL); break; }
@@ -1196,11 +1196,11 @@ export class Engine {
     return !this.idleHeld;
   }
 
-  /** Whether orbit halt or a spent budget.run stops new work. */
+  /** Whether orbit halt or a spent budget.totalTokens stops new work. */
   private async stoppedRun(all?: Task[]): Promise<boolean> {
     if (haltRefusal(this.repo)) return true;
-    const { run } = await this.budget();
-    return run !== undefined && (await this.runTokens(all)) >= run;
+    const { totalTokens } = await this.budget();
+    return totalTokens !== undefined && (await this.runTokens(all)) >= totalTokens;
   }
 
   /** What ended or stopped, when the run is idle now and the orchestrator hasn't been told. Otherwise nothing. */
@@ -1628,7 +1628,7 @@ export class Engine {
 
   /**
    * The orchestrator's move: put a task first in line. Once queued, it starts before other ready tasks, within the
-   * dependency and path rules, and later tasks don't take its paths first. With `sharePaths`, it's also first of the
+   * dependency and path rules, and later tasks don't take its paths first. With `startOverlappingTasks`, it's also first of the
    * tasks that share paths. Saved on the task, so it survives a restart.
    */
   async prioritise(id: string): Promise<Task> {
@@ -2308,7 +2308,7 @@ export class Engine {
       if (!why && !filtersSkills(kind)) {
         const bundled = modelSkills(models, { agent: kind, model });
         if (skills.length) why = `${AGENTS[kind].label} can't be kept to the skills this role is given: ${skills.join(", ")}.`;
-        else if (bundled.length) why = `${AGENTS[kind].label} can't be kept to the skills \`models\` in config.json gives ${model}: ${bundled.join(", ")}.`;
+        else if (bundled.length) why = `${AGENTS[kind].label} can't be kept to the skills \`modelSkills\` in config.json gives ${model}: ${bundled.join(", ")}.`;
       }
       if (!why && plugins.length && !loadsPlugins(kind)) why = `${AGENTS[kind].label} can't load the Claude Code plugins this role has on: ${plugins.join(", ")}.`;
       if (why) out[kind] = why;
@@ -2639,7 +2639,7 @@ export class Engine {
   /** A turn ended with no usage. With a budget set, says once per agent that budgets can't see it. */
   async unmetered(agent: AgentKind, only?: "run") {
     const budget = await this.budget();
-    if (!(only ? budget.run : budget.task || budget.run) || this.warnedUnmetered.has(agent)) return;
+    if (!(only ? budget.totalTokens : budget.tokensPerTask || budget.totalTokens) || this.warnedUnmetered.has(agent)) return;
     this.warnedUnmetered.add(agent);
     log("engine", "no_token_usage", { agent });
     this.on.notice(`${agent} reports no token usage, so its tokens aren't counted and budgets can't stop it.`, "bad");
@@ -3854,7 +3854,7 @@ export class Engine {
     const waived = waivers.length ? `\n\n## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n${waiverList(waivers)}` : "";
     const widened = parseAddedPaths(spec);
     const addedPaths = widened.length ? `\n\n## Added owned paths\n${addedPathsNote}\n\n${addedPathList(widened)}` : "";
-    const { criteria, docs } = this.workflow.done;
+    const { criteria, docsToKeepCurrent: docs } = this.workflow.done;
     const done = (criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria")
       + (docs.length ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.` : "");
     const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());

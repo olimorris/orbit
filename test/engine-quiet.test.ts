@@ -1,4 +1,4 @@
-// Tasks an engine starts past its limits while the machine is quiet (workers.maxWhenQuiet, ADR 0062).
+// Tasks an engine starts past its limits while the machine is quiet (workers.maxAcrossReposWhenQuiet, ADR 0062).
 import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,19 +35,19 @@ async function repoWith(...tasks: Task[]) {
 const some = (n: number) => Array.from({ length: n }, (_, i) => queued(i + 1));
 
 type Held = { o: StageSessionOptions; meta: SessionMeta; closed: boolean };
-type Options = { home?: string; workers?: number; max?: number; ceiling?: number; gap?: number; holds?: boolean; sharePaths?: boolean; budget?: { run?: number }; held?: Held[]; owner?: number; workflow?: Partial<Workflow> };
-/** An Orbit whose workers never end their turn. Its normal limit is 1, its ceiling 3 and there's no gap between starts, unless o says. holds: holdWhenBusy is on. */
+type Options = { home?: string; workers?: number; max?: number; ceiling?: number; gap?: number; holds?: boolean; startOverlappingTasks?: boolean; budget?: { totalTokens?: number }; held?: Held[]; owner?: number; workflow?: Partial<Workflow> };
+/** An Orbit whose workers never end their turn. Its normal limit is 1, its ceiling 3 and there's no gap between starts, unless o says. holds: holdNewWorkWhenMachineBusy is on. */
 async function orbit(repo: string, m: FakeMachine, o: Options = {}) {
   const held = o.held ?? [];
   const session = (h: Held) => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() { h.closed = true; }, setMeta(meta: SessionMeta) { h.meta = meta; } });
   const start: StartAgent = async (s: StageSessionOptions) => { const h = { o: s, meta: s.meta!, closed: false }; held.push(h); return session(h); };
   const store = new TaskStore(repo);
   const home = o.home ?? temp();
-  const places = await Places.open({ home, repo, max: o.max, maxWhenQuiet: o.ceiling ?? 3, startGap: o.gap ?? 0, owner: o.owner });
+  const places = await Places.open({ home, repo, max: o.max, maxAcrossReposWhenQuiet: o.ceiling ?? 3, startGap: o.gap ?? 0, owner: o.owner });
   const notices: string[] = [];
   const engine = new Engine(repo, withStages({ ...defaultWorkflow, ...o.workflow }), store, start, { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: o.workers ?? 1, sharePaths: o.sharePaths, budget: o.budget, places, quiet: m.machine, machine: o.holds ? m.machine : undefined }, offline);
+    { workers: o.workers ?? 1, startOverlappingTasks: o.startOverlappingTasks, budget: o.budget, places, quiet: m.machine, machine: o.holds ? m.machine : undefined }, offline);
   const server = serveMcp(engine, store);
   onTestFinished(() => { engine.closeAll(); places.close(); server.stop(); setCheckSlots(1); });
   const working = async () => (await store.list()).filter((t) => t.status === "working").map((t) => t.id);
@@ -63,7 +63,7 @@ async function orbit(repo: string, m: FakeMachine, o: Options = {}) {
 }
 
 for (const max of [undefined, 1]) for (const holds of [false, true]) {
-  test(`once the machine goes quiet, tasks start by themselves up to the ceiling, with maxAcrossRepos ${max ?? "unset"} and holdWhenBusy ${holds ? "on" : "off"}`, async () => {
+  test(`once the machine goes quiet, tasks start by themselves up to the ceiling, with maxAcrossRepos ${max ?? "unset"} and holdNewWorkWhenMachineBusy ${holds ? "on" : "off"}`, async () => {
     const m = fakeMachine({ cpu: 0.6 });
     const h = await orbit(await repoWith(...some(5)), m, { max, workers: max ? 3 : 1, holds });
     await h.engine.resume();
@@ -129,10 +129,10 @@ test("tasks put first that share paths go in order, as extras", async () => {
   await h.staysAt("T1", "T2");
 });
 
-test("with sharePaths, an extra that shares paths starts after those that don't", async () => {
+test("with startOverlappingTasks, an extra that shares paths starts after those that don't", async () => {
   const m = fakeMachine();
   await m.goQuiet();
-  const h = await orbit(await repoWith(queued(1), queued(2, { owned: ["1.txt"] }), queued(3)), m, { sharePaths: true });
+  const h = await orbit(await repoWith(queued(1), queued(2, { owned: ["1.txt"] }), queued(3)), m, { startOverlappingTasks: true });
   await h.engine.resume();
   await h.works("T1", "T3");
   await h.goesTo("T1", "T2", "T3");
@@ -145,7 +145,7 @@ test("no extra starts under a halt or a spent run budget", async () => {
   halt((h.engine as unknown as { repo: string }).repo);
   await h.engine.resume();
   await h.staysAt();
-  const spent = await orbit(await repoWith(...some(2)), m, { workers: 0, budget: { run: 0 } });
+  const spent = await orbit(await repoWith(...some(2)), m, { workers: 0, budget: { totalTokens: 0 } });
   await spent.engine.resume();
   await spent.staysAt();
 });
@@ -205,7 +205,7 @@ test("a failed reading stops extras, and the normal limit works as usual", async
   await h.works("T2");
 });
 
-test("holdWhenBusy's forced start doesn't start an extra", async () => {
+test("holdNewWorkWhenMachineBusy's forced start doesn't start an extra", async () => {
   const m = fakeMachine();
   await m.lowMemory();
   const h = await orbit(await repoWith(...some(3)), m, { holds: true });

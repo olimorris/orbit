@@ -265,20 +265,20 @@ async function reviewedWith(docs: string[]) {
     };
   };
   const h = harness(repo, agents);
-  (h.engine as any).workflow = { ...defaultWorkflow, reviewers: [{ agent: "claude" }], done: { checks: [], criteria: [], docs } };
+  (h.engine as any).workflow = { ...defaultWorkflow, reviewers: [{ agent: "claude" }], done: { checks: [], criteria: [], docsToKeepCurrent: docs } };
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["lib"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
   return { owned: (await h.store.load("T1"))!.owned, prompt };
 }
 
-test("done.docs stays owned after the spec's paths replace the rough ones, and the reviewers check it", async () => {
+test("done.docsToKeepCurrent stays owned after the spec's paths replace the rough ones, and the reviewers check it", async () => {
   const { owned, prompt } = await reviewedWith(["README.md", "docs/API.md"]);
   expect(owned).toEqual(["src", "README.md", "docs/API.md"]);
   expect(prompt).toContain("## Definition of done\n- The spec's acceptance criteria\n- Each of these docs must change in the same PR as any change it describes: README.md, docs/API.md.\n\n## Checks");
 });
 
-test("with no done.docs, the owned paths and the review prompt are unchanged", async () => {
+test("with no done.docsToKeepCurrent, the owned paths and the review prompt are unchanged", async () => {
   const { owned, prompt } = await reviewedWith([]);
   expect(owned).toEqual(["src"]);
   expect(prompt).toContain("## Definition of done\n- The spec's acceptance criteria\n\n## Checks");

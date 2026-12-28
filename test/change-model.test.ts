@@ -79,9 +79,9 @@ async function tempRepo() {
   return dir;
 }
 
-const base: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docs: [] }, implement: { agent: "claude", model: "sonnet", effort: "medium" }, reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "haiku" }] };
+const base: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docsToKeepCurrent: [] }, implement: { agent: "claude", model: "sonnet", effort: "medium" }, reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude", model: "haiku" }] };
 /** Fails until the worker writes "fixed", and passes on the base commit, so a failure is the task's own. */
-const failing = { done: { checks: ["test ! -f a.txt || grep -q fixed a.txt"], criteria: [], docs: [] } };
+const failing = { done: { checks: ["test ! -f a.txt || grep -q fixed a.txt"], criteria: [], docsToKeepCurrent: [] } };
 
 function engineOn(repo: string, a: ReturnType<typeof agents>, workflow: Partial<Workflow> = {}) {
   const tasks = new Map<string, Task>();
@@ -418,7 +418,7 @@ test("a model whose skills the agent can't be kept to is refused and changes not
   await a.turn("worker");
   h.engine.modelRules = () => [{ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] }, { agent: "codex", model: "off", skills: [] }, { agent: "claude", model: "gpt-6", skills: ["house"] }];
   const before = await h.one(WORKER);
-  await expect(h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-5" })).rejects.toThrow("Codex can't be kept to the skills `models` in config.json gives gpt-5: pdf, tdd.");
+  await expect(h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-5" })).rejects.toThrow("Codex can't be kept to the skills `modelSkills` in config.json gives gpt-5: pdf, tdd.");
   expect(await h.one(WORKER)).toEqual(before);
   expect((await h.store.load("T1"))!.picks).toBeUndefined();
   expect(h.picks()).toEqual([]);
