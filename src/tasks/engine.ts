@@ -1091,13 +1091,30 @@ export class Engine {
   /** When the model a queued task would start on is due back, if a usage limit on record says it's out of quota. A review needs an agent for every reviewer. */
   private async startLimit(task: Task): Promise<number | undefined> {
     const now = Date.now();
-    if (task.stage === "review") {
-      const stage = this.reviewStage(task);
+    const stage = await this.startStage(task);
+    if (stage.kind === "merge") return undefined;
+    if (stage.kind === "review") {
       const waits = reviewerSeats(this.stagesOf(task), stage).flatMap((seat) => { const c = this.judgeFor(task, stage, seat); return "ref" in c ? [] : [c.wait?.until ?? Infinity]; });
       return waits.length ? Math.max(...waits) : undefined;
     }
-    const until = this.store.limits()[refName(await this.nextAgentOf(task))];
+    // A worker's next job can go to escalate, which nextAgentOf knows for the stage the task is on.
+    const ref = stage.kind !== "build" ? stage as AgentRef : stage.name === this.buildStageOf(task).name ? await this.nextAgentOf(task) : this.workerRef(task, stage);
+    const until = this.store.limits()[refName(ref)];
     return until !== undefined && until > now ? until : undefined;
+  }
+
+  /** The stage whose agent a queued task starts with. A note from the orchestrator goes to a build stage, as in sentTo, and a report already written is passed over, as in report. */
+  private async startStage(task: Task): Promise<LifecycleStage> {
+    const stages = this.stagesOf(task);
+    let i = this.at(task);
+    if (this.feedback.has(task.id)) {
+      const build = stages.slice(0, i + 1).findLast((s) => s.kind === "build");
+      return build ?? stages[i]!;
+    }
+    // A worker that fixes review findings has the review stage as its step.
+    if (task.stage === "build" && stages[i]!.kind === "review") return this.buildStageOf(task);
+    while (stages[i]!.kind === "report" && (await this.store.read(task.id, `${stages[i]!.name}.md`))) i = await this.onward(task, i);
+    return stages[i]!;
   }
 
   /** Starts the queue once the machine is quiet and an extra task could take a place. pump() sets it again while one still waits. after: the shortest wait first. */

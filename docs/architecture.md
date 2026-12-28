@@ -203,7 +203,7 @@ With `holdWhenBusy` on, a task that could start also needs the machine to have m
 
 With `workers.maxWhenQuiet` set, a task that only `workers.max` or `workers.maxAcrossRepos` holds back can start as an extra ([ADR 0062](adr/0062-go-past-the-worker-limits-while-the-machine-is-quiet.md)):
 
-- `Engine.pump` starts everything the normal limits allow first. Then `Engine.startExtra` tries one more, in the same order. It skips a task whose model has a usage limit on record.
+- `Engine.pump` starts everything the normal limits allow first. Then `Engine.startExtra` tries one more, in the same order. It skips a task when the model of the stage it would start at has a usage limit on record.
 - `Machine.quiet` must say the machine is quiet. `Places.takeExtra` then checks the ceiling, the 2 minutes since any Orbit's last start and the line for a normal place, and takes the place in the same change.
 - While a task could be an extra, the engine looks after each reading, and runs `pump` when one could start. Each start is logged as `extra_start` with the readings.
 - An extra's place is like any other, so it counts towards the normal limits. Nothing stops it when the machine gets busy.

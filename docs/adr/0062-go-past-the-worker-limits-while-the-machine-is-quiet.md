@@ -20,7 +20,7 @@ amends: [60]
 - A task that fits the normal limits starts as it always did. The ceiling never holds one back.
 - The ceiling counts every open Orbit even with `workers.maxAcrossRepos` unset, because they all share one machine.
 - Every other rule stands: `after`, owned paths, order, budgets and halt.
-- A task whose model has a usage limit on record isn't started as an extra, even if the user retried it. The next one in order is tried.
+- A task whose model has a usage limit on record isn't started as an extra, even if the user retried it. The next one in order is tried. The model is the one for the stage it would start at, such as research, and not a later stage's.
 
 Once started, an extra is a task like any other. It counts towards the normal limits and isn't stopped, paused or slowed when the machine gets busy. Nothing new starts until the count is back under those limits, or the machine is quiet again.
 

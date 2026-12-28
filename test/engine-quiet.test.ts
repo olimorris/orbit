@@ -3,7 +3,7 @@ import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultWorkflow } from "../src/config/workflow.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { halt } from "../src/halt/state.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import { serveMcp } from "../src/mcp/server.ts";
@@ -35,7 +35,7 @@ async function repoWith(...tasks: Task[]) {
 const some = (n: number) => Array.from({ length: n }, (_, i) => queued(i + 1));
 
 type Held = { o: StageSessionOptions; meta: SessionMeta; closed: boolean };
-type Options = { home?: string; workers?: number; max?: number; ceiling?: number; gap?: number; holds?: boolean; sharePaths?: boolean; budget?: { run?: number }; held?: Held[]; owner?: number };
+type Options = { home?: string; workers?: number; max?: number; ceiling?: number; gap?: number; holds?: boolean; sharePaths?: boolean; budget?: { run?: number }; held?: Held[]; owner?: number; workflow?: Partial<Workflow> };
 /** An Orbit whose workers never end their turn. Its normal limit is 1, its ceiling 3 and there's no gap between starts, unless o says. holds: holdWhenBusy is on. */
 async function orbit(repo: string, m: FakeMachine, o: Options = {}) {
   const held = o.held ?? [];
@@ -45,7 +45,7 @@ async function orbit(repo: string, m: FakeMachine, o: Options = {}) {
   const home = o.home ?? temp();
   const places = await Places.open({ home, repo, max: o.max, maxWhenQuiet: o.ceiling ?? 3, startGap: o.gap ?? 0, owner: o.owner });
   const notices: string[] = [];
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, start, { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, ...o.workflow }), store, start, { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
     { workers: o.workers ?? 1, sharePaths: o.sharePaths, budget: o.budget, places, quiet: m.machine, machine: o.holds ? m.machine : undefined }, offline);
   const server = serveMcp(engine, store);
@@ -161,6 +161,38 @@ test("an extra whose model has a usage limit on record waits for it, the next ta
   await m.pass(9_000);
   expect(await h.working()).toEqual(["T1", "T3"]);
   await h.works("T1", "T2", "T3");
+});
+
+test("with a research stage, it's that stage's model whose usage limit holds an extra, until the report is written", async () => {
+  const m = fakeMachine();
+  await m.goQuiet();
+  const [research, build] = [{ agent: "claude" as const, model: "haiku", checks: [] }, { agent: "claude" as const, model: "opus" }];
+  const at = async (limited: { agent: "claude"; model: string }, written: boolean) => {
+    const h = await orbit(await repoWith(...some(1)), m, { workers: 0, workflow: { research, implement: build } });
+    if (written) await h.store.write("T1", "research.md", "Found it.");
+    h.store.saveLimit(limited, Date.now() + 3_600_000);
+    await h.engine.resume();
+    return h;
+  };
+  await (await at(research, false)).staysAt();
+  await (await at(build, false)).works("T1");
+  await (await at(build, true)).staysAt();
+  await (await at(research, true)).works("T1");
+});
+
+test("a worker due to fix review findings is held by its own model's usage limit, not the reviewer's", async () => {
+  const m = fakeMachine();
+  await m.goQuiet();
+  const at = async (model: string) => {
+    const h = await orbit(await repoWith(queued(1, { step: "review" })), m, { workers: 0, workflow: { implement: { agent: "claude", model: "opus" }, reviewers: [{ agent: "claude", model: "haiku" }] } });
+    await h.store.write("T1", "waited.json", JSON.stringify({ job: { fix: "Fix it." } }));
+    h.store.saveLimit({ agent: "claude", model }, Date.now() + 3_600_000);
+    await h.engine.resume();
+    return h;
+  };
+  await (await at("opus")).staysAt();
+  const h = await at("haiku");
+  await pollUntil(async () => (await h.store.load("T1"))!.status !== "queued");
 });
 
 test("a failed reading stops extras, and the normal limit works as usual", async () => {
