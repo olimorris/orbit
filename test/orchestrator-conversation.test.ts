@@ -22,7 +22,7 @@ import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } 
 const dirs: string[] = [];
 const open = new Set<Conversation>();
 afterEach(() => {
-  for (const c of open) c.stop("quit");
+  for (const c of open) c.stop();
   open.clear();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -94,10 +94,14 @@ async function reload(r: Run) {
   await r.c.ready;
   r.c.handingOver();
 }
+/** Stops it, and checks it knows how Orbit is ending. */
 function stop(r: Run, ending: Ending) {
   open.delete(r.c);
-  r.c.stop(ending);
+  expect(r.c.stop()).toBe(ending);
 }
+
+/** Starts a new session with the chat kept, as /mcp add does. */
+const fresh = (r: Run) => r.c.change({ reloading: "Add it", busy: "it wasn't added" })!.start({ chat: "stays", notice: "Added." });
 
 const texts = (r: Run) => r.model.state.items.map((i) => (i as { text?: string }).text);
 const notices = (r: Run) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
@@ -451,6 +455,44 @@ test("quitting drops a queued message, even while a restart waits", async () => 
   }
 });
 
+test("only a restart that committed ends as one, keeping the queued message, and a cancelled one can't commit", async () => {
+  const dir = repo();
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  void r.c.say("one");
+  await until(() => sup.prompts.length === 1);
+  void r.c.say("two");
+  const first = r.c.restartBegins();
+  if (typeof first === "string") throw new Error("expected a wait");
+  expect(r.c.restartBegins()).toBe("restarting");
+  expect(r.c.cancelRestart()).toBe(true);
+  expect(r.c.restarting).toBeUndefined();
+  const second = r.c.restartBegins();
+  if (typeof second === "string") throw new Error("expected a wait");
+  // The first one's wait ends late, and mustn't commit the second.
+  expect(r.c.restartCommits(first)).toBe(false);
+  expect(r.c.restarting!.committed).toBe(false);
+  expect(r.c.restartCommits(second)).toBe(true);
+  expect(r.c.cancelRestart()).toBe(false);
+  expect(notices(r)).toEqual(["Restart cancelled. Work carries on.", "Restarting.", "Orbit is already restarting."]);
+  stop(r, "restart");
+  expect(saved(dir)).toMatchObject({ turns: [{ typed: "two" }], news: [] });
+  expect(sup.isClosed()).toBe(true);
+});
+
+test("a reload begins once, and no restart begins after it", async () => {
+  const sup = supervisor();
+  const r = await start(repo(), sup);
+  expect(r.c.isReloading).toBe(false);
+  expect(r.c.reloadBegins()).toBe(true);
+  expect(r.c.reloadBegins()).toBe(false);
+  expect(r.c.isReloading).toBe(true);
+  expect(r.c.restartBegins()).toBe("reloading");
+  stop(r, "reload");
+  // The supervisor keeps the session.
+  expect(sup.isClosed()).toBe(false);
+});
+
 test("a turn saved by an older Orbit is sent, and not shown in the chat again", async () => {
   const dir = repo();
   seed(dir, { turns: [{ text: "old", command: false }], news: [] });
@@ -573,7 +615,7 @@ test("an idle wake-up is judged after the session is ready and after a cancelled
     // The turn holds, so the restart isn't waiting for it.
     expect(r.inFlight.count("turn")).toBe(0);
     when = "cancelled";
-    r.c.restartCancelled();
+    expect(r.c.cancelRestart()).toBe(true);
     if (busy) {
       await r.c.idle();
       expect(sup.prompts).toEqual([]);
@@ -764,7 +806,7 @@ test("a message sent as the session is replaced goes to the new one, and the old
   const old = agent(), next = agent();
   const starts: SessionOptions[] = [];
   const r = await start(dir, undefined, { start: async (o) => { starts.push(o); expect(existsSync(at(dir, "orchestrator-session.json"))).toBe(false); return starts.length === 1 ? { ...old.session, sessionId: "acp-1" } : { ...next.session, sessionId: "acp-2" }; } });
-  r.c.restartSession();
+  fresh(r);
   void r.c.say("hello");
   await until(() => next.prompts.length === 1);
   expect(old.isClosed()).toBe(true);
@@ -916,13 +958,13 @@ test("a new session's instructions hold the memory as it is when the session sta
   expect(sup.starts[0]!.instructions).toStartWith("Be the orchestrator.\n\n");
   expect(sup.starts[0]!.instructions).toContain("## Memory\n\nNothing is remembered.");
   remember(dir, "- Use tabs\n");
-  r.c.restartSession();
+  fresh(r);
   await r.c.ready;
   expect(sup.starts[1]!.instructions).toContain(`this project's wins.\n\n${everywhere("- Use tabs")}`);
   // It's in the instructions, so no turn repeats it.
   expect(await ask(r, sup, "one")).toBe("one");
   remember(dir, "- Use spaces\n");
-  r.c.restartSession();
+  fresh(r);
   await r.c.ready;
   expect(sup.starts[2]!.instructions).toContain("- Use spaces");
 });
