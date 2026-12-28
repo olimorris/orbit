@@ -17,7 +17,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 - `skills`, `plugins` and MCP servers merge by name, and `models` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `tui`, `editor`, `pruneAfterDays`, `writeFolders`, `workers.maxAcrossRepos` and `holdWhenBusy` are read from your personal file only.
+- `tui`, `editor`, `pruneAfterDays`, `writeFolders`, `workers.maxAcrossRepos`, `workers.maxWhenQuiet` and `holdWhenBusy` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
@@ -62,6 +62,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `workers.max` | How many tasks are worked on at once | `3` |
 | `workers.sharePaths` | `true` or `false`: whether an idle worker takes a task that [shares paths with a running one](tasks-and-threads.md#order-notes-and-waivers) | `true` |
 | `workers.maxAcrossRepos` | A whole number above 0: how many tasks are worked on at once [across every open Orbit](#one-limit-for-every-open-orbit). Personal file only | No shared limit |
+| `workers.maxWhenQuiet` | A whole number above 0: how many tasks, across every open Orbit, Orbit may go up to [while your machine is quiet](#go-past-the-limits-while-the-machine-is-quiet). Personal file only | Off |
 | `budget.task` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
 | `budget.run` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
 | `checks.minutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
@@ -104,6 +105,35 @@ For example:
 - [Checks](checks-and-hooks.md#check-limits) take turns across every open Orbit too.
 
 **Run `/reload` in each open Orbit after you change it.** One that hasn't reloaded isn't counted, and doesn't hold back.
+
+### Go past the limits while the machine is quiet
+
+Orbit can start extra tasks when your machine has room to spare. Set the most you'd want at once in your personal `config.json`:
+
+```json
+{ "workers": { "max": 3, "maxAcrossRepos": 4, "maxWhenQuiet": 6 } }
+```
+
+`workers.max` and `workers.maxAcrossRepos` are your normal limits. A task that fits them starts as usual. One they hold back can still start while the machine is quiet, until 6 tasks are being worked on across every open Orbit.
+
+With the numbers above:
+
+1. One busy repo runs 3 tasks, its `max`.
+2. While the machine is quiet it goes to 4, then 5, then 6. A second repo's tasks count towards the same 6.
+3. The machine gets busy. All 6 carry on.
+4. The first repo starts nothing new until it's below 3 and all your repos together are below 4, or the machine is quiet again.
+
+- **Quiet** means a full minute with CPU at 50% or less and at least 40% of memory available.
+- Extra tasks start one at a time. Orbit waits 2 minutes after any task starts, so its load shows first.
+- `maxWhenQuiet` counts every open Orbit together, even if you don't set `maxAcrossRepos`.
+- It never holds a task back. At or below your normal limits, it adds nothing.
+- Checks don't scale up. `checks.concurrency` still applies.
+
+**More workers use up your model limits faster.** Orbit starts no extra task on a model that has already hit its usage limit in that repo.
+
+**Run `/reload` in each open Orbit after you change it.**
+
+It works on macOS and Linux. If Orbit can't read your CPU or memory, no extra task starts, and `orbit doctor` warns you.
 
 ### Hold new work while the machine is busy
 

@@ -1,5 +1,5 @@
-// Whether this machine is short of CPU or memory (ADR 0061). It knows nothing about tasks or checks: it reads, and says
-// what's short. Only made with holdWhenBusy on.
+// Whether this machine is short of CPU or memory (ADR 0061), or quiet (ADR 0062). It knows nothing about tasks or checks:
+// it reads, and says which. Only made with holdWhenBusy or workers.maxWhenQuiet set.
 
 import { cpus } from "node:os";
 import { readFile } from "node:fs/promises";
@@ -21,6 +21,11 @@ export const HOLD_MS = 5 * 60_000;
 /** The busy share of all the cores, 0 to 1. */
 export const CPU_HOLDS = 0.9;
 export const CPU_ROOM = 0.7;
+/** How long every reading must show clear room before the machine is quiet. */
+export const QUIET_MS = 60_000;
+/** Clear room: the busy share of all the cores, and the percentage of memory that's available. */
+export const CPU_QUIET = 0.5;
+export const MEMORY_QUIET = 40;
 
 /** CPU time since the machine started, over every core. */
 export type CpuTimes = { busy: number; total: number };
@@ -29,8 +34,15 @@ export type CpuTimes = { busy: number; total: number };
  * - level: macOS's pressure level. 1 is normal, 2 is warn, 4 is critical.
  * - pressure: the percentage of the last 10 seconds that something on Linux waited for memory.
  * - available: the percentage of memory that's available, on a Linux with no pressure file.
+ *
+ * available, beside a level or a pressure: the same percentage, for telling whether the machine is quiet. Unset when it
+ * can't be read.
  */
-export type MemoryReading = { kind: "level" | "pressure" | "available"; value: number };
+export type MemoryReading = { kind: "level" | "pressure" | "available"; value: number; available?: number };
+/** The readings that say the machine is quiet: the busy share of all the cores, and memory. */
+export type Quiet = { cpu: number; memory: MemoryReading };
+
+const availableOf = (r: MemoryReading): number | undefined => (r.kind === "available" ? r.value : r.available);
 
 /** When each kind of reading is low, and when it's fine again. Between the two, nothing changes. */
 export const MEMORY: Record<MemoryReading["kind"], { low: (v: number) => boolean; fine: (v: number) => boolean }> = {
@@ -64,6 +76,11 @@ function number(text: string | undefined, what: string): number {
   return n;
 }
 
+/** The percentage of memory available, or nothing when it can't be read: only quiet needs it, so the rest of the reading still counts. */
+function percentage(read: () => number): { available?: number } {
+  try { return { available: read() }; } catch { return {}; }
+}
+
 /** This machine's own readings, on macOS and Linux. */
 export function systemReadings(over: Partial<System> = {}): Readings {
   const { platform, cores, file, run } = { ...system, ...over };
@@ -80,17 +97,20 @@ export function systemReadings(over: Partial<System> = {}): Readings {
     },
     async memory() {
       if (platform === "darwin") {
-        const level = number(await run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"]), "the memory pressure level");
+        // One line each. -i leaves out one this macOS doesn't have, so the level is still read without the percentage.
+        const [first, second] = (await run(["/usr/sbin/sysctl", "-i", "-n", "kern.memorystatus_vm_pressure_level", "kern.memorystatus_level"])).split("\n");
+        const level = number(first, "the memory pressure level");
         if (level < 1) throw new Error(`The memory pressure level is ${level}.`);
-        return { kind: "level", value: level };
+        return { kind: "level", value: level, ...percentage(() => number(second, "the memory available")) };
       }
       if (platform !== "linux") throw new Error(`Orbit can't read memory on ${platform}.`);
       // The file is missing, or refuses to be read, when the kernel has pressure turned off.
       const pressure = /^some avg10=([\d.]+)/m.exec(await file("/proc/pressure/memory").catch(() => ""))?.[1];
-      if (pressure !== undefined) return { kind: "pressure", value: number(pressure, "the memory pressure") };
-      const info = await file("/proc/meminfo");
+      const info = await file("/proc/meminfo").catch((e) => { if (pressure === undefined) throw e; return ""; });
       const kb = (key: string) => number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(info)?.[1], `${key} in /proc/meminfo`);
-      return { kind: "available", value: (kb("MemAvailable") / kb("MemTotal")) * 100 };
+      const available = () => (kb("MemAvailable") / kb("MemTotal")) * 100;
+      if (pressure !== undefined) return { kind: "pressure", value: number(pressure, "the memory pressure"), ...percentage(available) };
+      return { kind: "available", value: available() };
     },
   };
 }
@@ -103,11 +123,14 @@ async function within<T>(ms: number, reading: Promise<T>): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-/** What can't be read on this machine, for orbit doctor. */
-export async function unreadable(from: Readings = systemReadings(), timeout = READ_TIMEOUT_MS): Promise<Short[]> {
+/** What can't be read on this machine, for orbit doctor. quiet: what's needed to tell that it's quiet counts too. */
+export async function unreadable(from: Readings = systemReadings(), timeout = READ_TIMEOUT_MS, quiet = false): Promise<Short[]> {
   const out: Short[] = [];
   try { from.cpu(); } catch { out.push("CPU"); }
-  try { await within(timeout, from.memory()); } catch { out.push("memory"); }
+  try {
+    const memory = await within(timeout, from.memory());
+    if (quiet && availableOf(memory) === undefined) out.push("memory");
+  } catch { out.push("memory"); }
   return out;
 }
 
@@ -127,6 +150,10 @@ export class Machine {
   /** Since when memory has been low, or fine. Neither is set between the two. */
   private lowSince?: number;
   private fineSince?: number;
+  /** The last readings in a row that showed clear room, with when the row began. Unset after one that didn't, or that failed. */
+  private clearCpu?: { since: number; share: number };
+  private clearMemory?: { since: number; reading: MemoryReading };
+  private readAt = -Infinity;
   /** Set once memory has been looked at. */
   private looked = false;
   private failed = new Set<Short>();
@@ -163,6 +190,15 @@ export class Machine {
   /** Whether it's short of this now. Before the first readings, it isn't. */
   isShort(what: Short): boolean { return this.short[what]; }
 
+  /** The readings that say the machine is quiet: both have shown clear room for QUIET_MS. Undefined when it isn't, or can't be told. */
+  quiet(): Quiet | undefined {
+    const now = this.now();
+    const { clearCpu: cpu, clearMemory: memory } = this;
+    // Readings that stopped coming say nothing about now.
+    if (!cpu || !memory || now - this.readAt > WINDOW_MS || now - Math.max(cpu.since, memory.since) < QUIET_MS) return undefined;
+    return { cpu: cpu.share, memory: memory.reading };
+  }
+
   /** Calls fn after each reading. The returned function stops that. */
   onReading(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -181,10 +217,13 @@ export class Machine {
 
   /** One look at both. It never throws. */
   async read() {
+    // After a gap, as when the machine slept, a row of clear readings begins again.
+    if (this.now() - this.readAt > WINDOW_MS) this.clearCpu = this.clearMemory = undefined;
     try { this.judgeCpu(this.from.cpu()); }
-    catch (e) { this.times = []; this.cantRead("CPU", e); }
+    catch (e) { this.times = []; this.clearCpu = undefined; this.cantRead("CPU", e); }
     try { this.judgeMemory(await within(this.o.timeout ?? READ_TIMEOUT_MS, this.from.memory())); }
-    catch (e) { this.lowSince = this.fineSince = undefined; this.looked = true; this.cantRead("memory", e); }
+    catch (e) { this.lowSince = this.fineSince = undefined; this.looked = true; this.clearMemory = undefined; this.cantRead("memory", e); }
+    this.readAt = this.now();
     for (const fn of [...this.listeners]) fn();
   }
 
@@ -196,15 +235,19 @@ export class Machine {
     const first = this.times[0]!;
     const total = t.total - first.total;
     // A core that goes offline takes its time with it.
-    if (total < 0) { this.times = [{ ...t, at: now }]; return; }
+    if (total < 0) { this.times = [{ ...t, at: now }]; this.clearCpu = undefined; return; }
     if (total === 0) return;
     const share = (t.busy - first.busy) / total;
+    this.clearCpu = share <= CPU_QUIET ? { since: this.clearCpu?.since ?? now, share } : undefined;
     if (share >= CPU_HOLDS) this.set("CPU", true, share);
     else if (share <= CPU_ROOM) this.set("CPU", false, share);
   }
 
-  private judgeMemory({ kind, value }: MemoryReading) {
+  private judgeMemory(reading: MemoryReading) {
     const now = this.now();
+    const { kind, value } = reading;
+    const clear = MEMORY[kind].fine(value) && (availableOf(reading) ?? 0) >= MEMORY_QUIET;
+    this.clearMemory = clear ? { since: this.clearMemory?.since ?? now, reading } : undefined;
     const { low, fine } = MEMORY[kind];
     // With no reading before it, the first one is all there is to judge by.
     this.lowSince = low(value) ? this.lowSince ?? (this.looked ? now : -Infinity) : undefined;

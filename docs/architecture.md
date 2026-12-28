@@ -197,9 +197,17 @@ With `workers.maxAcrossRepos` set, a task that could start also needs a place sh
 
 With `holdWhenBusy` on, a task that could start also needs the machine to have memory (`src/machine.ts`, [ADR 0061](adr/0061-hold-new-work-while-the-machine-is-short-of-cpu-or-memory.md)):
 
-- `Machine` reads CPU and memory every 3 seconds and says which is short. It knows nothing about tasks or checks. Off, there isn't one.
+- `Machine` reads CPU and memory every 3 seconds and says which is short. It knows nothing about tasks or checks. There's one only with this setting or `workers.maxWhenQuiet` on.
 - `Engine.pump` asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
 - While a task is held, the engine looks after each reading. It runs `pump` once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
+
+With `workers.maxWhenQuiet` set, a task that only `workers.max` or `workers.maxAcrossRepos` holds back can start as an extra ([ADR 0062](adr/0062-go-past-the-worker-limits-while-the-machine-is-quiet.md)):
+
+- `Engine.pump` starts everything the normal limits allow first. Then `Engine.startExtra` tries one more, in the same order. It skips a task whose model has a usage limit on record.
+- `Machine.quiet` must say the machine is quiet. `Places.takeExtra` then checks the ceiling, the 2 minutes since any Orbit's last start and the line for a normal place, and takes the place in the same change.
+- While a task could be an extra, the engine looks after each reading, and runs `pump` when one could start. Each start is logged as `extra_start` with the readings.
+- An extra's place is like any other, so it counts towards the normal limits. Nothing stops it when the machine gets busy.
+- With `workers.maxAcrossRepos` unset, the places are only counted. No Orbit stands in line, checks share no slots, and a folder that can't be used stops extras alone.
 
 `shared` and `done.docs` never count as shared owned paths (`neverClash`). Orbit adds each `done.docs` file to every task's owned paths.
 

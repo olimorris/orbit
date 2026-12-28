@@ -261,6 +261,10 @@ _Avoid_: lock, worker (a **Worker** is an agent)
 The most **Tasks** worked on at once across every open Orbit on the machine, set by `workers.maxAcrossRepos` in the personal config. Each task being worked on holds one place under it. A task with no place left stays queued, and the repo that has waited longest gets the next one. Spec agents, **Helpers** and a merge's worker need no place (ADR 0060).
 _Avoid_: global limit, worker pool
 
+**Extra task**:
+A **Task** started past `workers.max` or the **Shared limit** because the machine is quiet, with `workers.maxWhenQuiet` set. That setting is the ceiling: the most tasks worked on across every open Orbit when an extra starts. Quiet means a minute of readings that all show clear room in CPU and memory. Once started, an extra is like any other task and counts towards the normal limits (ADR 0062).
+_Avoid_: burst, overflow, bonus task
+
 **Held**:
 Waiting because the machine is short of CPU or memory, with `holdWhenBusy` on. Low memory holds queued **Tasks** and **Checks**. High CPU holds only checks. After 5 minutes one of them starts anyway, which is a forced start. Running work is never held (ADR 0061). A held PR is different: the merge gate keeps it for the **User**.
 _Avoid_: paused, throttled

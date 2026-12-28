@@ -116,23 +116,25 @@ test("workers.sharePaths is on by default, your own config overrides the team's,
   expect((await workers()).sharePaths).toBe(true);
 });
 
-test("workers.maxAcrossRepos is read from your own config only, and a bad value counts as unset and is reported", async () => {
-  const [repo, home] = await Promise.all([temp(), temp()]);
-  const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
-  const max = async () => (await loadSettings(repo, home)).workers.maxAcrossRepos;
-  const skipped = async () => (await checkConfig(repo, home)).skipped.map((p) => p.message);
-  expect(await max()).toBeUndefined();
-  await Bun.write(team, JSON.stringify({ workers: { maxAcrossRepos: 2 } }));
-  expect(await max()).toBeUndefined();
-  await Bun.write(mine, JSON.stringify({ workers: { maxAcrossRepos: 4 } }));
-  expect(await max()).toBe(4);
-  expect(await skipped()).toEqual([]);
-  for (const bad of [0, -1, 1.5, "4", true, []]) {
-    await Bun.write(mine, JSON.stringify({ workers: { maxAcrossRepos: bad } }));
+for (const key of ["maxAcrossRepos", "maxWhenQuiet"] as const) {
+  test(`workers.${key} is read from your own config only, and a bad value counts as unset and is reported`, async () => {
+    const [repo, home] = await Promise.all([temp(), temp()]);
+    const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
+    const max = async () => (await loadSettings(repo, home)).workers[key];
+    const skipped = async () => (await checkConfig(repo, home)).skipped.map((p) => p.message);
     expect(await max()).toBeUndefined();
-    expect(await skipped()).toEqual([`~/.config/orbit/config.json: workers.maxAcrossRepos is ${JSON.stringify(bad)}. It must be a whole number above 0, so it's skipped.`]);
-  }
-});
+    await Bun.write(team, JSON.stringify({ workers: { [key]: 2 } }));
+    expect(await max()).toBeUndefined();
+    await Bun.write(mine, JSON.stringify({ workers: { [key]: 4 } }));
+    expect(await max()).toBe(4);
+    expect(await skipped()).toEqual([]);
+    for (const bad of [0, -1, 1.5, "4", true, []]) {
+      await Bun.write(mine, JSON.stringify({ workers: { [key]: bad } }));
+      expect(await max()).toBeUndefined();
+      expect(await skipped()).toEqual([`~/.config/orbit/config.json: workers.${key} is ${JSON.stringify(bad)}. It must be a whole number above 0, so it's skipped.`]);
+    }
+  });
+}
 
 test("holdWhenBusy is off by default, read from your own config only, and a bad value is off and reported", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);

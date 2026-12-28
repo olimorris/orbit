@@ -8,7 +8,7 @@ import { isSetUp, markSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { settlePending } from "./config/files.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
-import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, maxAcrossRepos, pruneAfterDays, setAgentMcpServers, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneAfterDays, setAgentMcpServers, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -409,8 +409,8 @@ export async function startRuntime(opts: {
   }
 
   // The places shared with other open Orbits (ADR 0060). A reload replaces this process, so they go by the supervisor, its parent.
-  const shared = opts.demo ? undefined : settings.workers.maxAcrossRepos;
-  const places = shared ? await Places.open({ home, repo: opts.cwd, max: shared, owner: supervisor ? process.ppid : process.pid }) : undefined;
+  const { maxAcrossRepos: max, maxWhenQuiet } = opts.demo ? {} : settings.workers;
+  const places = max || maxWhenQuiet ? await Places.open({ home, repo: opts.cwd, max, maxWhenQuiet, owner: supervisor ? process.ppid : process.pid }) : undefined;
 
   for (const p of problems.skipped) model.notice(p.message, "bad");
 
@@ -678,8 +678,8 @@ export async function startRuntime(opts: {
   let reloadWanted = false;
   // The demo runs nothing, so it never holds the machine awake.
   const awake = createAwake({ on: !opts.demo && settings.keepAwake });
-  // Off, the machine is never read. The demo runs nothing, so it never waits.
-  const machine = !opts.demo && settings.holdWhenBusy ? new Machine() : undefined;
+  // With both settings off, the machine is never read. The demo runs nothing, so it never waits.
+  const machine = !opts.demo && (settings.holdWhenBusy || maxWhenQuiet) ? new Machine() : undefined;
   machine?.start();
   const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
     task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
@@ -698,7 +698,7 @@ export async function startRuntime(opts: {
     update: (text, wake, taskId, hold, stopped) => { updates.push({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }); if (wake) void turn(); else save(); },
     // The turn takes what ended from the store as it's sent. One that finds nothing sends nothing.
     idle: () => void turn(),
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, places, machine, mcpServers: settings.allServers }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, sharePaths: settings.workers.sharePaths, checkMinutes: settings.checks.minutes, checkSlots: settings.checks.concurrency, places, machine: settings.holdWhenBusy ? machine : undefined, quiet: maxWhenQuiet ? machine : undefined, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   engine.autonomy = () => {
     try {
@@ -1521,8 +1521,8 @@ export async function startRuntime(opts: {
       }
       killAgents(); stopChecks(); machine?.stop(); mcp?.stop();
       // A reload keeps its tasks' places for the next runtime, unless that one won't share: nobody would give them back.
-      const next = () => { try { return maxAcrossRepos(home); } catch { return shared; } };
-      places?.close(!!supervisor && reloading && next() !== undefined);
+      const shares = () => { try { const next = sharedLimits(home); return !!(next.maxAcrossRepos || next.maxWhenQuiet); } catch { return true; } };
+      places?.close(!!supervisor && reloading && shares());
       log("engine", "exit");
       flushLog();
     },

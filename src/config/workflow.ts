@@ -84,8 +84,8 @@ export type Settings = {
   orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ useRelevantSkills?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   /** Which agent runs the orchestrator's helpers (ADR 0045). */
   helper: AgentRef;
-  /** max: how many tasks run at once. sharePaths: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. */
-  workers: { max: number; sharePaths: boolean; maxAcrossRepos?: number };
+  /** max: how many tasks run at once. sharePaths: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. maxWhenQuiet: how many tasks across every open Orbit a quiet machine may go up to, past both limits, from the personal config only (ADR 0062). Unset, none start past them. */
+  workers: { max: number; sharePaths: boolean; maxAcrossRepos?: number; maxWhenQuiet?: number };
   /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
   mcpServers?: RoleServer[];
   /** Every server by role: the top-level list plus orchestrator.mcpServers, which is orchestrator-only. What sessions get. */
@@ -639,13 +639,19 @@ export function pruneAfterDays(home = homedir()): number {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 30;
 }
 
-/** workers.maxAcrossRepos from the personal config only (ADR 0060). Anything but a whole number above 0 counts as unset. */
-export function maxAcrossRepos(home = homedir()): number | undefined {
-  const v = mySettings(home).workers?.maxAcrossRepos;
-  return isLimit(v) ? v : undefined;
+/**
+ * workers.maxAcrossRepos (ADR 0060) and workers.maxWhenQuiet (ADR 0062), from the personal config only. Anything but a
+ * whole number above 0 counts as unset.
+ */
+export function sharedLimits(home = homedir()): { maxAcrossRepos?: number; maxWhenQuiet?: number } {
+  const { maxAcrossRepos, maxWhenQuiet } = mySettings(home).workers ?? {};
+  return { maxAcrossRepos: isLimit(maxAcrossRepos) ? maxAcrossRepos : undefined, maxWhenQuiet: isLimit(maxWhenQuiet) ? maxWhenQuiet : undefined };
 }
 const isLimit = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
-const maxAcrossProblems = (v: unknown): string[] => (v === undefined || v === null || isLimit(v) ? [] : [`workers.maxAcrossRepos is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`]);
+const sharedLimitProblems = (workers: any): string[] => ["maxAcrossRepos", "maxWhenQuiet"].flatMap((key) => {
+  const v: unknown = workers?.[key];
+  return v === undefined || v === null || isLimit(v) ? [] : [`workers.${key} is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`];
+});
 
 /** holdWhenBusy from the personal config only (ADR 0061). Anything but true is off. */
 const holdWhenBusy = (home: string): boolean => mySettings(home).holdWhenBusy === true;
@@ -739,8 +745,8 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     workers: {
       ...defaultSettings.workers, ...team.workers, ...mine.workers,
       sharePaths: [mine.workers?.sharePaths, team.workers?.sharePaths].find((v) => typeof v === "boolean") ?? defaultSettings.workers.sharePaths,
-      // Always set, so the team's file can't give one.
-      maxAcrossRepos: maxAcrossRepos(home),
+      // Always set, so the team's file can't give either.
+      ...sharedLimits(home),
     },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
@@ -945,7 +951,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...maxAcrossProblems(c.workers?.maxAcrossRepos), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
   }
   return found;
 }

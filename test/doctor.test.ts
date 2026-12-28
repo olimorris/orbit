@@ -91,6 +91,24 @@ test("doctor warns about holdWhenBusy only when it's on and the machine can't be
   }
 });
 
+test("doctor warns about workers.maxWhenQuiet only when it's set and the machine can't be read in full", async () => {
+  const dir = await tempRepo();
+  const home = join(dir, "home");
+  const line = async (cpu: boolean, available?: number) => (await doctor(dir, undefined, probe, offline, home, true, undefined, {
+    cpu() { if (!cpu) throw new Error("no"); return { busy: 0, total: 1 }; },
+    async memory() { return { kind: "level", value: 1, available }; },
+  })).filter((c) => c.label === "Max when quiet");
+  try {
+    expect(await line(false)).toEqual([]);
+    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers: { maxWhenQuiet: 6 } }));
+    expect(await line(true, 70)).toEqual([]);
+    expect(await line(true)).toEqual([{ ok: "warn", group: "Config", label: "Max when quiet", detail: "6 · Orbit can't read this machine's memory", fix: "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual." }]);
+    expect((await line(false))[0]!.detail).toBe("6 · Orbit can't read this machine's CPU or memory");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("doctor fails the Workflow line for each lifecycle problem, and passes none", async () => {
   const dir = await tempRepo();
   const lines = async (workflow: string) => {

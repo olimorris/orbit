@@ -132,6 +132,62 @@ test("places that free up together all go out, one to each Orbit in line", async
   expect([c.take("T1"), b.take("T1")]).toEqual([true, true]);
 });
 
+test("an extra task's place is counted across Orbits, waits after any start, and that wait outlives a reload", async () => {
+  const home = temp();
+  const quiet = (repo: string, startGap?: number, owner?: number, max?: number) => Places.open({ home, repo, max, maxWhenQuiet: 3, startGap, owner });
+  const [a, b] = [await quiet("/a", undefined, process.ppid), await quiet("/b")];
+  expect(a.takeExtra("T1")).toBe(true);
+  // Neither of them may take another for 2 minutes.
+  expect([a.takeExtra("T2"), b.takeExtra("T1"), await b.freeExtra()]).toEqual([false, false, false]);
+  a.close(true);
+  const next = await quiet("/a", undefined, process.ppid);
+  expect([next.has("T1"), next.takeExtra("T2")]).toEqual([true, false]);
+  next.put(["T1"]);
+  // With the wait over, the ceiling is what's left. A normal task isn't held by it.
+  const c = await quiet("/c", 0);
+  expect([c.takeExtra("T1"), c.takeExtra("T2"), c.takeExtra("T3")]).toEqual([true, true, false]);
+  expect([c.take("T3"), await c.freeExtra()]).toEqual([true, false]);
+  c.hold([]);
+  expect(await c.freeExtra()).toBe(true);
+});
+
+test("a normal start and one that goes back to work make extras wait, and one that carries on doesn't", async () => {
+  for (const [max, start, waits] of [
+    [undefined, (p: Places) => p.take("T1"), true], [5, (p: Places) => p.take("T1"), true],
+    [5, (p: Places) => p.put(["T1"], true), true], [5, (p: Places) => p.put(["T1"]), false],
+  ] as const) {
+    const home = temp();
+    const [a, b] = [await Places.open({ home, repo: "/a", max, maxWhenQuiet: 9 }), await Places.open({ home, repo: "/b", max, maxWhenQuiet: 9 })];
+    start(a);
+    expect(b.takeExtra("T1")).toBe(!waits);
+  }
+});
+
+test("without a ceiling nothing about starts is written, and no extra is given", async () => {
+  const home = temp();
+  const a = await open(home, "/a", 1);
+  a.take("T1");
+  expect(Object.keys(Object.values(newest(home).state.orbits)[0]).sort()).toEqual(["checks", "owner", "repo", "rev", "runner", "tasks"]);
+  expect(a.takeExtra("T2")).toBe(false);
+});
+
+test("an extra doesn't take a normal place another Orbit is in line for, and keeps its own Orbit's spot", async () => {
+  const home = temp();
+  const quiet = (repo: string) => Places.open({ home, repo, max: 2, maxWhenQuiet: 6, startGap: 0 });
+  const [a, b, c] = [await quiet("/a"), await quiet("/b"), await quiet("/c")];
+  a.put(["T1", "T2"]);
+  expect(b.take("T1")).toBe(false);
+  // Every normal place is taken, so an extra uses none up.
+  expect(a.takeExtra("T3")).toBe(true);
+  a.hold(["T1"]);
+  expect([a.takeExtra("T4"), await a.freeExtra()]).toEqual([false, false]);
+  expect(b.take("T1")).toBe(true);
+  expect([b.take("T2"), c.take("T1")]).toEqual([false, false]);
+  expect(b.takeExtra("T2")).toBe(true);
+  a.hold([]); b.give("T2");
+  expect([c.take("T1"), b.take("T3")]).toEqual([false, true]);
+});
+
 test("a check with a lower limit isn't passed for ever by those with a higher one", async () => {
   const home = temp();
   const [one, two] = [await open(home, "/a", 9), await open(home, "/b", 9)];
