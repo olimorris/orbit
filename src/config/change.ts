@@ -218,11 +218,18 @@ export async function proposeChange(repo: string, file: unknown, sent: { content
   return { file: target, content, text: lines.join("\n"), options: [YES, NO] };
 }
 
-/** Settings Orbit reads again as it runs. writeFolders counts only in the personal file, the one place it's read from. */
+/** Settings Orbit reads again as it runs. writeFolders and editor count only in the personal file, the one place they're read from. */
 const isLive = (file: ConfigFile, key: string) =>
-  (file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget")) || (file === "~/.config/orbit/config.json" && key === "writeFolders");
+  (file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget")) || (file === "~/.config/orbit/config.json" && (key === "writeFolders" || key === "editor"));
 
-/** When a change takes effect, from the keys that differ. The wording follows docs/guide/configuration.md. */
+/** Settings Orbit reads each time it starts a stage agent's session, from either config.json. */
+const isPerSession = (file: ConfigFile, key: string) => file !== ".orbit/workflow.yaml" && (key === "skills" || key === "models" || key === "plugins");
+
+/** The skills entries that name the orchestrator, as text to compare. Its skills are read at start, not at each session. */
+const orchestratorSkills = (skills: unknown) =>
+  JSON.stringify(Array.isArray(skills) ? skills.filter((e) => Array.isArray(e?.roles) && e.roles.includes("orchestrator")) : []);
+
+/** When a change takes effect, from the keys that differ. The timings follow docs/guide/configuration.md. */
 export function takesEffect(file: ConfigFile, before: string | undefined, after: string): string {
   const load = (t: string | undefined): Record<string, unknown> => {
     try { const v = file.endsWith(".yaml") ? parse(t ?? "") : JSON.parse(t ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -230,10 +237,19 @@ export function takesEffect(file: ConfigFile, before: string | undefined, after:
   const a = load(before), b = load(after);
   const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   const live = changed.filter((k) => isLive(file, k));
-  const later = changed.filter((k) => !isLive(file, k));
-  if (!later.length) return "It takes effect now: Orbit reads this setting again as it runs.";
-  if (!live.length) return "It takes effect after /reload or a restart.";
-  return `${live.join(" and ")} take${live.length === 1 ? "s" : ""} effect now. The rest takes effect after /reload or a restart.`;
+  const perSession = changed.filter((k) => isPerSession(file, k));
+  const later = changed.length > live.length + perSession.length;
+  const forOrchestrator = perSession.includes("skills") && orchestratorSkills(a.skills) !== orchestratorSkills(b.skills);
+  if (!perSession.length && !later) return "It takes effect now: Orbit reads this setting again as it runs.";
+  if (!perSession.length && !live.length) return "It takes effect after /reload or a restart.";
+  const take = (keys: string[]) => `${keys.join(" and ")} take${keys.length === 1 ? "s" : ""} effect`;
+  const nextSession = "when the next stage agent session starts.";
+  return [
+    ...(live.length ? [`${take(live)} now.`] : []),
+    ...(perSession.length ? [live.length || later ? `${take(perSession)} ${nextSession}` : `It takes effect ${nextSession}`] : []),
+    ...(forOrchestrator ? ["The orchestrator's part of skills takes effect after /reload or a restart."] : []),
+    ...(later ? ["The rest takes effect after /reload or a restart."] : []),
+  ].join(" ");
 }
 
 /**

@@ -398,6 +398,57 @@ test("takesEffect says writeFolders counts now, in the personal file alone", asy
   expect(takesEffect("~/.config/orbit/config.json", undefined, '{"writeFolders":[],"roadmap":"x.md"}')).toBe("writeFolders takes effect now. The rest takes effect after /reload or a restart.");
 });
 
+const MINE = "~/.config/orbit/config.json", TEAM = ".orbit/config.json";
+const NEXT_SESSION = "when the next stage agent session starts.";
+const AFTER_RELOAD = "after /reload or a restart.";
+
+test("takesEffect says skills, models and plugins count from the next stage agent session, in either config.json", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  const values = { skills: [{ name: "pdf", roles: ["worker"] }], models: [{ agent: "claude", model: "haiku", skills: ["pdf"] }], plugins: [{ name: "house@team" }] };
+  for (const file of [MINE, TEAM] as const) for (const [key, value] of Object.entries(values)) {
+    expect(takesEffect(file, undefined, JSON.stringify({ [key]: value }))).toBe(`It takes effect ${NEXT_SESSION}`);
+    expect(takesEffect(file, JSON.stringify({ [key]: value }), "{}")).toBe(`It takes effect ${NEXT_SESSION}`);
+  }
+  // Orbit never reads them from workflow.yaml.
+  expect(takesEffect(".orbit/workflow.yaml", undefined, "skills: [{ name: pdf }]\n")).toBe(`It takes effect ${AFTER_RELOAD}`);
+});
+
+test("takesEffect says the orchestrator's part of skills needs a reload when an entry naming it is added, edited or removed", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  const skills = (...list: unknown[]) => JSON.stringify({ skills: list });
+  const worker = { name: "tdd", roles: ["worker"] }, own = { name: "pdf", roles: ["orchestrator"] };
+  const both = `It takes effect ${NEXT_SESSION} The orchestrator's part of skills takes effect ${AFTER_RELOAD}`;
+  for (const file of [MINE, TEAM] as const) {
+    expect(takesEffect(file, skills(worker), skills(worker, own))).toBe(both);
+    expect(takesEffect(file, skills(own), skills({ ...own, roles: ["orchestrator", "spec"] }))).toBe(both);
+    expect(takesEffect(file, skills(own), skills({ ...own, roles: ["spec"] }))).toBe(both);
+    expect(takesEffect(file, skills(worker, own), skills(worker))).toBe(both);
+    expect(takesEffect(file, skills(own), "{}")).toBe(both);
+    // An entry naming the orchestrator that stays as it was isn't part of the change.
+    expect(takesEffect(file, skills(own), skills(own, worker))).toBe(`It takes effect ${NEXT_SESSION}`);
+  }
+  // Entries Orbit skips don't break the line.
+  expect(takesEffect(MINE, '{"skills":"pdf"}', skills(null, { name: "x", roles: "orchestrator" }))).toBe(`It takes effect ${NEXT_SESSION}`);
+});
+
+test("takesEffect says editor counts now, in the personal file alone", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  const after = '{"editor":"nvim"}';
+  expect(takesEffect(MINE, undefined, after)).toStartWith("It takes effect now");
+  expect(takesEffect(TEAM, undefined, after)).toBe(`It takes effect ${AFTER_RELOAD}`);
+});
+
+test("takesEffect names each timing of a mixed change", async () => {
+  const { takesEffect } = await import("../src/config/change.ts");
+  const change = (c: object) => takesEffect(MINE, undefined, JSON.stringify(c));
+  const own = [{ name: "pdf", roles: ["orchestrator"] }];
+  expect(change({ editor: "nvim", models: [] })).toBe(`editor takes effect now. models takes effect ${NEXT_SESSION}`);
+  expect(change({ skills: [], plugins: [], roadmap: "x.md" })).toBe(`skills and plugins take effect ${NEXT_SESSION} The rest takes effect ${AFTER_RELOAD}`);
+  expect(change({ editor: "nvim", keepAwake: false })).toBe(`editor takes effect now. The rest takes effect ${AFTER_RELOAD}`);
+  expect(change({ budget: { run: 1 }, autonomy: "hands-on", skills: own, roadmap: "x.md" })).toBe(
+    `budget and autonomy take effect now. skills takes effect ${NEXT_SESSION} The orchestrator's part of skills takes effect ${AFTER_RELOAD} The rest takes effect ${AFTER_RELOAD}`);
+});
+
 test("unifiedDiff shows every changed line of texts too long to compare line by line", () => {
   const lines = (p: string) => Array.from({ length: 6000 }, (_, i) => p + i).join("\n");
   const d = unifiedDiff(`top\n${lines("a")}\nend\n`, `top\n${lines("b")}\nend\n`).split("\n");
