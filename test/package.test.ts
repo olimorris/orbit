@@ -53,7 +53,9 @@ test("only a new release publishes, from its own job with no npm token", async (
   const text = await Bun.file(join(root, ".github/workflows/release-please.yml")).text();
   const { jobs, permissions } = Bun.YAML.parse(text) as any;
   expect(permissions["id-token"]).toBeUndefined();
-  expect(jobs["release-please"].permissions).toBeUndefined();
+  expect(permissions).toEqual({});
+  expect(jobs["release-please"].permissions).toEqual({});
+  expect(JSON.stringify(jobs.publish)).not.toMatch(/app-token|RELEASE_APP/);
   expect(jobs.publish.needs).toBe("release-please");
   expect(jobs.publish.if).toContain("release_created");
   expect(jobs.publish.permissions["id-token"]).toBe("write");
