@@ -399,3 +399,155 @@ test("a spec or a merge that waits for a usage limit is busy, though a task it b
   const next = (stage: string) => runIsIdle([dep, task({ id: "T2", stage, status: "queued", after: ["T1"] })]);
   expect([next("spec"), next("merge"), next("build")]).toEqual([false, false, true]);
 });
+
+/** A change to one field, the value it starts with, and what it becomes. */
+const FIELDS: [string, Partial<Task>, Partial<Task>][] = [
+  ["owned", {}, { owned: ["src/b.ts"] }],
+  ["question", {}, { question: { id: "T1-question-1", text: "Which?" } }],
+  ["a closed question", { question: { id: "T1-question-1", text: "Which?" } }, { question: undefined }],
+  ["priority", {}, { priority: 5 }],
+  ["limited", { status: "queued" }, { limited: { agent: "claude", until: 9 } }],
+  ["tryLimited", { status: "queued" }, { tryLimited: true }],
+  ["reviewSpec", { stage: "spec" }, { reviewSpec: true }],
+  ["the lifecycle", { stage: "spec", lifecycle: defaultWorkflow.lifecycle, lifecycleName: "one" }, { lifecycle: defaultWorkflow.lifecycle.slice(1), lifecycleName: "two" }],
+  ["base", {}, { base: "abc" }],
+  ["gate", { gate: { checks: [], reasons: [] } }, { gate: undefined }],
+];
+
+for (const how of ["change", "update"] as const) for (const [what, from, to] of FIELDS) test(`${how}: a change to ${what} and one to another field from a second copy are both saved, in any order`, async () => {
+  for (const order of ["first", "last", "together"]) {
+    const h = await setup();
+    await h.store.save(task(from));
+    const [a, b] = [(await h.store.load("T1"))!, (await h.store.load("T1"))!];
+    const one = () => h.moves[how](a, to), other = () => h.moves[how](b, { rounds: 2 });
+    if (order === "together") expect(await Promise.all([one(), other()])).toEqual([true, true]);
+    else for (const run of order === "first" ? [one, other] : [other, one]) expect(await run()).toBe(true);
+    const saved = (await h.store.load("T1"))!;
+    expect(saved).toEqual(task({ ...from, ...to, rounds: 2 }));
+    // The copy that saved last has both.
+    if (order !== "together") expect(order === "first" ? b : a).toEqual(saved);
+  }
+});
+
+test("when two copies change the same field, the change applied last is saved", async () => {
+  const h = await setup();
+  await h.store.save(task());
+  const [a, b] = [(await h.store.load("T1"))!, (await h.store.load("T1"))!];
+  await h.moves.change(b, { risk: "high" });
+  await h.moves.change(a, { risk: "low" });
+  expect((await h.store.load("T1"))!.risk).toBe("low");
+  await Promise.all([h.moves.change(a, { risk: "medium" }), h.moves.update(b, { risk: "high" })]);
+  expect((await h.store.load("T1"))!.risk).toBe("high");
+});
+
+test("a change that expects the task still at spec is refused once it isn't, and nobody is told", async () => {
+  const h = await setup();
+  await h.store.save(task({ stage: "spec" }));
+  const atSpec = (t: Task) => t.stage === "spec";
+  const copy = (await h.store.load("T1"))!;
+  expect(await h.moves.change(copy, { note: "drafting" }, atSpec)).toBe(true);
+  await h.moves.change((await h.store.load("T1"))!, { stage: "build" });
+  const now = (await h.store.load("T1"))!;
+  const events = await h.store.read("T1", "events.jsonl");
+  h.shown.length = 0;
+  // A copy that isn't at spec itself, so only what the change expects can refuse it.
+  const other = (await h.store.load("T1"))!;
+  expect(await h.moves.change(other, { priority: 1, status: "queued" }, atSpec)).toBe(false);
+  expect(other).toEqual(now);
+  expect(await h.store.load("T1")).toEqual(now);
+  expect(await h.store.read("T1", "events.jsonl")).toBe(events);
+  expect([h.shown, h.answered, h.notices, h.news, h.lines, h.cards]).toEqual([[], [], [], [], [], []]);
+  // Without an expectation, a copy still at spec is refused as well, and so is a change to a dropped task.
+  expect(await h.moves.change(copy, { note: "late" })).toBe(false);
+  await h.moves.change(other, { status: "dropped" });
+  expect(await h.moves.change(now, { note: "late" })).toBe(false);
+});
+
+test("update saves what was edited on the copy itself, nested edits and a cleared field included", async () => {
+  const h = await setup();
+  const n = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  await h.store.save(task({ status: "blocked", halted: true, tokens: { build: { ...n } }, models: { build: ["claude"] } }));
+  const copy = (await h.store.load("T1"))!;
+  await h.moves.change((await h.store.load("T1"))!, { priority: 3 });
+  copy.tokens!.build!.input += 10;
+  copy.models!.build!.push("codex");
+  copy.halted = undefined;
+  expect(await h.moves.update(copy)).toBe(true);
+  const saved = (await h.store.load("T1"))!;
+  expect(saved).toMatchObject({ priority: 3, tokens: { build: { ...n, input: 11 } }, models: { build: ["claude", "codex"] } });
+  expect(saved.halted).toBeUndefined();
+  // Saved once, so a later save of this copy doesn't put them back over a newer change.
+  await h.moves.change((await h.store.load("T1"))!, { models: { build: ["codex"] } });
+  await h.moves.update(copy, { note: "x" });
+  expect((await h.store.load("T1"))!.models).toEqual({ build: ["codex"] });
+});
+
+test("an edit made on the copy while it's being saved is written by the next save", async () => {
+  const h = await setup();
+  const tokens = (input: number) => ({ build: { input, output: 0, cacheRead: 0, cacheWrite: 0 } });
+  await h.store.save(task({ tokens: tokens(1) }));
+  const copy = (await h.store.load("T1"))!;
+  // The file is written, and the save hasn't ended.
+  const save = h.store.save.bind(h.store);
+  h.store.save = async (t) => { await save(t); copy.tokens!.build!.input += 5; copy.approved = true; };
+  await h.moves.update(copy, { note: "one" });
+  h.store.save = save;
+  expect((await h.store.load("T1"))!.tokens).toEqual(tokens(1));
+  // A named change leaves the edits on the copy.
+  await h.moves.change(copy, { rounds: 1 });
+  expect((await h.store.load("T1"))!.tokens).toEqual(tokens(1));
+  expect(copy).toMatchObject({ approved: true, tokens: tokens(6), rounds: 1 });
+  await h.moves.update(copy);
+  expect(await h.store.load("T1")).toMatchObject({ note: "one", rounds: 1, approved: true, tokens: tokens(6) });
+});
+
+test("a change whose write fails stays on the copy, so the next update saves it", async () => {
+  const h = await setup();
+  await h.store.save(task());
+  const copy = (await h.store.load("T1"))!;
+  const save = h.store.save;
+  h.store.save = async () => { throw new Error("disk full"); };
+  await expect(h.moves.change(copy, { stage: "merge" })).rejects.toThrow("disk full");
+  h.store.save = save;
+  expect(await h.moves.block(copy, "disk full")).toBe(true);
+  expect(await h.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
+});
+
+test("the rules go by the saved task, not by an older copy", async () => {
+  const h = await setup();
+  await h.store.save(task({ status: "needs-you" }));
+  const older = async () => (await h.store.load("T1"))!;
+  const a = await older(), b = await older();
+  const limited = { agent: "claude" as const, until: 9 };
+  await h.moves.change(await older(), { stage: "review", status: "queued", limited, note: "Out of quota", question: { id: "q", text: "?" } });
+  h.answered.length = 0;
+  // To this copy it's still at build. The saved task is at review already, so its note stays and its step's time doesn't start again.
+  const at = (await older()).stepAt;
+  await Bun.sleep(5);
+  await h.moves.change(a, { stage: "review" });
+  expect(await older()).toMatchObject({ note: "Out of quota", stepAt: at, limited });
+  await h.moves.change(b, { status: "working" });
+  const now = await older();
+  expect([now.note, now.limited, now.question]).toEqual([undefined, undefined, undefined]);
+  expect(h.answered).toEqual(["T1 Orbit moved the task on, so the question is closed.", "T1 Orbit is trying the review again"]);
+  // An approval saved from another copy is spent by a stop from this one.
+  await h.moves.change(await older(), { approved: true });
+  await h.moves.change(b, { status: "needs-you" });
+  expect((await older()).approved).toBeUndefined();
+});
+
+test("park keeps a change saved after it listed the tasks, and leaves one that stopped since", async () => {
+  const h = await setup();
+  await h.store.save(task());
+  await h.store.save(task({ id: "T2" }));
+  const list = h.store.list.bind(h.store);
+  h.store.list = async () => {
+    const all = await list();
+    await h.moves.change((await h.store.load("T1"))!, { priority: 4 });
+    await h.moves.block((await h.store.load("T2"))!, "No disk");
+    return all;
+  };
+  await h.moves.park();
+  expect(await h.store.load("T1")).toMatchObject({ status: "working", parked: true, priority: 4 });
+  expect(await h.store.load("T2")).toEqual(task({ id: "T2", status: "blocked", note: "No disk" }));
+});

@@ -765,3 +765,26 @@ for (const how of ["at merge", "during the build"]) {
     expect((await h.load()).prChecks).toEqual({ passed: 1, failed: 0, total: 1 });
   });
 }
+
+test("a merge keeps what another flow saved on the task while its PR was opening", async () => {
+  const h = await setup({ merge: { maxRisk: "none" } });
+  await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
+  const task = await h.load();
+  const open = h.forge.open;
+  h.forge.open = async (...a) => { await h.store.change("T1", () => ({ priority: 7, owned: ["b.txt"] })); return open(...a); };
+  await h.stage.run(task);
+  expect(await h.load()).toMatchObject({ status: "needs-you", pr: PR, prBase: "main", priority: 7, owned: ["b.txt"] });
+  expect(task).toMatchObject({ priority: 7, owned: ["b.txt"] });
+});
+
+test("a held PR that stopped being held while origin was asked isn't rebased", async () => {
+  let h: Awaited<ReturnType<typeof setup>>;
+  h = await setup({
+    view: () => ({ mergeable: "CONFLICTING" }),
+    originKept: async () => { await h.store.change("T1", () => ({ stage: "build", status: "queued" })); return true; },
+  });
+  await h.store.save({ ...h.task, status: "needs-you" });
+  await (h.stage as unknown as { rebaseHeld(c: { merged: Task }): Promise<void> }).rebaseHeld({ merged: { ...h.task, id: "T9" } });
+  expect(await h.load()).toMatchObject({ stage: "build", status: "queued" });
+  expect(h.asked).toEqual([]);
+});
