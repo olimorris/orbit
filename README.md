@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-Coding agents can build your roadmap, but you still have to babysit them. Give Orbit your roadmap. It takes each task from spec to merge, through the stages you define, with the agent you pick for each. Code decides when a task moves on, not the agent.
+Coding agents can build your roadmap, but you still have to babysit them. Give Orbit your roadmap. It runs your agents over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), an open standard, and takes each task from spec to merge. You define the stages and pick the agent for each. Code decides when a task moves on, not the agent.
 
 <p align="center">
   <picture>
@@ -18,9 +18,9 @@ Coding agents can build your roadmap, but you still have to babysit them. Give O
 
 ## :sparkles: Features
 
+- :robot: Runs every agent over ACP - build with Claude and review with Antigravity, or use Codex at any stage
 - :factory: Drives every task from spec to merge
 - :vertical_traffic_light: Moves a task on only when checks run by code pass
-- :robot: Mixes agents over the [Agent Client Protocol](https://agentclientprotocol.com) - build with Claude and review with Antigravity, or use Codex at any stage
 - :lock: Keeps each worker to the paths it owns
 - :raising_hand: Brings you the decisions that need you
 - :jigsaw: Lets each repo set its own stages, reviewers, and merge rules, for a solo project or a team
