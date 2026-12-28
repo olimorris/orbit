@@ -1221,11 +1221,13 @@ export class Engine {
     this.workers.get(id)?.session.close();
     this.workers.delete(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
-    if (delegated) await this.recordDecided(task, "add_owned_paths", added.length ? `Added owned paths ${added.join(", ")}` : "Widened owned paths, but it already had them", reason);
+    if (delegated) await this.recordDecided(task, "add_owned_paths", added.length ? `Added owned paths ${added.join(", ")}` : "Widened owned paths, but it already had them", reason, chat);
+    // A delegated decision's own line has told the chat.
+    const said = delegated ? false : chat;
     // A task waiting on the user keeps its message, since widening paths doesn't answer it.
-    if (task.status === "blocked") this.on.answered?.(id, text, undefined, chat);
+    if (task.status === "blocked") this.on.answered?.(id, text, undefined, said);
     else if (hadQuestion) {
-      this.on.answered?.(id, text, undefined, chat);
+      this.on.answered?.(id, text, undefined, said);
       await this.moves.restore(task);
     } else this.threadLine(task, `The orchestrator ${text}`);
     return task;
@@ -1261,7 +1263,7 @@ export class Engine {
       const delegated = await this.delegates(task);
       await this.store.write(id, "spec.md", addWaiver((await this.store.read(id, "spec.md")) ?? "", { criterion, reason }));
       await this.choice(task, "waive", reason, { criterion });
-      if (delegated) await this.recordDecided(task, "waive", `Waived "${criterion.trim()}"`, reason);
+      if (delegated) await this.recordDecided(task, "waive", `Waived "${criterion.trim()}"`, reason, `The orchestrator waived one of ${id}'s criteria.`);
       // A plain line, not `answered`: a waiting message, such as a held PR, still needs its answer.
       this.threadLine(task, `The orchestrator waived "${criterion.trim()}": ${reason.trim()}`);
       return task;
@@ -1280,15 +1282,17 @@ export class Engine {
   }
 
   /**
-   * Records a call the orchestrator made for you: a `decided` event Orbit's summary reads back, a thread line and a
-   * chat notice. Built from the tool call's own arguments, never from the orchestrator's text.
+   * Records a call the orchestrator made for you: a `decided` event Orbit's summary reads back, and a thread line with
+   * the decision and its reason. Built from the tool call's own arguments, never from the orchestrator's text. chat is
+   * the short line the chat gets, left out when the move's own notice already says it.
    */
-  private async recordDecided(task: Task, move: string, decision: string, reason: string) {
+  private async recordDecided(task: Task, move: string, decision: string, reason: string, chat?: string) {
     const why = reason.trim();
-    const line = `Decided for you: ${decision}${why ? `. Reason: ${why}` : ""}`;
+    // A send-back's reason is its note, which the decision already has.
+    const line = `Decided for you: ${decision}${why && move !== "send_back" ? `. Reason: ${why}` : ""}`;
     await this.store.event(task.id, { type: "decided", move, decision, reason: why });
     this.threadLine(task, line);
-    this.on.notice(`${task.id}: ${line}`);
+    if (chat) this.on.notice(chat);
   }
 
   /** A line in the task's thread, under the stage it's at. */
@@ -1326,8 +1330,9 @@ export class Engine {
     const overruledReviewers = { ...task.overruledReviewers, [reviewer]: reason };
     const left = verdicts.filter((x) => x.verdict === "changes" && !(x.reviewer in overruledReviewers));
     await this.choice(task, "overrule", reason, { reviewer });
-    if (delegated) await this.recordDecided(task, "overrule", `Overruled ${reviewer}`, reason);
-    this.on.answered?.(id, `overruled ${reviewer}: ${reason}`, undefined, `The orchestrator overruled ${reviewer} on ${id}.`);
+    const chat = `The orchestrator overruled ${reviewer} on ${id}.`;
+    if (delegated) await this.recordDecided(task, "overrule", `Overruled ${reviewer}`, reason, chat);
+    this.on.answered?.(id, `overruled ${reviewer}: ${reason}`, undefined, delegated ? false : chat);
     const held = Object.entries(overruledReviewers).filter(([r]) => verdicts.some((x) => x.reviewer === r)).map(([r, why]) => `${r} overruled: ${why}`).join("; ");
     await this.saveReview(task, stage.name, { held });
     await this.moves.update(task, { overruledReviewers, status: "needs-you", question: undefined });
@@ -1756,13 +1761,16 @@ export class Engine {
     return task.owned.filter((p) => isProtected(p, protect) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])));
   }
 
-  /** Moves a held spec on as your approval does: the hold clears, the shown draft becomes spec.md and the task queues. */
-  private async approveHeld(task: Task, why: string) {
+  /**
+   * Moves a held spec on as your approval does: the hold clears, the shown draft becomes spec.md and the task queues.
+   * chat is false when `why` is all the chat needs.
+   */
+  private async approveHeld(task: Task, why: string, chat?: false) {
     const id = task.id;
     await this.store.write(id, HELD, "");
     const shown = this.drafts.get(id);
     if (shown !== undefined) await this.store.write(id, "spec.md", shown);
-    this.on.answered?.(id, "approved");
+    this.on.answered?.(id, "approved", undefined, chat);
     await this.queue(task, why);
   }
 
@@ -1787,7 +1795,7 @@ export class Engine {
       if (hit.length) throw new Error(`${id} owns ${hit.join(", ")}, which the merge policy protects (${protect.join(", ")}), so the user approves its spec. approve_spec is refused.`);
       await this.choice(task, "approve_spec", reason);
       await this.recordDecided(task, "approve_spec", "Approved the spec", reason);
-      await this.approveHeld(task, `The orchestrator approved ${id}'s spec: ${reason}`);
+      await this.approveHeld(task, `The orchestrator approved ${id}'s spec.`, false);
       return task;
     });
   }
@@ -1797,7 +1805,7 @@ export class Engine {
     return this.inSpecTurn(id, async () => {
       const task = await this.heldSpec(id, "revise_spec");
       await this.choice(task, "revise_spec", reason, { note });
-      await this.recordDecided(task, "revise_spec", `Sent the spec back with the note: ${note.trim()}`, reason);
+      await this.recordDecided(task, "revise_spec", `Sent the spec back with the note: ${note.trim()}`, reason, `The orchestrator sent ${id}'s spec back.`);
       await this.store.write(id, HELD, "");
       this.threadLine(task, `The orchestrator sent the spec back: ${reason}`);
       void this.draftSpec(task, note, undefined, undefined, undefined, true);

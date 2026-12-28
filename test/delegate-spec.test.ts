@@ -33,6 +33,8 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const reports: string[] = [];
   /** What the answered hook shows, worded as the runtime does: the orchestrator's moves have no `by`, so it prefixes them. */
   const answers: string[] = [];
+  /** What each answered call gives the chat: false for nothing. */
+  const answerChats: (string | false | undefined)[] = [];
   /** What the engine put in threads, in order. */
   const thread: string[] = [];
   /** What the spec agent was prompted with. */
@@ -53,7 +55,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const listener = {
     task: () => {}, thread: (id: string, text: string) => thread.push(`${id}: ${text}`), card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
     report: (_id: string, e: { kind: string }) => reports.push(e.kind),
-    answered: (_id: string, t: string, by?: string) => answers.push(by ? t : "the orchestrator " + t),
+    answered: (_id: string, t: string, by?: string, chat?: string | false) => { answers.push(by ? t : "the orchestrator " + t); answerChats.push(chat); },
     update: (u: string, wake?: boolean, _id?: string, hold?: string) => { if (wake) { woke.push(u); holds.push(hold!); } },
   };
   const make = (w: Workflow) => new Engine(repo, w, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
@@ -65,7 +67,7 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
   const text = (r: any): string => r.error?.message ?? r.result.content[0].text;
   const refused = (r: any) => !!r.error || !!r.result?.isError;
   const create = async () => { await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] }); };
-  return { repo, store, engine, make, thread, woke, holds, cards, notices, reports, answers, prompts, call, text, refused, create };
+  return { repo, store, engine, make, thread, woke, holds, cards, notices, reports, answers, answerChats, prompts, call, text, refused, create };
 }
 type H = Awaited<ReturnType<typeof setup>>;
 const stateOf = async (h: H) => (await h.store.load("T1"))!;
@@ -293,7 +295,7 @@ test("the orchestrator's prompt names the spec tools only when the spec stage is
   expect(off).not.toContain("approve_spec");
 });
 
-test("approve_spec writes a Decided for you thread line, notice and event; a refused call writes none", async () => {
+test("approve_spec writes a Decided for you thread line and event, and one short line in the chat; a refused call writes none", async () => {
   const h = await held(await setup());
   const bad = await h.call("approve_spec", { id: "T9", reason: "r" });
   expect(h.refused(bad)).toBe(true);
@@ -301,7 +303,10 @@ test("approve_spec writes a Decided for you thread line, notice and event; a ref
   const store = h.store;
   const r = await h.call("approve_spec", { id: "T1", reason: "routine job" });
   expect(h.refused(r)).toBe(false);
-  expect(h.notices.filter((n) => n.startsWith("T1: Decided for you") && n.includes("routine job")).length).toBe(1);
+  expect(h.notices.filter((n) => n.includes("orchestrator"))).toEqual(["The orchestrator approved T1's spec. A worker is starting."]);
+  expect(h.notices.join("\n")).not.toMatch(/Decided for you|routine job/);
+  // The notice is all the chat gets: the card it settled adds no line of its own.
+  expect(h.answerChats).toEqual([false]);
   const events = ((await store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
   expect(events).toMatchObject([{ move: "approve_spec", decision: "Approved the spec", reason: "routine job" }]);
   const at = h.thread.findIndex((l) => l.startsWith("T1: Decided for you"));
@@ -313,9 +318,7 @@ test("approve_spec writes a Decided for you thread line, notice and event; a ref
 test("revise_spec writes a Decided for you line naming the note and the reason", async () => {
   const h = await held(await setup());
   await h.call("revise_spec", { id: "T1", note: "Drop the extra flag", reason: "scope" });
-  const n = h.notices.find((x) => x.startsWith("T1: Decided for you"))!;
-  expect(n).toContain("Drop the extra flag");
-  expect(n).toContain("scope");
+  expect(h.notices.filter((n) => n.includes("orchestrator") || n.includes("Decided"))).toEqual(["The orchestrator sent T1's spec back."]);
   const line = h.thread.find((l) => l.startsWith("T1: Decided for you"))!;
   expect(line).toContain("Drop the extra flag");
   expect(line).toContain("scope");

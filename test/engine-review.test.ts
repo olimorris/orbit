@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
+import { gather, renderSummary } from "../src/commands/summary.ts";
 import { combine } from "../src/tasks/review.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, verdictArgs } from "./fixtures/stage.ts";
@@ -231,7 +232,7 @@ test("the dock's evidence survives a TaskStore save and load", async () => {
 });
 
 // Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
-async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}) {
+async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}, agents: StartAgent = fakeAgents({ write: [] })) {
   const repo = await tempRepo();
   const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   const was = process.env.HOME;
@@ -239,32 +240,34 @@ async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Part
   onTestFinished(() => { process.env.HOME = was; });
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ autonomy: level }));
   const thread: string[] = [];
-  const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
+  const h = harness(repo, agents, 3, undefined, {}, offline, thread);
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"], worktree: repo, ...extra });
   await h.store.write("T1", "spec.md", "# Spec\n\n## Acceptance criteria\n1. It works\n");
   const decided = async () => ((await h.store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
   const lines = () => thread.filter((l) => l.includes("Decided for you"));
-  return { ...h, thread, decided, lines };
+  return { ...h, repo, thread, decided, lines };
 }
 
-const moves: [string, (h: Awaited<ReturnType<typeof atLevel>>) => Promise<unknown>, string][] = [
-  ["send_back", (h) => h.engine.sendBack("T1", "Use tabs"), "Use tabs"],
-  ["add_owned_paths", (h) => h.engine.addOwnedPaths("T1", ["docs/x.md"], "needs the doc"), "docs/x.md"],
-  ["waive", (h) => h.engine.waive("T1", "It works", "can't be checked here"), "It works"],
-  ["drop_task", (h) => h.engine.dropTask("T1", "no longer wanted"), "Dropped"],
+const NOTE = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the note.`).join("\n");
+/** Each move, what its thread line and event name, and its one line in the chat. */
+const moves: [string, (h: Awaited<ReturnType<typeof atLevel>>) => Promise<unknown>, string, string][] = [
+  ["send_back", (h) => h.engine.sendBack("T1", NOTE), NOTE, "The orchestrator sent T1 back. A worker is starting."],
+  ["add_owned_paths", (h) => h.engine.addOwnedPaths("T1", ["docs/x.md"], "needs the doc"), "docs/x.md", "The orchestrator added owned paths to T1."],
+  ["waive", (h) => h.engine.waive("T1", "It works", "can't be checked here"), "It works", "The orchestrator waived one of T1's criteria."],
+  ["drop_task", (h) => h.engine.dropTask("T1", "no longer wanted"), "Dropped", "The orchestrator dropped T1."],
 ];
 
-for (const [name, move, word] of moves) {
-  test(`${name} at hands-off writes a Decided for you thread line, notice and event`, async () => {
+for (const [name, move, word, chat] of moves) {
+  test(`${name} at hands-off writes a Decided for you thread line and event, and one short line in the chat`, async () => {
     const h = await atLevel("hands-off");
     await move(h);
     expect(h.lines().length).toBe(1);
     expect(h.lines()[0]).toContain(word);
-    expect(h.notices.filter((n) => n.startsWith("T1: Decided for you")).length).toBe(1);
+    expect(h.notices.filter((n) => n.includes("orchestrator") || n.includes("Decided"))).toEqual([chat]);
     const [d] = await h.decided();
     expect(d.decision).toContain(word);
     expect(d.reason).toBeTruthy();
-    expect(h.lines()[0]).toContain(d.reason);
+    expect(h.lines()[0]!.split(d.reason).length).toBe(2);
   });
 
   for (const level of ["balanced", "hands-on"] as const) {
@@ -278,12 +281,34 @@ for (const [name, move, word] of moves) {
   }
 }
 
+test("a delegated send-back keeps its whole note in the event and the worker's prompt, and the summary has it once", async () => {
+  const prompts: string[] = [];
+  const base = fakeAgents({ write: ["src/a.ts"] });
+  let fail = true;
+  const h = await atLevel("hands-off", { status: "done" }, async (o) => {
+    const s = await base(o);
+    // The worker's first turn fails, so the task blocks at build.
+    return { ...s, async prompt(text: string) { if (o.instructions?.includes("You are a worker")) { prompts.push(text); if (fail) { fail = false; throw new Error("boom"); } } return s.prompt(text); } };
+  });
+  await h.engine.createTask({ title: "b", brief: "b", owned: ["src/a.ts"] });
+  await h.engine.decide(await h.specCard("T2"), "approve");
+  await h.reach("T2", "blocked");
+  await h.engine.sendBack("T2", NOTE);
+  await until(() => prompts.some((p) => p.includes(NOTE)));
+  const events = ((await h.store.read("T2", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  expect(events).toMatchObject([{ move: "send_back", decision: `Sent it back to the worker with the note: ${NOTE}`, reason: NOTE }]);
+  const text = renderSummary(await gather(h.repo, h.store));
+  expect(text).toContain(`Decided for you\n  T2 b: Sent it back to the worker with the note: ${NOTE}\n`);
+  expect(text.split(NOTE).length).toBe(2);
+});
+
 test("overrule at hands-off records the decision, at balanced it doesn't", async () => {
   for (const level of ["hands-off", "balanced", "hands-on"] as const) {
     const h = await atLevel(level, { stage: "review", status: "needs-you" });
     await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] }]));
     await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
     expect(h.lines().length).toBe(level === "hands-off" ? 1 : 0);
+    expect(h.notices.filter((n) => n.includes("verrule"))).toEqual(level === "hands-off" ? ["The orchestrator overruled claude/opus on T1."] : []);
     expect((await h.decided()).length).toBe(level === "hands-off" ? 1 : 0);
   }
 });

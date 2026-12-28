@@ -66,8 +66,9 @@ export async function gather(repo: string, store = new TaskStore(repo)): Promise
     const text = (await store.read(t.id, "events.jsonl").catch(() => undefined)) ?? "";
     for (const line of text.split("\n")) {
       try {
+        // A send-back's reason is its note, which the decision already has.
         const e = line ? JSON.parse(line) : undefined;
-        if (e?.type === "decided") decided.push({ task: t, decision: String(e.decision), reason: String(e.reason ?? "") });
+        if (e?.type === "decided") decided.push({ task: t, decision: String(e.decision), reason: e.move === "send_back" ? "" : String(e.reason ?? "") });
       } catch { /* a line that won't parse is skipped */ }
     }
   }

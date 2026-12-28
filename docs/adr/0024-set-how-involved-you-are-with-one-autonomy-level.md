@@ -123,8 +123,8 @@ At every level:
 
 Orbit's code writes a record for each delegated decision from the tool call:
 
-- A line in the task's thread, starting `Decided for you`, with the decision and the orchestrator's reason. For a spec, the approved draft is already in the thread above it.
-- The same as one line in the chat, under `ORBIT`.
+- A line in the task's thread, starting `Decided for you`, with the decision and the orchestrator's reason. A send-back's reason is its note, so it's there once. For a spec, the approved draft is already in the thread above it.
+- One short line in the chat, under `ORBIT`, with the task and what was done: `The orchestrator sent T96 back. A worker is starting.` It has no note, reason, criterion or paths, as a send-back's note can be dozens of lines.
 - A `Decided for you` list in `orbit summary`.
 
 You can still act on a delegated spec before the orchestrator does: `a` or `r` in its thread wins. After it, a reply in the thread or a drop changes course.
@@ -243,7 +243,7 @@ Later, you may define your own scale in `workflow.yaml`. This ADR doesn't design
 1. **Resolve the level.** Read `autonomy` from both `config.json` files, refuse a bad value, and fill every unset switch from the level. Accept `advance: delegate` on `spec`. Touches `src/config/`, `src/merge/gate.ts`. Depends on: nothing.
 2. **Show where each switch came from.** `orbit doctor` prints the level and each switch's value and source, and `orbit init` stops writing `advance: approve`. Touches `src/commands/doctor.ts`, `init.ts`. Depends on: 1.
 3. **Delegate specs.** Add `approve_spec` and `revise_spec` with their code checks, and hand a spec to you when the orchestrator makes no call. Touches `src/mcp/`, `src/tasks/engine.ts`, `moves.ts`, `src/runtime.ts`, `prompts/orchestrator.md`. Depends on: 1.
-4. **Record delegated decisions.** Write `Decided for you` to the thread, chat and summary, for spec tools and for moves on a task question. Touches `src/tasks/engine.ts`, `thread.ts`, `src/commands/summary.ts`. Depends on: 3.
+4. **Record delegated decisions.** Write `Decided for you` to the thread and summary, and a short line to the chat, for spec tools and for moves on a task question. Touches `src/tasks/engine.ts`, `thread.ts`, `src/commands/summary.ts`. Depends on: 3.
 5. **Interrupt or wait.** Signal by the table above, and give the orchestrator a stopped task first at hands-off. Touches `src/tasks/moves.ts`, `src/runtime.ts`, `src/tui/`, `src/commands/`. Depends on: 3.
 6. **Route replies to the worker.** At hands-on, save and send your reply in the worker's session, and give it to the orchestrator, reviewers and the held PR. Touches `src/tasks/engine.ts`, `live.ts`, `store.ts`, `src/runtime.ts`, `prompts/`. Depends on: 1.
 7. **Show who a reply goes to.** The thread's input names the worker, and the thread shows its answers. Touches `src/tui/`, `docs/design-system.md`. Depends on: 6.

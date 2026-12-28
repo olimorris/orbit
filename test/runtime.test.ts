@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -501,8 +501,15 @@ test("a thread line goes under the task's own stage, not always build", async ()
 });
 
 /** T34 waits on you with a message. Returns what a move adds to the chat, and the line its thread keeps under that message. */
-async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {}) {
+async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {}, autonomy?: "hands-off") {
   const dir = await repo();
+  if (autonomy) {
+    // A personal config on this machine would win over the repo's level.
+    const was = process.env.HOME;
+    process.env.HOME = dir;
+    onTestFinished(() => { process.env.HOME = was; });
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
+  }
   await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
   // A new task needs an origin on GitHub. git rewrites it to this repo, so nothing leaves the machine.
   await $`git remote add origin https://github.com/o/r.git && git config url.${dir}.insteadOf https://github.com/o/r.git`.cwd(dir);
@@ -521,7 +528,9 @@ async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {
   const before = r.model.state.items.length;
   const chat = () => r.model.state.items.slice(before).flatMap((i) => (i.kind === "record" || i.kind === "notice" ? [i.text] : []));
   const answer = () => r.model.state.threads.T34?.flatMap((e) => (e.kind === "answer" && e.id === id ? [e.answer.text] : []));
-  return { r, chat, answer, dir };
+  /** The thread's full lines about what was decided for you. */
+  const decided = () => r.model.state.threads.T34?.flatMap((e) => (e.kind === "move" && e.text.startsWith("Decided for you") ? [e.text] : []));
+  return { r, chat, answer, decided, dir };
 }
 
 test("a send-back shows one line in the chat, and the thread keeps the note", async () => {
@@ -560,6 +569,25 @@ test("added owned paths say so once in the chat, without the reason", async () =
   await r.engine.addOwnedPaths("T34", ["b.ts"], "It needs b");
   expect(chat()).toEqual(["The orchestrator added owned paths to T34."]);
   expect(answer()).toEqual(["the orchestrator added owned paths b.ts: It needs b"]);
+});
+
+test("at hands-off, each decision is one short line in the chat, and the thread has it in full", async () => {
+  const note = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the note.`).join("\n");
+  type Case = [move: (r: Runtime) => unknown, chat: string, thread: string, extra?: Parameters<typeof waitingOnYou>[0]];
+  const cases: Case[] = [
+    [(r) => r.engine.sendBack("T34", note), "The orchestrator sent T34 back. A worker is starting.", `Decided for you: Sent it back to the worker with the note: ${note}`],
+    [(r) => r.engine.addOwnedPaths("T34", ["b.ts"], "It needs b"), "The orchestrator added owned paths to T34.", "Decided for you: Added owned paths b.ts. Reason: It needs b"],
+    [(r) => r.engine.waive("T34", "1. a", "Not worth it"), "The orchestrator waived one of T34's criteria.", 'Decided for you: Waived "1. a". Reason: Not worth it'],
+    [(r) => r.engine.dropTask("T34", "Not needed"), "The orchestrator dropped T34.", "Decided for you: Dropped the task. Reason: Not needed"],
+    // The other reviewer still wants changes, so the task stays where it is.
+    [(r) => expect(r.engine.overrule("T34", "claude", "Wrong about tabs")).rejects.toThrow("codex still want changes"), "The orchestrator overruled claude on T34.", "Decided for you: Overruled claude. Reason: Wrong about tabs", { stage: "review", status: "needs-you" }],
+  ];
+  for (const [move, line, full, extra] of cases) {
+    const { r, chat, decided } = await waitingOnYou(extra, "hands-off");
+    await move(r);
+    expect(chat()).toEqual([line]);
+    expect(decided()).toEqual([full]);
+  }
 });
 
 /** Runs a first Orbit with a turn in hand, with something of every kind in the chat, and reloads it. late arrives after reload(). */
