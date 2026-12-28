@@ -86,7 +86,7 @@ Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 
 ## Verifying
 
 - `bun test --parallel` and `bun run typecheck` both pass before you call work done. Without `--parallel`, the test files run one at a time and take over 3 minutes.
-- Test the TUI with OpenTUI's `testRender`, as `test/tui.test.tsx` does. The user runs the real app themselves, so end with what they should try and what to look for.
+- Test the TUI with OpenTUI's `testRender`, as the `test/tui-*.test.tsx` files do with `test/fixtures/tui.tsx`. The user runs the real app themselves, so end with what they should try and what to look for.
 - No overlay may run past the terminal's last row. Add each new one to `src/tui/overlays.ts` and `test/overlays.test.tsx` (docs/design-system.md, Overflow).
 - Orbit logs every session, prompt, tool call, state change, check and git command to `.orbit/state/log.jsonl`. Read it after a manual test. `bun run scaffold [fixture]` resets the test repo to a clean start before one. It requires `ORBIT_TEST_DIR`.
 - A worker runs live tests in its own temp folder, never in `ORBIT_TEST_DIR`: `bun run scaffold --new $TMPDIR/t` builds a fresh test repo there with a local bare origin beside it (`$TMPDIR/t.origin.git`). The guard lets a worker run any git command, commit and push included, in a repo inside its own `$TMPDIR` whose remotes are all local paths in that folder. Use absolute paths and a short directory name, because unix socket paths are short. Orbit's pushes go to the local origin. Opening the PR needs GitHub, so live tests reach as far as the PR and stop there.

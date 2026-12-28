@@ -881,9 +881,9 @@ async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
 /**
  * Starts an agent just far enough to read the config options it offers, then stops it. `orbit doctor` uses it to
  * check an agent has what Orbit needs (a mode option, the models and efforts a workflow names). Rejects when the
- * agent can't start, such as when it isn't logged in.
+ * agent can't start, such as when it isn't logged in. commandsMs: how long to wait for an agent that lists no commands.
  */
-export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000): Promise<Probed> {
+export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000, commandsMs = 2000): Promise<Probed> {
   const proc = Bun.spawn(command ?? agentCommand(kind), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
@@ -904,7 +904,7 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
         // Commands come in the session/new reply, or in an update just after it.
         const names = (list: unknown) => (Array.isArray(list) ? list : []).map((c) => String(c.name));
         let commands = names(session.newSessionResponse.availableCommands);
-        const until = Date.now() + 2000;
+        const until = Date.now() + commandsMs;
         while (!commands.length && Date.now() < until) {
           const m = await Promise.race([session.nextUpdate().catch(() => null), Bun.sleep(Math.max(0, until - Date.now())).then(() => null)]);
           if (!m) break;

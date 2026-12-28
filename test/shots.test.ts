@@ -12,8 +12,9 @@ import { validate, type StageEvent } from "../src/tasks/stages.ts";
 import { NO_SHOTS, isTuiTask, readShots, saveShots } from "../src/tasks/shots.ts";
 import { githubSlug, shotsSection, withShotsSection, SHOTS_BRANCH } from "../src/merge/shots.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
-import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
+import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { initRepo, initWithOrigin } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -70,7 +71,7 @@ test("a TUI task owns a path under src/tui", () => {
 /** Runs a task to done with a fake worker that hands in `screenshots`, and returns the thread results and the reviewer's first message. */
 async function built(owned: string[], screenshots?: (dir: string) => Promise<string[]>) {
   const repo = await tmp("orbit-shots-repo-");
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  await initRepo(repo);
   const reports: StageEvent[] = [];
   let reviewed = "";
   let builds = 0;
@@ -138,10 +139,7 @@ test("githubSlug reads owner/repo from GitHub remotes only", () => {
 async function repoWithOrigin() {
   const repo = await tmp("orbit-shots-w-");
   const bare = await tmp("orbit-shots-o-");
-  await $`git init -q --bare -b main`.cwd(bare).quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
-  await githubOrigin(repo, bare);
-  await $`git push -q origin main`.cwd(repo).quiet();
+  await initWithOrigin(repo, bare);
   return { repo, bare };
 }
 

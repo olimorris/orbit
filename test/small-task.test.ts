@@ -12,6 +12,7 @@ import { defaultWorkflow, loadWorkflow, checkConfig, type Workflow } from "../sr
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -23,7 +24,7 @@ const logs = new Map<string, string>();
 
 async function setup(w: Partial<Workflow["spec"]> = {}) {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  await initRepo(repo);
   logs.set(repo, join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl"));
   initLog(repo, {}, logs.get(repo));
   const store = new TaskStore(repo);
@@ -130,7 +131,7 @@ test("a written lifecycle's spec stage takes smallTasks, and rejects a non-boole
 /** A small task switched to another lifecycle while its brief's checks are held. The new spec agent's card is up. Writing `gate` lets the checks end. */
 async function switched() {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
+  await initRepo(repo);
   const gate = join(await mkdtemp(join(tmpdir(), "orbit-gate-")), "go");
   const stage = (over: object) => ({ ...defaultWorkflow.lifecycle[0]!, ...over }) as Workflow["lifecycle"][number];
   const rest = defaultWorkflow.lifecycle.slice(1);

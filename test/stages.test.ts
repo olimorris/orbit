@@ -15,6 +15,7 @@ import { taskStatus } from "../src/tasks/thread.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { initRepo } from "./repo.ts";
 
 skipOriginCheck();
 
@@ -23,7 +24,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   return dir;
 }
 const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };

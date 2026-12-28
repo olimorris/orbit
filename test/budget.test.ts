@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 
@@ -14,7 +15,7 @@ const cli = join(import.meta.dir, "../src/cli.ts");
 /** A repo whose run has counted 18.2M of a 10M budget: 18M by a task and 200k by the orchestrator. */
 async function spentRepo() {
   const repo = mkdtempSync(join(tmpdir(), "orbit-budget-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
+  await initRepo(repo);
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ budget: { run: 10_000_000 } }));
   const store = new TaskStore(repo);
   await store.save({ id: "T1", title: "Old", stage: "merge", status: "done", owned: ["a"], tokens: { implement: { input: 18_000_000, output: 0, cacheRead: 5 } } });

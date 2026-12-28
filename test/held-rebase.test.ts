@@ -11,13 +11,11 @@ import { isConflict, type Forge, type PrView } from "../src/merge/forge.ts";
 import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
-import { githubOrigin } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { quickGit } from "./repo.ts";
+import { initWithOrigin } from "./repo.ts";
 
 setDefaultTimeout(60_000);
 
-quickGit();
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
@@ -29,10 +27,7 @@ const POLICY = "X Pull request o/r#1 is not mergeable: the base branch policy pr
 async function repoWithOrigin() {
   const dir = await tmp();
   const origin = await tmp();
-  await $`git init -q --bare -b main`.cwd(origin).quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir).quiet();
-  await githubOrigin(dir, origin);
-  await push(dir, "main");
+  await initWithOrigin(dir, origin, { track: true });
   return dir;
 }
 

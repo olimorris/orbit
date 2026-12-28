@@ -608,8 +608,11 @@ test("a Codex session with read-only access is denied edits behind its sandbox",
   expect(text()).toContain('"optionId":"reject"');
 });
 
+/** The fake lists no commands, so probeAgent stops waiting for them this soon. */
+const NO_COMMANDS = 50;
+
 test("probeAgent reads the options an agent offers", async () => {
-  const { options, images } = await probeAgent("codex", tmpdir(), fake);
+  const { options, images } = await probeAgent("codex", tmpdir(), fake, undefined, NO_COMMANDS);
   expect(images).toBe(false);
   expect(options).toContainEqual(expect.objectContaining({ id: "mode", current: "auto", values: ["auto"] }));
   // Each value carries its name, for the /model picker.
@@ -646,9 +649,9 @@ test("a prompt with images to an agent without the capability throws and sends n
 });
 
 test("probeAgent reports whether the agent takes images", async () => {
-  expect((await probeAgent("codex", tmpdir(), fake)).images).toBe(false);
+  expect((await probeAgent("codex", tmpdir(), fake, undefined, NO_COMMANDS)).images).toBe(false);
   const yes = ["env", "FAKE_IMAGES=1", ...fake];
-  expect((await probeAgent("codex", tmpdir(), yes)).images).toBe(true);
+  expect((await probeAgent("codex", tmpdir(), yes, undefined, NO_COMMANDS)).images).toBe(true);
 });
 
 test("slash commands from the session/new reply and from updates become events, each the whole list", async () => {
@@ -754,8 +757,8 @@ test("an agent without the MCP transport a server needs refuses to start, naming
 });
 
 test("probeAgent returns which MCP transports the agent takes", async () => {
-  expect((await probeAgent("claude", tmpdir(), fake)).mcp).toEqual({ http: true, stdio: true });
-  expect((await probeAgent("claude", tmpdir(), ["env", "FAKE_MCP=http", ...fake])).mcp).toEqual({ http: true, stdio: false });
+  expect((await probeAgent("claude", tmpdir(), fake, undefined, NO_COMMANDS)).mcp).toEqual({ http: true, stdio: true });
+  expect((await probeAgent("claude", tmpdir(), ["env", "FAKE_MCP=http", ...fake], undefined, NO_COMMANDS)).mcp).toEqual({ http: true, stdio: false });
 });
 
 test("an idle before the prompt's own user message doesn't end the turn", async () => {

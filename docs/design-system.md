@@ -417,7 +417,7 @@ Quiet keeps the header, ladder, brief, one line per stage, results, messages to 
 
 ## Verifying a UI change
 
-1. Add every new view or one-line element to `test/layout.test.tsx`. It renders a heavy run at 80, 100, 130 and 170 columns and fails when a one-line element wraps or is cut with no `…`.
+1. Add every new view or one-line element to `views` in `test/fixtures/layout.tsx`. The `test/layout*.test.tsx` files render a heavy run at 80, 100, 130 and 170 columns and fail when a one-line element wraps or is cut with no `…`.
 2. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`orbit --demo`) shows the usual case. The heavy demo (`orbit --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there. `orbit --demo halted`, `spent`, `reloading` and `outdated` open the header in each state that stops work: screenshot them with `bun run shot -- bin/orbit --demo halted`. `orbit --demo lifecycles` has three lifecycles, and an added review ring on Orbit.
 3. Screenshot both demos with `bun run shot` and `bun run shot --heavy`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
 4. Take each screenshot with `--name "<what it shows>"` and `--out` in `$TMPDIR`, such as `bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/thread-130.png`. Hand them in through `submit_build`'s `screenshots`, as absolute paths. The thread and the PR show them. A TUI task that hands in none says so in its build summary.

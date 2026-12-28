@@ -8,6 +8,7 @@ import * as git from "../src/tasks/git.ts";
 import { isOwned } from "../src/guard/owned.ts";
 import { Rebase, type RebaseRejoin, type RebaseTurn } from "../src/tasks/rebase.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { fromSeed, initBare } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 
@@ -28,12 +29,14 @@ async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: num
   const wt = await tmp();
   const bare = await tmp();
   const other = await tmp();
-  await $`git init -q --bare -b main`.cwd(bare).quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && echo a > a.txt && git add . && git commit -qm init`.cwd(wt).quiet();
-  await $`git remote add origin ${bare} && git push -q origin main`.cwd(wt).quiet();
+  await fromSeed("branch", [wt, bare, other], async (wt, bare, other) => {
+    await initBare(bare!);
+    await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && echo a > a.txt && git add . && git commit -qm init`.cwd(wt!).quiet();
+    await $`git remote add origin ${bare} && git push -q origin main`.cwd(wt!).quiet();
+    await $`git clone -q ${bare} ${other} && git config user.email o@o && git config user.name o`.cwd(other!).quiet();
+    await $`git checkout -qb orbit/t1`.cwd(wt!).quiet();
+  });
   const base = (await $`git rev-parse HEAD`.cwd(wt).text()).trim();
-  await $`git clone -q ${bare} ${other} && git config user.email o@o && git config user.name o`.cwd(other).quiet();
-  await $`git checkout -qb orbit/t1`.cwd(wt).quiet();
   const store = new TaskStore(await tmp());
   const task: Task = { id: "T1", title: "Change a", stage: "merge", status: "working", owned: o.owned ?? ["a.txt"], worktree: wt, branch: "orbit/t1", base };
   await store.save(task);

@@ -20,6 +20,7 @@ import { ladder } from "../src/tui/thread.tsx";
 import { colour } from "../src/tui/theme.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -66,7 +67,7 @@ function agents(hold: string[] = []) {
 
 async function setup(o: { workflow?: Workflow; hold?: string[] } = {}) {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
+  await initRepo(repo);
   const store = new TaskStore(repo);
   const model = createModel();
   const cards: Card[] = [];
@@ -204,7 +205,7 @@ test("a repo without lifecycles: refuses a switch", async () => {
 
 test("orbit lifecycle switches over the socket, prints what it did, and is in --help", async () => {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
+  await initRepo(repo);
   const fake = agents(["FEATURE", "BUGFIX", "CHORE"]);
   const s = await serve(repo, { agents: { start: fake.start, orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });
   try {

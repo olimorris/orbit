@@ -1,6 +1,5 @@
 import { TaskStore } from "../src/tasks/store.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +10,7 @@ import { flushLog } from "../src/log.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { initRepo } from "./repo.ts";
 
 skipOriginCheck();
 
@@ -21,7 +21,7 @@ const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEven
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   return dir;
 }
 

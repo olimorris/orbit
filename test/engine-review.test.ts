@@ -1,0 +1,300 @@
+// Reviews, overrules, and the merge gate's saved evidence.
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
+import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
+import { combine } from "../src/tasks/review.ts";
+import type { Forge } from "../src/merge/forge.ts";
+import { callTool, verdictArgs } from "./fixtures/stage.ts";
+import { withStages } from "./fixtures/lifecycle.ts";
+import { setUpEngine, until, offline, serve, tempRepo, fakeAgents, harness, stepHarness, noCommitAgents, approved, atReview, repoWithOrigin } from "./fixtures/engine.ts";
+
+setUpEngine();
+
+test("reviewers that want changes send the task back, then it comes to you", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.cards[1]!.stage).toBe("review");
+  expect(h.cards[1]!.actions).toEqual(["open PR anyway", "stop"]);
+  // A card with no third choice ignores it.
+  await h.engine.decide(h.cards[1]!.id, "again");
+  expect(h.tasks.get("T1")?.status).toBe("needs-you");
+});
+
+test("a task's note goes when it moves, so \"open PR anyway\" leaves no review note behind", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.length === 2);
+  expect(h.tasks.get("T1")?.note).toBeTruthy();
+  const seen: (string | undefined)[] = [];
+  const stop = setInterval(() => { const t = h.tasks.get("T1"); if (t?.stage === "merge") seen.push(t.note); }, 1);
+  await h.engine.decide(h.cards[1]!.id, "approve");
+  await h.reach("T1", "done");
+  clearInterval(stop);
+  expect(h.tasks.get("T1")?.note).not.toMatch(/review/i);
+  expect(seen.every((n) => !n || !/review|changes/i.test(n))).toBe(true);
+});
+
+test("a task passes when every reviewer approves, at the highest risk any gave", () => {
+  const ok = { reviewer: "r", verdict: "approve" as const, risk: "medium" as const, summary: "s", findings: [] };
+  expect(combine([ok, { ...ok, risk: "low" }])).toEqual({ pass: true, risk: "medium" });
+  expect(combine([ok, { ...ok, verdict: "changes" }]).pass).toBe(false);
+  expect(combine([]).pass).toBe(false);
+});
+
+test("a reviewer that never hands in a verdict, even after a reminder, is retried once, then blocks the task and is quoted", async () => {
+  const repo = await tempRepo();
+  const seen = { attempts: 0 };
+  const h = await approved(repo, noCommitAgents(["src/a.ts"], () => "The model `gpt-6.2` does not exist or you do not have access to it.", seen));
+  await h.reach("T1", "blocked");
+  // Two tries, each a prompt and a reminder.
+  expect(seen.attempts).toBe(4);
+  const note = h.tasks.get("T1")!.note!;
+  expect(note).toContain("codex/gpt-6.2");
+  expect(note).toContain("does not exist");
+  expect(h.cards.at(-1)?.actions).toEqual(["retry", "drop"]);
+  expect(h.updates.join()).toContain("blocked at review");
+});
+
+test("a reviewer that errors once is retried and the review goes on", async () => {
+  const repo = await tempRepo();
+  const h = await approved(repo, noCommitAgents(["src/a.ts"], (n) => n === 0 ? new Error("boom") : verdictArgs(), { attempts: 0 }));
+  await h.reach("T1", "done");
+});
+
+test("overrule records the reason on the task, in its events and in the thread, and holds the PR", async () => {
+  const h = await atReview(await tempRepo());
+  await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
+  const t = (await h.store.load("T1"))!;
+  expect(t.overruled).toBe("claude/opus overruled: Tabs are not in the spec");
+  expect(t.risk).toBe("medium");
+  expect(h.answered).toEqual(["T1 overruled claude/opus: Tabs are not in the spec"]);
+  const events = (await h.store.read("T1", "events.jsonl"))!;
+  expect(events).toContain('"move":"overrule"');
+  expect(events).toContain("Tabs are not in the spec");
+});
+
+test("overrule refuses a reviewer who approved, an unknown one, no reason and a task not at review", async () => {
+  const repo = await tempRepo();
+  const h = await atReview(repo);
+  await expect(h.engine.overrule("T1", "codex/gpt", "x")).rejects.toThrow("approved T1");
+  await expect(h.engine.overrule("T1", "nobody", "x")).rejects.toThrow("no reviewer called nobody");
+  await expect(h.engine.overrule("T1", "claude/opus", " ")).rejects.toThrow("written reason");
+  await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"] });
+  await expect(h.engine.overrule("T2", "claude/opus", "x")).rejects.toThrow("only a task whose reviewers still want changes");
+});
+
+test("the round limit stops the orchestrator sending a task back from review again and again", async () => {
+  const h = await atReview(await tempRepo(), { sentBack: 2 });
+  await expect(h.engine.sendBack("T1", "again")).rejects.toThrow("Overrule a reviewer with a reason, ask the user, or drop it");
+});
+
+test("two reviewers on the same agent with no model are separate reviewers", async () => {
+  const repo = await tempRepo();
+  const prompts: { model?: string; text: string }[] = [];
+  const h = stepHarness(repo, {}, prompts);
+  const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
+  // The worker's prompt, then one per reviewer. The verdicts are saved once both are in.
+  await until(() => prompts.length >= 3);
+  for (let i = 0; i < 400 && !(await h.store.read(t.id, "review.json")); i++) await Bun.sleep(25);
+  expect(JSON.parse((await h.store.read(t.id, "review.json"))!).map((v: any) => v.reviewer)).toEqual(["claude", "claude#2"]);
+});
+
+test("the gate's evidence is saved when it holds a PR, and cleared when the PR merges", async () => {
+  const repo = await repoWithOrigin();
+  let merged = false;
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: merged ? "pass" : "fail" }, { name: "lint", state: "pass" }, { name: "e2e", state: "pending" }] }),
+    required: async () => ["ci"],
+    merge: async () => { merged = true; return undefined; },
+    close: async () => undefined,
+  };
+  const cards: Card[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }), store, fakeAgents({ write: ["src/a.ts"] }),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => cards.some((c) => c.id.includes("-spec-")));
+  await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  await until(() => cards.some((c) => c.id.includes("-merge-")));
+  // The task record has what the gate saw: the PR's size, each check and each rule that held it.
+  const held = (await store.load("T1"))!;
+  expect(held.gate?.files).toBe(1);
+  expect(held.gate?.lines).toBeGreaterThan(0);
+  expect(held.gate?.checks).toEqual([{ name: "ci", state: "fail" }, { name: "lint", state: "pass" }, { name: "e2e", state: "pending" }]);
+  expect(held.gate?.reasons).toContainEqual({ why: "failed-checks", checks: ["ci"] });
+  expect(held.gate?.reasons).toContainEqual({ why: "pending-checks", checks: ["e2e"] });
+  expect(held.stepAt).toBeGreaterThan(0);
+  // You approve: the PR merges and the evidence is stale.
+  await engine.decide(cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
+  await until(() => tasks.get("T1")?.status === "done");
+  expect((await store.load("T1"))!.gate).toBeUndefined();
+});
+
+test("a waiver added after the first review reaches the re-review, and the held PR lists it", async () => {
+  const repo = await repoWithOrigin();
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "fail" }] }),
+    required: async () => ["ci"],
+    merge: async () => undefined,
+    close: async () => undefined,
+  };
+  const prompts: string[] = [];
+  let h: ReturnType<typeof harness>;
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  const agents: StartAgent = async (o) => {
+    if (!o.instructions?.includes("You are a reviewer")) return inner(o);
+    return {
+      async prompt(text: string) {
+        prompts.push(text);
+        const first = prompts.length === 1;
+        if (first) await h.engine.waive("T1", "2. Handle emoji", "Nobody types them");
+        await callTool(o, "submit_verdict", verdictArgs(first ? "changes" : "approve"));
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
+  // One reviewer, so the second prompt is its re-review.
+  h = harness(repo, agents, 3, undefined, {}, forge, [], { reviewers: [{ agent: "claude" }] });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => h.cards.some((c) => c.id.includes("-merge-")));
+  expect(prompts[0]).not.toContain("Waived");
+  expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
+  expect(prompts[1]).toContain("## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n- 2. Handle emoji\n  Reason: Nobody types them");
+  const card = h.cards.find((c) => c.id.includes("-merge-"))!;
+  expect(card.summary).toContain("### Waivers\n- 2. Handle emoji\n  Reason: Nobody types them\n\n### What to try\n");
+  expect(card.summary).not.toContain("Waived criteria");
+  // A restart rebuilds the same message from the task's files.
+  const again = harness(repo, agents, 3, undefined, {}, forge, [], { reviewers: [{ agent: "claude" }] });
+  await again.engine.resume();
+  expect(again.cards.find((c) => c.id.includes("-merge-"))!.summary).toBe(card.summary);
+});
+
+test("the gate's evidence is cleared when a held PR is updated, so a gate that can't run again leaves none", async () => {
+  const repo = await repoWithOrigin();
+  // The PR is read once to update it, then GitHub goes offline. The gate then can't save fresh evidence, so any evidence left is stale.
+  let reads = -1;
+  const forge: Forge = {
+    open: async () => "https://example.test/pr/1",
+    view: async () => { if (reads >= 0 && ++reads > 1) throw new Error("offline"); return { state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "fail" }], ...(reads === 1 ? { mergeable: "CONFLICTING" as const } : {}) }; },
+    required: async () => ["ci"],
+    merge: async () => undefined,
+    close: async () => undefined,
+  };
+  const cards: Card[] = [];
+  const tasks = new Map<string, Task>();
+  const store = new TaskStore(repo);
+  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }), store, fakeAgents({ write: ["src/a.ts"] }),
+    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  serve(engine, store);
+  await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await until(() => cards.some((c) => c.id.includes("-spec-")));
+  await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
+  await until(() => cards.some((c) => c.id.includes("-merge-")));
+  expect((await store.load("T1"))!.gate?.checks).toEqual([{ name: "ci", state: "fail" }]);
+  // A send-back re-enters the merge stage. The PR reads as conflicting, so Orbit rebases it and pushes a new head.
+  reads = 0;
+  await engine.sendBack("T1", "Once more");
+  await until(() => reads > 1 && tasks.get("T1")?.status === "blocked");
+  const after = (await store.load("T1"))!;
+  expect(after.note).toContain("offline");
+  expect(after.gate).toBeUndefined();
+});
+
+test("the dock's evidence survives a TaskStore save and load", async () => {
+  const repo = await tempRepo();
+  const store = new TaskStore(repo);
+  const task: Task = {
+    id: "T1", title: "x", stage: "merge", status: "needs-you", owned: ["src"], stepAt: 1234,
+    gate: { files: 3, lines: 40, checks: [{ name: "ci", state: "fail" }], reasons: [{ why: "max-lines", lines: 40, max: 20 }] },
+    failure: { cmd: "bun test", lines: ["error: x"], cause: "1 file changed outside the owned paths: a" },
+  };
+  await store.save(task);
+  expect(await store.load("T1")).toEqual(task);
+});
+
+// Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
+async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}) {
+  const repo = await tempRepo();
+  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const was = process.env.HOME;
+  process.env.HOME = home;
+  onTestFinished(() => { process.env.HOME = was; });
+  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ autonomy: level }));
+  const thread: string[] = [];
+  const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"], worktree: repo, ...extra });
+  await h.store.write("T1", "spec.md", "# Spec\n\n## Acceptance criteria\n1. It works\n");
+  const decided = async () => ((await h.store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  const lines = () => thread.filter((l) => l.includes("Decided for you"));
+  return { ...h, thread, decided, lines };
+}
+
+const moves: [string, (h: Awaited<ReturnType<typeof atLevel>>) => Promise<unknown>, string][] = [
+  ["send_back", (h) => h.engine.sendBack("T1", "Use tabs"), "Use tabs"],
+  ["add_owned_paths", (h) => h.engine.addOwnedPaths("T1", ["docs/x.md"], "needs the doc"), "docs/x.md"],
+  ["waive", (h) => h.engine.waive("T1", "It works", "can't be checked here"), "It works"],
+  ["drop_task", (h) => h.engine.dropTask("T1", "no longer wanted"), "Dropped"],
+];
+
+for (const [name, move, word] of moves) {
+  test(`${name} at hands-off writes a Decided for you thread line, notice and event`, async () => {
+    const h = await atLevel("hands-off");
+    await move(h);
+    expect(h.lines().length).toBe(1);
+    expect(h.lines()[0]).toContain(word);
+    expect(h.notices.filter((n) => n.startsWith("T1: Decided for you")).length).toBe(1);
+    const [d] = await h.decided();
+    expect(d.decision).toContain(word);
+    expect(d.reason).toBeTruthy();
+    expect(h.lines()[0]).toContain(d.reason);
+  });
+
+  for (const level of ["balanced", "hands-on"] as const) {
+  test(`${name} at ${level} writes no Decided for you record`, async () => {
+    const h = await atLevel(level);
+    await move(h);
+    expect(h.lines()).toEqual([]);
+    expect(h.notices.some((n) => n.includes("Decided for you"))).toBe(false);
+    expect(await h.decided()).toEqual([]);
+  });
+  }
+}
+
+test("overrule at hands-off records the decision, at balanced it doesn't", async () => {
+  for (const level of ["hands-off", "balanced", "hands-on"] as const) {
+    const h = await atLevel(level, { stage: "review", status: "needs-you" });
+    await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] }]));
+    await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
+    expect(h.lines().length).toBe(level === "hands-off" ? 1 : 0);
+    expect((await h.decided()).length).toBe(level === "hands-off" ? 1 : 0);
+  }
+});
+
+test("a refused move at hands-off writes no record", async () => {
+  const h = await atLevel("hands-off");
+  await expect(h.engine.sendBack("T9", "x")).rejects.toThrow();
+  await expect(h.engine.addOwnedPaths("T1", ["/etc"], "x")).rejects.toThrow();
+  await expect(h.engine.waive("T1", "It works", " ")).rejects.toThrow();
+  await expect(h.engine.overrule("T1", "nobody", "x")).rejects.toThrow();
+  const w = await atLevel("hands-off", { sentBack: 99 });
+  await expect(w.engine.sendBack("T1", "x")).rejects.toThrow();
+  for (const x of [h, w]) { expect(x.lines()).toEqual([]); expect(x.notices.some((n) => n.includes("Decided for you"))).toBe(false); expect(await x.decided()).toEqual([]); }
+});

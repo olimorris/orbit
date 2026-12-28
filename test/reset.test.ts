@@ -6,13 +6,14 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, isEmpty, reset, resetPlan, runningOrbit } from "../src/commands/reset.ts";
+import { initRepo } from "./repo.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 
 /** A repo after a run: a task worktree on its branch, task state, the run's files and knowledge notes. */
 async function usedRepo() {
   const repo = mkdtempSync(join(tmpdir(), "orbit-reset-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
+  await initRepo(repo);
   await $`git worktree add -q -b orbit/t1-add-a .orbit/state/worktrees/T1`.cwd(repo).quiet();
   await $`git branch orbit/t2-old && git branch keep-me && git branch orbit/tweaks`.cwd(repo).quiet();
   const state = join(repo, ".orbit/state");
