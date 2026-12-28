@@ -505,13 +505,7 @@ test("a thread line goes under the task's own stage, not always build", async ()
 /** T34 waits on you with a message. Returns what a move adds to the chat, and the line its thread keeps under that message. */
 async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {}, autonomy?: "hands-off") {
   const dir = await repo();
-  if (autonomy) {
-    // A personal config on this machine would win over the repo's level.
-    const was = process.env.HOME;
-    process.env.HOME = dir;
-    onTestFinished(() => { process.env.HOME = was; });
-    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
-  }
+  if (autonomy) await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
   await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
   // A new task needs an origin on GitHub. git rewrites it to this repo, so nothing leaves the machine.
   await $`git remote add origin https://github.com/o/r.git && git config url.${dir}.insteadOf https://github.com/o/r.git`.cwd(dir);
@@ -592,6 +586,20 @@ test("at hands-off, each decision is one short line in the chat, and the thread 
     // The waiting card's answer is in the thread too, and doesn't repeat the note.
     if (full.includes(note)) expect(JSON.stringify(r.model.state.threads.T34).split(JSON.stringify(note).slice(1, -1))).toHaveLength(2);
   }
+});
+
+test("a move is decided for you by the level in the home Orbit was given, as it is when the move is made", async () => {
+  // The machine's own home says otherwise, so reading it would record nothing.
+  const own = await mkdtemp(join(tmpdir(), "orbit-own-home-"));
+  await Bun.write(join(own, ".config/orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
+  const was = process.env.HOME;
+  process.env.HOME = own;
+  onTestFinished(() => { process.env.HOME = was; });
+  const { r, decided, dir } = await waitingOnYou();
+  // Written after launch. The runtime's home is dir.
+  await Bun.write(join(dir, ".config/orbit/config.json"), JSON.stringify({ autonomy: "hands-off" }));
+  await r.engine.dropTask("T34", "Not needed");
+  expect(decided()).toEqual(["Decided for you: Dropped the task. Reason: Not needed"]);
 });
 
 /** Runs a first Orbit with a turn in hand, with something of every kind in the chat, and reloads it. late arrives after reload(). */

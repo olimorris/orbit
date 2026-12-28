@@ -1,6 +1,5 @@
 import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { AGENTS, isAgent, roleRefusal } from "../acp/agents.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
@@ -8,7 +7,6 @@ import { filtersSkills, GuardError, isChecksCall, liveModelName, loadsPlugins, s
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, pluginSkillRefusal, pluginsFor, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type PluginRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Settings, type Workflow, neverClash } from "../config/workflow.ts";
-import { autonomyOf } from "../config/autonomy.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
 import type { Stage } from "../tui/theme.ts";
@@ -1486,13 +1484,11 @@ export class Engine {
 
   /**
    * Whether the orchestrator's move on this task is a call made for you: the level is hands-off now, and the task
-   * stopped past its spec. Read from the config as it is when the move is made.
+   * stopped past its spec. The level is the one at the moment the move is made.
    */
   private async delegates(task: Task): Promise<boolean> {
     if (task.stage === "spec" || (task.status !== "blocked" && task.status !== "needs-you")) return false;
-    const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
-    const level = autonomyOf(read(join(this.repo, ".orbit/config.json")), read(join(homedir(), ".config/orbit/config.json")));
-    return level === "hands-off";
+    return this.autonomy() === "hands-off";
   }
 
   /**
