@@ -92,7 +92,8 @@ test("a brief that fails the spec stage's checks falls back too", async () => {
   const h = await setup({ checks: ["exit 1"] });
   await h.engine.createTask({ title: "Tiny", brief: specMarkdown(["src/b.ts"]), owned: ["src"], small: true });
   await until(() => h.thread.some((l) => /didn't pass as a spec/.test(l)));
-  await until(() => h.sessions() === 1);
+  // At least one: its draft fails `exit 1` too, so it's prompted again at once.
+  await until(() => h.sessions() >= 1);
 });
 
 for (const [name, w, small] of [["smallTasks: false ignores small", { smallTasks: false }, true], ["a task not marked small runs the spec agent", {}, false]] as const) {
