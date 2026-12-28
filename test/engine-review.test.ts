@@ -234,13 +234,9 @@ test("the dock's evidence survives a TaskStore save and load", async () => {
 // Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
 async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}, agents: StartAgent = fakeAgents({ write: [] })) {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
-  const was = process.env.HOME;
-  process.env.HOME = home;
-  onTestFinished(() => { process.env.HOME = was; });
-  await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ autonomy: level }));
   const thread: string[] = [];
   const h = harness(repo, agents, 3, undefined, {}, offline, thread);
+  h.engine.autonomy = () => level;
   await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"], worktree: repo, ...extra });
   await h.store.write("T1", "spec.md", "# Spec\n\n## Acceptance criteria\n1. It works\n");
   const decided = async () => ((await h.store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
