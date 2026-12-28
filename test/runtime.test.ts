@@ -74,8 +74,8 @@ function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | { end: 
   return { ...a, client, starts, event: (e: ClientEvent) => onEvent(e), turnEnd: (turn: string) => onEnd(turn, undefined) };
 }
 
-async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestrator?: StartAgent) {
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup?.client, agents: orchestrator && { orchestrator } });
+async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestrator?: StartAgent, watchMs?: number) {
+  const r = await startRuntime({ cwd: dir, demo: false, home: dir, watchMs, supervisor: sup?.client, agents: orchestrator && { orchestrator } });
   running.push(r);
   await r.ready;
   return r;
@@ -703,12 +703,12 @@ test("a plan question stays in the chat when the saved chat is dropped with its 
 });
 
 /** A runtime on a repo with a task stopped at build (no worktree, so no worker turn starts) and the orchestrator's prompts. */
-async function replying(autonomy: string | undefined, task: Partial<import("../src/tasks/store.ts").Task> = {}) {
+async function replying(autonomy: string | undefined, task: Partial<import("../src/tasks/store.ts").Task> = {}, watchMs?: number) {
   const dir = await repo();
   if (autonomy) await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
   await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"], ...task });
   const a = agent();
-  const r = await start(dir, undefined, async () => a.session);
+  const r = await start(dir, undefined, async () => a.session, watchMs);
   const said = join(dir, ".orbit/state/tasks/T1/worker-messages.json");
   return { dir, r, a, said };
 }
@@ -1615,8 +1615,8 @@ const IDLE = "The run is idle: nothing is running";
 const held = { stage: "merge", step: undefined, status: "needs-you" } as const;
 const other = (o: Partial<Task>): Task => ({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"], ...o });
 /** replying, once Orbit's start has restored the tasks, so it carries on none that a test saves as working. */
-async function started(level: string, task: Partial<Task> = {}) {
-  const h = await replying(level, { ...task, ...(task.status === "working" ? { status: "blocked" as const } : {}) });
+async function started(level: string, task: Partial<Task> = {}, watchMs?: number) {
+  const h = await replying(level, { ...task, ...(task.status === "working" ? { status: "blocked" as const } : {}) }, watchMs);
   await until(() => h.r.engine["resumed"]);
   await h.r.engine.pump();
   if (task.status === "working") await new TaskStore(h.dir).save({ ...(await new TaskStore(h.dir).load("T1"))!, status: "working" });
@@ -1624,6 +1624,8 @@ async function started(level: string, task: Partial<Task> = {}) {
 }
 /** Ends T1 as you do when you leave its held PR open. */
 const leave = (r: Runtime) => r.engine.decide("T1-merge-x0", "reject");
+/** How often the halt and budget watcher looks, in the tests that wait on it. */
+const WATCH = 100;
 const pendingIdle = (dir: string) => new TaskStore(dir).idleWake().map((w) => w.id);
 /** Lets the queue settle and any wake-up it caused go out. */
 const settle = async (r: Runtime) => { await r.engine.pump(); await Bun.sleep(50); };
@@ -1763,7 +1765,7 @@ test("a task the orchestrator dropped itself still makes an idle wake-up that na
 });
 
 test("a halt holds the idle wake-up back, and lifting it sends it", async () => {
-  const { dir, r, a } = await started("balanced", held);
+  const { dir, r, a } = await started("balanced", held, WATCH);
   halt(dir);
   await leave(r);
   await settle(r);
@@ -1784,7 +1786,7 @@ test("a halt holds the idle wake-up back, and lifting it sends it", async () => 
 });
 
 test("work that starts once a halt is lifted discards the idle wake-up", async () => {
-  const { dir, r, a } = await started("balanced", held);
+  const { dir, r, a } = await started("balanced", held, WATCH);
   halt(dir);
   await leave(r);
   await settle(r);
@@ -1798,14 +1800,15 @@ test("work that starts once a halt is lifted discards the idle wake-up", async (
 
 for (const how of ["raised", "reset"]) {
   test(`a spent budget.run holds the idle wake-up back until it's ${how}`, async () => {
-    const { dir, r, a } = await started("balanced", held);
+    const { dir, r, a } = await started("balanced", held, WATCH);
     const store = new TaskStore(dir);
     const budget = (run: number) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ budget: { run } }));
     store.addOrchestratorTokens({ input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 });
     await budget(500);
     await leave(r);
     await settle(r);
-    await Bun.sleep(2100);
+    // Several looks, and none of them wakes it.
+    await Bun.sleep(5 * WATCH);
     expect(a.prompts).toEqual([]);
     expect(pendingIdle(dir)).toEqual(["T1"]);
     if (how === "raised") await budget(5000);
@@ -1872,7 +1875,7 @@ test("a task that ends while Orbit drains for a restart is told by the next Orbi
 });
 
 test("a lifted halt restores its tasks before the queue is looked at again", async () => {
-  const { dir, r } = await started("balanced", held);
+  const { dir, r } = await started("balanced", held, WATCH);
   halt(dir);
   await leave(r);
   await settle(r);
@@ -1886,7 +1889,7 @@ test("a lifted halt restores its tasks before the queue is looked at again", asy
   expect(calls).toEqual(["lifted"]);
 });
 
-/** The halt and budget watcher looks every 2 seconds, so these wait longer than until. */
+/** For what the halt and budget watcher does, which a busy machine can hold up for longer than until waits. */
 async function until2(check: () => unknown) {
   for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(25);
   expect(check()).toBeTruthy();

@@ -10,6 +10,7 @@ import type { SessionOptions } from "../src/acp/session.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 // One test runs a whole task, in a repo with no remote.
@@ -214,7 +215,7 @@ test("orchestrator.agentMcpServers: the personal file wins, and a value that isn
 test("with the setting on, only the orchestrator keeps the agent's own MCP servers", async () => {
   // The temp repo has no remote, so nothing can reach GitHub.
   const repo = await temp(), home = await temp();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  await initRepo(repo);
   await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    advance: auto\n  build:\n    research: {}\n    design: {}\n    implement: {}\n");
   await Bun.write(config(home), JSON.stringify({ orchestrator: { agentMcpServers: true } }));
   const started: SessionOptions[] = [];

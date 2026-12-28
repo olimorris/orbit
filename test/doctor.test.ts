@@ -8,14 +8,12 @@ import { checkAgent } from "../src/acp/capability.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
-import { offline, quickGit } from "./repo.ts";
-
-quickGit();
+import { initRepo, offline } from "./repo.ts";
 
 async function tempRepo(sub = "") {
   const dir = join(await mkdtemp(join(tmpdir(), "orbit-doctor-")), sub);
   await $`mkdir -p ${dir}`.quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   return dir;
 }
 

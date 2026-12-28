@@ -1,6 +1,5 @@
 // A task's lifecycle in a repo with lifecycles: (ADR 0025).
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +14,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { createModel } from "../src/tui/model.ts";
 import { callTool } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -36,7 +36,7 @@ const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {
 
 async function setup(workflow: Workflow = named) {
   const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(repo);
+  await initRepo(repo);
   const store = new TaskStore(repo);
   const engineOn = (w: Workflow) => new Engine(repo, w, store, hangs, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
     { worker: "w", reviewer: "r", spec: "s" }, { workers: 3 });

@@ -15,6 +15,7 @@ import type { SessionMeta } from "../src/supervisor/wire.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 
@@ -81,7 +82,7 @@ const GITHUB = "https://github.com/o/r.git";
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
   await $`git remote add origin ${GITHUB} && git config url.${join(dir, ".git")}.insteadOf ${GITHUB}`.cwd(dir);
   return dir;

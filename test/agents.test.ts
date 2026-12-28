@@ -12,7 +12,7 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { serve } from "../src/commands/serve.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { doctor } from "../src/commands/doctor.ts";
-import { offline } from "./repo.ts";
+import { initRepo, offline } from "./repo.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
@@ -26,7 +26,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo(remote = false) {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   if (remote) {
     const bare = await mkdtemp(join(tmpdir(), "orbit-remote-"));
     await $`git init -q --bare`.cwd(bare);

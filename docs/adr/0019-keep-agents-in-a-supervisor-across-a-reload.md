@@ -152,7 +152,7 @@ The mid-turn kill was checked with a throwaway spike, now only in git history. F
 2. **Supervisor sessions:** hold sessions, answer permissions, buffer, replay, refuse a second client, with fake agents. `src/supervisor/sessions.ts`, `test/supervisor.test.ts`
 3. **Supervisor MCP:** the HTTP listener, open paths, holding and failing calls, with `server.ts` handling a message by path. `src/supervisor/mcp.ts`, `src/mcp/server.ts`, `test/mcp.test.ts`, `test/supervisor-mcp.test.ts`
 4. **Client:** `StartAgent` over the socket, and grants that save to and restore from `meta`. `src/supervisor/client.ts`, `src/tasks/stages.ts`, `test/supervisor-client.test.ts`
-5. **Engine rejoins:** save in-memory step state, take over live sessions, join a running turn. `src/tasks/`, `test/engine.test.ts`, `test/queue.test.ts`
+5. **Engine rejoins:** save in-memory step state, take over live sessions, join a running turn. `src/tasks/`, `test/engine-*.test.ts`, `test/queue-*.test.ts`
 6. **Runtime rejoins:** take over the orchestrator, save its queued messages and news, restore the running turn in the chat. `src/runtime.ts`, `src/tui/model.ts`, `test/runtime.test.ts`
 7. **Switch over:** the supervisor loop, reload without draining turns, failed-start retry, exit 76, SPEC and glossary. `src/supervisor/main.ts`, `src/cli.ts`, `src/reload.ts`, `src/tui/run.tsx`, `src/commands/`, `bin/orbit`, `docs/SPEC.md`, `docs/GLOSSARY.md`, `test/serve.test.ts`
 8. **Restart notice and live check:** hash the supervisor's files, show the notice, then a headless run with Claude and Codex in different roles, reloading mid-turn. `src/supervisor/`, `src/runtime.ts`, `docs/findings.md`

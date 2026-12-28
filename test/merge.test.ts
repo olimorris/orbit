@@ -17,11 +17,9 @@ import * as git from "../src/tasks/git.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
-import { githubOrigin } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { quickGit } from "./repo.ts";
+import { initWithOrigin } from "./repo.ts";
 
-quickGit();
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
@@ -304,10 +302,7 @@ test("gh's check rollup reads as pass, fail and pending", () => {
 async function remoteRepo() {
   const dir = await tmp();
   const remote = await tmp();
-  await $`git init -q --bare -b main`.cwd(remote).quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir).quiet();
-  await githubOrigin(dir, remote);
-  await $`git push -q origin main`.cwd(dir).quiet();
+  await initWithOrigin(dir, remote);
   return dir;
 }
 

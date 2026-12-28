@@ -318,10 +318,19 @@ Also found:
 
 ## Tests and the enclosing repo
 
-- `bun test` used to abort a stopped rebase in the worktree it ran in (T14, T26). Two `overrule` tests (`test/engine.test.ts`, `test/mcp.test.ts`) saved a task with no `worktree`. The overrule opens the PR in the background, so `Engine.merge` ran git with `cwd: undefined`. Bun's `.cwd(undefined)` means the process cwd. There it fetched from origin, ran `git rebase --abort`, tried a rebase of its own, then restored dirty files. Both tests passed.
+- `bun test` used to abort a stopped rebase in the worktree it ran in (T14, T26). Two `overrule` tests (now in `test/engine-review.test.ts` and `test/mcp.test.ts`) saved a task with no `worktree`. The overrule opens the PR in the background, so `Engine.merge` ran git with `cwd: undefined`. Bun's `.cwd(undefined)` means the process cwd. There it fetched from origin, ran `git rebase --abort`, tried a rebase of its own, then restored dirty files. Both tests passed.
 - It only bites in a linked worktree. There `git rev-parse --git-dir` is absolute. In a plain clone it's `.git`, and `join(undefined, ".git")` throws first, so a clone can't reproduce it.
 - The test log goes elsewhere, so `.orbit/state/log.jsonl` shows nothing. `GIT_TRACE2_EVENT=<file> bun test` records every git command and the repo it ran in.
 - Rule for tests: never run git code where the cwd could fall through to the enclosing repo. Give every task that can reach a git step a `worktree` in a repo the test made.
+
+## Test speed
+
+- A full run takes about 100s on a quiet 10-core M1 Pro. It took about 139s before the slowest files were split. Measured on 2026-12-28.
+- `bun test --parallel` spreads files over the cores, but runs the tests inside one file in turn. One long file sets the length of the run, so split it by feature and put its helpers in `test/fixtures/`.
+- Each test file loads its modules afresh. `@opentui/solid/preload` compiled the whole TUI again for each one, about 1.4s of CPU. `test/solid.ts` keeps the compiled files in the temp folder, keyed by their contents.
+- Starting git costs about 5 to 8ms of CPU on a Mac. A full run starts it about 50,000 times, which is over two thirds of the run's CPU. Most of those are Orbit's own calls (9,100 are `rev-parse HEAD`, 7,000 `status`), so a much faster run needs Orbit to call git less.
+- Make a test repo with `initRepo`, `initBare`, `initWithOrigin` or `fromSeed` from `test/repo.ts`. They run git once per file, then copy.
+- The TUI keeps the terminal's palette between tests in a file. Some tests in the old `tui.test.tsx` only passed because an earlier one had set a dark background. A test that needs it calls `darkTerminal()`.
 
 ## Supervisor spike (8 Dec 2026)
 

@@ -317,6 +317,8 @@ export async function startRuntime(opts: {
   agents?: { start?: StartAgent; orchestrator?: StartAgent };
   /** Where the personal config lives. Tests pass a temp directory. */
   home?: string;
+  /** How often to look for a halt, a budget reset and a raised budget.run. Tests look sooner. */
+  watchMs?: number;
   /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Orbit. */
   /** Reads the config options another agent offers, for the /model picker. Tests pass a fake. */
   probe?: (agent: AgentKind) => Promise<Probed>;
@@ -738,7 +740,7 @@ export async function startRuntime(opts: {
     log("tui", now ? "halted" : "halt_lifted");
     if (now) { engine.halt(); helpers?.halt(); note("Halted by orbit halt: agents stopped, nothing starts or merges. Run orbit halt --lift to carry on."); }
     else void engine.lifted();
-  }), 2000);
+  }), opts.watchMs ?? 2000);
 
   // Whether the orchestrator's session has reported its context size, and whether the chat has said it doesn't.
   let sized = false, toldUnsized = false;

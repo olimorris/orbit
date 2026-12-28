@@ -11,12 +11,10 @@ import type { Forge } from "../src/merge/forge.ts";
 import { push, rebasing } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
-import { githubOrigin } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { quickGit } from "./repo.ts";
+import { initWithOrigin } from "./repo.ts";
 
 setDefaultTimeout(60_000);
-quickGit();
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 const tmp = () => mkdtemp(join(tmpdir(), "orbit-br-"));
@@ -32,10 +30,7 @@ type Turn = { cwd: string; text: string };
 async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
   const repo = await tmp();
   const origin = await tmp();
-  await $`git init -q --bare -b main`.cwd(origin).quiet();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
-  await githubOrigin(repo, origin);
-  await push(repo, "main");
+  await initWithOrigin(repo, origin, { track: true });
 
   const turns: Turn[] = [];
   const cards: Card[] = [];

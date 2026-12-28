@@ -14,7 +14,7 @@ import { Moves } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { githubOrigin } from "./fixtures/origin.ts";
+import { initWithOrigin } from "./repo.ts";
 
 // A review bot's failed check, from the merge policy to the worker and back, with a fake forge and fake agents.
 setDefaultTimeout(30_000);
@@ -48,10 +48,7 @@ type Run = {
 /** One task from its brief to where its PR ends up. The forge shows whatever head is on the local origin. */
 async function run(o: Run) {
   const repo = await tmp(), remote = await tmp();
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
-  await $`git init -q --bare -b main`.cwd(remote).quiet();
-  await githubOrigin(repo, remote);
-  await $`git push -q origin main`.cwd(repo).quiet();
+  await initWithOrigin(repo, remote);
   const calls = { merged: [] as string[], reruns: [] as string[][], failures: [] as string[][] };
   const heads: string[] = [];
   const forge: Forge = {

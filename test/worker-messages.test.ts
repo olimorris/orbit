@@ -12,6 +12,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -31,7 +32,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-wm-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   return dir;
 }
 

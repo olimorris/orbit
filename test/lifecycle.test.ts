@@ -12,12 +12,10 @@ import { serveMcp } from "../src/mcp/server.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
-import { quickGit } from "./repo.ts";
+import { initBare, initRepo } from "./repo.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
-quickGit();
-
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 const until = async (f: () => boolean, ms = 20_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
@@ -26,7 +24,7 @@ const forge: Forge = { open: offline, view: offline, required: offline, merge: o
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git ${"commit"} -qm init`.cwd(dir);
+  await initRepo(dir);
   return dir;
 }
 
@@ -298,7 +296,7 @@ const written = `lifecycle:
 test("a written lifecycle: runs one task from spec to the merge gate", async () => {
   const repo = await tempRepo();
   const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
-  await $`git init -q --bare -b main`.cwd(origin).quiet();
+  await initBare(origin);
   await githubOrigin(repo, origin);
   await $`git push -q origin main`.cwd(repo).quiet();
   await Bun.write(join(repo, ".orbit/workflow.yaml"), written);
@@ -407,7 +405,7 @@ lifecycles:
 test("two lifecycles run end to end: a task with no name gets the default, and each merges on its own policy", async () => {
   const repo = await tempRepo();
   const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
-  await $`git init -q --bare -b main`.cwd(origin).quiet();
+  await initBare(origin);
   await githubOrigin(repo, origin);
   await $`git ${"push"} -q origin main`.cwd(repo).quiet();
   await Bun.write(join(repo, ".orbit/workflow.yaml"), twoLifecycles);

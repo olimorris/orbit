@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { autoPrune, describe, prune, prunePlan } from "../src/commands/prune.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { pruneAfterDays } from "../src/config/workflow.ts";
+import { initRepo } from "./repo.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 const OLD = 40;
@@ -17,7 +18,7 @@ const age = (repo: string, id: string, days: number) => {
 
 async function repoWith(tasks: (Partial<Task> & { id: string; age?: number })[]) {
   const repo = mkdtempSync(join(tmpdir(), "orbit-prune-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo).quiet();
+  await initRepo(repo);
   const store = new TaskStore(repo);
   for (const { age: days = OLD, ...t } of tasks) {
     await store.save({ title: "Title " + t.id, stage: "build", status: "done", owned: [], ...t } as Task);

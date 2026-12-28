@@ -15,6 +15,7 @@ import { supervise } from "../src/supervisor/main.ts";
 import { receiver, sender, type ClientMessage, type SupervisorMessage } from "../src/supervisor/wire.ts";
 import { removeTaskTmp } from "../src/tasks/git.ts";
 import { rpc, specMarkdown } from "./fixtures/stage.ts";
+import { initRepo } from "./repo.ts";
 
 setDefaultTimeout(60_000);
 
@@ -23,7 +24,7 @@ const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() 
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(dir);
+  await initRepo(dir);
   // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
   await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(dir);
   return dir;

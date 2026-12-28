@@ -10,14 +10,15 @@ import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, c
 import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
 import { pollUntil } from "./poll.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
+import { initBare, initRepo } from "./repo.ts";
 
 // Every test works in a repo made under the temp dir, never in Orbit's own.
 const dirs: string[] = [];
 async function repo(commit = true) {
   const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
   dirs.push(dir);
-  await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(dir).quiet();
-  if (commit) await $`echo hi > README.md && git add . && git commit -qm init`.cwd(dir).quiet();
+  if (commit) await initRepo(dir);
+  else await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(dir).quiet();
   return dir;
 }
 const path = process.env.PATH;
@@ -429,7 +430,7 @@ test("openPr pushes the branch and returns the PR url gh prints", async () => {
   const dir = await repo();
   const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   dirs.push(remote);
-  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await initBare(remote);
   expect(await hasRemote(dir)).toBe(false);
   await $`git remote add origin ${remote}`.cwd(dir).quiet();
   expect(await hasRemote(dir)).toBe(true);
@@ -461,7 +462,7 @@ async function pushable() {
   const dir = await repo();
   const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
   dirs.push(remote);
-  await $`git init -q --bare -b main`.cwd(remote).quiet();
+  await initBare(remote);
   await $`git remote add origin ${remote}`.cwd(dir).quiet();
   return dir;
 }
