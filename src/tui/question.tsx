@@ -4,8 +4,10 @@ import { wrapAll } from "./dock.ts";
 import { questionRows } from "./model.ts";
 import { colour } from "./theme.ts";
 
-/** The last row of the picker: type your own answer. */
+/** The row after the options: type your own answer. */
 export const OWN = "Write your own…";
+/** The plan question's last row, after that one: close it with no answer. */
+export const DISMISS = "Dismiss question";
 const RECOMMENDED = "  (recommended)";
 /** The marker column, and the `a) ` column after it. */
 const MARK = 2;
@@ -14,7 +16,7 @@ const LETTER = 3;
 /** An open question as the picker draws it: its option rows, which one the recommendation names, and the question without the option lines. */
 export type Asked = { rows: [string, string][]; recommended?: string; body: string };
 
-/** What the user has done to the picker: the highlighted row (the last one is Write your own…) and the words written there. live: it takes keys now. */
+/** What the user has done to the picker: the highlighted row (after the options comes Write your own…, then a plan question's Dismiss question) and the words written there. live: it takes keys now. */
 export type PickView = { at: number; own: string; live: boolean };
 
 /**
@@ -35,8 +37,11 @@ export function askedOf(text: string): Asked | undefined {
 /** The row the picker starts on: the recommended option, else the first. */
 export const startRow = (a: Asked) => Math.max(0, a.rows.findIndex(([k]) => k === a.recommended));
 
+/** The letter of the row at `at`. Undefined past z. */
+const letterAt = (at: number) => (at < 26 ? String.fromCharCode(97 + at) : undefined);
+
 /** The letter of the row you write on: the next one after the options. Undefined once the options use every letter. */
-export const ownLetter = (a: Pick<Asked, "rows">) => (a.rows.length < 26 ? String.fromCharCode(97 + a.rows.length) : undefined);
+export const ownLetter = (a: Pick<Asked, "rows">) => letterAt(a.rows.length);
 
 /** A line of the picker: its marker, its text, and a dim tail. */
 export type PickLine = { mark: string; text: string; tail?: string; on: boolean };
@@ -53,8 +58,8 @@ function chunks(text: string, width: number): string[] {
   return out;
 }
 
-/** The picker's rows as lines that fit `width`: an option's text wraps under itself, with its marker on the first line only. */
-export function pickLines(a: Pick<Asked, "rows" | "recommended">, view: PickView, width: number): PickLine[] {
+/** The picker's rows as lines that fit `width`: an option's text wraps under itself, with its marker on the first line only. dismiss: it ends with the Dismiss question row. */
+export function pickLines(a: Pick<Asked, "rows" | "recommended">, view: PickView, width: number, dismiss = false): PickLine[] {
   const out: PickLine[] = [];
   const room = Math.max(1, width - MARK - LETTER);
   a.rows.forEach(([letter, text], i) => {
@@ -69,18 +74,23 @@ export function pickLines(a: Pick<Asked, "rows" | "recommended">, view: PickView
     }
   });
   const on = view.live && view.at === a.rows.length;
-  const letter = ownLetter(a);
-  const lead = letter ? letter + ") " : "   ";
+  const leadAt = (at: number) => { const letter = letterAt(at); return letter ? letter + ") " : "   "; };
+  const lead = leadAt(a.rows.length);
   if (on) {
     const lines = chunks(view.own, room - 1);
     lines.forEach((l, j) => out.push({ mark: j ? "  " : "› ", text: (j ? "   " : lead) + l + (j === lines.length - 1 ? "▏" : ""), tail: !view.own && j === 0 ? OWN : undefined, on }));
   } else out.push({ mark: "  ", text: lead + OWN, on });
+  if (dismiss) {
+    const at = a.rows.length + 1;
+    const here = view.live && view.at === at;
+    out.push({ mark: here ? "› " : "  ", text: leadAt(at) + DISMISS, on: here });
+  }
   return out;
 }
 
 /** The options as rows, the highlighted one in the Needs you colour and bold. */
-export function QuestionPicker(props: { asked: Asked; view: PickView; width: number }) {
-  const lines = () => pickLines(props.asked, props.view, props.width);
+export function QuestionPicker(props: { asked: Asked; view: PickView; width: number; dismiss?: boolean }) {
+  const lines = () => pickLines(props.asked, props.view, props.width, props.dismiss);
   return (
     <box flexDirection="column" flexShrink={0}>
       <For each={lines()}>

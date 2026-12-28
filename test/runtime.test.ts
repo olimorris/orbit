@@ -14,6 +14,7 @@ import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { halt, lift } from "../src/halt/state.ts";
 import { savePendingChange } from "../src/config/change.ts";
+import { savePendingFiles } from "../src/config/files.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
@@ -917,6 +918,108 @@ test("a config change is written only by a yes, and an answer that adds more wri
     void r.say(answer);
     expect(r.model.state.plan).toBeUndefined();
     expect(existsSync(config)).toBe(writes);
+  }
+});
+
+const DISMISSED = "The user dismissed your plan question without answering it.";
+
+test("dismissing the plan question clears it and what waits on it, writes nothing, and tells only the next turn", async () => {
+  const dir = await repo();
+  const a = agent();
+  const r = await start(dir, undefined, async () => a.session);
+  const outside = join(dir, "outside.txt");
+  r.engine.askPlan("Change the config?", ["Yes, write it", "No, leave it"]);
+  const question = r.model.state.plan!.id;
+  savePendingChange(dir, { file: ".orbit/config.json", content: "{}", question });
+  savePendingFiles(dir, { files: [{ path: outside, real: outside, before: null, content: "x" }], question });
+  const before = r.model.state.items.length;
+  r.dismissQuestion();
+  expect(r.model.state.plan).toBeUndefined();
+  expect(new TaskStore(dir).planQuestion()).toBeUndefined();
+  for (const f of [".orbit/state/config-change.json", ".orbit/state/file-change.json", ".orbit/config.json", "outside.txt"]) expect(existsSync(join(dir, f))).toBe(false);
+  expect(r.model.state.items.slice(before).map((i) => [i.kind, "text" in i && i.text])).toEqual([["notice", "You dismissed the plan question."]]);
+  // A second one finds nothing open.
+  r.dismissQuestion();
+  expect(r.model.state.items.length).toBe(before + 1);
+  await Bun.sleep(50);
+  expect(a.prompts).toEqual([]);
+  expect(r.model.state.busy).toBe(false);
+
+  const one = r.say("hello");
+  await until(() => a.prompts.length === 1);
+  expect(a.prompts[0]).toStartWith(`[Orbit updates]\n- ${DISMISSED}`);
+  for (const part of ["neither a yes nor a no", "Don't ask it again unless they bring it up", "Change the config?\na) Yes, write it\nb) No, leave it"]) expect(a.prompts[0]).toContain(part);
+  expect(a.prompts[0]).toEndWith("\n\nhello");
+  a.end();
+  await one;
+  void r.say("again");
+  await until(() => a.prompts.length === 2);
+  expect(a.prompts[1]).toBe("again");
+  a.end();
+});
+
+test("a dismissed plan question goes with the next wake-up, but a wake-up with no other news sends nothing", async () => {
+  const dir = await repo();
+  const sup = supervisor();
+  const r = await start(dir, sup);
+  void r.say("one");
+  await until(() => sup.prompts.length === 1);
+  // Two wake-ups for one turn's news: the first takes it all, so the second has only the dismissal.
+  r.engine["on"].update?.("T1 stopped.", true);
+  r.engine["on"].update?.("T2 stopped.", true);
+  sup.end();
+  await until(() => sup.prompts.length === 2);
+  r.engine.askPlan("One PR or two?", ["one", "two"]);
+  r.dismissQuestion();
+  sup.end();
+  await r.idle();
+  expect(sup.prompts).toHaveLength(2);
+  r.engine["on"].update?.("T3 stopped.", true);
+  await until(() => sup.prompts.length === 3);
+  expect(sup.prompts[2]).toContain(DISMISSED);
+  expect(sup.prompts[2]).toContain("- T3 stopped.");
+  sup.end();
+});
+
+test("a message queued with the plan question open doesn't say it's still open once you dismiss it", async () => {
+  const sup = supervisor();
+  const r = await start(await repo(), sup);
+  void r.say("one");
+  await until(() => sup.prompts.length === 1);
+  r.engine.askPlan("One PR or two?", ["one", "two"]);
+  void r.say("tell me more");
+  r.dismissQuestion();
+  sup.end();
+  await until(() => sup.prompts.length === 2);
+  expect(sup.prompts[1]).toContain(DISMISSED);
+  expect(sup.prompts[1]).not.toContain("still open");
+  expect(sup.prompts[1]).toEndWith("\n\ntell me more");
+  sup.end();
+});
+
+test("a dismissed plan question stays closed after a reload or a restart, and the next message still tells of it", async () => {
+  for (const how of ["reload", "restart"] as const) {
+    const dir = await repo();
+    const first = await start(dir, supervisor([orchestratorSession]));
+    first.engine.askPlan("One PR or two?", ["one", "two"]);
+    first.dismissQuestion();
+    if (how === "reload") await first.reload();
+    else {
+      const asked = first.restart();
+      expect("done" in asked && (await asked.done)).toBe(true);
+    }
+    first.stop();
+
+    const next = supervisor([orchestratorSession]);
+    const r = await start(dir, next);
+    expect(r.model.state.plan).toBeUndefined();
+    await Bun.sleep(50);
+    expect(next.prompts).toEqual([]);
+    void r.say("b");
+    await until(() => next.prompts.length === 1);
+    expect(next.prompts[0]).toContain(DISMISSED);
+    expect(next.prompts[0]).toEndWith("\n\nb");
+    next.end();
   }
 });
 

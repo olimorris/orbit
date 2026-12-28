@@ -68,7 +68,7 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | What | Where it's kept |
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
-| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the **Queued messages** (see "Your messages to the orchestrator") |
+| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the **Queued messages** and a dismissed plan question's update (see "Your messages to the orchestrator") |
 | What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
@@ -90,7 +90,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
 | The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
-| Your **Queued messages** and the agent's slash commands among them | `orchestrator-queue.json`. As a committed restart stops, `Runtime.stop` leaves only these in it: thread replies, plan answers, `/setup` and news go. A quit deletes the file |
+| Your **Queued messages** and the agent's slash commands among them | `orchestrator-queue.json`. As a committed restart stops, `Runtime.stop` leaves only these and `quiet` news in it: thread replies, plan answers, `/setup` and other news go. A quit deletes the file |
 | Every past orchestrator chat | `.orbit/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new` and `/resume <n>` save the chat they leave first |
 | Every line sent from the chat | `.orbit/state/prompts.jsonl`, one JSON string per line, as typed. That includes `!` and `/` lines, and `/mcp`'s arguments. A line that repeats the newest isn't saved again, and a pasted image or long text is only its placeholder. `orbit reset` leaves it. The demo saves none |
 
@@ -268,6 +268,8 @@ The memory reaches the orchestrator two ways. `startOrchestrator` reads both fil
 When an orchestrator turn ends with its context above `orchestrator.compactAt`, `maybeCompact` in `src/runtime.ts` sends the agent's own `/compact` command as the next turn. An agent that offers no such command gets nothing sent. The chat says so once per session.
 
 `say` in `src/runtime.ts` decides whether a message answers the open plan question. The picker passes `picked`, so its words always answer. A typed message or `orbit say` answers only when `namesOption` (`src/tui/model.ts`) finds an option in it. Ignoring case and outer spaces, that's an option's letter, alone or followed by `)` or `,`, an option's whole text, or `yes` or `no` alone when exactly one option starts with that word. Any other message goes to the orchestrator as usual, with a note that the question is still open, quoting it. The orchestrator's `close_question` calls `engine.closePlan`, which clears the saved question and tells the chat why. It then calls `settlePending` with an empty answer, so a waiting config change or waiting files are cleared and never written.
+
+The picker's `Dismiss question` row calls `dismissQuestion` in `src/runtime.ts` instead. It clears the saved question and what waits on it the same way, and takes the "still open" note off queued messages. It starts no turn. The orchestrator hears from an update marked `quiet`, saved with the other news: it goes with the next turn that has something else to say, and a wake-up with only quiet news sends nothing.
 
 `say` also runs `/setup`, from the TUI and `orbit say` alike. The chat shows `/setup`, and the orchestrator's turn gets the text of `prompts/setup.md` in its place, with the two skill folders filled in from `skillFolders`. It's an ordinary turn in the same conversation, so it queues, survives a reload and leaves an open plan question open. The guidance is in no other turn and not in the session's instructions, so it costs nothing until it's used. Beside the turn, `startSetup` calls `ignoreOrbitFiles`, so `config.json` stays out of git in a repo that never ran `orbit init`. Once there's an orchestrator to run it, it writes `.orbit/state/setup.json`. `isSetUp` (`src/commands/init.ts`) reads that file and compares the two config files with what `init` writes. The runtime calls it at launch and on `/new` and `/clear`, to decide whether the empty chat shows its hint.
 

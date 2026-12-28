@@ -195,7 +195,7 @@ async function pinnable(o: { width?: number; height?: number; text?: string; bef
   model.setPlan({ id: "plan-question-a", text: o.text ?? planText, at: Date.now() });
   const sent: string[] = [];
   const width = o.width ?? 130;
-  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onQuit={() => {}} />, { width, height: o.height ?? 30 });
+  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onDismissQuestion={() => model.closePlan()} onQuit={() => {}} />, { width, height: o.height ?? 30 });
   onTestFinished(() => t.renderer.destroy());
   await settle(t);
   talk("after", o.after ?? 20);
@@ -228,6 +228,19 @@ test("a plan question scrolled out of view is one line at the top of the chat, c
   }
 });
 
+test("dismissing the question from its last row takes the pin away", async () => {
+  const t = await pinnable();
+  await t.scrollTo(Infinity);
+  expect(t.pin()).toBe(PIN);
+  for (let i = 0; i < 4; i++) t.mockInput.pressArrow("down");
+  await t.settled();
+  t.mockInput.pressEnter();
+  await t.settled();
+  expect(t.sent).toEqual([]);
+  expect(t.model.state.plan).toBeUndefined();
+  expect(t.pin()).not.toContain("◆");
+});
+
 test("the pin comes and goes at the question's edge, and moves no chat line", async () => {
   const t = await pinnable({ before: 20 });
   await t.scrollTo(Infinity);
@@ -239,7 +252,7 @@ test("the pin comes and goes at the question's edge, and moves no chat line", as
   // Its last row is the chat's top row, then its first row is the chat's last.
   await t.scrollTo(end - 1);
   expect(t.pin()).not.toContain("◆");
-  expect(t.pin()).toContain("Write your own…");
+  expect(t.pin()).toContain("Dismiss question");
   const seen = t.chatRows();
   await t.scrollTo(end);
   expect(t.pin()).toBe(PIN);

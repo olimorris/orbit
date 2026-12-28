@@ -167,9 +167,11 @@ const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["
 type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean; typed?: string; shell?: string; plan?: string; closed?: boolean };
 /** A chat message's prompt: the shell commands run before it, your words, and the plan question they leave open. */
 const messagePrompt = (typed: string, shell?: string, plan?: string) => withShellOutput(shell ?? "", typed)
-  + (plan ? `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${plan}` : "");
-/** helper: the record of the helper it tells the outcome of. */
-type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string };
+  + (plan ? stillOpen(plan) : "");
+/** The note that a message leaves the plan question open. */
+const stillOpen = (plan: string) => `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${plan}`;
+/** helper: the record of the helper it tells the outcome of. quiet: it goes with the next turn that has something else to say, and never starts one. */
+type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string; quiet?: boolean };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
 type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string; /** The turn is a compact: its text and tools stay out of the chat. */ compact?: boolean } };
 
@@ -566,8 +568,8 @@ export async function startRuntime(opts: {
       let end = inFlight.begin("turn");
       try {
         if (reloading) return "";
+        if (!queued.text && updates.every((u) => u.quiet) && !store.idleWake().length) { leave(); save(); return ""; }
         const news = command ? [] : updates.splice(0);
-        if (!queued.text && news.length === 0 && !store.idleWake().length) { leave(); save(); return ""; }
         taken = news;
         await ready;
         /** Whether a reload has begun. The next runtime sends the turn, since this one no longer waits for it to end. */
@@ -598,7 +600,7 @@ export async function startRuntime(opts: {
         const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await movesOf(u.task) : "")));
         if (handedOn()) return "";
         // An idle wake-up another prompt has given already, or work has started since.
-        if (!queued.text && !lines.length && !idle.length) { leave(); save(); return ""; }
+        if (!queued.text && !idle.length && news.every((u) => u.quiet)) { updates.unshift(...news); leave(); save(); return ""; }
         if (idle.length) {
           lines.push(idleText(idle, !!store.planQuestion()));
           store.dropIdleWake(idle);
@@ -625,7 +627,7 @@ export async function startRuntime(opts: {
         // A failed prompt is already in the debug log. The turn just ends.
         metered = false;
         let ended = false;
-        await orchestrator.prompt(remind + header + (queued.text ?? where + wakeUp(news, idle)), queued.images, { command })
+        await orchestrator.prompt(remind + header + (queued.text ?? where + wakeUp(news.filter((u) => !u.quiet), idle)), queued.images, { command })
           // A slash command may run no model, so it has no tokens to report.
           .then(() => { ended = true; if (memory !== undefined) memoryGiven = memory; return metered || command ? undefined : engine.unmetered(settings.orchestrator.agent, "run"); }, warnLimit);
         // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
@@ -656,7 +658,7 @@ export async function startRuntime(opts: {
     queue = rejoined.promise.then(() => { try { compacting = false; return endTurn(); } finally { pending--; checkIdle(); } });
   }
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
-  if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.length)) setBusy(true);
+  if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.some((n) => !n.quiet))) setBusy(true);
   for (const q of saved.turns) void turn(q);
   const noImages = () => note(`The orchestrator (${agentName(settings.orchestrator)}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Orbit's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
@@ -977,6 +979,26 @@ export async function startRuntime(opts: {
     setBusy(true);
     closeQueued();
     return turn({ text: model.withShell(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`), images });
+  };
+
+  /** Closes the plan question with no answer, from the picker's last row. It starts no turn: the orchestrator hears in its next one. */
+  const dismissQuestion = () => {
+    const open = model.state.plan;
+    if (!open) return;
+    // Nothing would tell the next orchestrator, so the question stays open.
+    if (reloading && !supervisor) { note("Orbit is reloading, so the question is still open. Dismiss it again once it's back."); return; }
+    model.closePlan();
+    log("engine", "plan_dismissed", { message: open.id });
+    if (!opts.demo) {
+      engine.planAnswered();
+      // An empty answer is never a yes, so this only clears what was waiting.
+      settlePending(opts.cwd, open.id, "", home);
+    }
+    // A message that's still queued was sent with the question open.
+    for (const q of waiting) { q.text = q.text?.replace(stillOpen(open.text), ""); q.plan = undefined; }
+    updates.push({ quiet: true, text: `The user dismissed your plan question without answering it. That's neither a yes nor a no, and nothing waiting on it was written. Don't ask it again unless they bring it up. The question:\n${open.text}` });
+    save();
+    note("You dismissed the plan question.");
   };
 
   /** What the orchestrator gets for /setup: prompts/setup.md, with the folders skills load from. */
@@ -1353,6 +1375,7 @@ export async function startRuntime(opts: {
     /** Sets what runs when a merge changes Orbit's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
     say,
+    dismissQuestion,
     /** Switches a task at spec to another lifecycle, for the s key and for `orbit lifecycle` alike. Throws with why when it can't. */
     async switchLifecycle(taskId: string, name: string) {
       if (opts.demo) throw new Error("The demo can't switch a lifecycle.");
@@ -1484,10 +1507,11 @@ export async function startRuntime(opts: {
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
       if (!(supervisor && reloading)) { engine.closeAll(); helpers?.closeAll(); orchestrator?.close(); }
       if (supervisor && !reloading) {
-        // A restart keeps the messages and commands still queued in the chat. A quit keeps nothing.
+        // A restart keeps the messages and commands still queued in the chat, and quiet news: the session it resumes still takes a dismissed question as open. A quit keeps nothing.
         const kept = restarting?.committed ? waiting.filter((q) => q.typed !== undefined) : [];
+        const news = restarting?.committed ? [...taken, ...updates].filter((u) => u.quiet) : [];
         try {
-          if (kept.length) writeState(queueFile(opts.cwd), { turns: kept, news: [] } satisfies Saved);
+          if (kept.length || news.length) writeState(queueFile(opts.cwd), { turns: kept, news } satisfies Saved);
           else rmSync(queueFile(opts.cwd), { force: true });
         } catch (e) { logError("engine", "save_orchestrator_queue", e); }
       }

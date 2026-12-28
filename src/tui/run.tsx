@@ -205,6 +205,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onLifecycle={(taskId, name) => void rt.switchLifecycle(taskId, name).catch((e) => model.notice(e instanceof Error ? e.message : String(e), "bad"))}
       onReply={(taskId, text, images) => void rt.userReply(taskId, text, images)}
       onSubmit={(text, images, picked) => void rt.say(text, images, picked)}
+      onDismissQuestion={() => rt.dismissQuestion()}
     />
   ), renderer);
 }

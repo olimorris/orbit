@@ -47,7 +47,7 @@ const REVIEWS = [..."/review", "RETURN"];
 
 export const views: Record<string, { setup?: (m: ReturnType<typeof createModel>) => void; press?: string | string[]; height?: number; /** Wheel steps up the thread before the frame is read. */ scroll?: number }> = {
   // Taller than the rest, for the log block, whose lines wrap, and the two running helpers at its end.
-  chat: { height: 70 },
+  chat: { height: 71 },
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
   // The heavy demo's plan question, whose first line and options are longer than the pane.
