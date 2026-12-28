@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-Hand a coding agent a long job and it decides for itself when it's done. You find out how it went when you read the diff. Orbit is for developers who want code to check an agent's work before it moves on.
+Coding agents can build your roadmap, but you still have to babysit them. Give Orbit your roadmap. It takes each task from spec to merge, through the stages you define, with the agent you pick for each. Code decides when a task moves on, not the agent.
 
 <p align="center">
   <picture>
@@ -20,10 +20,10 @@ Hand a coding agent a long job and it decides for itself when it's done. You fin
 
 - :factory: Drives every task from spec to merge
 - :vertical_traffic_light: Moves a task on only when checks run by code pass
-- :robot: Mixes agents over the [Agent Client Protocol](https://agentclientprotocol.com) - build with Claude, design with Codex, review with Antigravity
+- :robot: Mixes agents over the [Agent Client Protocol](https://agentclientprotocol.com) - build with Claude and review with Antigravity, or use Codex at any stage
 - :lock: Keeps each worker to the paths it owns
 - :raising_hand: Brings you the decisions that need you
-- :jigsaw: Lets each repo set its own stages, reviewers, and merge rules
+- :jigsaw: Lets each repo set its own stages, reviewers, and merge rules, for a solo project or a team
 
 ## :package: Installation
 
