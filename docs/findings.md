@@ -325,9 +325,10 @@ Also found:
 
 ## Test speed
 
+- A full run takes about 100s on a quiet 10-core M1 Pro. It took about 139s before the slowest files were split. Measured on 2026-12-28.
 - `bun test --parallel` spreads files over the cores, but runs the tests inside one file in turn. One long file sets the length of the run, so split it by feature and put its helpers in `test/fixtures/`.
 - Each test file loads its modules afresh. `@opentui/solid/preload` compiled the whole TUI again for each one, about 1.4s of CPU. `test/solid.ts` keeps the compiled files in the temp folder, keyed by their contents.
-- Starting git costs about 5 to 8ms of CPU on a Mac. A full run starts it about 50,000 times, which is over two thirds of the run's CPU. Most of those are Orbit's own calls (9,100 are `rev-parse HEAD`, 7,000 `status`), so a much faster run needs Orbit to call git less. Measured on 2026-12-28.
+- Starting git costs about 5 to 8ms of CPU on a Mac. A full run starts it about 50,000 times, which is over two thirds of the run's CPU. Most of those are Orbit's own calls (9,100 are `rev-parse HEAD`, 7,000 `status`), so a much faster run needs Orbit to call git less.
 - Make a test repo with `initRepo`, `initBare`, `initWithOrigin` or `fromSeed` from `test/repo.ts`. They run git once per file, then copy.
 - The TUI keeps the terminal's palette between tests in a file. Some tests in the old `tui.test.tsx` only passed because an earlier one had set a dark background. A test that needs it calls `darkTerminal()`.
 
