@@ -61,6 +61,8 @@ export type ProveInput = {
   task: { id: string; title: string; type?: string; scope?: string };
   /** The task's worktree: where the branch side runs. */
   worktree: string;
+  /** The commit to prove: the worktree's HEAD. */
+  head: string;
   base: string;
   /** Runs f in a clean checkout of the base commit, set up like any worktree. */
   onBase: <T>(f: (path: string) => Promise<T>) => Promise<T>;
@@ -86,7 +88,7 @@ export async function changedTests(worktree: string, base: string, head: string,
  * type skips it. One with no tests fails.
  */
 export async function prove(o: ProveInput): Promise<ProofResult> {
-  const head = (await $`git rev-parse HEAD`.cwd(o.worktree).quiet().text()).trim();
+  const { head } = o;
   const type = taskType(o.task, o.commits);
   const result = (status: ProofResult["status"], files: ProofFile[], reason?: string): ProofResult =>
     ({ status, head, base: o.base, type, files, ...(reason ? { reason } : {}), at: (o.now?.() ?? new Date()).toISOString() });

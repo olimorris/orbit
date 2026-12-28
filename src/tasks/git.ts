@@ -27,6 +27,23 @@ export function reason(output: string): string {
   return lines.find((l) => l.startsWith("! ") || /^(error|fatal):/.test(l)) ?? lines.at(-1) ?? "no output";
 }
 
+/** A folder's git folders: its own, and the one all the repo's worktrees share. */
+type GitDirs = { own: string; shared: string };
+const gitDirsOf = new Map<string, GitDirs>();
+
+/**
+ * Where git keeps a checkout's data. That stays put while the checkout is there, so git is asked once for each folder,
+ * and again once either has gone. Throws outside a repo.
+ */
+async function gitDirs(cwd: string): Promise<GitDirs> {
+  const had = gitDirsOf.get(cwd);
+  if (had && existsSync(join(cwd, ".git")) && existsSync(join(had.own, "HEAD"))) return had;
+  const [own, shared] = (await $`git rev-parse --git-dir --git-common-dir`.cwd(cwd).quiet().text()).split("\n");
+  const found = { own: resolve(cwd, own!), shared: realpathSync(resolve(cwd, shared!)) };
+  gitDirsOf.set(cwd, found);
+  return found;
+}
+
 const queues = new Map<string, Promise<unknown>>();
 
 /**
@@ -34,8 +51,7 @@ const queues = new Map<string, Promise<unknown>>();
  * worktree another command is half-way through adding. cwd may be the repo or any of its worktrees.
  */
 async function oneAtATime<T>(cwd: string, run: () => PromiseLike<T>): Promise<T> {
-  const r = await $`git rev-parse --git-common-dir`.cwd(cwd).quiet().nothrow();
-  const key = r.exitCode === 0 ? realpathSync(resolve(cwd, r.text().trim())) : cwd;
+  const key = await gitDirs(cwd).then((d) => d.shared, () => cwd);
   const next = (queues.get(key) ?? Promise.resolve()).then(run, run);
   queues.set(key, next);
   return next;
@@ -52,10 +68,9 @@ export function slug(s: string) {
 
 /** Keeps .orbit/state/, .orbit/config.json and .orbit/memory.md out of git through .git/info/exclude, each line once, without touching a committed file. Returns false when the folder isn't a git repo. */
 export async function ignoreOrbitFiles(repo: string): Promise<boolean> {
-  const r = await $`git rev-parse --git-path info/exclude`.cwd(repo).quiet().nothrow();
-  if (r.exitCode !== 0) return false;
-  const exclude = r.text().trim();
-  const path = exclude.startsWith("/") ? exclude : join(repo, exclude);
+  const dirs = await gitDirs(repo).catch(() => undefined);
+  if (!dirs) return false;
+  const path = join(dirs.shared, "info/exclude");
   const f = Bun.file(path);
   let text = (await f.exists()) ? await f.text() : "";
   const have = text.split("\n");
@@ -66,24 +81,31 @@ export async function ignoreOrbitFiles(repo: string): Promise<boolean> {
   return true;
 }
 
+/** Which of these names git can resolve to an object, asked in one call. None outside a repo. */
+async function known(cwd: string, names: string[]): Promise<string[]> {
+  const r = await $`git cat-file --batch-check < ${Buffer.from(names.join("\n") + "\n")}`.cwd(cwd).quiet().nothrow();
+  // One line for each name, in order: "<sha> <type> <size>", or "<name> missing".
+  const lines = r.stdout.toString().split("\n");
+  return names.filter((_, i) => /^[0-9a-f]+ \w+ \d+$/.test(lines[i] ?? ""));
+}
+
 /** True when git has a branch of that name here or on origin. */
-async function branchTaken(repo: string, name: string): Promise<boolean> {
-  for (const ref of [`refs/heads/${name}`, `refs/remotes/origin/${name}`]) {
-    if ((await $`git rev-parse --verify --quiet ${ref}`.cwd(repo).quiet().nothrow()).exitCode === 0) return true;
-  }
-  if (!(await hasRemote(repo))) return false;
+async function branchTaken(repo: string, name: string, remote: boolean): Promise<boolean> {
+  if ((await known(repo, [`refs/heads/${name}`, `refs/remotes/origin/${name}`])).length) return true;
+  if (!remote) return false;
   const r = await logged(repo, `git ls-remote --heads origin ${name}`, $`git ls-remote --heads origin ${name}`.cwd(repo).quiet().nothrow());
   return r.exitCode === 0 && r.stdout.toString().trim() !== "";
 }
 
 /**
  * The branch name, or the first free one with -2, -3 and so on. Task IDs start again at T1 in a fresh state folder,
- * so an old run's branch can still be on GitHub with other commits, and pushing to it is rejected.
+ * so an old run's branch can still be on GitHub with other commits, and pushing to it is rejected. remote: whether the
+ * repo has one to ask.
  */
-export async function freeBranch(repo: string, name: string): Promise<string> {
+export async function freeBranch(repo: string, name: string, remote: boolean): Promise<string> {
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? name : `${name}-${n}`;
-    if (!(await branchTaken(repo, candidate))) return candidate;
+    if (!(await branchTaken(repo, candidate, remote))) return candidate;
   }
 }
 
@@ -92,9 +114,8 @@ export async function freeBranch(repo: string, name: string): Promise<string> {
  * every merge. Local HEAD when there's no remote or the fetch fails. The local branch never moves.
  * missed is set when the fetch failed: the base branch, if known, and the local branch (or commit) used instead.
  */
-async function freshBase(repo: string): Promise<{ start: string; missed?: { base?: string; from: string } }> {
+async function freshBase(repo: string, remote: boolean): Promise<{ start: string; missed?: { base?: string; from: string } }> {
   let branch: string | undefined;
-  const remote = await hasRemote(repo);
   if (remote) {
     branch = await defaultBranch(repo).catch(() => undefined);
     // A commit, not origin/<branch>, so git doesn't make the base branch the task branch's upstream.
@@ -113,9 +134,10 @@ async function freshBase(repo: string): Promise<{ start: string; missed?: { base
 export async function addWorktree(repo: string, id: string, title: string, from: string[] = []) {
   if (!(await headSha(repo))) throw new Error("The repo has no commits yet. Commit once, then try again.");
   await ignoreOrbitFiles(repo);
-  const branch = await freeBranch(repo, `orbit/${id.toLowerCase()}-${slug(title)}`);
+  const remote = await hasRemote(repo);
+  const branch = await freeBranch(repo, `orbit/${id.toLowerCase()}-${slug(title)}`, remote);
   const path = join(repo, ".orbit/state/worktrees", id);
-  const { start, missed } = from[0] ? { start: from[0], missed: undefined } : await freshBase(repo);
+  const { start, missed } = from[0] ? { start: from[0], missed: undefined } : await freshBase(repo, remote);
   await logged(repo, `git worktree add -b ${branch} ${path} ${start}`, oneAtATime(repo, () => $`git worktree add -b ${branch} ${path} ${start}`.cwd(repo).quiet()));
   for (const other of from.slice(1)) {
     const m = await logged(path, `git merge --no-edit ${other}`, $`git merge --no-edit ${other}`.cwd(path).quiet().nothrow());
@@ -209,6 +231,30 @@ export async function dirtyFiles(worktree: string): Promise<string[]> {
   return files;
 }
 
+/**
+ * headSha and dirtyFiles in one git call, for a caller that needs both at the same moment. head is undefined in a repo
+ * with no commits.
+ */
+export async function headAndDirty(worktree: string): Promise<{ head?: string; dirty: string[] }> {
+  // --no-ahead-behind saves git from counting the commits between the branch and its upstream, which nothing reads.
+  const out = (await $`git status --porcelain=v2 --branch --no-ahead-behind -z -uall`.cwd(worktree).quiet().text()).split("\0");
+  // How many fields come before the path: 1 is a changed file, 2 a rename or copy, u a conflict and ? an untracked file.
+  const before: Record<string, number> = { "1": 8, "2": 9, u: 10, "?": 1 };
+  let head: string | undefined;
+  const dirty: string[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const fields = out[i]!.split(" ");
+    // "(initial)" in a repo with no commits.
+    if (fields[0] === "#" && fields[1] === "branch.oid" && fields[2] !== "(initial)") head = fields[2];
+    const skip = before[fields[0]!];
+    if (!skip) continue;
+    dirty.push(fields.slice(skip).join(" "));
+    // A rename or copy is followed by the path it came from.
+    if (fields[0] === "2") dirty.push(out[++i]!);
+  }
+  return { head, dirty };
+}
+
 /** Files changed in the worktree but not staged, untracked ones too. */
 export async function unstagedFiles(worktree: string): Promise<string[]> {
   const changed = await $`git diff --name-only -z`.cwd(worktree).quiet().text();
@@ -234,7 +280,7 @@ export async function revertPaths(worktree: string, files: string[]): Promise<vo
 
 /** Where the branch is on origin: its commit, "" when it isn't there, or undefined when there's no remote or git can't reach it. */
 export async function remoteHead(worktree: string, branch: string): Promise<string | undefined> {
-  if (!(await hasRemote(worktree))) return undefined;
+  // With no remote this fails, so there's no need to ask for the remotes first.
   const r = await logged(worktree, `git ls-remote --heads origin ${branch}`, $`git ls-remote --heads origin ${branch}`.cwd(worktree).quiet().nothrow());
   return r.exitCode === 0 ? r.stdout.toString().trim().split(/\s+/)[0] ?? "" : undefined;
 }
@@ -259,9 +305,13 @@ export async function commitFiles(worktree: string, files: string[], message: st
   if (gone.length) await logged(worktree, "git rm", $`git rm -q -r --cached --ignore-unmatch -- ${gone}`.cwd(worktree).quiet());
   const index = async () => (await $`git diff --cached --name-only --no-renames -z`.cwd(worktree).quiet().text()).split("\0").filter(Boolean);
   // Something else may have staged more, such as a setup command or the worker's `git add -A`.
-  const others = (await index()).filter((f) => !files.some((g) => covers(g, f)));
-  if (others.length) await logged(worktree, "git reset", $`git reset -q -- ${others}`.cwd(worktree).quiet().nothrow());
-  if (!(await index()).length) return false;
+  let staged = await index();
+  const others = staged.filter((f) => !files.some((g) => covers(g, f)));
+  if (others.length) {
+    await logged(worktree, "git reset", $`git reset -q -- ${others}`.cwd(worktree).quiet().nothrow());
+    staged = await index();
+  }
+  if (!staged.length) return false;
   await logged(worktree, `git commit -m ${message}`, $`git commit -q -m ${message}`.cwd(worktree).quiet());
   return true;
 }
@@ -504,8 +554,9 @@ export async function scratchOrigin(repo: string): Promise<boolean> {
 export async function originProblem(repo: string): Promise<{ problem: string; fix: string } | undefined> {
   const url = (await $`git config --get remote.origin.url`.cwd(repo).quiet().nothrow()).stdout.toString().trim();
   if (!url) return { problem: "This repo has no remote named origin.", fix: "Add one with `git remote add origin https://github.com/<owner>/<repo>.git`." };
+  if (ON_GITHUB.test(url)) return undefined;
   const used = (await $`git remote get-url origin`.cwd(repo).quiet().nothrow()).stdout.toString().trim();
-  if (ON_GITHUB.test(url) || ON_GITHUB.test(used)) return undefined;
+  if (ON_GITHUB.test(used)) return undefined;
   if (await scratchOrigin(repo)) return undefined;
   return { problem: "The remote origin isn't on GitHub.", fix: "Point it at GitHub with `git remote set-url origin https://github.com/<owner>/<repo>.git`." };
 }
@@ -569,8 +620,7 @@ export async function commitsSince(worktree: string, reviewed: string, branch: s
     await logged(worktree, `git fetch --refmap= origin ${branch}`, oneAtATime(worktree, () => $`git fetch -q --refmap= origin ${branch}`.cwd(worktree).quiet().nothrow()));
     if ((await $`git merge-base --is-ancestor ${branch} ${pushed}`.cwd(worktree).quiet().nothrow()).exitCode === 0) tip = pushed;
   }
-  const not: string[] = [];
-  for (const b of bases) if ((await $`git rev-parse -q --verify ${b + "^{commit}"}`.cwd(worktree).quiet().nothrow()).exitCode === 0) not.push("^" + b);
+  const not = (await known(worktree, bases.map((b) => b + "^{commit}"))).map((b) => "^" + b);
   const range = `${reviewed}...${tip}`;
   const r = await logged(worktree, `git log --cherry-pick --right-only ${range}`, $`git log --no-merges --cherry-pick --right-only --topo-order --reverse --format=${"%h %s"} ${range} ${not} --`.cwd(worktree).quiet().nothrow());
   return r.exitCode === 0 ? r.text().split("\n").filter(Boolean) : undefined;
@@ -584,6 +634,12 @@ export async function fetchBranch(cwd: string, branch: string): Promise<boolean>
 
 export async function revParse(cwd: string, ref: string): Promise<string> {
   return (await $`git rev-parse ${ref}`.cwd(cwd).quiet().text()).trim();
+}
+
+/** Whether two refs are at one commit. Throws when either isn't there. */
+export async function sameCommit(cwd: string, a: string, b: string): Promise<boolean> {
+  const [atA, atB] = (await $`git rev-parse ${a} ${b}`.cwd(cwd).quiet().text()).trim().split("\n");
+  return atA === atB;
 }
 
 /** The checked-out branch, or undefined when HEAD is detached. */
@@ -616,6 +672,7 @@ export async function fastForward(cwd: string, base: string): Promise<FastForwar
   const r = await logged(cwd, `git merge --ff-only origin/${base}`, $`git merge -q --ff-only --no-autostash --no-overwrite-ignore ${onto}`.cwd(cwd).quiet().nothrow());
   if (r.exitCode !== 0) return { skipped: "merge failed", error: reason(r.stderr.toString() + r.stdout.toString()) };
   const to = await revParse(cwd, "HEAD");
+  if (to === from) return { from, to, files: [], renames: [] };
   const files = (await $`git diff --name-only --no-renames -z ${from} ${to}`.cwd(cwd).quiet().text()).split("\0").filter(Boolean);
   const raw = (await $`git diff --name-status -M --diff-filter=R -z ${from} ${to}`.cwd(cwd).quiet().nothrow().text()).split("\0").filter(Boolean);
   const renames: Rename[] = [];
@@ -765,13 +822,22 @@ async function conflicted(cwd: string): Promise<string[]> {
 
 /** Whether a rebase is stopped part way, such as after Orbit closed during one. */
 export async function rebasing(cwd: string): Promise<boolean> {
-  const dir = (await $`git rev-parse --git-dir`.cwd(cwd).quiet().text()).trim();
-  const abs = dir.startsWith("/") ? dir : join(cwd, dir);
-  return (await Bun.file(join(abs, "rebase-merge/head-name")).exists()) || (await Bun.file(join(abs, "rebase-apply/head-name")).exists());
+  const { own } = await gitDirs(cwd);
+  return (await Bun.file(join(own, "rebase-merge/head-name")).exists()) || (await Bun.file(join(own, "rebase-apply/head-name")).exists());
 }
 
 export async function rebaseAbort(cwd: string): Promise<void> {
   if (await rebasing(cwd)) await logged(cwd, "git rebase --abort", $`git rebase --abort`.cwd(cwd).quiet().nothrow());
+}
+
+/**
+ * Whether the branch already sits on `onto` with no merge since. Then git would replay nothing: it calls such a branch up
+ * to date.
+ */
+export async function sitsOn(cwd: string, onto: string): Promise<boolean> {
+  // One line for each commit only one side has: < for one the branch lacks, > for its own, then the parents.
+  const r = await $`git rev-list --left-right --parents ${onto}...HEAD`.cwd(cwd).quiet().nothrow();
+  return r.exitCode === 0 && r.stdout.toString().split("\n").filter(Boolean).every((l) => l.startsWith(">") && l.split(" ").length === 2);
 }
 
 /**
@@ -808,19 +874,21 @@ export async function rebaseContinue(cwd: string, files: string[]): Promise<{ co
 
 /**
  * Throws when a worker's turn moved the branch or pushed it. Orbit makes every commit and push, so a session that did
- * is out of bounds, and the task blocks.
+ * is out of bounds, and the task blocks. Returns the uncommitted files, for the owned-paths check that comes next: origin
+ * is asked first, since it can be slow, so they're as they are now.
  */
-export async function unmoved(worktree: string, branch: string, before: { head?: string; pushed?: string }, task?: string) {
-  const head = await headSha(worktree);
+export async function unmoved(worktree: string, branch: string, before: { head?: string; pushed?: string }, task?: string): Promise<string[]> {
+  const pushed = await remoteHead(worktree, branch);
+  const { head, dirty } = await headAndDirty(worktree);
   if (before.head && head && head !== before.head) {
     log("engine", "head_moved", { from: before.head, to: head }, task);
     throw new Error(`The worker moved the branch ${branch} from ${before.head.slice(0, 7)} to ${head.slice(0, 7)}. Only Orbit commits. Look at the branch in ${worktree}, then retry.`);
   }
-  const pushed = await remoteHead(worktree, branch);
   if (before.pushed !== undefined && pushed !== undefined && pushed !== before.pushed) {
     log("engine", "pushed_by_agent", { from: before.pushed, to: pushed }, task);
     throw new Error(`The worker pushed ${branch} to the remote. Only Orbit pushes. Check the remote branch, then retry.`);
   }
+  return dirty;
 }
 
 /** Files that still hold conflict markers. */

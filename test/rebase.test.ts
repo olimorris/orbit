@@ -89,6 +89,23 @@ test("a clean rebase replays the task's commits onto origin's branch, with no wo
   expect(await h.rebase.unchecked(h.task)).toEqual([]);
 });
 
+test("with origin's branch still at the task's base, the branch and its uncommitted files stay as they are", async () => {
+  const h = await setup();
+  await h.mine("a.txt", "mine\n");
+  await Bun.write(join(h.wt, "README.md"), "edited\n");
+  const head = await h.head(), base = h.task.base;
+  expect(await h.rebase.onto(h.task, "main")).toBe(true);
+  expect(await h.head()).toBe(head);
+  expect(h.task.base).toBe(base);
+  expect(await h.read("README.md")).toBe("edited\n");
+  expect(h.turns).toEqual([]);
+  // Origin's branch is read again each time, so a commit that lands later is seen.
+  await h.theirs("b.txt", "theirs\n");
+  expect(await h.rebase.onto(h.task, "main")).toBe(true);
+  expect(await h.log()).toEqual(["mine", "theirs", "init"]);
+  expect(await h.read("README.md")).toBe("edited\n");
+});
+
 test("a conflict goes to the worker, the rebase carries on, and the checks run once it's resolved", async () => {
   const h = await setup({ worker: resolves });
   await h.mine("a.txt", "mine\n");
@@ -143,6 +160,33 @@ test("a file resolved outside the owned paths is reported, and the next commit m
   await h.rebase.commit(h.task);
   expect(await $`git show HEAD:README.md`.cwd(h.wt).text()).toBe("later\n");
   expect(await git.dirtyFiles(h.wt)).toEqual(["c.txt"]);
+});
+
+test("in a conflict turn, what was already uncommitted stays and what the worker changes elsewhere is put back", async () => {
+  const h = await setup({ worker: async (wt, turn) => {
+    await resolves(wt, turn);
+    await Bun.write(join(wt, "new folder/not mine.txt"), "x\n");
+  } });
+  await h.mine("a.txt", "mine\n");
+  await h.theirs("a.txt", "theirs\n");
+  await Bun.write(join(h.wt, "from setup.txt"), "setup\n");
+  expect(await h.rebase.onto(h.task, "main")).toBe(true);
+  expect(h.turns[0]!.flow).toMatchObject({ dirty: expect.arrayContaining(["a.txt", "from setup.txt"]) });
+  expect(await git.dirtyFiles(h.wt)).toEqual(["from setup.txt"]);
+});
+
+test("a worker that commits or pushes in a conflict turn fails the rebase, and the branch stays as it was", async () => {
+  const commits: Worker = async (wt, turn) => { await resolves(wt, turn); await $`git add a.txt && git commit -qm sneaky`.cwd(wt).quiet(); };
+  const pushes: Worker = async (wt, turn) => { await resolves(wt, turn); await $`git push -q origin HEAD:refs/heads/orbit/t1`.cwd(wt).quiet(); };
+  for (const [worker, why] of [[commits, "The worker moved the branch orbit/t1"], [pushes, "The worker pushed orbit/t1"]] as const) {
+    const h = await setup({ worker });
+    await h.mine("a.txt", "mine\n");
+    await h.theirs("a.txt", "theirs\n");
+    const before = await h.head();
+    await expect(h.rebase.onto(h.task, "main")).rejects.toThrow(why);
+    expect(await git.rebasing(h.wt)).toBe(false);
+    expect(await h.head()).toBe(before);
+  }
 });
 
 test("a branch whose origin copy has commits the task lacks isn't rebased or pushed", async () => {

@@ -28,11 +28,13 @@ async function scratch(base: Record<string, string>, head: Record<string, string
   return { repo, baseSha };
 }
 
+const headOf = async (repo: string) => (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
+
 async function proveIn(s: { repo: string; baseSha: string }, o: { type?: string; exempt?: string[]; minutes?: number } = {}) {
   const dir = await temp();
   return prove({
     config: { ...config, exempt: o.exempt ?? [] }, commits: git.conventional, task: { id: "T1", title: "Add sub", type: o.type ?? "feat" },
-    worktree: s.repo, base: s.baseSha,
+    worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
     onBase: (f) => git.withCheckout(s.repo, join(dir, "base"), s.baseSha, () => f(join(dir, "base"))),
     run: (cwd, cmd) => git.runCheck(cwd, cmd, undefined, o.minutes),
   });
@@ -143,7 +145,7 @@ test("an exempt task's tests aren't run", async () => {
   const s = await scratch({ "src/lib.ts": lib }, { "test/x.test.ts": "throw new Error('never')" });
   let ran = 0;
   const r = await prove({
-    config: { ...config, exempt: ["docs"] }, commits: git.conventional, task: { id: "T1", title: "Add notes", type: "docs" }, worktree: s.repo, base: s.baseSha,
+    config: { ...config, exempt: ["docs"] }, commits: git.conventional, task: { id: "T1", title: "Add notes", type: "docs" }, worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
     onBase: async () => { ran++; throw new Error("no checkout"); }, run: async () => { ran++; return { ok: true, output: "" }; },
   });
   expect(r.status).toBe("exempt");
