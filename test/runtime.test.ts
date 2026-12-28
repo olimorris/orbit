@@ -7,8 +7,7 @@ import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { fingerprint, startRuntime, type Runtime } from "../src/runtime.ts";
 import { createServer } from "../src/mcp/server.ts";
-import { UsageLimitError } from "../src/acp/limits.ts";
-import type { ClientEvent, SupervisorClient } from "../src/supervisor/client.ts";
+import type { ClientEvent } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -16,7 +15,8 @@ import { halt, lift } from "../src/halt/state.ts";
 import { savePendingChange } from "../src/config/change.ts";
 import { savePendingFiles } from "../src/config/files.ts";
 import { Machine } from "../src/machine.ts";
-import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
+import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
+import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
 setDefaultTimeout(30_000);
@@ -32,49 +32,6 @@ async function repo() {
 }
 const file = (dir: string) => join(dir, ".orbit/state/orchestrator-queue.json");
 const saved = (dir: string) => JSON.parse(readFileSync(file(dir), "utf8"));
-const seed = (dir: string, queue: object) => Bun.write(file(dir), JSON.stringify(queue));
-
-const orchestratorSession: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator" }, images: true };
-
-/** An agent session that records its prompts. end finishes the oldest one still running. */
-function agent() {
-  const prompts: string[] = [];
-  const ends: (() => void)[] = [];
-  let closed = false;
-  const session = {
-    images: true,
-    prompt(text: string) { prompts.push(text); return new Promise<void>((r) => ends.push(r)); },
-    async cancel() {},
-    close() { closed = true; },
-  };
-  return { session, prompts, end: () => ends.shift()!(), isClosed: () => closed };
-}
-
-/** A fake supervisor client. replay is what it kept: sent on attach, as the client does with held messages. */
-/** acp: the agent gives each session this ID, and resumes it unless fails says why not. */
-function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | { end: string })[] = [], acp?: { id: string; fails?: string }) {
-  const a = agent();
-  const starts: SessionOptions[] = [];
-  let onEvent: (e: ClientEvent) => void = () => {};
-  let onEnd: (turn: string, error: string | undefined) => void = () => {};
-  const client: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> = {
-    welcome: { protocol: 1, mcp: "", changed: [], sessions },
-    async start(o) {
-      starts.push(o);
-      onEvent = o.onEvent;
-      const resumed = !!acp && !!o.resume && !acp.fails;
-      return { id: "new", ...a.session, ...(acp ? { sessionId: resumed ? o.resume : acp.id, resumed, ...(o.resume && !resumed ? { resumeFailed: acp.fails ?? "no such session" } : {}) } : {}) };
-    },
-    attach(id, event, end) {
-      onEvent = event;
-      onEnd = end ?? onEnd;
-      for (const m of replay) "end" in m ? onEnd(m.end, undefined) : onEvent(m);
-      return { id, ...a.session };
-    },
-    async setMeta() {},
-  };
-  return { ...a, client, starts, event: (e: ClientEvent) => onEvent(e), turnEnd: (turn: string) => onEnd(turn, undefined) };
-}
 
 async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestrator?: StartAgent, watchMs?: number) {
   const r = await startRuntime({ cwd: dir, demo: false, home: dir, watchMs, supervisor: sup?.client, agents: orchestrator && { orchestrator } });
@@ -83,19 +40,7 @@ async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestra
   return r;
 }
 
-async function until(check: () => unknown) {
-  for (let i = 0; i < 400; i++) {
-    if (check()) return;
-    await Bun.sleep(5);
-  }
-  throw new Error("timed out");
-}
-
 const chat = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "orchestrator" ? [i.text] : i.kind === "tool" ? [`tool ${i.title} ${i.status}`] : []));
-/** What the first turn after a reload or a compaction carries, with nothing remembered. */
-const NO_MEMORY = memoryUpdate("") + "\n\n";
-const tokens = (input: number) => ({ kind: "tokens" as const, input, output: 0, cacheRead: 0, cacheWrite: 0 });
-
 test("without a supervisor nothing is saved, and reload waits for the turn and refuses messages", async () => {
   const dir = await repo();
   const a = agent();
@@ -114,217 +59,8 @@ test("without a supervisor nothing is saved, and reload waits for the turn and r
   expect(existsSync(file(dir))).toBe(false);
 });
 
-test("a running turn is taken over, rebuilt in the chat and ended", async () => {
-  const dir = await repo();
-  const sup = supervisor([{ ...orchestratorSession, turn: "t1" }], [
-    { kind: "text", text: "Look", seen: true },
-    { kind: "tool", id: "a", title: "Read", status: "completed", seen: true },
-    { ...tokens(100), seen: true },
-    { kind: "text", text: "ing. " },
-    tokens(7),
-  ]);
-  const r = await start(dir, sup);
-  expect(sup.starts).toEqual([]);
-  expect(r.model.state.busy).toBe(true);
-  sup.event({ kind: "text", text: "Done." });
-  expect(chat(r)).toEqual(["Look", "tool Read completed", "ing. Done."]);
-  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator.json"), "utf8")).input).toBe(7);
-  sup.turnEnd("t1");
-  await r.idle();
-  expect(r.model.state.busy).toBe(false);
-  expect(sup.prompts).toEqual([]);
-});
-
-test("a thread reply's turn rebuilds in its thread and is saved once", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [], news: [], running: { thread: "T1" } });
-  const sup = supervisor([{ ...orchestratorSession, turn: "t1" }], [{ kind: "text", text: "It's ", seen: true }]);
-  const r = await start(dir, sup);
-  sup.event({ kind: "text", text: "fine." });
-  sup.turnEnd("t1");
-  await r.idle();
-  expect(chat(r)).toEqual([]);
-  const thread = join(dir, ".orbit/state/tasks/T1/thread.jsonl");
-  await until(() => existsSync(thread));
-  await Bun.sleep(50);
-  const lines = readFileSync(thread, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  expect(lines.map((l) => l.text)).toEqual(["It's fine."]);
-  expect(saved(dir).running).toBeUndefined();
-});
-
-test("a turn that ended while Orbit was down is closed, then the next message goes", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [{ text: "next" }], news: [], running: {} });
-  const sup = supervisor([orchestratorSession], [{ kind: "text", text: "All done." }, { end: "t1" }]);
-  const r = await start(dir, sup);
-  await until(() => sup.prompts.length === 1);
-  expect(sup.prompts).toEqual([NO_MEMORY + "next"]);
-  sup.event({ kind: "text", text: "On it." });
-  sup.end();
-  await r.idle();
-  expect(chat(r)).toEqual(["All done.\n\nOn it."]);
-});
-
-test("queued messages and news survive a reload and go in order after the rejoined turn", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [], news: [{ text: "T1 merged" }], running: {} });
-  const first = supervisor([{ ...orchestratorSession, turn: "t1" }]);
-  const a = await start(dir, first);
-  void a.say("two");
-  // The turn is still running, and reload doesn't wait for it.
-  await a.reload();
-  void a.say("three");
-  expect(a.model.state.items.some((i) => i.kind === "notice" && i.text.includes("didn't get that"))).toBe(false);
-  expect(saved(dir)).toMatchObject({ turns: [{ text: "two\n\nthree", typed: "two\n\nthree" }], news: [{ text: "T1 merged" }], running: {} });
-  a.stop();
-  running.splice(0);
-  expect(first.isClosed()).toBe(false);
-
-  const second = supervisor([{ ...orchestratorSession, turn: "t1" }]);
-  const b = await start(dir, second);
-  await Bun.sleep(50);
-  expect(second.prompts).toEqual([]);
-  second.turnEnd("t1");
-  await until(() => second.prompts.length === 1);
-  second.end();
-  await b.idle();
-  expect(second.prompts).toEqual([NO_MEMORY + "[Orbit updates]\n- T1 merged\n\ntwo\n\nthree"]);
-  expect(saved(dir)).toEqual({ turns: [], news: [] });
-});
-
 /** The chat's messages and replies in order, as "you: ..." and "it: ...". */
 const talk = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "you" ? ["you: " + i.text] : i.kind === "orchestrator" ? ["it: " + i.text] : []));
-
-test("messages sent during a reply wait as one, then go in the chat below it and to the orchestrator as one prompt", async () => {
-  const sup = supervisor();
-  const r = await start(await repo(), sup);
-  const one = r.say("one");
-  // Sent while idle, it's in the chat at once.
-  expect(talk(r)).toEqual(["you: one"]);
-  await until(() => sup.prompts.length === 1);
-  sup.event({ kind: "text", text: "First " });
-  r.model.shell("ls", "a.txt", 0);
-  const two = r.say("two");
-  r.model.shell("pwd", "/x", 0);
-  const three = r.say("three");
-  sup.event({ kind: "text", text: "answer." });
-  expect(r.model.state.queued).toEqual(["two\n\nthree"]);
-  expect(talk(r).filter((t) => t.startsWith("you"))).toEqual(["you: one"]);
-  sup.end();
-  expect(await one).toBe("First answer.");
-  await until(() => sup.prompts.length === 2);
-  expect(sup.prompts[1]).toBe("[The user ran these shell commands in the repo root]\n$ ls\na.txt\n\n$ pwd\n/x\n\ntwo\n\nthree");
-  expect(r.model.state.queued).toEqual([]);
-  // Sent once the turn has started, it's a new queued message.
-  void r.say("four");
-  expect(r.model.state.queued).toEqual(["four"]);
-  sup.event({ kind: "text", text: "Second answer." });
-  sup.end();
-  expect(await Promise.all([two, three])).toEqual(["Second answer.", "Second answer."]);
-  await until(() => sup.prompts.length === 3);
-  sup.end();
-  await r.idle();
-  expect(sup.prompts[2]).toBe("four");
-  expect(talk(r).slice(-3)).toEqual(["you: two\n\nthree", "it: Second answer.", "you: four"]);
-});
-
-test("joined messages carry the open plan question's note once, and none once it has closed", async () => {
-  const sup = supervisor();
-  const r = await start(await repo(), sup);
-  void r.say("one");
-  await until(() => sup.prompts.length === 1);
-  r.engine.askPlan("One PR or two?", ["one", "two"]);
-  void r.say("tell me more");
-  void r.say("about both");
-  sup.end();
-  await until(() => sup.prompts.length === 2);
-  expect(sup.prompts[1]).toStartWith("tell me more\n\nabout both\n\n[Orbit] Your plan question is still open");
-  expect(sup.prompts[1]!.split("[Orbit] Your plan question").length).toBe(2);
-  void r.say("wait");
-  r.engine.closePlan("Settled.");
-  void r.say("never mind");
-  sup.end();
-  await until(() => sup.prompts.length === 3);
-  expect(sup.prompts[2]).toBe("wait\n\nnever mind");
-  sup.end();
-});
-
-test("a command waits alone, and messages after it, /setup or a plan answer queue behind them", async () => {
-  const sup = supervisor();
-  const r = await start(await repo(), sup);
-  r.model.setCommands([{ name: "review", desc: "" }]);
-  void r.say("one");
-  await until(() => sup.prompts.length === 1);
-  void r.say("two");
-  void r.say("/review  src");
-  void r.say("three");
-  void r.say("four");
-  expect(r.model.state.queued).toEqual(["two", "/review  src", "three\n\nfour"]);
-  r.engine.askPlan("One PR or two?", ["one", "two"]);
-  void r.say("b");
-  void r.say("five");
-  void r.say("/setup");
-  void r.say("six");
-  // A plan answer and /setup are in the chat at once.
-  expect(talk(r)).toEqual(["you: one", "you: b", "you: /setup"]);
-  expect(r.model.state.queued).toEqual(["two", "/review  src", "three\n\nfour", "five", "six"]);
-  for (let n = 2; n <= 8; n++) { sup.end(); await until(() => sup.prompts.length === n); }
-  sup.end();
-  await r.idle();
-  expect(sup.prompts.slice(1, 4)).toEqual(["two", "/review  src", "three\n\nfour"]);
-  expect(sup.prompts[4]).toStartWith("[The user answered your plan question]\nb\n");
-  expect(sup.prompts[5]).toBe("five");
-  expect(sup.prompts[7]).toBe("six");
-});
-
-test("a thread reply sent in between doesn't stop a message joining, and stays out of the queued area", async () => {
-  const dir = await repo();
-  await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"] });
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  void r.say("one");
-  await until(() => sup.prompts.length === 1);
-  void r.say("two");
-  void r.userReply("T1", "why?");
-  await until(() => saved(dir).turns.length === 2);
-  void r.say("three");
-  expect(r.model.state.queued).toEqual(["two\n\nthree"]);
-  sup.end();
-  await until(() => sup.prompts.length === 2);
-  sup.end();
-  await until(() => sup.prompts.length === 3);
-  // Orbit's own news about T1 can lead either prompt.
-  expect(sup.prompts[1]).toEndWith("two\n\nthree");
-  expect(sup.prompts[2]).toContain("[The user replied in T1's thread]\nwhy?");
-  sup.end();
-});
-
-test("a queued message that can't be sent still moves to the chat, with its notice", async () => {
-  const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
-  // No orchestrator.
-  const down = await start(await repo(), undefined, async () => { throw new Error("no login"); });
-  void down.say("one");
-  await Promise.all([down.say("two"), down.say("three")]);
-  expect(talk(down)).toEqual(["you: one", "you: two\n\nthree"]);
-  expect(down.model.state.queued).toEqual([]);
-  expect(notices(down).filter((t) => t.includes("didn't get your message"))).toHaveLength(2);
-
-  // It can't take images, which isn't known until it has started.
-  const a = agent();
-  const ready = Promise.withResolvers<void>();
-  const r = await startRuntime({ cwd: await repo(), demo: false, home: await repo(), agents: { orchestrator: async () => { await ready.promise; return { ...a.session, images: false }; } } });
-  running.push(r);
-  void r.say("one");
-  const two = r.say("[Image 1]", [{ data: "YQ", mimeType: "image/png" }]);
-  expect(r.model.state.queued).toEqual(["[Image 1]"]);
-  ready.resolve();
-  await until(() => a.prompts.length === 1);
-  a.end();
-  expect(await two).toBe("");
-  expect(talk(r)).toEqual(["you: one", "you: [Image 1]"]);
-  expect(notices(r).filter((t) => t.includes("can't take images"))).toHaveLength(1);
-  expect(a.prompts).toEqual(["one"]);
-});
 
 for (const how of ["reload", "restart"] as const) {
   test(`a queued message, its images and a queued command survive a ${how}, and are sent and shown once`, async () => {
@@ -382,94 +118,6 @@ for (const how of ["reload", "restart"] as const) {
   });
 }
 
-test("after a restart a queued message shows as queued until the orchestrator is ready", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [{ text: "two", typed: "two" }], news: [] });
-  const sup = supervisor();
-  const gate = Promise.withResolvers<void>();
-  const go = sup.client.start;
-  sup.client.start = async (o) => { await gate.promise; return go(o); };
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup.client });
-  running.push(r);
-  expect(r.model.state.queued).toEqual(["two"]);
-  expect(talk(r)).toEqual([]);
-  // One sent now joins it.
-  void r.say("three");
-  gate.resolve();
-  await until(() => sup.prompts.length === 1);
-  expect(sup.prompts[0]).toBe("two\n\nthree");
-  expect(talk(r)).toEqual(["you: two\n\nthree"]);
-  sup.end();
-});
-
-test("quitting drops a queued message, even while a restart waits", async () => {
-  for (const restart of [false, true]) {
-    const dir = await repo();
-    const sup = supervisor();
-    const r = await start(dir, sup);
-    void r.say("one");
-    await until(() => sup.prompts.length === 1);
-    void r.say("two");
-    expect(saved(dir).turns).toHaveLength(1);
-    if (restart) r.restart();
-    r.stop();
-    running.splice(0);
-    expect(existsSync(file(dir))).toBe(false);
-  }
-});
-
-test("a turn saved by an older Orbit is sent, and not shown in the chat again", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [{ text: "old", command: false }], news: [] });
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  await until(() => sup.prompts.length === 1);
-  expect(sup.prompts).toEqual(["old"]);
-  expect(talk(r)).toEqual([]);
-  expect(r.model.state.queued).toEqual([]);
-  sup.end();
-});
-
-test("an update about a task ends with the moves it allows when the turn starts", async () => {
-  const dir = await repo();
-  const store = new TaskStore(dir);
-  // The news was queued while T1 was working. What it allows is read when the turn starts.
-  await store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["a.ts"], sentBack: 1 });
-  await seed(dir, { turns: [{ text: "hi" }], news: [{ text: "T1 is blocked.", task: "T1" }, { text: "Main is red." }, { text: "T9 went.", task: "T9" }] });
-  const sup = supervisor();
-  await start(dir, sup);
-  await until(() => sup.prompts.length === 1);
-  expect(sup.prompts[0]).toBe("[Orbit updates]\n- T1 is blocked. Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 1.\n- Main is red.\n- T9 went.\n\nhi");
-  sup.end();
-});
-
-test("with no orchestrator session, a fresh one gets what was saved, and a quit clears the file", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [{ text: "hello" }], news: [{ text: "T2 blocked" }], running: {} });
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  await until(() => sup.prompts.length === 1);
-  expect(sup.starts.map((o) => o.role)).toEqual(["orchestrator"]);
-  expect(sup.prompts).toEqual(["[Orbit updates]\n- T2 blocked\n\nhello"]);
-  sup.end();
-  await r.idle();
-  r.stop();
-  running.splice(0);
-  expect(existsSync(file(dir))).toBe(false);
-  expect(sup.isClosed()).toBe(true);
-});
-
-test("a restored wake-up with no news sends nothing and doesn't leave the chat busy", async () => {
-  const dir = await repo();
-  await seed(dir, { turns: [{}], news: [] });
-  const sup = supervisor([orchestratorSession]);
-  const r = await start(dir, sup);
-  await until(() => saved(dir).turns.length === 0);
-  expect(r.model.state.busy).toBe(false);
-  expect(r.isIdle()).toBe(true);
-  expect(sup.prompts).toEqual([]);
-});
-
 test("changed supervisor files are said in red, and nothing is said without any", async () => {
   const notices = async (changed: string[]) => {
     const sup = supervisor();
@@ -481,13 +129,6 @@ test("changed supervisor files are said in red, and nothing is said without any"
   expect(await notices(["bun.lock", "src/log.ts"])).toMatchObject([
     { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Run /restart to use it.", tone: "bad" },
   ]);
-});
-
-test("a turn that hits the usage limit shows the orchestrator's warning", async () => {
-  const dir = await repo();
-  const r = await start(dir, undefined, async () => ({ images: true, async prompt() { throw new UsageLimitError("claude", "You've hit your 5-hour limit"); }, async cancel() {}, close() {} }));
-  await r.say("hi");
-  expect(JSON.stringify(r.model.state)).toContain("The orchestrator's usage limit is reached, so it can't answer until it resets. You've hit your 5-hour limit");
 });
 
 test("a thread line goes under the task's own stage, not always build", async () => {
@@ -691,31 +332,6 @@ test("the image count comes back with the chat, and starts again with a chat tha
   writeFileSync(file, JSON.stringify({ ...chatFile(dir), session: "other", images: 7 }));
   const fresh = await start(dir, supervisor());
   expect(fresh.model.nextImage()).toBe(1);
-});
-
-test("a saved chat isn't shown to a new orchestrator session, which replaces it", async () => {
-  const dir = await repo();
-  await reloadedChat(dir);
-  const r = await start(dir, supervisor());
-  expect(r.model.state.items).toEqual([]);
-  expect(chatFile(dir)).toMatchObject({ session: "new", items: [] });
-});
-
-test("a saved chat of another session than the one kept isn't shown", async () => {
-  const dir = await repo();
-  await reloadedChat(dir);
-  const r = await start(dir, supervisor([orchestratorSession]));
-  expect(r.model.state.items.filter((i) => i.kind !== "notice")).toEqual([]);
-});
-
-test("a saved chat isn't shown when the kept session can't be adopted", async () => {
-  const dir = await repo();
-  await reloadedChat(dir);
-  const sup = supervisor([{ ...orchestratorSession, session: "new" }]);
-  sup.client.setMeta = async () => { throw new Error("gone"); };
-  const r = await start(dir, sup);
-  expect(sup.starts.length).toBe(1);
-  expect(r.model.state.items).toEqual([]);
 });
 
 const printFile = (dir: string) => join(dir, ".orbit/state/orchestrator-fingerprint.json");
@@ -990,45 +606,6 @@ test("dismissing the plan question clears it and what waits on it, writes nothin
   a.end();
 });
 
-test("a dismissed plan question goes with the next wake-up, but a wake-up with no other news sends nothing", async () => {
-  const dir = await repo();
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  void r.say("one");
-  await until(() => sup.prompts.length === 1);
-  // Two wake-ups for one turn's news: the first takes it all, so the second has only the dismissal.
-  r.engine["on"].update?.("T1 stopped.", true);
-  r.engine["on"].update?.("T2 stopped.", true);
-  sup.end();
-  await until(() => sup.prompts.length === 2);
-  r.engine.askPlan("One PR or two?", ["one", "two"]);
-  r.dismissQuestion();
-  sup.end();
-  await r.idle();
-  expect(sup.prompts).toHaveLength(2);
-  r.engine["on"].update?.("T3 stopped.", true);
-  await until(() => sup.prompts.length === 3);
-  expect(sup.prompts[2]).toContain(DISMISSED);
-  expect(sup.prompts[2]).toContain("- T3 stopped.");
-  sup.end();
-});
-
-test("a message queued with the plan question open doesn't say it's still open once you dismiss it", async () => {
-  const sup = supervisor();
-  const r = await start(await repo(), sup);
-  void r.say("one");
-  await until(() => sup.prompts.length === 1);
-  r.engine.askPlan("One PR or two?", ["one", "two"]);
-  void r.say("tell me more");
-  r.dismissQuestion();
-  sup.end();
-  await until(() => sup.prompts.length === 2);
-  expect(sup.prompts[1]).toContain(DISMISSED);
-  expect(sup.prompts[1]).not.toContain("still open");
-  expect(sup.prompts[1]).toEndWith("\n\ntell me more");
-  sup.end();
-});
-
 test("a dismissed plan question stays closed after a reload or a restart, and the next message still tells of it", async () => {
   for (const how of ["reload", "restart"] as const) {
     const dir = await repo();
@@ -1216,91 +793,6 @@ test("cancelling a restart lets a held turn go, and says so; with none waiting i
   await until(() => a.prompts.length === 2);
 });
 
-test("after a full restart the orchestrator's saved session is resumed, and its chat shows", async () => {
-  const dir = await repo();
-  const first = supervisor([], [], { id: "acp-1" });
-  const a = await start(dir, first);
-  expect(first.starts[0]!.resume).toBeUndefined();
-  a.model.notice("Before the restart.");
-  await a.reload();
-  a.stop();
-  running.splice(0);
-  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
-  expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
-
-  // The supervisor went too: no session is kept.
-  const second = supervisor([], [], { id: "acp-2" });
-  const b = await start(dir, second);
-  expect(second.starts[0]!.resume).toBe("acp-1");
-  expect(items(b).some((i: { kind: string; text?: string }) => i.kind === "notice" && i.text === "Before the restart.")).toBe(true);
-  expect(items(b).some((i: { kind: string; text?: string }) => i.text?.includes("Couldn't resume"))).toBe(false);
-});
-
-test("an orchestrator session that can't be resumed starts fresh, with a line in the chat", async () => {
-  const dir = await repo();
-  const first = supervisor([], [], { id: "acp-1" });
-  const a = await start(dir, first);
-  a.model.notice("Before the restart.");
-  await a.reload();
-  a.stop();
-  running.splice(0);
-
-  const second = supervisor([], [], { id: "acp-2", fails: "session not found" });
-  const b = await start(dir, second);
-  expect(second.starts[0]!.resume).toBe("acp-1");
-  const texts = items(b).map((i: { text?: string }) => i.text);
-  expect(texts).toContain("Couldn't resume the orchestrator's session: session not found. Started a fresh one.");
-  // The old chat stays readable above the notice, though its session is gone.
-  expect(texts.indexOf("Before the restart.")).toBeGreaterThanOrEqual(0);
-  expect(texts.indexOf("Before the restart.")).toBeLessThan(texts.indexOf("Couldn't resume the orchestrator's session: session not found. Started a fresh one."));
-  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-2" });
-});
-
-test("a rejoin after a reload saves the held session's ID and the chat's link to it, so a full restart resumes it", async () => {
-  const dir = await repo();
-  const first = supervisor([], [], { id: "acp-1" });
-  const a = await start(dir, first);
-  a.model.notice("Before the reload.");
-  await a.reload();
-  a.stop();
-  running.splice(0);
-
-  // The supervisor kept the session, so the new runtime starts none. Its welcome carries the agent's ID.
-  const second = supervisor([{ ...orchestratorSession, session: "new", sessionId: "acp-1" }]);
-  const b = await start(dir, second);
-  expect(second.starts).toEqual([]);
-  b.model.notice("After the reload.");
-  await b.reload();
-  b.stop();
-  running.splice(0);
-  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
-  expect(chatFile(dir)).toMatchObject({ session: "new", acp: "acp-1" });
-
-  const third = supervisor([], [], { id: "acp-3" });
-  const c = await start(dir, third);
-  expect(third.starts[0]!.resume).toBe("acp-1");
-  const texts = items(c).map((i: { text?: string }) => i.text);
-  expect(texts).toContain("Before the reload.");
-  expect(texts).toContain("After the reload.");
-});
-
-test("when the saved session ID disagrees with the one the chat was with, the chat's is resumed", async () => {
-  const dir = await repo();
-  const first = supervisor([], [], { id: "acp-1" });
-  const a = await start(dir, first);
-  a.model.notice("Before the restart.");
-  await a.reload();
-  a.stop();
-  running.splice(0);
-  // Something saved an ID the chat never talked to.
-  writeFileSync(join(dir, ".orbit/state/orchestrator-session.json"), JSON.stringify({ sessionId: "wrong-id", agent: "claude" }));
-
-  const second = supervisor([], [], { id: "acp-2" });
-  const b = await start(dir, second);
-  expect(second.starts[0]!.resume).toBe("acp-1");
-  expect(items(b).some((i: { text?: string }) => i.text === "Before the restart.")).toBe(true);
-});
-
 test("/new forgets the saved session, so a restart doesn't resume the old conversation", async () => {
   const dir = await repo();
   const sup = supervisor([], [], { id: "acp-1" });
@@ -1480,67 +972,7 @@ test("after /resume a full restart resumes that session and shows its chat", asy
   expect(texts(b)).toContain("hello one");
 });
 
-/** An orchestrator whose prompts each report the context they leave behind, and that advertises commands. */
-function compactAgent(dir: string, opts: { used: number[]; commands?: string[]; compactAtTokens?: number; failCompact?: boolean }) {
-  const prompts: string[] = [];
-  const used = [...opts.used];
-  const start: StartAgent = async (o: SessionOptions) => {
-    if (opts.commands) o.onEvent({ kind: "commands", commands: opts.commands.map((name) => ({ name, desc: "" })) });
-    return {
-      images: true,
-      async prompt(text: string) {
-        prompts.push(text);
-        if (text === "/compact") o.onEvent({ kind: "text", text: "Compacting output" });
-        if (text === "/compact" && opts.failCompact) throw new Error("compact failed");
-        o.onEvent({ kind: "usage", used: used.shift() ?? 0, size: 1_000_000 });
-      },
-      async cancel() {}, close() {},
-    } as never;
-  };
-  return { prompts, start, ready: Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAtTokens: opts.compactAtTokens ?? 100_000 } })) };
-}
 const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
-
-test("a turn that ends above compactAtTokens is followed by one compact turn, shown as one quiet line", async () => {
-  const dir = await repo();
-  const a = compactAgent(dir, { used: [412_000, 20_000, 30_000], commands: ["compact"] });
-  await a.ready;
-  const r = await start(dir, undefined, a.start);
-  await r.say("one");
-  await until(() => notices(r).some((t) => t.includes("Compacted")));
-  expect(a.prompts).toEqual(["one", "/compact"]);
-  expect(notices(r)).toContain("Compacted the orchestrator's context (412k tokens).");
-  expect(JSON.stringify(r.model.state.items)).not.toContain("Compacting output");
-  // The compact turn left the context low, so the next turn queues none.
-  await r.say("two");
-  await Bun.sleep(50);
-  expect(a.prompts).toEqual(["one", "/compact", NO_MEMORY + "two"]);
-});
-
-test("no compact turn at or below the limit, or when compactAtTokens is 0", async () => {
-  for (const [used, compactAtTokens] of [[100_000, 100_000], [900_000, 0]] as [number, number][]) {
-    const dir = await repo();
-    const a = compactAgent(dir, { used: [used], commands: ["compact"], compactAtTokens });
-    await a.ready;
-    const r = await start(dir, undefined, a.start);
-    await r.say("one");
-    await Bun.sleep(50);
-    expect(a.prompts).toEqual(["one"]);
-    expect(notices(r)).toEqual([]);
-  }
-});
-
-test("past the limit with no compact command, nothing is sent and the chat says so once", async () => {
-  const dir = await repo();
-  const a = compactAgent(dir, { used: [500_000, 600_000], commands: ["init"] });
-  await a.ready;
-  const r = await start(dir, undefined, a.start);
-  await r.say("one");
-  await r.say("two");
-  expect(a.prompts).toEqual(["one", "two"]);
-  expect(notices(r).filter((t) => t.includes("offers no compact command"))).toHaveLength(1);
-  expect(notices(r)[0]).toContain("orchestrator.compactAtTokens to 0");
-});
 
 test("the orchestrator's prompt shows the spec template for small tasks, and leaves them out when the spec stage turns them off", async () => {
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
@@ -1767,86 +1199,6 @@ test("a pending config change survives a reload, and a yes writes it with the re
   expect(next.prompts[0]).toContain("It takes effect after /reload or a restart.");
 });
 
-test("a /compact that rejects posts no Compacted line", async () => {
-  const dir = await repo();
-  const a = compactAgent(dir, { used: [412_000, 20_000], commands: ["compact"], failCompact: true });
-  await a.ready;
-  const r = await start(dir, undefined, a.start);
-  await r.say("one");
-  await until(() => a.prompts.includes("/compact"));
-  await r.idle();
-  expect(notices(r).some((t) => t.includes("Compacted"))).toBe(false);
-  expect(JSON.stringify(r.model.state.items)).not.toContain("Compacting output");
-  expect(r.model.state.busy).toBe(false);
-});
-
-/** A first Orbit over compactAtTokens whose first turn has ended, so its compact turn is in hand. */
-async function compactInHand(dir: string, commands: string[]) {
-  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { compactAtTokens: 100_000 } }));
-  const first = supervisor();
-  const a = await start(dir, first);
-  first.event({ kind: "commands", commands: commands.map((name) => ({ name, desc: "" })) });
-  void a.say("one");
-  await until(() => first.prompts.length === 1);
-  first.event({ kind: "usage", used: 500_000, size: 1_000_000 });
-  first.end();
-  return { first, a };
-}
-
-test("a reload during /compact keeps its text and tools out of the chat and leaves no stuck state", async () => {
-  const dir = await repo();
-  const { first, a } = await compactInHand(dir, ["compact"]);
-  await until(() => first.prompts.length === 2);
-  expect(first.prompts[1]).toBe("/compact");
-  first.event({ kind: "text", text: "Compacting output" });
-  first.event({ kind: "tool", id: "c", title: "Summarise", status: "in_progress" });
-  expect(chat(a)).toEqual([]);
-  await a.reload();
-  expect(saved(dir).running).toMatchObject({ compact: true });
-  expect(saved(dir).turns).toEqual([]);
-  first.event({ kind: "text", text: " more" });
-  a.stop();
-  running.splice(0);
-  const second = supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], [
-    { kind: "text", text: "Compacting output", seen: true },
-    { kind: "text", text: " later" },
-    { kind: "tool", id: "d", title: "Summarise", status: "completed" },
-  ]);
-  const b = await start(dir, second);
-  expect(b.model.state.busy).toBe(true);
-  second.event({ kind: "text", text: " last" });
-  second.turnEnd("t1");
-  await b.idle();
-  expect(b.model.state.busy).toBe(false);
-  expect(JSON.stringify(b.model.state.items)).not.toMatch(/Compacting|later|last|Summarise/);
-  expect(saved(dir)).toMatchObject({ turns: [] });
-  // The next message runs as usual.
-  void b.say("two");
-  await until(() => second.prompts.length === 1);
-  expect(second.prompts[0]).toBe(NO_MEMORY + "two");
-});
-
-test("the no-compact notice isn't shown again after a reload that adopts the same session", async () => {
-  const dir = await repo();
-  const { first, a } = await compactInHand(dir, ["init"]);
-  await a.idle();
-  expect(notices(a).filter((t) => t.includes("offers no compact command"))).toHaveLength(1);
-  await a.reload();
-  a.stop();
-  running.splice(0);
-  const second = supervisor([{ ...orchestratorSession, session: "new", commands: [{ name: "init", desc: "" }] }]);
-  const b = await start(dir, second);
-  const told = () => notices(b).filter((t) => t.includes("offers no compact command")).length;
-  // The restored chat has the first one.
-  expect(told()).toBe(1);
-  void b.say("two");
-  await until(() => second.prompts.length === 1);
-  second.event({ kind: "usage", used: 600_000, size: 1_000_000 });
-  second.end();
-  await b.idle();
-  expect(told()).toBe(1);
-});
-
 test("update_config's diff fence is longer than any backtick run in the diff, so a fence in the file can't close it", async () => {
   const dir = await repo();
   mkdirSync(join(dir, ".orbit"), { recursive: true });
@@ -1866,7 +1218,6 @@ test("update_config's diff fence is longer than any backtick run in the diff, so
   expect(r.model.state.plan!.text).toContain("````diff");
 });
 
-const remember = async (dir: string, text: string) => { await Bun.write(memoryPath(dir), text); };
 /** Sends a message and ends its turn. Returns the prompt the agent got. */
 async function ask(r: Runtime, sup: { prompts: string[]; end(): void }, text: string) {
   const at = sup.prompts.length;
@@ -1876,102 +1227,6 @@ async function ask(r: Runtime, sup: { prompts: string[]; end(): void }, text: st
   await said;
   return sup.prompts[at]!;
 }
-/** What Orbit reads back from a global file holding this, with no project memory. */
-const everywhere = (text: string) => (text ? `For every repo (~/.config/orbit/memory.md):\n\n${text}` : "");
-const given = (memory: string, text: string) => `${memoryUpdate(everywhere(memory))}\n\n${text}`;
-
-test("a new session's instructions hold the memory as it is when the session starts", async () => {
-  const dir = await repo();
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  expect(sup.starts[0]!.instructions).toContain("## Memory\n\nNothing is remembered.");
-  await remember(dir, "- Use tabs\n");
-  r.newCommand("clear");
-  await r.ready;
-  expect(sup.starts[1]!.instructions).toContain(`this project's wins.\n\n${everywhere("- Use tabs")}`);
-  // It's in the instructions, so no turn repeats it.
-  expect(await ask(r, sup, "one")).toBe("one");
-  await remember(dir, "- Use spaces\n");
-  r.newCommand();
-  await r.ready;
-  expect(sup.starts[2]!.instructions).toContain("- Use spaces");
-});
-
-test("both levels reach a new session, and a hand edit to the project's file reaches a live one once", async () => {
-  const dir = await repo();
-  await remember(dir, "- Use tabs\n");
-  await Bun.write(projectMemoryPath(dir), "- Use spaces\n");
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  const project = (text: string) => `For this project (.orbit/memory.md):\n\n${text}\n\n${everywhere("- Use tabs")}`;
-  expect(sup.starts[0]!.instructions).toContain(`this project's wins.\n\n${project("- Use spaces")}`);
-  expect(await ask(r, sup, "one")).toBe("one");
-  await Bun.write(projectMemoryPath(dir), "- Be brief\n");
-  expect(await ask(r, sup, "two")).toBe(`${memoryUpdate(project("- Be brief"))}\n\ntwo`);
-  expect(await ask(r, sup, "three")).toBe("three");
-});
-
-test("an empty memory file tells a new session of no preferences", async () => {
-  const dir = await repo();
-  await remember(dir, "");
-  const sup = supervisor();
-  await start(dir, sup);
-  expect(sup.starts[0]!.instructions).toContain("Nothing is remembered.");
-});
-
-test("a live session gets the memory with its next ordinary turn when it changes, and then not again", async () => {
-  const dir = await repo();
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  sup.event({ kind: "commands", commands: [{ name: "cost", desc: "" }] });
-  expect(await ask(r, sup, "one")).toBe("one");
-  await remember(dir, "- Use tabs\n");
-  // A slash command goes exactly as typed, and the memory waits.
-  expect(await ask(r, sup, "/cost")).toBe("/cost");
-  expect(await ask(r, sup, "two")).toBe(given("- Use tabs", "two"));
-  expect(await ask(r, sup, "three")).toBe("three");
-  await remember(dir, "");
-  expect(await ask(r, sup, "four")).toBe(given("", "four"));
-  expect(await ask(r, sup, "five")).toBe("five");
-});
-
-test("the next ordinary turn after a /compact gets the memory again", async () => {
-  const dir = await repo();
-  await remember(dir, "- Use tabs\n");
-  const sup = supervisor();
-  const r = await start(dir, sup);
-  sup.event({ kind: "commands", commands: [{ name: "compact", desc: "" }] });
-  expect(await ask(r, sup, "one")).toBe("one");
-  expect(await ask(r, sup, "/compact")).toBe("/compact");
-  expect(await ask(r, sup, "two")).toBe(given("- Use tabs", "two"));
-  expect(await ask(r, sup, "three")).toBe("three");
-});
-
-test("the next ordinary turn after a reload or a resume gets the memory, and a memory change alone gets no notice", async () => {
-  const dir = await repo();
-  const first = supervisor([], [], { id: "acp-1" });
-  const a = await start(dir, first);
-  await a.reload();
-  a.stop();
-  running.splice(0);
-  await remember(dir, "- Use tabs\n");
-
-  const second = supervisor([kept]);
-  const b = await start(dir, second);
-  expect(offered(b)).toEqual([]);
-  expect(await ask(b, second, "one")).toBe(given("- Use tabs", "one"));
-  expect(await ask(b, second, "two")).toBe("two");
-  await b.reload();
-  b.stop();
-  running.splice(0);
-
-  const third = supervisor([], [], { id: "acp-2" });
-  const c = await start(dir, third);
-  expect(third.starts[0]!.resume).toBeDefined();
-  expect(await ask(c, third, "three")).toBe(given("- Use tabs", "three"));
-  expect(await ask(c, third, "four")).toBe("four");
-});
-
 /** Calls an Orbit tool over the MCP URL the session was given. */
 async function tool(o: SessionOptions, name: string, args: object) {
   const url = (o.mcp!.find((s) => s.name === "orbit") as { url: string }).url;
