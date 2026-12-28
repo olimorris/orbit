@@ -68,7 +68,7 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | What | Where it's kept |
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
-| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json` |
+| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the **Queued messages** (see "Your messages to the orchestrator") |
 | What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
@@ -90,6 +90,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
 | The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
+| Your **Queued messages** and the agent's slash commands among them | `orchestrator-queue.json`. As a committed restart stops, `Runtime.stop` leaves only these in it: thread replies, plan answers, `/setup` and news go. A quit deletes the file |
 | Every past orchestrator chat | `.orbit/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new` and `/resume <n>` save the chat they leave first |
 | Every line sent from the chat | `.orbit/state/prompts.jsonl`, one JSON string per line, as typed. That includes `!` and `/` lines, and `/mcp`'s arguments. A line that repeats the newest isn't saved again, and a pasted image or long text is only its placeholder. `orbit reset` leaves it. The demo saves none |
 
@@ -330,6 +331,16 @@ The TUI builds a thread from `thread.jsonl` and the task (`threadItems` in `src/
 - **A finished task's path.** `pathOf` works it out from the saved events, so it covers tasks that ended before Orbit showed one. A return to build with no saved reason has no line.
 - **A comment on a diff line.** `lineNumber` in `src/tui/comment.ts` finds the line by matching the walkthrough's block against the file's diff. With no match, or more than one, the comment names only the file.
 - **The editor.** `src/tui/editor.ts` reads the changed files from the task's worktree and leaves out deleted ones. Neovim gets its quickfix list from a script that deletes itself. While a terminal editor has the screen, Orbit writes nothing to the terminal, and a reload or restart that comes due waits.
+
+### Your messages to the orchestrator
+
+The orchestrator takes one turn at a time, and turns run in the order they were queued. A message sent while it's idle goes in the **Chat** at once. Sent while it's busy, it's a **Queued message** (`Runtime.say`):
+
+1. **Wait.** Its turn is saved with `typed`, the words you typed, beside `text`, the whole prompt. The TUI draws every waiting turn's `typed` above the input (`model.state.queued`), and the chat doesn't have it.
+2. **Join.** A later message is added to the last queued one, with its images. Shell output and the open plan question's note are saved apart (`shell`, `plan`), so the prompt is built again with each at most once. Every `say` resolves with the one turn's reply.
+3. **Start.** Just before the prompt goes, the turn leaves the queue and its `typed` goes in the chat, with no pause between them. So a reload finds the message in one place or the other. A turn that can't be sent moves its message too.
+
+An agent's slash command waits the same way but goes alone. A command, `/setup` or a plan answer marks the messages before it `closed`, so later ones queue behind it. Thread replies and **Wake-ups** don't. A saved turn with no `typed` is already in the chat, or was never shown there.
 
 ### News for the orchestrator
 
