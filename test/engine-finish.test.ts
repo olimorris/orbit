@@ -2,14 +2,15 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type Task } from "../src/tasks/store.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
 import * as sync from "../src/merge/sync.ts";
 import type { Forge } from "../src/merge/forge.ts";
+import { specMarkdown } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
-import { setUpEngine, until, offline, tempRepo, fakeAgents, harness, logged } from "./fixtures/engine.ts";
+import { setUpEngine, until, offline, tempRepo, fakeAgents, harness, logged, ownFile } from "./fixtures/engine.ts";
 
 setUpEngine();
 
@@ -276,6 +277,58 @@ test("dropping a task with no PR makes no forge call", async () => {
   await h.specCard("T1");
   await h.engine.dropTask("T1", "Not needed");
   expect(calls).toEqual([]);
+});
+
+/** T1 and T2 queued with one worker. The queue has read both and waits for go to start T1. built: T1's build has ended. */
+async function startingT1() {
+  const repo = await tempRepo();
+  const inner = fakeAgents({ write: ownFile });
+  /** The task each session worked in, by its folder. */
+  const sessions: string[] = [];
+  const h = harness(repo, async (o) => { sessions.push(basename(o.cwd)); return inner(o); }, 1);
+  for (const id of ["T1", "T2"]) {
+    await h.store.save({ id, title: `Add ${id}`, stage: "build", status: "queued", owned: [`src/${id}.ts`] });
+    await h.store.write(id, "spec.md", specMarkdown([`src/${id}.ts`], "x"));
+  }
+  const read = Promise.withResolvers<void>(), go = Promise.withResolvers<void>(), built = Promise.withResolvers<void>();
+  const list = h.store.list.bind(h.store);
+  h.store.list = async () => {
+    h.store.list = list;
+    const all = await list();
+    read.resolve();
+    await go.promise;
+    return all;
+  };
+  const build = h.engine.build.bind(h.engine);
+  h.engine.build = async (task, ...rest) => { await build(task, ...rest); if (task.id === "T1") built.resolve(); };
+  void h.engine.pump();
+  await read.promise;
+  return { ...h, repo, sessions, go, built };
+}
+
+test("a task dropped just as the queue starts it gets no worktree, branch, session or card", async () => {
+  const h = await startingT1();
+  await h.engine.dropTask("T1", "Not needed");
+  h.go.resolve();
+  await h.built.promise;
+  expect(existsSync(join(h.repo, ".orbit/state/worktrees/T1"))).toBe(false);
+  expect(await $`git branch --list ${"orbit/t1*"}`.cwd(h.repo).text()).toBe("");
+  expect(h.sessions).not.toContain("T1");
+  expect(h.cards.filter((c) => c.taskId === "T1")).toEqual([]);
+  expect((await h.store.load("T1"))?.status).toBe("dropped");
+  await h.reach("T2", "done");
+});
+
+test("a task dropped just as the queue starts it gives its worker slot to the next one", async () => {
+  const h = await startingT1();
+  // Only the drop's save, so no clean-up of its own can free the slot or move the queue on.
+  await h.engine.moves.change((await h.store.load("T1"))!, { status: "dropped" });
+  h.go.resolve();
+  await h.built.promise;
+  expect((h.engine as unknown as { active: Set<string> }).active.has("T1")).toBe(false);
+  await h.reach("T2", "done");
+  expect(h.sessions).not.toContain("T1");
+  expect((await h.store.load("T1"))?.status).toBe("dropped");
 });
 
 // What Orbit skips or works around is said where you'll see it, not just logged.

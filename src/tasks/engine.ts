@@ -2675,7 +2675,8 @@ export class Engine {
   async build(task: Task, rejoined = false, rebase?: RebaseRejoin) {
     const end = this.reload.begin("flow", task.id);
     try {
-      await this.change(task, { stage: "build", status: "working", note: undefined });
+      // Dropped just as the queue started it. The drop's clean-up may have run before it took a slot, so that goes back here.
+      if (!(await this.change(task, { stage: "build", status: "working", note: undefined }))) return this.release(task.id);
       // A retry reuses the task's worktree and branch.
       if (!task.worktree || !(await Bun.file(task.worktree + "/.git").exists())) {
         // A task that builds on others starts from their branches, so its worker sees their work. A merged one's work is
