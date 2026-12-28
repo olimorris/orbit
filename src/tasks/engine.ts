@@ -326,6 +326,8 @@ export class Engine {
   private readonly watchHeld: () => () => void;
   /** Set once resume() has restored the saved tasks. */
   private resumed = false;
+  /** Tasks created before that. Their steps are under way here, so restore() must not take them for ones the last run left. */
+  private created = new Set<string>();
   /** Tasks whose step stopped at its next prompt while draining, and retries that came due then. undrain() carries them on. */
   private paused = new Set<string>();
   private retryHeld = new Map<string, Stage>();
@@ -697,6 +699,8 @@ export class Engine {
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
     const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...(skills.length ? { skills } : {}), ...(input.reviewSpec ? { reviewSpec: true } : {}), ...mark };
+    // Before it's saved, so restore() never reads it without knowing.
+    if (!this.resumed) this.created.add(task.id);
     await this.store.write(task.id, "brief.md", input.brief);
     await this.moves.update(task);
     this.on.brief?.(task.id, input.brief, task.skills);
@@ -3289,17 +3293,19 @@ export class Engine {
 
   /** resume()'s work, with the queue held. It must not wait for pump(). */
   private async restore(live: LiveSession[]) {
+    /** The tasks the last run left. Any can be created while this runs. */
+    const saved = async () => (await this.store.list()).filter((t) => !this.created.has(t.id));
     const planned = this.store.planQuestion();
     if (planned) this.on.plan?.(planned);
     // An Orbit that quit while a check waited for the machine left its note. pump() replaces a queued task's.
-    for (const t of await this.store.list()) if (t.status !== "queued" && waitedFor(t.note)) await this.moves.update(t, { note: undefined });
+    for (const t of await saved()) if (t.status !== "queued" && waitedFor(t.note)) await this.moves.update(t, { note: undefined });
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Their agents are already running, so they take their slots whatever the limit.
     for (const { task } of rejoining.values()) if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
     if (this.active.size) this.limits.places?.put([...this.active]);
     // Without a live session nothing saved is read, and what's left over would mislead a later reload.
     // The session IDs are kept: the sessions started again can resume them.
-    if (!live.length) for (const t of await this.store.list()) {
+    if (!live.length) for (const t of await saved()) {
       const kept: Record<string, SeatRecord> = {};
       for (const [label, seat] of Object.entries(this.store.state(t.id).seats ?? {})) {
         if (seat.sessionId && seat.agent && seat.stage && t.status !== "done" && t.status !== "dropped") kept[label] = { agent: seat.agent, stage: seat.stage, sessionId: seat.sessionId, ...((seat.turn || seat.cutOff) && t.status === "working" ? { cutOff: true } : {}) };
@@ -3313,7 +3319,7 @@ export class Engine {
     /** Working when Orbit closed, with no reload to park them. */
     const restarted: Task[] = [];
     const heldBehind = new Set<string>();
-    for (const task of await this.store.list()) {
+    for (const task of await saved()) {
       if (rejoining.has(task.id)) {
         continue;
       } else if (task.stage === "spec" && task.status === "working" && (await this.store.read(task.id, HELD))) {
@@ -3355,12 +3361,12 @@ export class Engine {
       if (!fix || fix.status === "done" || fix.status === "dropped") void this.mergeStage.release(fix ?? { id, status: "dropped" } as Task);
     }
     if (!haltRefusal(this.repo) && (await this.store.list()).some((t) => t.status === "blocked" && t.halted)) await this.lifted();
-    const open = (await this.store.list()).filter((t) => (t.status === "blocked" && !t.halted) || t.status === "needs-you");
+    const open = (await saved()).filter((t) => (t.status === "blocked" && !t.halted) || t.status === "needs-you");
     const left = [...restarted.map((t) => `${t.id} carried on at ${t.stage}`), ...open.map((t) => `${t.id} is ${t.status} at ${t.stage}`)];
     if (left.length) this.on.update?.(`Picked up from the last run: ${left.join("; ")}.`);
     await this.sweep();
     // A message to a worker that no prompt carried before Orbit closed. One on a task that goes on to work goes in its next prompt.
-    for (const t of await this.store.list()) {
+    for (const t of await saved()) {
       if (rejoining.has(t.id) || (t.status !== "needs-you" && t.status !== "blocked") || !this.canMessage(t) || !this.unsentMessages(t.id).length) continue;
       void this.messageTurn(t.id);
     }
@@ -3388,6 +3394,7 @@ export class Engine {
     if (went.length) this.on.update?.(`Orbit reloaded on new code. ${went.map((t) => t.id).join(", ")} carried on from where they were.`);
     // The tasks are restored, so the first check of their PRs' states can run now.
     this.resumed = true;
+    this.created.clear();
     if (!this.reload.draining && !this.reload.closing) {
       this.unwatch();
       this.unwatch = this.watchHeld();
