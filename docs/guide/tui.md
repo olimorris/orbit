@@ -1,62 +1,98 @@
 # The TUI
 
-One screen shows the whole run, in your terminal's colours.
+Orbit is one screen with three tabs, in your terminal's colours. `tab` goes round them, or click one.
 
-## The orbit
+| Tab | What you see |
+| --- | --- |
+| Chat | Your conversation with the [orchestrator](chat.md) |
+| Tasks | One [task's thread](tasks-and-threads.md): its spec, stages, reviews and what it needs from you |
+| Orbit | The whole run at a glance, as [rings](#the-orbit) |
 
-The third tab, Orbit, shows the whole run in the whole window below the header: one braille ring for each stage of the repo's lifecycle (the default one, with `lifecycles:`), from the centre out (spec first, merge last), with the stage's name at 12 o'clock in its kind's colour. A ring with no task on it is dimmer than one with tasks, so the busy rings stand out. When a waiting or running task's lifecycle has a kind of stage the default lacks, such as `review`, a ring named for that kind is added until no such task is left. There is no rail. `tab` cycles Chat, Tasks, Orbit, and `shift+tab` goes the other way. `l` jumps there from Tasks, and goes back to the tab you came from. A click on the tab opens it too.
+The same marks mean the same thing everywhere: `◆` needs you, `■` is blocked, a spinner is running, `◌` is queued, `✓` is done and `✗` is dropped or failed.
 
-Tasks opens on the task you were last on, so you can look at Chat or Orbit and come back. The first time, it opens on the task that has waited on you longest.
+`?` lists the keys for the screen you're on. [Keys](keys.md) has them all.
 
-- The centre is `◉`. Queued tasks aren't drawn: the Tasks panel shows them.
-- A task is its mark and ID on a ring of its stage's kind: a spinner frame (`⠋`) in the stage's colour for a running task, `◆` yellow, `■` red. Its place along the ring is how long it has been on its step, clockwise from 12 o'clock. It moves once a second and never laps.
-- A working task trails a tail along its ring. A task waiting on you or blocked has none.
-- A task that finishes drifts out past the outer ring for a few seconds, then disappears.
-- `h`/`j`/`k`/`l` move to the nearest task on the rings in that direction. Queued tasks can't be selected here. The selected task sits on the band. A card at the bottom shows its ID and title, then its stage, step and time (`build · implement · 4m`), which start with the task's lifecycle in a repo with `lifecycles:` (`secure · build · 4m`), then, only for a `◆` or `■` task, what it needs from you in that colour. With no ask the card is two rows and the rings take the third. `enter` opens its thread in Tasks. The line under the card counts only tasks that need you and blocked tasks: `◆ 1 needs you · ■ 1 blocked`. With neither, it's empty. When it's short, the words go first, then the line is cut. In a repo with `lifecycles:`, the right end of that line names each one Orbit has loaded, the default first: `standard (default) · complex · secure`. They're cut with `…` to fit beside the counts. Add one to the config, `/reload`, and its name shows there. The header has no running or queued count.
-- The input stays at the bottom, and what you send goes to the orchestrator, as in Chat. It never goes to the selected task. The reply shows in Chat. Keys start on the orbit: `i` or a click on the input types, and `esc` goes back to the orbit keys. `esc` on the orbit goes to Chat.
-- `c` opens the selected task's cost view, in Tasks. `o` opens its thread at the newest round's reviews.
-- When the terminal is too small for the rings, the tab says "Make the terminal larger to see the orbit". It never draws fewer rings.
+In the chat and in threads:
 
-On Chat, the cursor starts in the input, and is back there each time you come to the tab. A click on the rail, the history or a link never takes it away: only `esc` [leaves the input](chat.md#leaving-the-chat-input). Clicking a task in the rail opens its thread. Drag over text to select it, and it's copied when you let go. Once a task has a PR, its number follows the task's ID in the rail, in its thread's header and in Orbit's chat lines about it: `T259 (#441)`. Click `#441` to open the PR in your browser. A chat line about several tasks shows only their IDs. Any other GitHub PR link in those lines shows as `↗ #113`, and a click on the number opens it.
-
-At merge, the task's last line in the rail ends in how the PR's GitHub checks are going. It updates by itself, whether Orbit is merging the PR or it waits for you:
-
-- `merge · ✓`: they all passed.
-- `merge · ✗`: at least one failed. Others may still be running.
-- `merge · 3/5`: none has failed, and 3 of the 5 have passed so far.
-- `merge` alone: GitHub lists no checks, or Orbit couldn't read them. They also go when Orbit pushes a new commit, until GitHub has checks for it.
-
-`up` on the input's first line brings back the prompt you sent before, and again goes further back. `down` on its last line comes forward, and past the newest it puts back what you were typing. A recalled `/` command doesn't open the list until you edit it. Every line you send from the chat is kept as typed in `.orbit/state/prompts.jsonl`, `!` and `/` commands too, with `/mcp`'s arguments. A pasted image or long text is kept only as its placeholder. `orbit reset` leaves the file alone.
+- Drag over text to select it. It's copied when you let go.
+- Click a PR's number, such as `#441`, to open it in your browser.
+- Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
 
 ## Header and narrow terminals
 
-On Chat and Tasks, from 96 to 125 columns, the header's right end starts with `◧`: click it to show or hide the task list. The header's right end shows the run's tokens against the run budget (`1.2M / 5M tokens`, or the tokens alone with no budget) and `? keys`. The header has no running or queued count, and neither has the input's rule: the rail's and the Tasks list's rows say what's running. A state that stops work sits before the tokens: `■ halted`, `■ budget spent`, `⠋ reloading` or `◆ supervisor out of date`, as in `◆ supervisor out of date · 1.2M tokens`. When the line is short, it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs (Chat, Tasks, Orbit), with the count of tasks that need you (`Tasks ◆ 2`), `◧` where it applies and `? keys` always show. The Orbit tab has no `◧`, and neither does any tab at other widths.
+The header shows how many tasks need you (`Tasks ◆ 2`) and the run's tokens against `budget.run` (`1.2M / 5M tokens`). A state that stops work shows beside the tokens:
 
-Orbit also tells your terminal whether it's working, idle or waiting on you, for terminals that show a program's status (OSC 7501). Rex shows it in its tab, for example.
+| Header | What to do |
+| --- | --- |
+| `■ halted` | `/halt` again lifts it |
+| `■ budget spent` | Raise `budget.run`, or run `orbit budget reset` |
+| `⠋ reloading` | Wait. It takes seconds |
+| `◆ supervisor out of date` | `/restart`. See [Reload](updating.md#reload) |
 
-## Notifications
+In a narrow terminal the tokens go first, then these shorten to `■ spent` and `◆ restart`.
 
-Each time something new starts waiting on you, the TUI sends one terminal notification, such as `T3 needs you: approve the spec`. That covers a spec or stage to approve, a blocked task, a held PR, a reviewer finding you must decide, a question in a thread and a plan question (`Orbit needs you: a plan question`). A card that stays open sends nothing more. A new card after a task is sent back sends another. What is already waiting when Orbit starts or reloads sends nothing, and a task that finishes or merges sends nothing. Headless `orbit serve` never notifies.
-
-It uses OSC 9 and OSC 777, which iTerm2, Ghostty, kitty and WezTerm show, plus a bell for terminals that support neither. Turn it off with `tui.notify` (see the configuration guide).
+Orbit needs at least 60 columns and 16 rows. In a smaller terminal it keeps running and says to make it larger.
 
 ## The task list beside the chat
 
-The task list beside the Chat and a thread is the rail. It's 36 columns wide. Until you choose, it shows from 126 columns, where the chat keeps at least 90 columns beside it, and is hidden below.
+The list groups every task under Needs you, Running, Queued and Done. Click a task to open its thread. `d` shows the done ones, from the Tasks tab.
 
-`ctrl+r` shows or hides it. From 96 to 125 columns, so does a click on `◧` in the header. It works from 96 columns, where the chat or thread keeps 60. On a phone in landscape you can see tasks beside the chat. Under 96 columns the input's rule says the terminal needs 96 columns to show tasks.
+`ctrl+r` shows or hides the list, and so does a click on `◧` in the header.
 
-Orbit remembers your choice for each repo, across restarts and reloads. It keeps one choice for small screens (under 126 columns) and another for wide ones (126 and up), so changing one never changes the other. It's saved in `.orbit/state/rail.json`. The demo saves nothing.
+| Terminal width | The list |
+| --- | --- |
+| 126 columns and up | Shown until you hide it |
+| 96 to 125 | Hidden until you show it. `◧` is in the header |
+| Under 96 | Never beside the chat |
 
-With the rail hidden, the Tasks tab opens the task list at full width: `j`/`k` move, `enter` opens the task's thread full width, and `esc` goes back to the list. `esc` on the list goes back to the chat.
+Orbit remembers your choice for each repo, one for wide terminals and one for small.
 
-Under 60 columns or 16 rows the screen only says "Make the terminal at least 60 × 16". Orbit keeps running, and the view comes back as it was when the terminal grows.
+With the list hidden, the Tasks tab opens on it at full width. `enter` opens a thread, and `esc` goes back to the list.
 
-Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
+At merge, a task's last line shows how its PR's GitHub checks are going:
+
+| Line | Meaning |
+| --- | --- |
+| `merge · ✓` | They all passed |
+| `merge · ✗` | At least one failed. Others may still be running |
+| `merge · 3/5` | None has failed, and 3 of the 5 have passed so far |
+| `merge` | GitHub lists no checks for the newest commit, or Orbit couldn't read them |
+
+## The orbit
+
+The Orbit tab draws a ring for each stage of the repo's lifecycle, from the first in the centre to merge on the outside. With `lifecycles:` it's the default one, plus a ring for any other kind of stage a live task has.
+
+Each waiting or running task sits on its stage's ring, with its mark and ID. The further it is clockwise from the top, the longer it has been on its step. A task that finishes drifts off the outside. Queued tasks aren't drawn.
+
+- `h`/`j`/`k`/`l` or the arrows move between tasks. A card at the bottom shows the selected one's stage, step, time and what it needs from you.
+- `enter` opens its thread, `o` its newest reviews and `c` its cost.
+- `i` types to the orchestrator, never to the selected task. The reply shows in Chat. `esc` goes back to the rings, and again to Chat.
+
+`l` opens this tab from Tasks. In a repo with `lifecycles:`, the bottom line names the ones Orbit has loaded, the default first. In a small terminal the tab asks you to make it larger.
+
+## Notifications
+
+Each time something new starts waiting on you, Orbit sends one terminal notification, such as `T3 needs you: approve the spec`. That covers:
+
+- a spec or stage to approve
+- a blocked task
+- reviewers who still want changes, or checks that still fail
+- a held PR
+- a question in a thread, or a plan question in the chat
+
+A card that stays open sends nothing more. Neither does what was already waiting when Orbit starts or reloads, or a task that finishes or merges. `orbit serve` never notifies.
+
+iTerm2, Ghostty, kitty and WezTerm show them (OSC 9 and OSC 777). Orbit rings the terminal bell too, for terminals that show neither. To turn them off, set `tui.notify` in your personal `config.json`, then `/reload`:
+
+```json
+{ "tui": { "notify": false } }
+```
+
+Orbit also tells your terminal whether it's working, idle or waiting on you (OSC 7501). A terminal that shows a program's status, such as Rex, puts it in the tab. `tui.notify` doesn't change this.
 
 ## Icons
 
-`tui.icons` in your personal `config.json` swaps the TUI's icons for ones that suit your taste and font. The team file is never read for it. Set only the ones you want to change:
+`tui.icons` in your personal `config.json` swaps the TUI's icons. Set only the ones you want to change:
 
 ```json
 { "tui": { "icons": { "link": "→", "needsYou": "🔔" } } }
@@ -72,33 +108,35 @@ Scroll up in the chat or a thread and it stays put. Scroll back to the bottom an
 | `done` | `✓` | Merged, done, passed |
 | `dropped` | `✗` | Dropped, failed |
 
-Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as one cell, even in a font that draws it wider. An unknown name or a value that doesn't fit is skipped: the default is used, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. `orbit --demo` uses your icons too.
+Each is text one or two cells wide, such as an emoji. A Nerd Font icon counts as one cell, even in a font that draws it wider.
+
+An unknown name or a value that doesn't fit is skipped, and the chat and `orbit doctor` say why. A change shows after `/reload` or a restart. The repo's `.orbit/config.json` is never read for it. Try yours with `orbit --demo`.
 
 ## Your editor
 
-`editor` in your personal `config.json` is the command `E` [opens a task's files](tasks-and-threads.md#opening-the-files-in-your-editor) with. The team file is never read for it. Without it, Orbit uses `$EDITOR`.
+`E` in a thread [opens the task's files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. `editor` in your personal `config.json` says which. Without it, Orbit uses `$EDITOR`.
 
 ```json
 { "editor": "tmux split-window -h nvim" }
 ```
 
-- **Arguments.** Text is split at its spaces, and so is `$EDITOR`. For an argument that has a space in it, write a list: `["nvim", "--cmd", "set number"]`. No shell runs it, so quotes, `~` and variables aren't expanded.
+- **Arguments.** Text is split at its spaces. For an argument with a space in it, write a list: `["nvim", "--cmd", "set number"]`. No shell runs it, so quotes, `~` and variables aren't expanded.
 - **Who gets the screen.** The first word decides. VS Code and its forks (Cursor, Windsurf, VSCodium and others), Zed, Sublime Text, TextMate and `tmux` run beside Orbit. Anything else takes over the screen until you quit it.
 - **What it's given.** The editor named anywhere in the command decides, so Neovim in a `tmux` split still opens read-only with its quickfix list. An editor Orbit doesn't know gets the file paths and no line number.
 
-It's read each time you press the key, so a change counts at once. A value that isn't a command is skipped, and the chat and `orbit doctor` say so.
+A change counts at once. A value that isn't a command is skipped, and the chat and `orbit doctor` say so. The repo's `.orbit/config.json` is never read for it.
 
 ## More syntax colours
 
-A [walkthrough's](tasks-and-threads.md#walkthrough-of-a-waiting-pr) diffs have syntax colours for TypeScript, TSX, JavaScript, Markdown and Zig. So does [fenced code in the chat](chat.md#code-in-a-message) and in a task's thread, when it names its language. `tui.downloadParsers` in your personal `config.json` adds Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML:
+Diffs in a [walkthrough](tasks-and-threads.md#walkthrough-of-a-waiting-pr) and [code in a message](chat.md#code-in-a-message) have syntax colours for TypeScript, TSX, JavaScript, Markdown and Zig. `tui.downloadParsers` in your personal `config.json` adds Bash, C, CSS, Go, HTML, Java, JSON, Lua, Python, Ruby, Rust and YAML:
 
 ```json
 { "tui": { "downloadParsers": true } }
 ```
 
-It's off by default, and Orbit then downloads no parsers. Any value but `true`, or a file that doesn't parse, leaves it off. The team file is never read for it. A change shows after `/reload` or a restart.
+It's off by default, and only `true` turns it on. A change shows after `/reload` or a restart. The repo's `.orbit/config.json` is never read for it.
 
-- The first diff or code block in one of these languages shows at once without syntax colours. Either can start the download. Orbit downloads that language's parser in the background, and the colours appear when it's ready.
-- Parsers come from each grammar's own GitHub repo, at a version and checksum fixed in Orbit's code. A file that doesn't match its checksum is never used. You can't add a language or a URL.
-- The files stay in `~/.config/orbit/_assets/`, so each version is downloaded once. If you keep `~/.config` in git, ignore `orbit/_assets/`.
-- If a download fails, the diff or code block stays without syntax colours. The error is in `.orbit/state/log.jsonl`, and Orbit tries again after its next start or `/reload`.
+- Orbit downloads a language's parser the first time you see code in it. The code shows at once, and its colours appear when the parser is ready.
+- Parsers come from each grammar's own GitHub repo, at a version and checksum fixed in Orbit's code. A file that doesn't match is never used. You can't add a language or a URL.
+- They stay in `~/.config/orbit/_assets/`. If you keep `~/.config` in git, ignore `orbit/_assets/`.
+- If a download fails, the code stays without colours. The error is in `.orbit/state/log.jsonl`, and Orbit tries again after its next start or `/reload`.
