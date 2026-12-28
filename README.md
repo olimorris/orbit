@@ -42,7 +42,13 @@ Once it's pasted, ask for things like:
 - "Add another reviewer"
 - "Which PRs would Orbit merge by itself?"
 
-To install it by hand, follow the [install steps](docs/guide/getting-started.md#install), then pick from [all the guides](docs/guide/getting-started.md#all-the-guides).
+To install it by hand:
+
+```sh
+bun install -g @olimorris/orbit
+```
+
+The [install steps](docs/guide/getting-started.md#install) say what else you need. Then pick from [all the guides](docs/guide/getting-started.md#all-the-guides).
 
 ## :camera: Screenshots
 

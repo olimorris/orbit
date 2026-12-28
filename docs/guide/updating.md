@@ -11,14 +11,13 @@ Type `/reload` in the chat after you change the config. Type `/restart` after yo
 
 ## Upgrade
 
-In your clone of Orbit:
-
 ```sh
-git pull
-bun install
+bun install -g @olimorris/orbit@latest
 ```
 
-Then type `/restart` if Orbit is open. The `orbit` command runs the code in the clone, so there's nothing to link again. `orbit --version` prints the commit you're on.
+Then type `/restart` if Orbit is open. `orbit --version` prints the version you're on.
+
+If you [run Orbit from a clone](../development.md#run-from-source), run `git pull` and `bun install` there, then `/restart`. In a clone, `orbit --version` adds the commit.
 
 ## Reload
 
@@ -47,5 +46,5 @@ With `orbit serve`, run `orbit reload` or `orbit restart` from the repo instead.
 
 Orbit looks for new commits when it starts and every 5 minutes. It tells you once in the chat, and never pulls for you:
 
-- **`Running Orbit is 3 commits behind origin/main. /reload to run the new code.`** [Upgrade](#upgrade) your clone first. A reload runs whatever is on disk.
+- **`Running Orbit is 3 commits behind origin/main. /reload to run the new code.`** This shows only when Orbit runs from a clone. [Upgrade](#upgrade) the clone first. A reload runs whatever is on disk.
 - **`Local main is 2 commits behind origin/main. Pull it.`** This is the repo you're working in. New tasks start from origin, so they already have those commits.

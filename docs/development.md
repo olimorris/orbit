@@ -4,7 +4,18 @@ How to run, test and release Orbit. [Contributing](../CONTRIBUTING.md) says how 
 
 ## Run from source
 
-Follow the [install steps](guide/getting-started.md#install). There's no build step: `bin/orbit` runs the TypeScript in your clone, so the `orbit` command in any repo runs your changes.
+Clone the repo and link its `orbit` command:
+
+```sh
+git clone https://github.com/olimorris/orbit.git
+cd orbit
+bun install
+ln -s "$PWD/bin/orbit" ~/.local/bin/orbit
+```
+
+`~/.local/bin` has to exist and be on your PATH. The link points into the clone, so keep the clone where it is.
+
+There's no build step: `bin/orbit` runs the TypeScript in your clone, so the `orbit` command in any repo runs your changes.
 
 - After a change, `/reload` runs the new code and keeps your agents working. A change to the supervisor needs `/restart`. See [Reload](guide/updating.md#reload).
 - `orbit --demo` opens the TUI with sample tasks, and runs none of them.
@@ -56,13 +67,13 @@ bun run docs:build   # build it to docs/.vitepress/dist
 
 ## Releases
 
-No release has been run yet. This is how they're set up, and publishing to npm is untested.
+Version 0.1.0 went out this way, through npm's trusted publishing.
 
 1. Each push to `main` runs [Release Please](https://github.com/googleapis/release-please). It keeps a release PR open with the next version and the changelog, both worked out from the commit titles.
 2. Merging that PR tags a GitHub release.
-3. A second job in the same workflow then publishes `@olimorris/orbit` to npm. It uses npm's trusted publishing, so the repo stores no npm token. npm has to list this repo's workflow as a trusted publisher for the package first.
+3. A second job in the same workflow then publishes `@olimorris/orbit` to npm. npm lists this repo's workflow as a trusted publisher for the package, so the repo stores no npm token.
 
-The first version is set to 0.1.0. After that and until 1.0, a breaking change bumps the minor version, and a feature or a fix bumps the patch.
+Until 1.0, a breaking change bumps the minor version, and a feature or a fix bumps the patch.
 
 The setup is in `.github/workflows/release-please.yml` and `release-please-config.json`.
 
