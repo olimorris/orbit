@@ -183,7 +183,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
       ];
       if (failing.length) add(false, `Skills (${kind})`, `${failing.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`, `${kind} can only keep all its skills or none. ${fixes.join(" ")} Or give ${failing.length === 1 ? "that role" : "those roles"} another agent.`);
       // Its guard gives it no skill tool, so it has none to keep.
-      else if (spec(kind).guard !== "locked-agent") add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
+      else if (!["locked-agent", "tool-list"].includes(spec(kind).guard)) add("warn", `Skills (${kind})`, "can only keep all its skills or none · every role keeps all of them", `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`);
     }
     // Plugins: each one a role turns on is installed and safe to load, on an agent that can load it.
     for (const kind of plugins ? new Set(roles.map((r) => r.ref.agent)) : []) {

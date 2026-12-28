@@ -7,8 +7,10 @@ import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import { callsOrbit, hookFolder } from "../guard/antigravity.ts";
 import { lockedAgent } from "../guard/opencode.ts";
+import { toolList } from "../guard/copilot.ts";
+import type { Confined } from "../guard/reviewer.ts";
 import { guardSettings, pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
-import { agentCommand, DEFAULT_AGENT, isAgent, roleRefusal, spec, type AgentKind } from "./agents.ts";
+import { agentCommand, DEFAULT_AGENT, isAgent, isNewer, isVersion, reviewOnly, roleRefusal, spec, type AgentKind } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
@@ -336,7 +338,10 @@ type Usage = { totalTokens?: number | null; inputTokens?: number; outputTokens?:
 export function tokensOf(u: Usage) {
   const input = u.inputTokens ?? 0, out = u.outputTokens ?? 0, cacheRead = u.cachedReadTokens ?? 0, cacheWrite = u.cachedWriteTokens ?? 0, thought = u.thoughtTokens ?? 0;
   const apart = thought > 0 && typeof u.totalTokens === "number" && u.totalTokens >= input + out + cacheRead + cacheWrite + thought;
-  return { input, output: out + (apart ? thought : 0), cacheRead, cacheWrite };
+  // Some agents count cached tokens inside inputTokens. The total shows it, as it's then too small to hold both.
+  const cached = cacheRead + cacheWrite;
+  const within = cached > 0 && cached <= input && typeof u.totalTokens === "number" && u.totalTokens < input + out + cached;
+  return { input: within ? input - cached : input, output: out + (apart ? thought : 0), cacheRead, cacheWrite };
 }
 
 /** Starts a session on the adapter for `opts.agent`. */
@@ -374,10 +379,12 @@ type ClientConnection = ReturnType<ReturnType<typeof acp.client>["connect"]>;
 type ClientConnection1 = ReturnType<ReturnType<typeof acp1.client>["connect"]>;
 
 /** Sends `initialize` in the agent's protocol version and reads what it can do. */
-async function initialize(ctx: ClientConnection["agent"], v1: boolean): Promise<Caps> {
+async function initialize(ctx: ClientConnection["agent"], v1: boolean, kind?: AgentKind): Promise<Caps> {
   const me = { name: "orbit", version: pkg.version };
   if (v1) {
-    const { agentCapabilities: caps } = await (ctx as unknown as ClientConnection1["agent"]).request<acp1.InitializeResponse>("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: me, clientCapabilities: {} });
+    const { agentCapabilities: caps, agentInfo } = await (ctx as unknown as ClientConnection1["agent"]).request<acp1.InitializeResponse>("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: me, clientCapabilities: {} });
+    const oldest = kind && spec(kind).minVersion;
+    if (oldest && (!isVersion(agentInfo?.version) || isNewer(oldest, agentInfo.version))) throw new GuardError(`${spec(kind).label} ${agentInfo?.version ?? "(no version given)"} can't be kept read-only. Update it to ${oldest} or later.`);
     // v1 has no stdio flag: every v1 agent must take stdio MCP servers.
     return { images: !!caps?.promptCapabilities?.image, mcp: { http: !!caps?.mcpCapabilities?.http, stdio: true }, systemPrompt: !!caps?.sessionCapabilities?.systemPrompt, resume: !!caps?.sessionCapabilities?.resume };
   }
@@ -482,6 +489,12 @@ const chooseModel = (session: LiveSession, model: string) => choose(session, MOD
 const chooseMode = (session: LiveSession, mode: string) =>
   choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Orbit can't make it "${mode}" and won't start it without that.`);
 
+/** What starts a review-only agent with only a reviewer's tools. Undefined for an agent kept in bounds another way. */
+function confine(kind: AgentKind): Confined | undefined {
+  const { guard } = spec(kind);
+  return guard === "locked-agent" ? lockedAgent() : guard === "tool-list" ? toolList() : undefined;
+}
+
 /** The effort option's ID differs by agent, so it comes from the registry. */
 const chooseEffort = (session: LiveSession, kind: AgentKind, effort: string) =>
   choose(session, { id: spec(kind).effortId, noun: "effort", plural: "efforts" }, effort);
@@ -509,8 +522,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
-  const readOnly = opts.readOnly || agent.guard === "read-only-hook" || agent.guard === "locked-agent" || (agent.guard === "sandbox" && opts.access === "read-only");
-  const locked = agent.guard === "locked-agent" ? lockedAgent() : undefined;
+  const readOnly = opts.readOnly || reviewOnly(kind) || (agent.guard === "sandbox" && opts.access === "read-only");
+  const locked = confine(kind);
   // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
   const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env, ...locked?.env };
   const hook = agent.guard === "read-only-hook" ? hookFolder() : undefined;
@@ -564,7 +577,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let resumeFailed: string | undefined;
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   const starting = async () => {
-    const caps = await initialize(ctx, v1);
+    const caps = await initialize(ctx, v1, kind);
     images = caps.images;
     // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
     for (const transport of ["http", "stdio"] as const) {
@@ -628,13 +641,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     }
     // The mode comes first: a session that can't be made safe never gets as far as its model. A resumed session gets the same, so a changed setting applies.
     if (agent.guard === "sandbox" && opts.access) await chooseMode(session, opts.access);
-    if (locked) {
-      try { await chooseMode(session, locked.name); }
+    if (locked?.mode) {
+      try { await chooseMode(session, locked.mode); }
       catch (e) {
         log("acp", "guard_unproven", { ...who, sessionId: session.sessionId, why: String(e) }, opts.task);
         throw new GuardError(`${agent.label} didn't take the read-only agent Orbit gave it, so Orbit won't start the session.`);
       }
-      log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence: { mode: locked.name } }, opts.task);
+      log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence: { mode: locked.mode } }, opts.task);
     }
     if (opts.model) await chooseModel(session, opts.model);
     if (opts.effort) await chooseEffort(session, kind, opts.effort);
@@ -881,8 +894,8 @@ export type OfferedOption = { id: string; category?: string; current?: string; v
 export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean }; /** The names of the slash commands the agent advertised, when it said. */ commands?: string[] };
 
 /** The v1 probe: `initialize`, then `session/new`, whose reply may carry config options. Only for agents whose registry entry says protocol 1. */
-async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
-  const { images, mcp } = await initialize(conn.agent as unknown as ClientConnection["agent"], true);
+async function probeV1(conn: ClientConnection1, cwd: string, kind: AgentKind): Promise<Probed> {
+  const { images, mcp } = await initialize(conn.agent as unknown as ClientConnection["agent"], true, kind);
   const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
   const options = (session.newSessionResponse.configOptions ?? []).filter((o) => o.type === "select" && o.id).map((o) => describeOption(o as never));
   session.dispose();
@@ -896,7 +909,7 @@ async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000, commandsMs = 2000): Promise<Probed> {
   // Some agents run a project's own code as they start, so a probe has the guard too.
-  const locked = spec(kind).guard === "locked-agent" ? lockedAgent() : undefined;
+  const locked = confine(kind);
   const proc = Bun.spawn([...(command ?? await agentCommand(kind, { cwd })), ...(locked?.args ?? [])], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: { ...headlessEnv(), ...locked?.env } });
   running.add(proc);
   void proc.exited.then(() => running.delete(proc));
@@ -910,7 +923,7 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   try {
     return await Promise.race([
       (async () => {
-        if (v1) return probeV1(conn as unknown as ClientConnection1, cwd);
+        if (v1) return probeV1(conn as unknown as ClientConnection1, cwd, kind);
         const { images, mcp } = await initialize(conn.agent, false);
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));

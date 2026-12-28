@@ -231,7 +231,7 @@ test("orbit and orbit serve exit 1 with one plain line for an unknown agent", as
   for (const args of [[], ["serve"]]) {
     const r = await $`${process.execPath} ${cli} ${args}`.cwd(repo).env({ ...process.env, HOME: home }).quiet().nothrow();
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString().trim()).toBe('.orbit/workflow.yaml: spec names the agent "aider". Orbit runs claude, codex, gemini, antigravity or opencode.');
+    expect(r.stderr.toString().trim()).toBe('.orbit/workflow.yaml: spec names the agent "aider". Orbit runs claude, codex, gemini, antigravity, opencode or copilot.');
   }
 });
 

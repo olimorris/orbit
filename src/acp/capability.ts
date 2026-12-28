@@ -59,6 +59,10 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
     const ok = [...out.matchAll(/(\d+) (?:credential|environment variable)s?\b/g)].some((m) => Number(m[1]) > 0);
     return { ok, detail: ok ? "login found" : "no login found", fix: "Run `opencode auth login`. Orbit never signs in for you." };
   },
+  // No command says whether it's logged in without a prompt. Opening a session does, so a role on it fails its probe instead.
+  async copilot() {
+    return { ok: true, detail: "login checked when its session opens. Run `copilot login` if that fails", fix: "" };
+  },
 };
 
 /**
@@ -117,8 +121,8 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
       kept = "Orbit's hook, which each session proves is running before it reviews";
       refused = roleRefusal(kind, needs.reviewer ? "review" : undefined);
       if (refused) problems.push(refused);
-    } else if (a.guard === "locked-agent") {
-      kept = "a read-only agent Orbit defines";
+    } else if (a.guard === "locked-agent" || a.guard === "tool-list") {
+      kept = a.guard === "tool-list" ? "a list of read-only tools" : "a read-only agent Orbit defines";
       refused = roleRefusal(kind, needs.reviewer ? "review" : undefined);
       if (refused) problems.push(refused);
     } else {

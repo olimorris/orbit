@@ -16,6 +16,7 @@ const agentCapabilities = {
   mcpCapabilities: { http: env.FAKE_NO_HTTP !== "1", sse: true },
   sessionCapabilities: { ...(env.FAKE_SYSTEM_PROMPT === "1" ? { systemPrompt: {} } : {}), ...(env.FAKE_RESUME === "1" ? { resume: {} } : {}) },
 };
+// FAKE_VERSION is the version it reports.
 // The values of each config option. An option with none isn't offered. The first is the current one.
 // OpenCode offers the agents its config defines as modes. FAKE_LOCKED=skip leaves out the one Orbit defines.
 const defined = env.OPENCODE_CONFIG_CONTENT && env.FAKE_LOCKED !== "skip" ? [JSON.parse(env.OPENCODE_CONFIG_CONTENT).default_agent] : [];
@@ -124,7 +125,7 @@ function handle(m: any) {
   if (m.method === undefined) { say("outcome:" + JSON.stringify(m.result?.outcome)); return end(); }
   if (m.method === "initialize") {
     if (m.params.protocolVersion !== 1 || m.params.info || m.params.capabilities || !m.params.clientInfo) return refuse("expected a v1 initialize");
-    return answer({ protocolVersion: 1, agentInfo: { name: "fake-v1", version: "1" }, agentCapabilities });
+    return answer({ protocolVersion: 1, agentInfo: { name: "fake-v1", version: env.FAKE_VERSION ?? "1" }, agentCapabilities });
   }
   if (m.method === "session/new" || m.method === "session/resume") {
     const resume = m.method === "session/resume";

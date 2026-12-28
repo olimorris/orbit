@@ -18,7 +18,7 @@ Principles:
   - Only Orbit's code commits, pushes and merges, through the merge gate.
   - Nothing merges by itself without a reviewer's verdict, unless the project sets `merge.withoutReview` for a lifecycle with no `review` stage (ADR 0032).
   - Rounds, budgets and halt stop any stage.
-  - Every role runs on any supported agent whose guard covers it. Antigravity and OpenCode can only review (ADR 0040, ADR 0065).
+  - Every role runs on any supported agent whose guard covers it. Antigravity, OpenCode and Copilot can only review (ADR 0040, ADR 0065, ADR 0066).
   - All state is in plain files.
 - **Any agent, one view.** Every agent is driven over ACP and shown in the same TUI.
 - **Orbit never runs a model loop itself.** All model work goes through an existing agent.
@@ -86,6 +86,7 @@ Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 
 - An agent with no verified guard can run no role. Gemini is the one such agent.
 - An agent with a `read-only-hook` guard can only review, and proves its hook runs before each session starts. Antigravity is the one such agent.
 - An agent with a `locked-agent` guard can only review, as an agent Orbit defines with only read tools. OpenCode is the one such agent.
+- An agent with a `tool-list` guard can only review, with a list of the only tools it gets, and only from its `minVersion`. Copilot is the one such agent.
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
 - Orbit wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
 - A feature one agent lacks fails closed, with a clear error and a `orbit doctor` line.

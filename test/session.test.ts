@@ -1264,3 +1264,32 @@ test("opencode: every role but a reviewer is refused before a process starts", a
     expect(await ran()).toBe(false);
   }
 });
+
+// Copilot: ACP v1, held by a list of the only tools it gets.
+const startCopilot = (opts: Partial<SessionOptions> = {}) => start({ agent: "copilot", role: "review", access: "read-only", command: fakeV1, ...opts });
+
+test("copilot: the session starts with the tool list, whatever the user's environment allows", async () => {
+  const { command, read } = await recorded();
+  const { session, text } = await startCopilot({ command, env: { FAKE_VERSION: "1.0.130", COPILOT_ALLOW_ALL: "true" } });
+  expect((await read()).args.find((a) => a.startsWith("--available-tools="))).toContain("orbit-submit_verdict");
+  await session.prompt("hi");
+  expect(text()).toBe("echo:hi");
+  session.close();
+});
+
+test("copilot: a version that may ignore the tool list fails the start as a guard failure", async () => {
+  for (const version of ["1.0.18", "1.0.128", "unknown"]) {
+    const e = await startCopilot({ env: { FAKE_VERSION: version } }).then(() => undefined, (x: Error) => x);
+    expect(e, version).toBeInstanceOf(GuardError);
+    expect(e!.message).toContain("Update it to 1.0.129 or later");
+  }
+});
+
+test("copilot: every role but a reviewer is refused before a process starts", async () => {
+  for (const role of ["orchestrator", "spec", "implement", "report", undefined]) {
+    const { command, ran } = await recorded();
+    const message = await startCopilot({ role, command }).then(() => "", (e: Error) => e.message);
+    expect(message, role).toContain("Copilot can only review");
+    expect(await ran()).toBe(false);
+  }
+});

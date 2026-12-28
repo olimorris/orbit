@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
 import { lockedAgent } from "../src/guard/opencode.ts";
+import { toolList } from "../src/guard/copilot.ts";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
@@ -342,7 +343,7 @@ test("Antigravity's hook answers deny when its script is missing, crashes, says 
 });
 
 test("OpenCode's agent is denied everything but reading, searching and Orbit's own tools, with the project's config off", () => {
-  const { name, env, args } = lockedAgent();
+  const { mode: name, env, args } = lockedAgent();
   const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
   expect(config.default_agent).toBe(name);
   for (const permission of [config.permission, config.agent[name].permission]) {
@@ -355,5 +356,17 @@ test("OpenCode's agent is denied everything but reading, searching and Orbit's o
   // A repo's .opencode folder holds code that runs as OpenCode starts.
   expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
   expect(args).toContain("--pure");
-  expect(lockedAgent().name).not.toBe(name);
+  expect(lockedAgent().mode).not.toBe(name);
+});
+
+test("Copilot gets only tools that read, search and call Orbit's own", () => {
+  const { args, env } = toolList();
+  const lists = args.filter((a) => a.startsWith("--available-tools="));
+  expect(lists).toHaveLength(1);
+  const tools = lists[0]!.split("=")[1]!.split(",");
+  expect(tools).toEqual(expect.arrayContaining(["view", "grep", "glob", "orbit-submit_verdict"]));
+  // Anything else has to be one named tool of Orbit's, so no write, shell, subagent or other server gets in.
+  for (const t of tools.filter((t) => !["view", "grep", "glob"].includes(t))) expect(t).toMatch(/^orbit-(submit_verdict|report_\w+|knowledge_\w+)$/);
+  for (const a of args.filter((a) => a.startsWith("--allow-tool"))) expect(a).toMatch(/^--allow-tool=orbit\(\w+\)$/);
+  expect(env.COPILOT_ALLOW_ALL).toBe("false");
 });

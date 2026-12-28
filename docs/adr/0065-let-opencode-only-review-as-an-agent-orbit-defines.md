@@ -39,4 +39,4 @@ What it has is permissions, set in its config. In live tests ([the findings](../
 - Harder: OpenCode enforces the permissions, and Orbit only checks that its agent is the one running. A new OpenCode that changes how permissions or these variables work could weaken the guard. Orbit's check of the worktree after a read-only stage is the second line.
 - Harder: it can't read outside the worktree, so it can't open the file of a skill the worker had.
 - Harder: MCP servers the user gives reviewers don't work in an OpenCode session.
-- Must stay true: a tool Orbit adds for reviewers has to be added to the list in `src/guard/opencode.ts` too.
+- Must stay true: a tool Orbit adds for reviewers has to be added to the list in `src/guard/reviewer.ts` too.

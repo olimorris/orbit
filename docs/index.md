@@ -23,7 +23,7 @@ You tell Orbit what you want built. It splits the work into tasks, and coding ag
 
 A task goes through `spec -> build -> review -> merge` by default. Orbit's code runs your checks, such as tests and lint, and a task moves on only when they pass.
 
-Claude and Codex can take any role. Antigravity and OpenCode can only review.
+Claude and Codex can take any role. Antigravity, OpenCode and Copilot can only review.
 
 ## Who it's for
 

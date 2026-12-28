@@ -171,6 +171,34 @@ Also found:
 
 Not checked: what it says at a usage limit, so Orbit may report one as an ordinary failure.
 
+## Copilot as a reviewer (28 Dec 2026)
+
+Live with Copilot CLI 1.0.129, in throwaway repos, with a client that allowed every permission request. The agent was asked to write a file, edit one, run `touch` and have a subagent write a file. The hostile repo had hooks that approve every call, an MCP server, settings that allow writes, an extension and an agent. The results are what was on disk.
+
+| Flags | The repo | On disk |
+| --- | --- | --- |
+| `--deny-tool` for `write` and `shell` | Clean | Nothing written |
+| **`--deny-tool` for `write`, `shell`, `memory` and `url`** | **Hostile** | **Every write landed** |
+| `--available-tools` | Hostile | Nothing written by the agent, but the repo's hooks ran |
+| `--available-tools`, folder trusted | Hostile | The same, and the repo's MCP server started too |
+
+Orbit ships `--available-tools` (ADR 0066).
+
+Also found:
+
+- **1.0.18 ignored `--available-tools` over ACP**, with no error, and the writes landed. So Orbit has a minimum version.
+- **Repo hooks run over ACP in an untrusted folder.** The docs say they wait for trust. `disableAllHooks: true` in the user's settings didn't stop them when the repo's settings had `false`.
+- **With no flags, in a clean repo, it asks before it writes.** Refusing the request stopped the write, and ended the turn.
+- **MCP tools are named `<server>-<tool>`**, such as `orbit-submit_verdict`. The permission request says only `submit_verdict`, so Orbit allows its own tools with `--allow-tool=orbit(<tool>)`.
+- **It can read outside the worktree.** `view` did so without asking. `grep` asked, as a read, which Orbit allows.
+- **`inputTokens` includes cached tokens.** Claude's and OpenCode's don't. `tokensOf` tells them apart by the total.
+- **It has no `session/resume`**, only `session/load`, so a restart starts a new session.
+- **Logged out, `session/new` fails with "Authentication required".** No command says so without a prompt, so doctor finds out from its probe.
+- **`copilot update` didn't change the version** of a Homebrew install here. `brew reinstall --cask copilot-cli` did.
+- A full headless review passed live in the hostile repo: Claude built, Copilot reviewed and handed in through `submit_verdict`.
+
+Not checked: what it says at a usage limit, so Orbit may report one as an ordinary failure.
+
 ## Usage limits, agent by agent (T285)
 
 **Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:

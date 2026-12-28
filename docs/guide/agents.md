@@ -12,6 +12,7 @@ Orbit never signs you in. It uses the login each agent already has:
 | Codex | `codex` | Any role | Run `codex login`, or set `CODEX_API_KEY` |
 | Antigravity | `antigravity` | [Reviewer only](#antigravity) | Run `agy` and log in |
 | OpenCode | `opencode` | [Reviewer only](#opencode) | Run `opencode auth login` |
+| GitHub Copilot CLI | `copilot` | [Reviewer only](#copilot) | Run `copilot login` |
 
 Run `orbit doctor` to check that each agent you use is installed and logged in, and can run the roles you gave it. For Codex it accepts `CODEX_API_KEY`, `OPENAI_API_KEY` or an `auth.json`, which it looks for in `CODEX_HOME` when that's set, else in `~/.codex`.
 
@@ -71,6 +72,28 @@ stages:
 - Orbit turns off the project's own OpenCode config for the review, because that config can hold code. Your logins still work.
 - The efforts on offer depend on the model. `orbit doctor` can't check them, so a wrong one stops the review from starting.
 
+## Copilot
+
+GitHub Copilot CLI can review and nothing else:
+
+```yaml
+stages:
+  review:
+    reviewers:
+      - agent: copilot
+        model: claude-haiku-5.5
+        effort: high
+```
+
+- `copilot` must be on your PATH, at version 1.0.129 or later. Orbit won't start an older one, because it can't be kept read-only.
+- It can read and search files, and hand in its verdict. It can't edit, run commands, use skills or use your [MCP servers](skills-and-tools.md#mcp-servers).
+- Copilot hooks in the repo, such as those in `.github/hooks`, still run during a review. They can run commands on your machine.
+- The efforts on offer depend on the model. `orbit doctor` can't check them, so a wrong one stops the review from starting.
+- After a restart, a review starts again in a new session.
+- `orbit doctor` checks your login when it opens a session, so a missing one shows on the reviewer's line.
+
+If `copilot --version` stays old after `copilot update`, and you installed it with Homebrew, run `brew reinstall --cask copilot-cli`.
+
 ## Review fallback
 
 `fallback` on a review stage names one agent to take over from a reviewer that can't give a verdict. It takes an `agent`, `model` and `effort`, as a reviewer does. It's unset by default, and then a reviewer that fails blocks the task.
@@ -79,7 +102,7 @@ The fallback takes over when a reviewer:
 
 - hits its [usage limit](#usage-limits)
 - fails twice: it ends with no verdict or an error, says it can't review, or can't start
-- fails its guard check, which only Antigravity and OpenCode have
+- fails its guard check, which only Antigravity, OpenCode and Copilot have
 
 A network or agent error at the start is [tried again](troubleshooting.md#restarts-and-outside-errors) first.
 

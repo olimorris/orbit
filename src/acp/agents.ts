@@ -10,10 +10,13 @@ import { fileURLToPath } from "node:url";
 
 /**
  * How an agent is kept in bounds: Claude's PreToolUse hook, a sandbox set through its "mode" config option, a hook that allows
- * only reads and Orbit's own tools (src/guard/antigravity.ts), an agent defined with only those tools (src/guard/opencode.ts), or
- * not at all. A "read-only-hook" or "locked-agent" agent can only review (ADR 0040).
+ * only reads and Orbit's own tools (src/guard/antigravity.ts), an agent defined with only those tools (src/guard/opencode.ts), a
+ * list of the only tools it gets (src/guard/copilot.ts), or not at all. REVIEW_ONLY has the guards that cover only a reviewer.
  */
-export type Guard = "hook" | "sandbox" | "read-only-hook" | "locked-agent" | "none";
+export type Guard = "hook" | "sandbox" | "read-only-hook" | "locked-agent" | "tool-list" | "none";
+
+/** The guards that cover a reviewer and nothing else (ADR 0040). */
+const REVIEW_ONLY: Guard[] = ["read-only-hook", "locked-agent", "tool-list"];
 
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
@@ -42,7 +45,9 @@ export type AgentSpec = {
   /** Whether a normal turn whose last words are a limit message is the agent's usage limit. */
   limitInReply?: boolean;
   /** How doctor finds out the agent is logged in. */
-  login: "claude" | "codex" | "gemini" | "antigravity" | "opencode";
+  login: "claude" | "codex" | "gemini" | "antigravity" | "opencode" | "copilot";
+  /** The oldest version its guard holds on, when an older one ignores the guard without saying so. */
+  minVersion?: string;
 };
 
 export const AGENTS = {
@@ -71,6 +76,11 @@ export const AGENTS = {
     label: "OpenCode", command: ["opencode", "acp"], protocol: 1, guard: "locked-agent", effortId: "effort", effortByModel: true,
     echoesPrompt: false, keepsMcp: false, login: "opencode",
   },
+  // A list of the only tools it gets. 1.0.18 ignored the list over ACP (docs/findings.md, "Copilot as a reviewer").
+  copilot: {
+    label: "Copilot", command: ["copilot", "--acp"], protocol: 1, guard: "tool-list", minVersion: "1.0.129", effortId: "reasoning_effort", effortByModel: true,
+    echoesPrompt: false, keepsMcp: false, login: "copilot",
+  },
 } as const satisfies Record<string, AgentSpec>;
 
 export type AgentKind = keyof typeof AGENTS;
@@ -81,6 +91,7 @@ export const DEFAULT_AGENT: AgentKind = "claude";
 export const agentNames = Object.keys(AGENTS) as AgentKind[];
 export const isAgent = (raw: unknown): raw is AgentKind => typeof raw === "string" && Object.hasOwn(AGENTS, raw);
 export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
+export const reviewOnly = (kind: AgentKind) => REVIEW_ONLY.includes(spec(kind).guard);
 
 /**
  * Why this agent can't take a role, or undefined when its guard doesn't rule the role out. role is SessionOptions.role: only
@@ -88,7 +99,7 @@ export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
  */
 export function roleRefusal(kind: AgentKind, role: string | undefined): string | undefined {
   const a = spec(kind);
-  if ((a.guard !== "read-only-hook" && a.guard !== "locked-agent") || role === "review") return undefined;
+  if (!REVIEW_ONLY.includes(a.guard) || role === "review") return undefined;
   return `${a.label} can only review. Orbit lets it read files and call Orbit's own tools, and gives it no edits and no shell. Only a reviewer can work like that, because its prompt already carries the diff.`;
 }
 

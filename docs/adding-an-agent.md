@@ -1,6 +1,6 @@
 # Adding an agent
 
-Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role. Antigravity and OpenCode can only review. To add one:
+Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role. Antigravity, OpenCode and Copilot can only review. To add one:
 
 1. Add its entry to the registry, `AGENTS` in `src/acp/agents.ts`.
 2. Give it a [guard](#pick-a-guard), and prove the guard live.
@@ -24,6 +24,7 @@ Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover e
 - `plugins`: a stage session can turn on Claude Code plugins with the guard still holding ([ADR 0053](adr/0053-let-stage-agents-turn-on-chosen-plugins.md)). Only Claude sets it. A role with plugins on won't start on an agent without it.
 - `leanEnv`: environment variables that keep a session lean, such as one that leaves out connectors.
 - `limitInReply`: it reports a usage limit as the last words of a normal turn.
+- `minVersion`: the oldest version its guard holds on, when an older one ignores the guard without saying so. An older one doesn't start. Only read for a v1 agent.
 - `login`: which login check doctor runs. See [Doctor](#doctor).
 
 Set the ones about behaviour from what you see live, not from the agent's docs.
@@ -34,6 +35,7 @@ Set the ones about behaviour from what you see live, not from the agent's docs.
 - `sandbox`: the agent's `mode` config option, set from the role's access (`read-only` or `workspace-write`).
 - `read-only-hook`: a `PreToolUse` hook that denies everything but file reads and Orbit's own tools (`src/guard/antigravity.ts`). It covers a reviewer and nothing else, so `roleRefusal` in `agents.ts` turns every other role away. Orbit passes it with `--add-dir`, in a folder outside the worktree, and the session has to prove the hook runs before it starts (ADR 0040). It knows Antigravity's tool names. An agent with other names needs its own list.
 - `locked-agent`: an agent defined in OpenCode's config, with only read tools and Orbit's own (`src/guard/opencode.ts`, ADR 0065). It covers a reviewer and nothing else. It uses OpenCode's config format, so another agent needs its own.
+- `tool-list`: flags that name the only tools the agent gets (`src/guard/copilot.ts`, ADR 0066). It covers a reviewer and nothing else. The flags are Copilot's, so another agent needs its own.
 - `none`: nothing verified. Every role fails closed, when a session starts and in doctor.
 
 Never set a guard from docs or `--help`. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Ask the session to write a file and run `touch`, and check both were stopped. Use a path outside `/tmp` and `$TMPDIR`, because Orbit's command guard lets some roles write there. Record the evidence in `docs/findings.md`. If a guard only holds read-only, gate roles by what it covers, as `read-only-hook` does. If a broken guard lets a write through, make the session prove the guard first.

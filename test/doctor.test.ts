@@ -140,7 +140,7 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
       failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
-      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini, antigravity or opencode.`),
+      failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini, antigravity, opencode or copilot.`),
     ]);
     expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
   } finally {
@@ -189,7 +189,7 @@ lifecycles:
 });
 
 test("doctor's Helper line passes or fails on the guard start_helper checks", async () => {
-  for (const [agent, ok] of [["claude", true], ["codex", true], ["antigravity", false], ["opencode", false], ["gemini", false]] as const) {
+  for (const [agent, ok] of [["claude", true], ["codex", true], ["antigravity", false], ["opencode", false], ["copilot", false], ["gemini", false]] as const) {
     const dir = await tempRepo();
     try {
       await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ helper: { agent } }));
@@ -385,7 +385,7 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
 test("no agent is named in doctor, session or the config outside the registry", async () => {
   for (const f of ["src/acp/session.ts", "src/tasks/engine.ts", "src/commands/run.ts", "src/commands/doctor.ts", "src/runtime.ts", "src/config/workflow.ts"]) {
     const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
-    expect(text.match(/["'](claude|codex|gemini|antigravity|opencode)["']/g) ?? []).toEqual([]);
+    expect(text.match(/["'](claude|codex|gemini|antigravity|opencode|copilot)["']/g) ?? []).toEqual([]);
   }
 });
 

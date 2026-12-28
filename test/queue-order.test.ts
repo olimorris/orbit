@@ -364,6 +364,8 @@ test("thought tokens aren't counted twice when output already includes them", ()
   expect(tokensOf({ totalTokens: 1100, inputTokens: 100, outputTokens: 500, cachedReadTokens: 400, cachedWriteTokens: 100, thoughtTokens: 300 })).toEqual({ input: 100, output: 500, cacheRead: 400, cacheWrite: 100 });
   // An agent whose total counts thinking on top of output.
   expect(tokensOf({ totalTokens: 1400, inputTokens: 100, outputTokens: 500, cachedReadTokens: 400, cachedWriteTokens: 100, thoughtTokens: 300 })).toEqual({ input: 100, output: 800, cacheRead: 400, cacheWrite: 100 });
+  // Copilot counts cached tokens inside inputTokens (a live turn), so they come out of it.
+  expect(tokensOf({ totalTokens: 16411, inputTokens: 16097, outputTokens: 314, cachedReadTokens: 7903, cachedWriteTokens: 8188, thoughtTokens: 85 })).toEqual({ input: 6, output: 314, cacheRead: 7903, cacheWrite: 8188 });
 });
 
 test("a refused command declines rather than cancelling the turn", () => {

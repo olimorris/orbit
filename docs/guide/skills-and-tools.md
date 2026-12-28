@@ -103,7 +103,7 @@ Two limits:
 - **`roles`** are `orchestrator`, `helper`, `spec`, `report`, `worker` and `reviewer`. With no `roles`, every role gets the server.
 - **`headers`, `args` and `env`** are optional. They can hold secrets, so keep those entries in your personal file.
 - **The name `orbit`** is taken by Orbit's own server, which every agent gets.
-- **[`orbit run`](named-workflows.md)**, [Antigravity](agents.md#antigravity) and [OpenCode](agents.md#opencode) can't use your servers.
+- **[`orbit run`](named-workflows.md)**, [Antigravity](agents.md#antigravity), [OpenCode](agents.md#opencode) and [Copilot](agents.md#copilot) can't use your servers.
 
 After a change, run `/reload`. For the orchestrator, run `/new` as well.
 
