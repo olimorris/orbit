@@ -12,7 +12,7 @@ export const WRITTEN = "pr-body.md";
 
 /** Whether two PR bodies differ only in line endings and trailing space, which GitHub can change. */
 export function sameBody(a: string, b: string): boolean {
-  const plain = (s: string) => s.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trimEnd();
+  const plain = (s: string) => s.replace(/\r\n?/g, "\n").replace(/(?<![ \t])[ \t]+$/gm, "").trimEnd();
   return plain(a) === plain(b);
 }
 
@@ -76,11 +76,12 @@ function sections(markdown: string): { level: number; title: string; at: number 
   let at = 0;
   let before = 0;
   lines.forEach((line, i) => {
-    const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    // The closing #s come off apart from the match. In one pattern, a long run of spaces could be split in too many ways.
+    const atx = /^ {0,3}(#{1,6})(?:[ \t]+(?![ \t])(.*))?$/.exec(line);
     // A title underlined with = or -. A rule under a list, quote or table isn't one.
     const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(line);
     const above = lines[i - 1] ?? "";
-    if (atx) add(atx[1]!.length, atx[2] ?? "", at);
+    if (atx) add(atx[1]!.length, (atx[2] ?? "").replace(/(?<![ \t])[ \t]+#+[ \t]*$/, ""), at);
     else if (under && /^ {0,3}[^\s#>|*+=-]/.test(above) && !/^ {0,3}\d+[.)][ \t]/.test(above)) add(under[1]![0] === "=" ? 1 : 2, above, before);
     before = at;
     at += line.length + 1;
@@ -150,8 +151,11 @@ const REPO_LINK = /\bgithub\.com\/olimorris\/orbit(?:\.git)?\/?(?![\w/-]|\.\w)/i
  */
 const CODE = /(?<!`)(`{3,})(?!`)[\s\S]*?(?<!`)\1(?!`)|(?<!`)(`{1,2})(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)|(?<=^(?![ \t]| {0,3}(?:[-*+]|\d+[.)])[ \t]).*\n(?:[ \t]*\n)+)(?:(?: {4}|\t).*(?:\n|$(?![\s\S]))|[ \t]*\n)+|<(code|pre)\b[\s\S]*?<\/\3>/gim;
 
-/** A link or image with its text and URL, an HTML link or tag, a link's definition, or a bare URL. */
-const LINK = /!?\[(?:[^[\]]|\[[^[\]]*\](?:\([^()]*\))?)*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])|<a\b[\s\S]*?<\/a>|<[a-z/][^>]*>|^ {0,3}\[[^\]]+\]:.*$|\b(?:https?:\/\/|www\.)[^\s<>]+/gim;
+/**
+ * A link or image with its text and URL, an HTML link or tag, a link's definition, or a bare URL. In a link's text, a
+ * nested `[...]` always takes the `(...)` after it. If it could also leave it, matching could take exponential time.
+ */
+const LINK = /!?\[(?:[^[\]]|\[[^[\]]*\](?:\([^()]*\)|(?!\([^()]*\))))*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])|<a\b[\s\S]*?<\/a>|<[a-z/][^>]*>|^ {0,3}\[[^\]]+\]:.*$|\b(?:https?:\/\/|www\.)[^\s<>]+/gim;
 
 /** The word on its own: `Orbit's` and `_Orbit_` count, but `Orbital`, `my-Orbit`, `@Orbit` and `Orbit.ts` don't. */
 const MENTION = /(?<![\p{L}\p{N}][_-]*|@)Orbit(?![_-]*[\p{L}\p{N}]|\.\p{L})/u;
@@ -191,6 +195,7 @@ export function placeShots(body: string, section: string): string {
   const next = shown.slice(from).search(/^(?:##? |Builds on T\d|### Review[ \t]*$)/m);
   const end = next < 0 ? body.length : from + next;
   // The blank lines that closed the old section stay, so what follows keeps its gap.
-  const gap = /\s*$/.exec(body.slice(own.index, end))![0];
+  const old = body.slice(own.index, end);
+  const gap = old.slice(old.trimEnd().length);
   return body.slice(0, own.index) + section + gap + body.slice(end);
 }

@@ -140,6 +140,23 @@ test("a description that already links Orbit, or has no AI usage section or ment
   ]) expect(linkOrbit(body)).toBe(body);
 });
 
+test("text made to slow a pattern down is still read quickly", () => {
+  const quick = (run: () => unknown, result: unknown) => {
+    const start = performance.now();
+    expect(run()).toBe(result);
+    expect(performance.now() - start).toBeLessThan(1000);
+  };
+  const usage = (text: string) => `## AI usage\n${text}\n\nThrough Orbit.`;
+  const linked = (text: string) => `## AI usage\n${text}\n\nThrough ${LINKED}.`;
+  for (const text of ["[[]" + "()[]".repeat(10_000), "[ " + "[](x[])".repeat(10_000)]) quick(() => linkOrbit(usage(text)), linked(text));
+  const spaces = " ".repeat(50_000);
+  // A line separator keeps the line from being a heading, so every way to split the spaces was tried.
+  quick(() => headings(`# A\n# ${spaces}x\u2028`).join(), "# A");
+  quick(() => headings(`# a${spaces}x ##`).join(), "# a x");
+  quick(() => sameBody(`a${spaces}x  `, `a${spaces}x`), true);
+  quick(() => placeShots(`## Screenshots\na${spaces}x\n\n## Next`, "## Screenshots\nNEW"), "## Screenshots\nNEW\n\n## Next");
+});
+
 test("a worker sent back is asked for an updated prDescription", async () => {
   const dir = await tmp();
   expect(templateLine(dir, true)).toBe("");
