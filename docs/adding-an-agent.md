@@ -70,7 +70,8 @@ Test it with `test/fixtures/fake-agent-v1.ts`.
 
 ## Live headless test
 
-1. `bun run scaffold --new $TMPDIR/t`, then name the agent in a stage of its `.orbit/workflow.yaml`, with `agent: <name>`.
-2. Run `orbit serve` in it and drive it with `orbit say`, `status` and `wait` (see [Headless](guide/headless.md)).
-3. Read `.orbit/state/log.jsonl` for the session, its permission decisions and the verdict.
-4. Write what you found, and what you skipped, in `docs/findings.md`.
+1. [Make a test repo](development.md#make-a-test-repo) with its `origin` on GitHub. Only inside an Orbit task does a local `origin` work, with `bun run scaffold --new $TMPDIR/t`.
+2. Name the agent in a stage of the test repo's `.orbit/workflow.yaml`, with `agent: <name>`.
+3. Run `orbit serve` in it and drive it with `orbit say`, `status` and `wait` (see [Headless](guide/headless.md)).
+4. Read `.orbit/state/log.jsonl` for the session, its permission decisions and the verdict.
+5. Write what you found, and what you skipped, in `docs/findings.md`.

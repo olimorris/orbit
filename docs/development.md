@@ -23,19 +23,23 @@ The tests use fake agents. A change to how Orbit talks to agents needs a live te
 
 ## Make a test repo
 
-To try Orbit with real agents, build a throwaway repo from your clone:
+To try Orbit with real agents, build a throwaway repo from your clone, then give it a private repo on GitHub:
 
 ```sh
 bun run scaffold --new ~/orbit-test
 cd ~/orbit-test
+git remote remove origin
+gh repo create orbit-test --private --source . --push
 orbit
 ```
 
-- It makes a git repo at `~/orbit-test`, with a config and one commit. Its `origin` is a bare repo beside it, at `~/orbit-test.origin.git`. Neither path can exist already.
+- `scaffold` makes a git repo at `~/orbit-test`, with a config and one commit. Its `origin` is a bare repo beside it, at `~/orbit-test.origin.git`. Neither path can exist already.
+- The next two commands swap that local `origin` for one on GitHub. Without a GitHub `origin`, Orbit refuses to create a task. Tasks then open real PRs in your throwaway repo.
 - Keep the path short. Orbit puts a unix socket in the repo, and socket paths have a length limit.
 - Don't put it in `/tmp` to test a guard. Orbit's command guard lets some roles write anywhere there, so a write that should be blocked can pass.
-- The config comes from `scripts/fixtures/full`, which uses Claude and Codex. Add `review` to the end of the command for one that forces a second round of review.
-- Opening a PR needs GitHub, so a task in this repo stops there.
+- The config comes from `scripts/fixtures/full`, which uses Claude and Codex. Add `review` to the end of the `scaffold` command for one that forces a second round of review.
+
+Inside an Orbit task, an agent can skip the GitHub repo. Orbit accepts a local `origin` when both repos are in the task's own temp folder, so `bun run scaffold --new $TMPDIR/t` is enough. Opening a PR still needs GitHub, so a live test there stops at the PR.
 
 Afterwards, read `.orbit/state/log.jsonl` in the test repo. It has every session, prompt, tool call, check and git command. To drive Orbit with no TUI, see [Headless](guide/headless.md).
 
