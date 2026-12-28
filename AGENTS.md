@@ -42,11 +42,13 @@ The core model:
 
 ## Before you change anything
 
+The findings, architecture, design system and glossary docs below are long, so never read one whole. List its headings (`grep -n '^#' docs/findings.md`) or search it first, then read only the sections that bear on your change.
+
 - **docs/guide/** says what the user does and sees. When you change that behaviour, change the guide that covers it in the same piece of work. **README.md** sells Orbit and gets a reader started, so change it only when something it says does (ADR 0059).
-- **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Orbit waits. Read it before changing how the engine, the MCP tools or the supervisor talk to each other, and update it in the same piece of work.
+- **docs/architecture.md** says how the parts talk: who starts each agent, how work reaches it, how it hands in and how Orbit waits. Read the sections on the parts involved before changing how the engine, the MCP tools or the supervisor talk to each other, and update them in the same piece of work.
 - **docs/GLOSSARY.md** holds the canonical terms. Use them in code, comments, docs and the UI, and add a term when one settles.
-- **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Read it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
-- **docs/design-system.md** is the TUI's design system: principles, colours, glyphs, layout, width budgets and how to check a change. Follow it in every change to what the TUI shows.
+- **docs/findings.md** holds what surprised us about the agents, adapters and OpenTUI. Search it before working on `src/acp/` or `src/tui/`. Add to it whenever a tool behaves unexpectedly.
+- **docs/design-system.md** is the TUI's design system: principles, colours, glyphs, layout, width budgets and how to check a change. Follow the sections that cover your change whenever you change what the TUI shows.
 
 ## Decisions
 
