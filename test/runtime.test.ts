@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -15,6 +15,7 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { halt, lift } from "../src/halt/state.ts";
 import { savePendingChange } from "../src/config/change.ts";
 import { savePendingFiles } from "../src/config/files.ts";
+import { Machine } from "../src/machine.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
@@ -2290,6 +2291,23 @@ test("with workers.maxAcrossRepos unset, or set only in the repo's config, Orbit
   await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ workers: { maxAcrossRepos: 1 } }));
   await withWorker(undefined, dir);
   expect(sharedPlaces(dir)).toBeUndefined();
+});
+
+test("the machine is read only with holdWhenBusy on, and not after a quit", async () => {
+  const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
+  const stop = spyOn(Machine.prototype, "stop");
+  onTestFinished(() => { start.mockRestore(); stop.mockRestore(); });
+  const off = await repo();
+  await Bun.write(join(off, ".orbit/config.json"), JSON.stringify({ holdWhenBusy: true }));
+  await withWorker(undefined, off);
+  expect(start).toHaveBeenCalledTimes(0);
+  const on = await repo();
+  await Bun.write(join(on, ".config/orbit/config.json"), JSON.stringify({ holdWhenBusy: true }));
+  const r = await withWorker(undefined, on);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledTimes(0);
+  r.stop();
+  expect(stop).toHaveBeenCalledTimes(1);
 });
 
 test("a quit gives the shared places back", async () => {

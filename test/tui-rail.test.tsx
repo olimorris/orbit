@@ -60,6 +60,35 @@ test("Queued tasks say what they wait on, and a tall rail shows every row", asyn
   expect(rail).not.toContain("more");
 });
 
+test("the third line says when a task or its check waits for the machine, and shows no other note", async () => {
+  const t = await setup(130, 60);
+  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [], ...extra });
+  const rail = () => t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  const [memory, cpu] = ["Waiting for memory.", "Waiting for CPU."];
+  t.model.setTasks([
+    mk("T21", "working", { step: "build", note: cpu }), mk("T22", "working", { step: "review", note: memory }), mk("T23", "working", { step: "research", note: cpu }),
+    mk("T24", "working", { stage: "merge", step: "review", note: cpu, prChecks: { passed: 3, failed: 0, total: 5 } }), mk("T25", "working", { note: "The orchestrator is reading the spec." }),
+    mk("T31", "queued", { note: memory }), mk("T32", "queued", { note: "Waiting for a free worker. 3 are busy." }),
+  ]);
+  await settle(t);
+  expect(rail()).toMatch(/Title T21 *\n  build · waiting for CPU *\n/);
+  // A review's fix is in build, whatever its step says.
+  expect(rail()).toMatch(/Title T22 *\n  build · waiting for memory *\n/);
+  expect(rail()).toMatch(/Title T24 *\n  merge · waiting for CPU · 3\/5 *\n/);
+  expect(rail()).toMatch(/Title T25 *\n  build *\n/);
+  expect(rail()).toMatch(/Title T31 *\n  waiting for memory *\n/);
+  expect(rail()).toMatch(/Title T32 *\n *\n/);
+  // The note goes as the check starts.
+  t.model.upsertTask(mk("T21", "working", { step: "build", note: undefined }));
+  await settle(t);
+  expect(rail()).toMatch(/Title T21 *\n  build *\n/);
+});
+
+test("a task on its own named stage says that stage's name while its check waits", () => {
+  const lifecycle = [{ name: "spec", kind: "spec" }, { name: "threat-model", kind: "report" }, { name: "build", kind: "build" }, { name: "merge", kind: "merge" }] as unknown as Task["lifecycle"];
+  expect(stageLine({ id: "T1", title: "a", stage: "build", step: "threat-model", status: "working", owned: [], lifecycle, note: "Waiting for CPU." })).toBe("threat-model · waiting for CPU");
+});
+
 test("a short rail folds into + N more, Queued first", async () => {
   const t = await setup(130, 24);
   const mk = (id: string, status: Task["status"]): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [] });

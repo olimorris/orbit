@@ -100,6 +100,8 @@ export type Settings = {
   checks: { minutes: number; concurrency: number };
   /** Whether Orbit keeps the machine awake while a task is working. */
   keepAwake: boolean;
+  /** Whether new work is held while the machine is short of memory or CPU, from the personal config only (ADR 0061). */
+  holdWhenBusy: boolean;
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
   /** The skills that come with a model, from the top-level models: list (ADR 0051). Unset: none do. */
@@ -276,7 +278,7 @@ const defaults: Omit<Workflow, "lifecycle"> = {
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3, sharePaths: true }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true };
+export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAt: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3, sharePaths: true }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { minutes: 15, concurrency: 1 }, keepAwake: true, holdWhenBusy: false };
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -645,6 +647,10 @@ export function maxAcrossRepos(home = homedir()): number | undefined {
 const isLimit = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
 const maxAcrossProblems = (v: unknown): string[] => (v === undefined || v === null || isLimit(v) ? [] : [`workers.maxAcrossRepos is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`]);
 
+/** holdWhenBusy from the personal config only (ADR 0061). Anything but true is off. */
+const holdWhenBusy = (home: string): boolean => mySettings(home).holdWhenBusy === true;
+const holdProblems = (v: unknown): string[] => (v === undefined || v === null || typeof v === "boolean" ? [] : [`holdWhenBusy is ${JSON.stringify(v)}. It must be true or false, so it's off.`]);
+
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
 const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
@@ -746,6 +752,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
       concurrency: [mine.checks?.concurrency, team.checks?.concurrency].find((n) => Number.isInteger(n) && n > 0) ?? defaultSettings.checks.concurrency,
     },
     keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
+    holdWhenBusy: holdWhenBusy(home),
     ...(skills.length ? { skills } : {}),
     ...(models.length ? { models } : {}),
     ...(plugins.length ? { plugins } : {}),
@@ -938,7 +945,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...maxAcrossProblems(c.workers?.maxAcrossRepos)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...maxAcrossProblems(c.workers?.maxAcrossRepos), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
   }
   return found;
 }

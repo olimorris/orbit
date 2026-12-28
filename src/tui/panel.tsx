@@ -9,6 +9,7 @@ import { icons, padIcon, stateWidth } from "./icons.ts";
 import type { RailChoice, RailSize } from "./rail.ts";
 import { keyOf } from "./keys.ts";
 import { nameParts, taskName } from "../tasks/name.ts";
+import { waitedFor } from "../machine.ts";
 
 /** Each status's icon, read when it's drawn. */
 export const mark: Readonly<Record<TaskStatus, string>> = {
@@ -41,9 +42,12 @@ export function fitIds(ids: string[], room: number): { shown: string[]; more: nu
 
 /**
  * A working task's stage line: `stage · step`. After reviewers ask for changes the task is back in
- * `build` with the review stage's name still as its step: that reads `build · review fixes`.
+ * `build` with the review stage's name still as its step: that reads `build · review fixes`. While its check waits for
+ * the machine, the line is the name of the stage it's on and what it waits for: `build · waiting for CPU`.
  */
 export function stageLine(t: Task): string {
+  const what = waitedFor(t.note);
+  if (what) return `${stagesOf(t)[stageAt(t)]?.name ?? t.stage} · waiting for ${what}`;
   if (!t.step || t.step === t.stage) return t.stage;
   const fixing = t.stage === "build" && stagesOf(t).some((s) => s.name === t.step && s.kind === "review");
   return t.stage + " · " + (fixing ? "review fixes" : t.step);
@@ -185,7 +189,10 @@ export function Rail(props: {
   const secondOf = (t: Task) => {
     if (!props.wide) return undefined;
     if (t.halted && t.status === "blocked") return "stopped by the halt";
-    if (t.status === "queued") { const ids = waitsOn(t, props.tasks); return ids.length ? "waits on " + ids.join(", ") : undefined; }
+    if (t.status === "queued") {
+      const ids = waitsOn(t, props.tasks), what = waitedFor(t.note);
+      return ids.length ? "waits on " + ids.join(", ") : what && "waiting for " + what;
+    }
     const asked = askedIds().has(t.id);
     if (!asked && t.status === "working") return stageLine(t);
     return asked ? props.asks[t.id] : undefined;

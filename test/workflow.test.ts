@@ -134,6 +134,26 @@ test("workers.maxAcrossRepos is read from your own config only, and a bad value 
   }
 });
 
+test("holdWhenBusy is off by default, read from your own config only, and a bad value is off and reported", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
+  const on = async () => (await loadSettings(repo, home)).holdWhenBusy;
+  const skipped = async () => (await checkConfig(repo, home)).skipped.map((p) => p.message);
+  expect(await on()).toBe(false);
+  await Bun.write(team, JSON.stringify({ holdWhenBusy: true }));
+  expect(await on()).toBe(false);
+  for (const value of [true, false]) {
+    await Bun.write(mine, JSON.stringify({ holdWhenBusy: value }));
+    expect(await on()).toBe(value);
+    expect(await skipped()).toEqual([]);
+  }
+  for (const bad of ["true", 1, []]) {
+    await Bun.write(mine, JSON.stringify({ holdWhenBusy: bad }));
+    expect(await on()).toBe(false);
+    expect(await skipped()).toEqual([`~/.config/orbit/config.json: holdWhenBusy is ${JSON.stringify(bad)}. It must be true or false, so it's off.`]);
+  }
+});
+
 const refs = async (repo: string, home: string) => {
   const w = await loadWorkflow(repo, home);
   const all = [(await loadSettings(repo, home)).orchestrator, w.spec, w.research, w.design, w.implement, w.implement.escalate, ...w.reviewers];

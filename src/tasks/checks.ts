@@ -3,6 +3,7 @@
 
 import * as git from "./git.ts";
 import { Paused } from "./reload.ts";
+import type { Short } from "../machine.ts";
 
 /**
  * How long one run_checks call holds before it says the checks are still running. An agent that ends a call sooner has
@@ -22,8 +23,11 @@ type Run = { done: Promise<Result>; settled: boolean; owed: boolean; result?: Re
 export class CheckRuns {
   private latest = new Map<string, Run>();
 
-  /** stop: aborted to stop every run (Reload.checkSignal). A stopped run rejects with its reason. */
-  constructor(private minutes?: number, private stop?: AbortSignal) {}
+  /**
+   * stop: aborted to stop every run (Reload.checkSignal). A stopped run rejects with its reason.
+   * onWait: told when a task's check waits for the machine, and when that ends (git.runCheck).
+   */
+  constructor(private minutes?: number, private stop?: AbortSignal, private onWait?: (task: string, what: Short | undefined) => Promise<void>) {}
 
   /**
    * Waits up to `wait` ms for the task's run in flight, starting one if there's none. Returns its results, or undefined
@@ -85,7 +89,7 @@ export class CheckRuns {
     run.done = (async () => {
       const tree = await git.worktreeTree(worktree);
       const ran: CheckResult[] = [];
-      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop)) });
+      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what))) });
       return (run.result = { tree, ran });
     })().finally(() => { run.settled = true; });
     // A call that stopped waiting leaves nobody to hear a failure.
