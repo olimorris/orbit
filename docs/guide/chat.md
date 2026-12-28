@@ -82,7 +82,7 @@ Helpers run on your `defaultAgent`. Set [`helper`](configuration.md#settings) in
 
 Put code between two lines of three backticks and the chat draws it as a code block. It works the same in a task's thread.
 
-Name the language after the first backticks, such as ```` ```ts ````, for syntax colours. TypeScript, TSX, JavaScript, Markdown and Zig work from the start. [More syntax colours](tui.md#more-syntax-colours) adds others.
+Name the language after the first backticks, such as ```` ```ts ````, for syntax colours. [More syntax colours](tui.md#more-syntax-colours) lists the languages.
 
 A block of more than 8 lines shows its first 6. `ctrl+o` opens the newest one in full, and `c` copies it there.
 

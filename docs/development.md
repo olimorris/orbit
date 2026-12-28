@@ -7,7 +7,7 @@ How to run, test and release Orbit. [Contributing](../CONTRIBUTING.md) says how 
 Follow the [install steps](guide/getting-started.md#install). There's no build step: `bin/orbit` runs the TypeScript in your clone, so the `orbit` command in any repo runs your changes.
 
 - After a change, `/reload` runs the new code and keeps your agents working. A change to the supervisor needs `/restart`. See [Reload](guide/updating.md#reload).
-- `orbit --demo` opens the TUI with sample tasks and starts no agents.
+- `orbit --demo` opens the TUI with sample tasks, and runs none of them.
 - `bun run dev` runs `src/cli.ts` straight from the clone, without `bin/orbit`. Run that way, `/restart` asks you to start Orbit again yourself.
 
 ## Tests and types

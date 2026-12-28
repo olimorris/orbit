@@ -79,8 +79,10 @@ Each time something new starts waiting on you, Orbit sends one terminal notifica
 - reviewers who still want changes, or checks that still fail
 - a held PR
 - a question in a thread, or a plan question in the chat
+- a task waiting for a [usage limit](agents.md#usage-limits)
+- edits of yours [left in a git stash](merging.md#your-local-branch-after-a-merge)
 
-A card that stays open sends nothing more. Neither does what was already waiting when Orbit starts or reloads, or a task that finishes or merges. `orbit serve` never notifies.
+A message that stays open sends nothing more. Neither does what was already waiting when Orbit starts or reloads, or a task that finishes or merges. `orbit serve` never notifies.
 
 iTerm2, Ghostty, kitty and WezTerm show them (OSC 9 and OSC 777). Orbit rings the terminal bell too, for terminals that show neither. To turn them off, set `tui.notify` in your personal `config.json`, then `/reload`:
 

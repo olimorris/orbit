@@ -5,13 +5,13 @@ Run these from your repo's root. `orbit help` prints the same list.
 | Command | What it does |
 | --- | --- |
 | `orbit` | Open the TUI |
-| `orbit --demo [state] [heavy]` | Open the TUI with sample tasks. Nothing runs. See [The demo](#the-demo) |
+| `orbit --demo [state] [heavy]` | Open the TUI with sample tasks. None of them run. See [The demo](#the-demo) |
 | `orbit init` | Write a starting `workflow.yaml` and `config.json`. See [Init](#init) |
 | `orbit doctor [--all]` | Check your setup, and say how to fix what's wrong. See [Doctor](#doctor) |
 | `orbit config [--verbose]` | Draw the lifecycle and say what it means. See [Config](#config) |
 | `orbit halt` | Stop the run and turn merging off. Tasks it stops wait in Queued. `--lift` (or `--off`) undoes it, and they carry on |
 | `orbit summary` | Print the morning summary: PRs in review order, what's blocked and the tokens spent |
-| `orbit run <name> <PR number or URL>` | Run a [named workflow](named-workflows.md) on one PR. Exits 0 when approved, 3 when a reviewer wants changes and 1 when it couldn't finish |
+| `orbit run <name> <PR number or URL>` | Run a [named workflow](named-workflows.md) on one PR |
 | `orbit budget reset` | Count the run budget from now. See [Budget reset](#budget-reset) |
 | `orbit reset [--yes]` | Remove every task, worktree and task branch. See [Reset](#reset) |
 | `orbit prune [--days N] [--yes]` | Remove old done and dropped tasks. See [Prune](#prune) |
@@ -22,7 +22,7 @@ To run Orbit with no TUI, use `orbit serve`. Drive it with `say`, `status`, `thr
 
 ## The demo
 
-`orbit --demo` on its own shows a normal run. Add one state to see another:
+`orbit --demo` on its own shows a normal run. The tasks are samples, but it does start the orchestrator's agent, without Orbit's tools. Add one state to see another:
 
 | State | What you see |
 | --- | --- |
@@ -63,7 +63,7 @@ Both lifecycle flags use the built-in template, never your personal file.
 
 ## Budget reset
 
-`orbit budget reset` starts the [run budget](configuration.md#tokens) again from 0, with no question. It keeps the token history and each task's own budget. It works while Orbit runs: tasks that were waiting on the budget start within a few seconds.
+`orbit budget reset` starts the [run budget](configuration.md#budgets) again from 0, with no question. It keeps the token history and each task's own budget. It works while Orbit runs: tasks that were waiting on the budget start within a few seconds.
 
 ## Reset
 

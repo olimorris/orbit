@@ -42,9 +42,9 @@ An open spec shows what changed since the version before. An open review has its
 
 ## Waiting messages
 
-When a task needs you, its message is pinned above the keys with its evidence. A held PR shows its size, checks and reviews. A failed check shows the command and its first errors. A spec shows what changed since the last version. If the text is cut short, `x` shows the rest.
+When a task needs you, its message is in the dock, just above the keys, with its evidence. A held PR shows its size, checks and reviews. A failed check shows the command and its first errors. A spec shows what changed since the last version. If the text is cut short, `x` shows the rest.
 
-Why a PR is held isn't in the pinned message. The reasons are in the thread, under the merge stage. [Merging](merging.md) explains them.
+Why a PR is held isn't in the dock. The reasons are in the thread, under the merge stage. [Merging](merging.md) explains them.
 
 Answer with a key:
 
@@ -71,11 +71,11 @@ Press `i` or `enter`, type and press `enter`. Your reply goes to:
 - the task's worker, on a build stage at `hands-on` (see [Messaging a worker](#messaging-a-worker))
 - the orchestrator, the rest of the time
 
-A reply doesn't answer the message. It stays open, and its keys still work, until you press one or a newer message replaces it. It moves from above the keys to its place in the thread.
+A reply doesn't answer the message. It stays open, and its keys still work, until you press one or a newer message replaces it. It moves from the dock to its place in the thread.
 
 ### Answering a question
 
-The orchestrator can ask you a question about a stopped task. Its options are rows in the pinned message: `a) text`, `b) text`, then `c) Write your own…`. The one it recommends is highlighted.
+The orchestrator can ask you a question about a stopped task. Its options are rows in the dock: `a) text`, `b) text`, then `c) Write your own…`. The one it recommends is highlighted.
 
 | Key | What it does |
 | --- | --- |
@@ -99,7 +99,7 @@ At `hands-on` [autonomy](autonomy.md), your reply on a build stage goes straight
 - Reviewers see what you told the worker, and so does the message for a held PR.
 - A message can't change the task's owned paths or acceptance criteria. Ask the orchestrator for that.
 
-Owned paths bind a worker's edit tools. A Claude worker's shell commands are checked only against a list of forbidden ones, so a command can still write elsewhere. After the turn, Orbit puts back files changed outside those paths in the worktree. The exception is a file that matches [`owned.alsoEditable`](autonomy.md#what-each-level-sets), which is kept and added to the task's owned paths. [How it works](how-it-works.md) has the rest.
+Owned paths don't stop everything. A worker's shell commands can still write elsewhere. [How it works](how-it-works.md#what-agents-can-do-on-your-machine) says what Orbit checks and what it puts back.
 
 ## Task commands
 
@@ -176,14 +176,14 @@ A task starts from the default branch on `origin`, so you don't need to pull. On
 
 Orbit rebases a task for you, and its worker resolves any conflicts:
 
-- **When a held PR conflicts with its base.** After Orbit merges another PR, this happens at once. After any other change to the base, such as a merge on GitHub, Orbit notices within about 5 minutes. The PR then goes through the merge gate again.
+- **When a held PR conflicts with its base.** Orbit checks as soon as it sees another task's PR merge. It notices any other change to the base, such as a PR of your own, within about 5 minutes. The PR then goes through the merge gate again.
 - **When a task stopped at build is retried or sent back**, so the worker sees what has landed since. A task built on another's unmerged branch isn't rebased here.
 
 If you approve a PR while it's being rebased, it merges once the rebase ends. If the rebase fails, nothing merges and the task blocks, with the reason. You can also [merge a waiting PR on GitHub](merging.md#merging-on-github).
 
 ## Order, notes and waivers
 
-**Order.** Queued tasks start in ID order, as workers come free. Tasks that share owned paths with a running one go after those that don't. With [`workers.sharePaths`](configuration.md#settings) off, they wait until the paths are free. Ask the orchestrator to put a task first and it goes ahead of the others, but it still waits for a free worker and the tasks it builds on. After a reload or restart, tasks that were already under way start before the rest.
+**Order.** Queued tasks start in ID order, as workers come free. Tasks that share owned paths with a running one go after those that don't. If two change the same lines, the later one is rebased and its worker resolves the conflict, which costs tokens. With [`workers.sharePaths`](configuration.md#settings) off, a task waits until its paths are free. Ask the orchestrator to put a task first and it goes ahead of the others, but it still waits for a free worker and the tasks it builds on. After a reload or restart, tasks that were already under way start before the rest.
 
 **Notes.** Agents save what they learn about the repo in `.orbit/state/knowledge/`, and later tasks read it. How you like to work goes in the orchestrator's [memory](chat.md#memory) instead.
 

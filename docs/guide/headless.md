@@ -52,11 +52,11 @@ A question from the orchestrator has no choices, so `decide` refuses it. Use `re
 
 ## Reply
 
-Who gets your reply depends on the task:
+Your reply goes to the same agent [as in the TUI](tasks-and-threads.md#replying-in-words). What you get back depends on which:
 
-- **At spec**, the spec agent. It revises the spec and posts a new message.
-- **On a build stage at `autonomy: hands-on`**, the worker, unless the orchestrator has a question open on the task. Its answer shows in `orbit thread`.
-- **Otherwise**, the orchestrator. Its answer is printed.
+- **The spec agent** revises the spec and posts a new message.
+- **A worker's** answer shows in `orbit thread`.
+- **The orchestrator's** answer is printed.
 
 A reply answers a question. Any other message stays waiting until you `decide` it.
 
@@ -64,4 +64,4 @@ A reply answers a question. Any other message stays waiting until you `decide` i
 
 The run has settled when every task is done, dropped or blocked, nothing is waiting for you, no helper is running and the orchestrator is idle.
 
-A message you've replied to doesn't make `wait` return, but the run isn't settled until you answer it. At `hands-off`, some messages [don't interrupt you](autonomy.md#what-interrupts-you) while other work runs, so `wait` doesn't return for them yet.
+A message you've replied to doesn't make `wait` return, but the run isn't settled until you answer it. Some messages [don't interrupt you](autonomy.md#what-interrupts-you) while other work runs, so `wait` doesn't return for them yet.

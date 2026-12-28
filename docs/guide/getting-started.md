@@ -8,7 +8,7 @@ Orbit runs on macOS and Linux. Windows isn't supported. Two things work only on 
 
 You need:
 
-- [Bun](https://bun.sh) 1.4.5. Orbit is tested with that version, and an older one may not work
+- [Bun](https://bun.sh) 1.4.5 or newer. Orbit is tested with 1.4.5
 - git
 - The [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`
 - Claude Code or Codex, signed in. The setup below uses Claude. See [Agents and logins](agents.md#agents-and-logins)
@@ -63,7 +63,7 @@ If a task stops along the way, it's under **Needs you** with the reason and the 
 
 Each task builds in a fresh git worktree, without your installed packages or `.env`. If your checks need them, set [`worktreeSetup`](checks-and-hooks.md#hooks).
 
-Next, ask for something bigger. The orchestrator splits it into tasks and keeps the plan in `docs/ROADMAP.md`. After a long run, `orbit summary` lists the PRs to review, what's blocked and the tokens spent.
+Next, ask for something bigger. The orchestrator splits it into tasks and keeps the plan in `docs/ROADMAP.md`. Orbit adds each new task to that file, and moves finished ones to its `## Done` section. After a long run, `orbit summary` lists the PRs to review, what's blocked and the tokens spent.
 
 ## Plan the config
 

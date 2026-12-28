@@ -127,7 +127,7 @@ This works for a task waiting for you at merge, and for one blocked there with a
 
 ## Your local branch after a merge
 
-After Orbit merges a PR, it fast-forwards your local copy of the base branch, such as main, if you have it checked out. Your uncommitted changes are put back afterwards. This is the default [`postMerge` hook](checks-and-hooks.md#hooks).
+After a task's PR merges, by Orbit or by you on GitHub, Orbit fast-forwards your local copy of the base branch, such as main, if you have it checked out. Your uncommitted changes are put back afterwards. This is the default [`postMerge` hook](checks-and-hooks.md#hooks).
 
 Some of your changes may clash with what was merged:
 
@@ -194,7 +194,7 @@ If your repo has a pull request template, the worker fills it in. Orbit adds the
 
 ## Commit messages
 
-`commits`, at the top level of `workflow.yaml`, sets the format of Orbit's commit messages and PR titles. Code fills it in, not a model.
+`commits`, at the top level of `workflow.yaml`, sets the format of Orbit's commit messages and PR titles. Code fills it in, not a model. Orbit squash merges when GitHub allows it, so each task is one commit on main. `orbit doctor` warns when it doesn't.
 
 - `conventional` is the default. The title "Lifecycles 5: turn on lifecycles" commits as `feat: turn on lifecycles`.
 - `plain` uses the title as written.

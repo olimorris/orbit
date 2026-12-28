@@ -19,7 +19,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
 - `tui`, `editor`, `pruneAfterDays` and `writeFolders` are read from your personal file only.
 
-**What stops Orbit launching.** A file that doesn't parse, an agent Orbit doesn't know, or a bad `autonomy`, `budget`, `commits`, `proof`, `workflows` or [lifecycle](lifecycles.md#what-stops-orbit-launching). `orbit doctor` names the file and key. Orbit [skips most other bad values](troubleshooting.md#config-entries-orbit-skips) and uses the default.
+**Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
 ## When a change takes effect
 
@@ -66,8 +66,8 @@ These go in either `config.json`, unless the row says personal file only.
 | `checks.minutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
 | `checks.concurrency` | A whole number above 0: [how many checks run at once](checks-and-hooks.md#check-limits) | `1` |
 | `keepAwake` | `true` or `false`: whether your machine stays awake while a task is working. macOS only. On battery it stops idle sleep only | `true` |
-| `roadmap` | A path from the repo root: where the orchestrator writes the [roadmap](getting-started.md#start-in-a-repo). Orbit never commits it | `"docs/ROADMAP.md"` |
-| `adr` | The folder your architecture decision records are in, from the repo root. Spec, design and review agents then check a task against them | Unset |
+| `roadmap` | A path from the repo root: where the orchestrator writes the [roadmap](getting-started.md#your-first-task). Orbit never commits it | `"docs/ROADMAP.md"` |
+| `adr` | The folder your architecture decision records are in, from the repo root. Spec, design and review agents then check a task against them. A task that needs a new one writes it there | Unset |
 | `tui.threads` | `"full"` or `"quiet"`: how [threads](tasks-and-threads.md) open. Personal file only | `"quiet"` |
 | `tui.notify` | `true` or `false`: [terminal notifications](tui.md#notifications). Personal file only | `true` |
 | `tui.downloadParsers` | `true` or `false`: whether Orbit downloads parsers for [more syntax colours](tui.md#more-syntax-colours). Personal file only | `false` |
@@ -105,7 +105,7 @@ These go in `.orbit/workflow.yaml`. The defaults are for `balanced` [autonomy](a
 | `shared` | A list of docs any number of tasks may own at once, without waiting for each other | `[GLOSSARY.md]` |
 | `owned.alsoEditable` | A list of paths or globs a worker may edit outside its [owned paths](how-it-works.md#owned-paths). `[]` turns it off | The [test globs](autonomy.md) |
 | `hooks.worktreeSetup` | A command or a list, run in [each new worktree](checks-and-hooks.md#hooks) | Unset |
-| `hooks.postMerge` | A command or a list, run [after Orbit merges](checks-and-hooks.md#hooks) | [Updates your local branch](merging.md#your-local-branch-after-a-merge) |
+| `hooks.postMerge` | A command or a list, run [after a task's PR merges](checks-and-hooks.md#hooks) | [Updates your local branch](merging.md#your-local-branch-after-a-merge) |
 | `hooks.taskDone`, `hooks.taskBlocked` | A command or a list, run when [a task is done or blocks](checks-and-hooks.md#hooks) | Unset |
 | `proof.test` | The command that runs one test file, with `{file}` in it. See [Red-green proof](checks-and-hooks.md#red-green-proof) | Unset, so the proof is off |
 | `proof.tests` | A list of globs that match your test files. Needed with `proof.test` | Unset |

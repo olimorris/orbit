@@ -82,7 +82,7 @@ Orbit remembers a reset time for that agent and model, across every task and thr
 
 **When the fallback is limited too**, the task waits for whichever is due back first. If neither gave a time, it blocks. With several reviewers held up, it waits until each has an agent to go to.
 
-**While a task waits**, it says `Claude is out of quota until 19:54` and takes up no worker. It's in Needs you, but sends no notification while other work runs. You can:
+**While a task waits**, it says `Claude is out of quota until 19:54` and takes up no worker. It's in Needs you, though it [interrupts you less](autonomy.md#what-interrupts-you) than most messages. You can:
 
 - leave it. It carries on by itself after the reset, with the edits made so far. The wait uses no send-back, fix round or review
 - retry it, to try the same agent now

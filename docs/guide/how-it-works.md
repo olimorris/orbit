@@ -19,7 +19,7 @@ You can add stages, such as research and design, and choose who runs each one. S
 Each spec lists the files and folders its task owns. They keep tasks out of each other's way, and show you where a task means to work before you approve it.
 
 - A worker that needs another file stops, and the task blocks. The orchestrator can add the path and send the task back.
-- By default, a worker may also change test files. [Autonomy](autonomy.md) lists which.
+- By default, a worker may also change test files. Each one it changes is added to the task's owned paths. [Autonomy](autonomy.md#what-each-level-sets) lists which.
 - Reviewers are told about each path the orchestrator adds, and why.
 - When a file is renamed on main, open tasks that own it follow the rename. The task's thread says so.
 
