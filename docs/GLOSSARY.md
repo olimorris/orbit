@@ -16,6 +16,10 @@ _Avoid_: model, bot, LLM
 The long-running **Agent** session the **User** plans with. It conducts: it turns the plan into **Tasks**, gives each a **Brief**, hands every **Stage** to that stage's agent and decides each next **Move**. It never does a stage's work itself.
 _Avoid_: floor manager (only in the factory metaphor), chief of staff, coordinator, manager
 
+**Orchestrator conversation**:
+One **Orchestrator** session with its **Chat** and what's waiting for it: queued turns and news. `/new` starts another, and `/resume` goes back to an earlier one. The **Chat** is only what the **User** sees of it.
+_Avoid_: chat (for the whole of it), orchestrator state
+
 **Worker**:
 An **Agent** session that builds one **Task**, editing only its **Owned paths**. The **User** never talks to a worker, except at **Hands-on**.
 _Avoid_: builder, implementer, sub-agent

@@ -1,8 +1,8 @@
-import { createModel, recordDecision, recordReply, agentCommand, namesOption, withShellOutput, type SavedChat } from "./tui/model.ts";
+import { createModel, recordDecision, recordReply, agentCommand, namesOption, withShellOutput } from "./tui/model.ts";
 import { demoPickGroups, demoRunning, loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { limitOf } from "./acp/limits.ts";
 import { findCommand, keepsAgentMcp, killAgents, probeAgent, skillFolders, startAgent, liveModelName, type AgentSession, type Image, type McpServer, type OfferedOption, type Probed } from "./acp/session.ts";
-import { AGENTS, agentNames, isAgent, type AgentKind } from "./acp/agents.ts";
+import { AGENTS, agentNames, type AgentKind } from "./acp/agents.ts";
 import type { PickChoice, PickGroup, PickSeat, Pick as ModelPick } from "./tui/picker.ts";
 import { isSetUp, markSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
@@ -11,8 +11,8 @@ import { memoryInstructions, memoryUpdate, readMemory } from "./memory.ts";
 import { addMcpServer, checkConfig, loadSettings, serversFor, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, setAgentMcpServers, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ClientEvent, ClientSession, SupervisorClient } from "./supervisor/client.ts";
 import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
@@ -20,6 +20,7 @@ import { Engine, guardRefusal } from "./tasks/engine.ts";
 import { wrapSession } from "./tasks/live.ts";
 import { Reload } from "./tasks/reload.ts";
 import { Helpers } from "./helpers/helpers.ts";
+import { Conversation, type News, type Queued, type Saved } from "./orchestrator/conversation.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
@@ -160,131 +161,14 @@ export type Routed = { to: "spec agent" | "orchestrator" | "worker"; sent: boole
 /** The words of a command line. Quotes keep a word with spaces together. */
 const words = (line: string) => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']|["'])+/g)].map(([w]) => w.replace(/"([^"]*)"|'([^']*)'/g, (_, a, b) => a ?? b));
 
-/**
- * An orchestrator turn that hasn't started. text is the prompt. No text: a wake-up, which only carries news.
- * typed: what you typed, while it's a queued message: it isn't in the chat until the turn starts. shell and plan are
- * what else its prompt holds, kept apart so a message that joins it is put in the right place.
- * closed: a command, /setup or a plan answer was sent from the chat after it, so no message joins it.
- */
-type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean; typed?: string; shell?: string; plan?: string; closed?: boolean };
 /** A chat message's prompt: the shell commands run before it, your words, and the plan question they leave open. */
 const messagePrompt = (typed: string, shell?: string, plan?: string) => withShellOutput(shell ?? "", typed)
   + (plan ? stillOpen(plan) : "");
 /** The note that a message leaves the plan question open. */
 const stillOpen = (plan: string) => `\n\n[Orbit] Your plan question is still open: the user's message above doesn't name one of its options. Call close_question if their words settle it or make it out of date. The question:\n${plan}`;
-/** helper: the record of the helper it tells the outcome of. quiet: it goes with the next turn that has something else to say, and never starts one. */
-type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string; quiet?: boolean };
-/** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
-type Saved = { turns: Queued[]; news: News[]; running?: { thread?: string; /** The turn is a compact: its text and tools stay out of the chat. */ compact?: boolean } };
-
-const queueFile = (repo: string) => join(repo, ".orbit/state/orchestrator-queue.json");
-
-function readQueue(repo: string): Saved {
-  try {
-    const saved = JSON.parse(readFileSync(queueFile(repo), "utf8"));
-    return { turns: saved.turns ?? [], news: saved.news ?? [], running: saved.running };
-  } catch (e) {
-    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_orchestrator_queue", e);
-    return { turns: [], news: [] };
-  }
-}
-
-/** The chat, and the supervisor session of the orchestrator it was with. */
-const chatFile = (repo: string) => join(repo, ".orbit/state/chat.json");
-
-/** The agent's own ID for the orchestrator's session, and which agent it is. It survives a full restart, so the session can be resumed. */
-const sessionFile = (repo: string) => join(repo, ".orbit/state/orchestrator-session.json");
-
-function readSessionId(repo: string): { sessionId: string; agent?: string } | undefined {
-  try {
-    const saved = JSON.parse(readFileSync(sessionFile(repo), "utf8"));
-    return typeof saved.sessionId === "string" ? saved : undefined;
-  } catch (e) {
-    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_orchestrator_session", e);
-  }
-}
-
-/** What /model picked, for this run of Orbit. A reload reads it back. A fresh start removes it, so workflow.yaml's settings apply again. */
-const pickFile = (repo: string) => join(repo, ".orbit/state/orchestrator-pick.json");
-
-function readPick(repo: string): { agent?: string; model?: string; effort?: string } | undefined {
-  try { return JSON.parse(readFileSync(pickFile(repo), "utf8")); }
-  catch (e) { if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_orchestrator_pick", e); }
-}
-
-/** The saved chat, when it was with this supervisor session (a reload) or with this agent session (a resume after a restart). */
-function readChat(repo: string, session: string, acp = false): SavedChat | undefined {
-  try {
-    const saved = JSON.parse(readFileSync(chatFile(repo), "utf8"));
-    return (acp ? saved.acp === session : saved.session === session) && Array.isArray(saved.items) ? { items: saved.items, turn: saved.turn ?? 0, images: typeof saved.images === "number" ? saved.images : 0 } : undefined;
-  } catch (e) {
-    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
-  }
-}
-
-/** Every orchestrator session's chat, one file each, named by the agent's session ID. What /resume lists and brings back. */
-const chatsDir = (repo: string) => join(repo, ".orbit/state/orchestrator-chats");
-type PastChat = SavedChat & { acp: string; agent: string; at: number; first: string };
-
-function readPastChats(repo: string, agent: string): PastChat[] {
-  let names: string[] = [];
-  try { names = readdirSync(chatsDir(repo)); }
-  catch (e) { if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_past_chats", e); }
-  const out: PastChat[] = [];
-  for (const n of names) {
-    if (!n.endsWith(".json")) continue;
-    try {
-      const c = JSON.parse(readFileSync(join(chatsDir(repo), n), "utf8"));
-      if (c.agent === agent && typeof c.acp === "string" && Array.isArray(c.items) && typeof c.first === "string" && c.first) out.push({ acp: c.acp, agent, at: Number(c.at) || 0, first: c.first, items: c.items, turn: c.turn ?? 0, images: typeof c.images === "number" ? c.images : 0 });
-    } catch (e) { logError("engine", "read_past_chat", e); }
-  }
-  return out.sort((a, b) => b.at - a.at);
-}
-
-/** A past chat's first message from you, cut to one line. */
-const firstLine = (text: string) => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > 60 ? line.slice(0, 59) + "…" : line;
-};
-/** The agent session the saved chat says it was with. */
-function readChatAcp(repo: string): string | undefined {
-  try {
-    const saved = JSON.parse(readFileSync(chatFile(repo), "utf8"));
-    return typeof saved.acp === "string" ? saved.acp : undefined;
-  } catch (e) {
-    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_chat", e);
-  }
-}
-
-/** Writes a state file whole, so a reader never finds half of one. */
-function writeState(file: string, value: unknown) {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file + ".tmp", JSON.stringify(value));
-  renameSync(file + ".tmp", file);
-}
-
-/** The supervisor session of the orchestrator, and the fingerprint of the prompt and tools it started with. */
-const fingerprintFile = (repo: string) => join(repo, ".orbit/state/orchestrator-fingerprint.json");
 
 /** A hash of the orchestrator's prompt and its Orbit tools, as tools/list returns them. */
 export const fingerprint = (instructions: string, tools: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify([instructions, tools])).digest("hex");
-
-/** The fingerprint this session started with. Nothing when none was saved for it. */
-function readFingerprint(repo: string, session: string): string | undefined {
-  try {
-    const saved = JSON.parse(readFileSync(fingerprintFile(repo), "utf8"));
-    return saved.session === session ? saved.fingerprint : undefined;
-  } catch (e) {
-    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_fingerprint", e);
-  }
-}
-
-/** The supervisor session the chat has said "no compact command" for, so a reload doesn't say it again. */
-const toldFile = (repo: string) => join(repo, ".orbit/state/orchestrator-no-compact.json");
-const toldNoCompactFor = (repo: string, session: string | undefined) => {
-  if (!session) return false;
-  try { return JSON.parse(readFileSync(toldFile(repo), "utf8")).session === session; } catch { return false; }
-};
 
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
@@ -347,11 +231,9 @@ export async function startRuntime(opts: {
   if (stops.length) throw new UnknownAgentError(stops.map((p) => p.message).join(" "));
   const model = createModel();
   if (opts.demo) (opts.heavy ? loadHeavyDemo : loadDemo)(model);
-  // The orchestrator session the supervisor kept, and what the last runtime left on disk.
+  // The orchestrator session the supervisor kept.
   const adopted = supervisor?.welcome.sessions.filter((s) => s.meta.role === "orchestrator") ?? [];
   const held = adopted.pop();
-  const saved: Saved = supervisor ? readQueue(opts.cwd) : { turns: [], news: [] };
-  const rejoining = !!held && (held.turn !== undefined || !!saved.running);
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
@@ -359,13 +241,12 @@ export async function startRuntime(opts: {
     loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"), prompt("helper"), prompt("setup"),
   ]);
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
+  // Streamed text is applied in groups, so many small chunks don't each re-run what the chat and threads show.
+  const chunks = coalesce();
+  const conversation = new Conversation({ repo: opts.cwd, model, settings: settings.orchestrator, supervised: !!supervisor, held, flush: chunks.flush });
+  const { left, rejoining } = conversation;
   // A reload keeps what /model picked. Any other start goes back to workflow.yaml's settings.
-  if (!opts.demo) {
-    const picked = held ? readPick(opts.cwd) : undefined;
-    if (picked?.agent && isAgent(picked.agent)) Object.assign(settings.orchestrator, { agent: picked.agent, model: picked.model, effort: picked.effort });
-    else try { rmSync(pickFile(opts.cwd), { force: true }); } catch (e) { logError("engine", "remove_orchestrator_pick", e); }
-    if (picked) model.setAgent(agentName(settings.orchestrator));
-  }
+  if (!opts.demo && conversation.restorePick()) model.setAgent(agentName(settings.orchestrator));
   /** The empty chat points to /setup until the repo is set up. Read again for each new conversation. */
   const showSetupHint = () => {
     try { model.setSetupHint(!opts.demo && !isSetUp(opts.cwd, home)); } catch (e) { logError("engine", "read_setup", e); }
@@ -388,17 +269,7 @@ export async function startRuntime(opts: {
   }
   // The chat comes back only with the session it was with. It goes in first, so this start's notices follow it.
   // With no session kept, a saved agent session ID is resumed, so its chat comes back too.
-  const resumeFrom = !held && !opts.demo ? readSessionId(opts.cwd) : undefined;
-  // The chat records the session it was really with. When the session file disagrees, the chat is the one to trust.
-  const chatWith = resumeFrom ? readChatAcp(opts.cwd) : undefined;
-  if (resumeFrom && chatWith && chatWith !== resumeFrom.sessionId) {
-    log("engine", "orchestrator_session_mismatch", { saved: resumeFrom.sessionId, chat: chatWith });
-    resumeFrom.sessionId = chatWith;
-  }
-  const resuming = resumeFrom && resumeFrom.agent === settings.orchestrator.agent ? resumeFrom.sessionId : undefined;
-  const restored = held ? readChat(opts.cwd, held.session) : resuming ? readChat(opts.cwd, resuming, true) : undefined;
-  let restoredItems = restored?.items.length ?? 0;
-  if (restored) model.loadChat(restored, rejoining);
+  const resuming = opts.demo ? undefined : conversation.restoreChat();
   const restart = restartNotice(supervisor?.welcome.changed ?? []);
   if (restart) model.notice(restart, "bad");
   const store = new TaskStore(opts.cwd);
@@ -455,48 +326,19 @@ export async function startRuntime(opts: {
   const waiting: Queued[] = [];
   let taken: News[] = [];
   let running: Saved["running"];
-  const save = () => {
-    // After a quit there's no next runtime to tell.
-    if (!supervisor || (stopped && !reloading)) return;
-    const file = queueFile(opts.cwd);
-    try { writeState(file, { turns: waiting, news: [...taken, ...updates], running } satisfies Saved); }
-    catch (e) { logError("engine", "save_orchestrator_queue", e); }
-  };
-  // The supervisor's ID for the orchestrator's session. Unset without a supervisor, or while there's no session.
-  let chatSession: string | undefined;
-  // The agent's own ID for the orchestrator's session, saved with the chat so a resume finds it again.
-  let chatAcp: string | undefined;
-  let chatTimer: ReturnType<typeof setTimeout> | undefined;
-  const saveChat = () => {
-    chunks.flush();
-    clearTimeout(chatTimer);
-    chatTimer = undefined;
-    if (!chatSession) return;
-    try { writeState(chatFile(opts.cwd), { session: chatSession, acp: chatAcp, ...model.chat() }); }
-    catch (e) { logError("engine", "save_chat", e); }
-    // Kept per agent session too, so /resume can bring it back. One with nothing from you isn't worth listing.
-    const chat = model.chat();
-    const first = chat.items.find((i) => i.kind === "you");
-    if (chatAcp && first && first.kind === "you") {
-      try { writeState(join(chatsDir(opts.cwd), encodeURIComponent(chatAcp) + ".json"), { acp: chatAcp, agent: settings.orchestrator.agent, at: Date.now(), first: firstLine(first.text), ...chat }); }
-      catch (e) { logError("engine", "save_past_chat", e); }
-    }
-  };
-  // Streamed text changes the chat many times a second, so changes are saved together. A reload saves at once.
-  if (supervisor) model.onChat(() => { chatTimer ??= setTimeout(saveChat, 500); });
+  const queueNow = (): Saved => ({ turns: waiting, news: [...taken, ...updates], running });
+  const save = () => conversation.queued(queueNow());
   /** Warns when a turn failed on the orchestrator's usage limit. Any other failure is already reported. */
   const warnLimit = (error: unknown) => {
     const limit = limitOf(error);
     if (limit) { chunks.flush(); model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`); }
   };
-  // Streamed text is applied in groups, so many small chunks don't each re-run what the chat and threads show.
-  const chunks = coalesce();
   /** Every write that can follow streamed text goes through a flush, so the text lands first. */
   const note = (text: string, tone?: Parameters<typeof model.notice>[1]) => { chunks.flush(); model.notice(text, tone); };
   // Whether the turn in hand reported its tokens.
   let metered = false;
   // The context the agent last reported, and whether it advertised a compact command. Compacting holds the chat's text and tools back.
-  let lastUsed = 0, canCompact = false, compacting = false, toldNoCompact = false;
+  let lastUsed = 0, canCompact = false, compacting = false;
   const COMPACT = "/compact";
   // The memory the live session was last given (ADR 0038, ADR 0048). Undefined after a compaction, a resume or a reload: it's given again.
   let memoryGiven: string | undefined;
@@ -505,9 +347,7 @@ export async function startRuntime(opts: {
     const limit = settings.orchestrator.compactAtTokens;
     if (!limit || !orchestrator || opts.demo || lastUsed <= limit || stopped || reloading) return;
     if (!canCompact) {
-      if (!toldNoCompact && !toldNoCompactFor(opts.cwd, chatSession)) {
-        toldNoCompact = true;
-        if (supervisor && chatSession) { try { writeState(toldFile(opts.cwd), { session: chatSession }); } catch (e) { logError("engine", "save_no_compact", e); } }
+      if (conversation.firstNoCompact()) {
         note(`${settings.orchestrator.agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAtTokens to 0 to turn this off.`);
       }
       return;
@@ -649,11 +489,11 @@ export async function startRuntime(opts: {
     }));
   };
 
-  updates.push(...saved.news);
+  updates.push(...left.news);
   /** Resolves when the turn the last runtime left has ended. */
   const rejoined = Promise.withResolvers<void>();
   if (rejoining) {
-    running = saved.running ?? {};
+    running = left.running ?? {};
     compacting = !!running.compact;
     routed = running.thread;
     inTurn = true;
@@ -662,8 +502,8 @@ export async function startRuntime(opts: {
     queue = rejoined.promise.then(() => { try { compacting = false; return endTurn(); } finally { pending--; checkIdle(); } });
   }
   // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
-  if (saved.turns.some((q) => q.text) || (saved.turns.length && saved.news.some((n) => !n.quiet))) setBusy(true);
-  for (const q of saved.turns) void turn(q);
+  if (left.turns.some((q) => q.text) || (left.turns.length && left.news.some((n) => !n.quiet))) setBusy(true);
+  for (const q of left.turns) void turn(q);
   const noImages = () => note(`The orchestrator (${agentName(settings.orchestrator)}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
   // Every agent but the orchestrator gets Orbit's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
@@ -798,7 +638,7 @@ export async function startRuntime(opts: {
   const toolsSeen = new Set<string>();
   const onEvent = (e: ClientEvent) => {
     // A restored chat already has what the last runtime was given. A thread's reply is saved only when its turn ends, so that still replays.
-    const shown = restoredItems > 0 && e.seen && !(inTurn && routed);
+    const shown = conversation.restored && e.seen && !(inTurn && routed);
     // A turn answering a thread reply streams into that thread. Anything else goes to the chat.
     if (compacting && (e.kind === "text" || e.kind === "tool")) return;
     if (e.kind === "text") {
@@ -834,15 +674,11 @@ export async function startRuntime(opts: {
     }
     else if (e.kind === "commands") { canCompact = e.commands.some((c) => c.name === "compact"); model.setCommands(e.commands.filter((c) => c.name !== "mcp")); } // /mcp is Orbit's
     else if (e.kind === "error") { chunks.flush(); if (!shown) note("Orchestrator error: " + e.message, "bad"); setBusy(false); }
-    // The client acks what it delivers, so what arrives after the last save is saved at once.
-    if (stopped && reloading) saveChat();
+    conversation.eventHandled();
   };
-  // The session a /resume picked. Its chat was put on screen for that pick alone, so it goes if the pick can't be resumed.
-  let picked: string | undefined;
   const startOrchestrator = (resume?: string) => {
     startError = undefined;
-    chatSession = undefined;
-    chatAcp = undefined;
+    conversation.starting();
     // Read as each session starts, so a preference saved since Orbit launched is in it.
     const memory = readMemory(opts.cwd, home);
     return (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
@@ -870,40 +706,13 @@ export async function startRuntime(opts: {
       // A resumed session holds whatever it was given before, so it gets the memory again.
       memoryGiven = s.resumed ? undefined : memory;
       showAgent();
-      chatAcp = s.sessionId;
-      if (s.sessionId) {
-        try { writeState(sessionFile(opts.cwd), { sessionId: s.sessionId, agent: settings.orchestrator.agent }); }
-        catch (e) { logError("engine", "save_orchestrator_session", e); }
-      }
-      if (resume && s.resumed) log("engine", "orchestrator_resumed", { sessionId: s.sessionId });
-      else if (resume) {
-        const why = s.resumeFailed ?? "the agent started a new session";
-        log("engine", "orchestrator_resume_failed", { sessionId: resume, why });
-        // A startup resume keeps the saved chat on screen above the fresh session, which starts with an empty context.
-        if (picked === resume) {
-          model.unloadChat(restoredItems);
-          restoredItems = 0;
-        }
-        model.notice(`Couldn't resume the orchestrator's session: ${why}. Started a fresh one.`, "bad");
-      }
-      if (!supervisor) return;
-      // Replaces the last session's saved chat.
-      const id = (s as Partial<ClientSession>).id;
-      chatSession = id;
-      saveChat();
-      try { writeState(fingerprintFile(opts.cwd), { session: id, fingerprint: await current }); }
-      catch (e) { logError("engine", "save_fingerprint", e); }
+      await conversation.started(s as Partial<ClientSession>, resume, current);
     }).catch((e) => { logError("acp", "start_orchestrator", e); startError = String(e); note("Couldn't start the orchestrator: " + String(e), "bad"); });
   };
   /** Takes over the orchestrator session the supervisor kept, so it keeps its context. */
   const adopt = async ({ session, meta, turn: live, commands, sessionId }: SessionInfo) => {
     if (commands) onEvent({ kind: "commands", commands });
-    // A rejoin starts no session, so what a start would save is saved here: without it, the chat is saved with no agent session and a full restart can't find it again.
-    chatAcp = sessionId;
-    if (sessionId) {
-      try { writeState(sessionFile(opts.cwd), { sessionId, agent: settings.orchestrator.agent }); }
-      catch (e) { logError("engine", "save_orchestrator_session", e); }
-    }
+    conversation.rejoins(sessionId);
     // What the supervisor kept arrives through onEvent, some of it before attach returns.
     orchestrator = supervisor!.attach(session, onEvent, (ended, error) => { if (ended === live) { warnLimit(error); rejoined.resolve(); } });
     showAgent();
@@ -911,25 +720,21 @@ export async function startRuntime(opts: {
     try {
       // The answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has all arrived.
       await supervisor!.setMeta(session, meta);
-      chatSession = session;
-      saveChat();
+      conversation.rejoined(session);
       if (live === undefined) rejoined.resolve();
-      const started = readFingerprint(opts.cwd, session);
-      if (started && started !== (await current)) note(CHANGED);
+      if (await conversation.outdated(current)) note(CHANGED);
     } catch (e) {
       logError("acp", "rejoin_orchestrator", e);
       orchestrator?.close();
       orchestrator = undefined;
-      // A new session starts with an empty chat.
-      model.unloadChat(restoredItems);
-      restoredItems = 0;
+      conversation.dropRestored();
       rejoined.resolve();
       await startOrchestrator();
     }
   };
   // Only one is the orchestrator. An unattached session would be resent forever, so close any other.
   for (const s of adopted) supervisor!.attach(s.session, () => {}).close();
-  // A saved session of another agent can't be resumed, and its chat isn't shown (readChat found none for it).
+  // A saved session of another agent can't be resumed, and its chat isn't shown.
   let ready = held ? adopt(held) : startOrchestrator(resuming);
 
   /** A stage session the supervisor kept, for the engine to take over. */
@@ -951,7 +756,7 @@ export async function startRuntime(opts: {
     },
   });
   // Helpers whose news the last runtime left in the queue.
-  const toldNext = new Set(saved.news.flatMap((n) => n.helper ?? []));
+  const toldNext = new Set(left.news.flatMap((n) => n.helper ?? []));
   if (host) {
     // Its answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has arrived.
     await opened;
@@ -1124,8 +929,7 @@ export async function startRuntime(opts: {
     ready = ready.then(async () => {
       orchestrator?.close();
       orchestrator = undefined;
-      // A new conversation: the old session isn't resumed later, even if this start fails.
-      try { rmSync(sessionFile(opts.cwd), { force: true }); } catch (e) { logError("engine", "remove_orchestrator_session", e); }
+      conversation.closed();
       if (!stopped) await startOrchestrator(resume);
     });
   };
@@ -1138,7 +942,7 @@ export async function startRuntime(opts: {
     if (!isIdle()) return refuse("The orchestrator is busy, so it keeps this conversation. Try again when it's idle.");
     log("engine", "orchestrator_new");
     showSetupHint();
-    leaveChat();
+    conversation.leave();
     model.resetImages();
     restartOrchestrator();
   };
@@ -1249,7 +1053,7 @@ export async function startRuntime(opts: {
     const keep = (inPlace = false) => {
       Object.assign(settings.orchestrator, ref);
       showAgent(inPlace, true);
-      try { writeState(pickFile(opts.cwd), ref); } catch (e) { logError("engine", "save_orchestrator_pick", e); }
+      conversation.pickedModel(ref);
     };
     const runs = `${sameAgent ? "" : AGENTS[pick.agent as AgentKind].label + " "}${pick.model}${ref.effort ? ` at ${ref.effort} effort` : ""}`;
     // The same agent, and it offers the option: set it on the session, so the chat and its context stay.
@@ -1262,23 +1066,11 @@ export async function startRuntime(opts: {
       } catch (e) { logError("acp", "orchestrator_set_option", e); }
     }
     keep();
-    leaveChat();
+    conversation.leave();
     note(`The orchestrator now runs ${runs}. It started a fresh conversation to switch.`);
     model.resetImages();
     restartOrchestrator();
   };
-
-  /** Keeps the chat you're leaving, then empties it. Nothing saves into the next one until its session starts. */
-  const leaveChat = () => {
-    saveChat();
-    chatSession = undefined;
-    chatAcp = undefined;
-    model.unloadChat(model.state.items.length);
-    restoredItems = 0;
-  };
-
-  /** The past conversations /resume offers: this agent's, newest first, less the one you're in. */
-  const pastChats = () => readPastChats(opts.cwd, settings.orchestrator.agent).filter((c) => c.acp !== chatAcp);
 
   /** Why a switch can't happen now, as a notice, or undefined when it can. */
   const resumeRefusal = () => {
@@ -1291,22 +1083,15 @@ export async function startRuntime(opts: {
   const resumeCommand = () => {
     const why = resumeRefusal();
     if (why) return note(why, "bad");
-    saveChat();
-    model.openResumePicker(pastChats().map((c) => ({ acp: c.acp, at: c.at, first: c.first })));
+    model.openResumePicker(conversation.past());
   };
 
   /** Switches to a past conversation by its agent session ID: its chat comes back and the orchestrator resumes its context. */
   const resumeSession = (acp: string) => {
     const why = resumeRefusal();
     if (why) return note(why, "bad");
-    saveChat();
-    const pick = pastChats().find((c) => c.acp === acp);
+    const pick = conversation.switchTo(acp);
     if (!pick) return note("That conversation is gone.", "bad");
-    log("engine", "orchestrator_resume", { sessionId: pick.acp });
-    leaveChat();
-    model.loadChat(pick);
-    restoredItems = pick.items.length;
-    picked = pick.acp;
     note(`Resuming the conversation "${pick.first}".`);
     restartOrchestrator(pick.acp);
   };
@@ -1451,7 +1236,7 @@ export async function startRuntime(opts: {
       host?.reloading();
       await answered();
       await engine.park();
-      saveChat();
+      conversation.handingOver();
       markReloaded(opts.cwd);
       log("engine", "reload_ready");
     },
@@ -1504,9 +1289,7 @@ export async function startRuntime(opts: {
     /** Orbit owns shutdown: stops every agent and the MCP server. The caller exits the process. */
     stop() {
       stopped = true;
-      // Whatever came since the last save, such as the turn's own text, goes to disk before this process exits.
-      if (reloading || restarting?.committed) saveChat();
-      clearTimeout(chatTimer);
+      conversation.stop(reloading ? "reload" : restarting?.committed ? "restart" : "quit", queueNow());
       chunks.flush();
       clearInterval(watcher);
       stopStalls();
@@ -1516,15 +1299,6 @@ export async function startRuntime(opts: {
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
       if (!(supervisor && reloading)) { engine.closeAll(); helpers?.closeAll(); orchestrator?.close(); }
-      if (supervisor && !reloading) {
-        // A restart keeps the messages and commands still queued in the chat, and quiet news: the session it resumes still takes a dismissed question as open. A quit keeps nothing.
-        const kept = restarting?.committed ? waiting.filter((q) => q.typed !== undefined) : [];
-        const news = restarting?.committed ? [...taken, ...updates].filter((u) => u.quiet) : [];
-        try {
-          if (kept.length || news.length) writeState(queueFile(opts.cwd), { turns: kept, news } satisfies Saved);
-          else rmSync(queueFile(opts.cwd), { force: true });
-        } catch (e) { logError("engine", "save_orchestrator_queue", e); }
-      }
       killAgents(); stopChecks(); machine?.stop(); mcp?.stop();
       // A reload keeps its tasks' places for the next runtime, unless that one won't share: nobody would give them back.
       const shares = () => { try { const next = sharedLimits(home); return !!(next.maxAcrossRepos || next.maxAcrossReposWhenQuiet); } catch { return true; } };
