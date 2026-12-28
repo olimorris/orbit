@@ -23,7 +23,7 @@ async function start(sizes: number[]) {
     },
     async cancel() {}, close() {},
   });
-  const r = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator } });
+  const r = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "orbit-home-")), agents: { orchestrator } });
   running.push(r);
   await r.say("one");
   await r.say("two");

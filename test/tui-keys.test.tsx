@@ -264,7 +264,7 @@ test("the rule's tokens are the latest context reading, not the run's total", as
   new TaskStore(dir).addOrchestratorTokens({ input: 900_000, output: 0, cacheRead: 0, cacheWrite: 0 });
   let emit!: Parameters<StartAgent>[0]["onEvent"];
   const orchestrator: StartAgent = async (o) => { emit = o.onEvent; return { async prompt() {}, async cancel() {}, close() {} }; };
-  const r = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator } });
+  const r = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "orbit-home-")), agents: { orchestrator } });
   try {
     const t = await testRender(() => <App model={r.model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
     const rule = async () => { await t.renderOnce(); return ruleOf(t.captureCharFrame()); };
