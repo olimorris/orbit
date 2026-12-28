@@ -123,7 +123,7 @@ Gitignore what your setup and checks write. Orbit never commits files outside th
 
 ### After a merge
 
-With `postMerge` unset, Orbit brings your local copy of the PR's base branch up to date. [Your local branch after a merge](merging.md#your-local-branch-after-a-merge) says what happens to your uncommitted changes. Setting `postMerge` to anything replaces this, and `[]` turns it off. The other events have no default.
+With `postMerge` unset, Orbit brings your local copy of the PR's base branch up to date. It does this only when that branch is checked out and has no commits that origin lacks. When it can't update the branch, the chat says why. [Your local branch after a merge](merging.md#your-local-branch-after-a-merge) says what happens to your uncommitted changes. Setting `postMerge` to anything replaces this, and `[]` turns it off. The other events have no default.
 
 ### When a hook fails or hangs
 

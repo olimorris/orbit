@@ -392,6 +392,7 @@ A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage
 `runHooks` (`src/hooks.ts`) runs an event's commands, and logs `hook_started`, then `hook_done` or `hook_failed`.
 
 - **`postMerge`, `taskDone` and `taskBlocked`** go through one queue (`Engine.serial`), the default `postMerge` included. A merge waits for its `postMerge` before it cleans up the task, so the next task starts from the updated branch. Nothing in the task's flow waits for the other two.
+- **The default `postMerge`** is `syncBase` (`src/merge/sync.ts`). It fetches the PR's base branch, then only fast-forwards it, and only when it's checked out with no commits origin lacks. Changes to tracked files are stashed first and put back after, staged ones still staged unless they conflict. Untracked files are never stashed, and git refuses the update rather than overwrite one. A skip changes nothing, logs `base_sync_skipped` with the reason and shows it in the chat.
 - **`worktreeSetup`** isn't in the queue. It runs as part of the task's build.
 - **A restart** drains turns and Orbit's own work first, a build's `worktreeSetup` and a merge's `postMerge` included. It then gives the queue at most 10 seconds.
 
