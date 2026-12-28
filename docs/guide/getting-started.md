@@ -49,15 +49,17 @@ Agents run on your machine as you. Orbit guards what they do, but [the guard isn
 
 Say your project is a command-line tool, and you want its `status` command to print JSON. With the default setup, you approve the spec and merge the PR.
 
+The task list shows beside the chat when your terminal is at least 126 columns wide. From 96 columns, `ctrl+r` shows it. In a narrower one, the Tasks tab has the same list.
+
 1. **Ask for it.** Orbit opens on the Chat tab, with `Tell the orchestrator what to build` in the input. Type `Add a --json flag to the status command` and press `enter`. The reply shows under `ORCHESTRATOR`. If it's a question with lettered options, move with `↑`/`↓` and press `enter` to pick one.
-2. **Watch the task appear.** Once you've agreed the work, the orchestrator creates `T1`. The chat says `The spec agent is drafting T1's spec.`, and `T1` shows under **Running** in the task list beside it. For a small task, Orbit may use the orchestrator's brief as the spec instead.
-3. **Approve the spec.** `T1` moves to **Needs you** with `approve the spec`, and the Tasks tab shows `◆ 1`. Press `tab` to open its thread. You see the acceptance criteria and the paths the task owns. Press `a` to approve. To change something, press `i`, say what and press `enter`. The spec agent then writes a new version.
+2. **Watch the task appear.** Once you've agreed the work, the orchestrator creates `T1`. The chat says `The spec agent is drafting T1's spec.`, and `T1` shows under **Running** in the task list. For a small task, Orbit may use the orchestrator's brief as the spec instead.
+3. **Approve the spec.** `T1` moves to **Needs you** with `approve the spec`, and the Tasks tab shows `◆ 1`. Press `tab` to open its thread. If the list was hidden, `tab` shows the list first, so press `enter` on `T1`. You see the acceptance criteria and the paths the task owns. Press `a` to approve. To change something, press `i`, say what and press `enter`. The spec agent then writes a new version.
 4. **Leave it to build.** The stages at the top of the thread move on to `build`. The last line shows the agent, the round and the time. When the worker hands in, Orbit runs your checks. If your change breaks one, the worker gets another go.
 5. **Let the reviewers read it.** The thread moves on to `review` and shows each reviewer's verdict. If one wants changes, the task goes back to the worker. When both pass, the chat says so, such as `T1 passed review (low risk). Opening a PR.`
 6. **Merge the PR.** `T1` is under **Needs you** again, now with its PR number and `PR held for you`. Above the keys you see its size, its GitHub checks and each review. Press `w` to walk through the change, or click the PR's number to open it on GitHub. Press `a` to merge, or `r` to leave the PR open.
 7. **See it land.** The chat says `Merging T1's PR as you asked.`, then `T1 merged:` and the PR's link. The task moves to **Done**, and its thread says `Merged by Orbit, as you approved.`
 
-If a task stops along the way, it's under **Needs you** with the reason and the keys you can press. Press `?` for every key. The list beside the chat needs a terminal at least 96 columns wide. In a narrower one, use the Tasks tab.
+If a task stops along the way, it's under **Needs you** with the reason and the keys you can press. Press `?` for every key.
 
 Each task builds in a fresh git worktree, without your installed packages or `.env`. If your checks need them, set [`worktreeSetup`](checks-and-hooks.md#hooks).
 
