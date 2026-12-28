@@ -119,6 +119,13 @@ test("a value in the personal file shows it as the source, even when the repo's 
   expect(at("Other settings", "workers.sharePaths")).toBe("off | ~/.config/orbit/config.json");
 });
 
+test("workers.maxAcrossRepos shows with its source, and one in the repo's file doesn't count", async () => {
+  const mine = await groups({ mine: { workers: { maxAcrossRepos: 4 } } });
+  expect(mine.at("Other settings", "workers.maxAcrossRepos")).toBe("4 | ~/.config/orbit/config.json");
+  const team = await groups({ team: { workers: { maxAcrossRepos: 4 } } });
+  expect(team.at("Other settings", "workers.maxAcrossRepos")).toBe("no limit | the default");
+});
+
 test("a value set in neither file shows the default", async () => {
   const { at } = await groups({ team: { workers: { max: 5 } } });
   expect(at("Other settings", "workers.max")).toBe("5 | .orbit/config.json");

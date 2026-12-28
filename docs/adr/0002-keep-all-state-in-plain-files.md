@@ -2,7 +2,7 @@
 date: 2026-12-04
 topics: ["supervisor", "memory"]
 paths: ["src/tasks/store.ts", "src/tasks/thread.ts", "src/merge/record.ts", "src/halt/state.ts", "src/knowledge.ts", "src/log.ts"]
-amended_by: [19]
+amended_by: [19, 60]
 ---
 # Keep all state in plain files
 

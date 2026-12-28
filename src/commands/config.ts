@@ -212,6 +212,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     other.push(
       row("workers.max", settings.workers.max, fromFiles((c) => obj(c.workers).max, settings.workers.max)),
       row("workers.sharePaths", settings.workers.sharePaths, fromFiles((c) => obj(c.workers).sharePaths, settings.workers.sharePaths)),
+      row("workers.maxAcrossRepos", settings.workers.maxAcrossRepos, settings.workers.maxAcrossRepos === undefined ? DEFAULT : MY_CONFIG),
       row("budget.task", settings.budget.task, fromFiles((c) => obj(c.budget).task, settings.budget.task)),
       row("budget.run", settings.budget.run, fromFiles((c) => obj(c.budget).run, settings.budget.run)),
       row("checks.minutes", settings.checks.minutes, fromFiles((c) => obj(c.checks).minutes, settings.checks.minutes)),

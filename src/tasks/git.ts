@@ -7,6 +7,7 @@ import { readdir, rm } from "node:fs/promises";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
+import type { Places } from "./places.ts";
 
 /** Awaits a git or gh command and logs it with its exit code. A command that throws is logged, then still throws. */
 async function logged<T extends { exitCode: number; stderr?: unknown }>(cwd: string, cmd: string, p: PromiseLike<T>): Promise<T> {
@@ -387,13 +388,18 @@ const runningChecks = new Set<number>();
 /** The default number of check slots. `checks.concurrency` in config.json changes it. */
 export const CHECK_SLOTS = 1;
 
-/** Check slots: one pool for every task, so checks can't swamp the machine. Waiting checks start in the order they asked. */
+/**
+ * Check slots: one pool for every task, so checks can't swamp the machine. Waiting checks start in the order they asked.
+ * With workers.maxAcrossRepos set, `shared` holds the slots and the line instead, for every open Orbit (ADR 0060).
+ */
 let slots = CHECK_SLOTS;
+let shared: Places | undefined;
 let taken = 0;
 const waiting: (() => void)[] = [];
 
-export function setCheckSlots(n: number) {
+export function setCheckSlots(n: number, places?: Places) {
   slots = n;
+  shared = places;
   fillSlots();
 }
 
@@ -404,16 +410,17 @@ function fillSlots() {
   }
 }
 
-/** Resolves once the check has a slot. A check stopped while it waits leaves the line, and rejects with the reason. */
-function takeSlot(cwd: string, command: string, task?: string, stop?: AbortSignal): Promise<void> {
+/** Resolves once the check has a slot, with what gives it back. A check stopped while it waits leaves the line, and rejects with the reason. */
+function takeSlot(cwd: string, command: string, task?: string, stop?: AbortSignal): Promise<() => void> {
+  if (shared) return takeShared(shared, cwd, command, task, stop);
   if (taken < slots && !waiting.length) {
     taken++;
-    return Promise.resolve();
+    return Promise.resolve(freeSlot);
   }
   log("check", "wait", { command, cwd, slots, ahead: waiting.length }, task);
   return new Promise((resolve, reject) => {
     const leave = () => { const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); reject(stop!.reason); };
-    const go = () => { stop?.removeEventListener("abort", leave); resolve(); };
+    const go = () => { stop?.removeEventListener("abort", leave); resolve(freeSlot); };
     waiting.push(go);
     stop?.addEventListener("abort", leave, { once: true });
   });
@@ -422,6 +429,41 @@ function takeSlot(cwd: string, command: string, task?: string, stop?: AbortSigna
 function freeSlot() {
   taken--;
   fillSlots();
+}
+
+/** How often a check in the shared line looks for a free slot. Another Orbit gives one back without telling this one. */
+const SHARED_LOOK_MS = 500;
+/** Wakes this Orbit's checks in the shared line, as one of its own gives its slot back. */
+const looks = new Set<() => void>();
+
+function nextLook(stop?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const go = () => { clearTimeout(timer); looks.delete(go); stop?.removeEventListener("abort", go); resolve(); };
+    const timer = setTimeout(go, SHARED_LOOK_MS);
+    looks.add(go);
+    stop?.addEventListener("abort", go, { once: true });
+  });
+}
+
+async function takeShared(places: Places, cwd: string, command: string, task?: string, stop?: AbortSignal): Promise<() => void> {
+  const id = randomUUID();
+  const give = () => { places.giveCheck(id); for (const look of [...looks]) look(); };
+  try {
+    // It asks before it finds the Orbits that are gone, so its spot in line is from when it asked.
+    for (let tries = 0; ; tries++) {
+      if (places.takeCheck(id, slots)) return give;
+      if (tries === 1) log("check", "wait", { command, cwd, slots, shared: true }, task);
+      if (tries) await nextLook(stop);
+      stop?.throwIfAborted();
+      // Orbit is quitting: the check never starts, and its call never resolves.
+      if (places.closed) return await new Promise<never>(() => {});
+      await places.refresh();
+      stop?.throwIfAborted();
+    }
+  } catch (e) {
+    give();
+    throw e;
+  }
 }
 
 /**
@@ -451,13 +493,13 @@ export const CHECK_MINUTES = 15;
  */
 export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal): Promise<{ ok: boolean; output: string }> {
   stop?.throwIfAborted();
-  await takeSlot(cwd, command, task, stop);
+  const give = await takeSlot(cwd, command, task, stop);
   try {
     // It can be stopped between getting its slot and getting here.
     stop?.throwIfAborted();
     return await spawnCheck(cwd, command, task, minutes, stop);
   } finally {
-    freeSlot();
+    give();
   }
 }
 

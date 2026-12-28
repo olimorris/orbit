@@ -84,8 +84,8 @@ export type Settings = {
   orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAt: number; instructions?: string; mcpServers?: McpServer[]; agentMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ useRelevantSkills?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
   /** Which agent runs the orchestrator's helpers (ADR 0045). */
   helper: AgentRef;
-  /** max: how many tasks run at once. sharePaths: whether a worker that would sit idle takes a task that shares owned paths with a running one. */
-  workers: { max: number; sharePaths: boolean };
+  /** max: how many tasks run at once. sharePaths: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. */
+  workers: { max: number; sharePaths: boolean; maxAcrossRepos?: number };
   /** The top-level mcpServers, merged by name. Each reaches the roles it names, or every role. */
   mcpServers?: RoleServer[];
   /** Every server by role: the top-level list plus orchestrator.mcpServers, which is orchestrator-only. What sessions get. */
@@ -637,6 +637,14 @@ export function pruneAfterDays(home = homedir()): number {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 30;
 }
 
+/** workers.maxAcrossRepos from the personal config only (ADR 0060). Anything but a whole number above 0 counts as unset. */
+export function maxAcrossRepos(home = homedir()): number | undefined {
+  const v = mySettings(home).workers?.maxAcrossRepos;
+  return isLimit(v) ? v : undefined;
+}
+const isLimit = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+const maxAcrossProblems = (v: unknown): string[] => (v === undefined || v === null || isLimit(v) ? [] : [`workers.maxAcrossRepos is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`]);
+
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
 const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
@@ -725,6 +733,8 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     workers: {
       ...defaultSettings.workers, ...team.workers, ...mine.workers,
       sharePaths: [mine.workers?.sharePaths, team.workers?.sharePaths].find((v) => typeof v === "boolean") ?? defaultSettings.workers.sharePaths,
+      // Always set, so the team's file can't give one.
+      maxAcrossRepos: maxAcrossRepos(home),
     },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
@@ -928,7 +938,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
     for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders)]) skip(shown, why);
+    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...maxAcrossProblems(c.workers?.maxAcrossRepos)]) skip(shown, why);
   }
   return found;
 }

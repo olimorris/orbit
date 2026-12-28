@@ -49,6 +49,8 @@ A check that runs out of time is stopped, with everything it started, and fails.
 
 With no free slot, a check waits its turn. Checks also run at a lower CPU priority, so your machine stays usable. Neither covers commands an agent runs in its own shell.
 
+Each open Orbit has its own slots. With [`workers.maxAcrossRepos`](configuration.md#one-limit-for-every-open-orbit) set, they share them: a check starts only while fewer than `checks.concurrency` are running across every open Orbit. At the default of `1`, two repos' checks never run at the same time. If your repos set different numbers, each goes by its own.
+
 A `/reload` stops running checks, and the new Orbit runs them again from the start. `/restart` waits for them to finish.
 
 ## Red-green proof

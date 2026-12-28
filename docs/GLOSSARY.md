@@ -254,8 +254,12 @@ A command that must exit 0, or one of Orbit's built-in rules. Only checks can pa
 _Avoid_: gate, test (a test is one kind of check)
 
 **Check slot**:
-Room for one **Check** command to run. All **Tasks** share a fixed number, `checks.concurrency`, 1 by default. A check waits for a free one, and its time limit starts when it gets it.
+Room for one **Check** command to run. All **Tasks** share a fixed number, `checks.concurrency`, 1 by default. A check waits for a free one, and its time limit starts when it gets it. With a **Shared limit**, every open Orbit shares the slots.
 _Avoid_: lock, worker (a **Worker** is an agent)
+
+**Shared limit**:
+The most **Tasks** worked on at once across every open Orbit on the machine, set by `workers.maxAcrossRepos` in the personal config. Each task being worked on holds one place under it. A task with no place left stays queued, and the repo that has waited longest gets the next one. Spec agents, **Helpers** and a merge's worker need no place (ADR 0060).
+_Avoid_: global limit, worker pool
 
 **Grant**:
 What a stage agent session may hand in, and the private MCP link it hands in through. It ties each call to one **Task** and role, and stops working when the session closes.
