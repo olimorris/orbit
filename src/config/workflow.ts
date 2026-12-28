@@ -657,6 +657,16 @@ const sharedLimitProblems = (workers: any): string[] => ["maxAcrossRepos", "maxW
   return v === undefined || v === null || isLimit(v) ? [] : [`workers.${key} is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`];
 });
 
+/** workers.max from your own file, else the repo's. Anything but a whole number above 0 is the default. */
+const workersMax = (team: any, mine: any): number => {
+  const v: unknown = mine.workers?.max ?? team.workers?.max;
+  return isLimit(v) ? v : defaultSettings.workers.max;
+};
+const maxProblems = (workers: any): string[] => {
+  const v: unknown = workers?.max;
+  return v === undefined || v === null || isLimit(v) ? [] : [`workers.max is ${JSON.stringify(v)}. It must be a whole number of 1 or more, so the default ${defaultSettings.workers.max} applies.`];
+};
+
 /** holdWhenBusy from the personal config only (ADR 0061). Anything but true is off. */
 const holdWhenBusy = (home: string): boolean => mySettings(home).holdWhenBusy === true;
 const holdProblems = (v: unknown): string[] => (v === undefined || v === null || typeof v === "boolean" ? [] : [`holdWhenBusy is ${JSON.stringify(v)}. It must be true or false, so it's off.`]);
@@ -748,6 +758,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
     workers: {
       ...defaultSettings.workers, ...team.workers, ...mine.workers,
+      max: workersMax(team, mine),
       sharePaths: [mine.workers?.sharePaths, team.workers?.sharePaths].find((v) => typeof v === "boolean") ?? defaultSettings.workers.sharePaths,
       // Always set, so the team's file can't give either.
       ...sharedLimits(home),
@@ -961,7 +972,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
       });
     }
-    for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
+    for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems, ...maxProblems(c.workers)]) skip(shown, why);
     // Personal only, so the team's file is never read for it.
     if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...writeFolderProblems(c.writeFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdWhenBusy)]) skip(shown, why);
   }

@@ -116,6 +116,34 @@ test("workers.sharePaths is on by default, your own config overrides the team's,
   expect((await workers()).sharePaths).toBe(true);
 });
 
+test("a bad workers.max in either config file gives the default of 3 and is reported", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  const [team, mine] = [join(repo, ".orbit/config.json"), join(home, ".config/orbit/config.json")];
+  const max = async () => (await loadSettings(repo, home)).workers.max;
+  const skipped = async () => (await checkConfig(repo, home)).skipped.map((p) => p.message);
+  const message = (file: string, bad: unknown) => `${file}: workers.max is ${JSON.stringify(bad)}. It must be a whole number of 1 or more, so the default 3 applies.`;
+  for (const bad of ["four", "4", 0, -1, 1.5, true, [], {}]) {
+    for (const [path, shown] of [[team, ".orbit/config.json"], [mine, "~/.config/orbit/config.json"]] as const) {
+      await Bun.write(team, "{}");
+      await Bun.write(mine, "{}");
+      await Bun.write(path, JSON.stringify({ workers: { max: bad } }));
+      expect(await max()).toBe(3);
+      expect(await skipped()).toEqual([message(shown, bad)]);
+    }
+  }
+  // A bad value in the file that wins doesn't hand over to the other file's.
+  await Bun.write(team, JSON.stringify({ workers: { max: 5 } }));
+  await Bun.write(mine, JSON.stringify({ workers: { max: "four" } }));
+  expect(await max()).toBe(3);
+  await Bun.write(mine, JSON.stringify({ workers: { max: 1 } }));
+  expect(await max()).toBe(1);
+  expect(await skipped()).toEqual([]);
+  // null counts as unset, so the other file's value holds.
+  await Bun.write(mine, JSON.stringify({ workers: { max: null } }));
+  expect(await max()).toBe(5);
+  expect(await skipped()).toEqual([]);
+});
+
 for (const key of ["maxAcrossRepos", "maxWhenQuiet"] as const) {
   test(`workers.${key} is read from your own config only, and a bad value counts as unset and is reported`, async () => {
     const [repo, home] = await Promise.all([temp(), temp()]);
