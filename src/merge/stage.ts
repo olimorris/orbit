@@ -36,8 +36,10 @@ type HeldCheck = {
   at: "finishing" | "rebasing" | "gate";
   /** The copy the rebase works on, from when the task shows as working. An approval is saved on it. */
   task?: Task;
-  /** You approved it before there was a copy to save that on. */
+  /** You approved it before there was a copy to save that on. Tried again when the check ends. */
   approved?: boolean;
+  /** You approved it and the rebase has that: it merges the PR or is spent, and is never tried again. Kept here, as a change to the copy can clear one not saved yet. */
+  given?: boolean;
 };
 
 /** What the merge stage asks of the engine: the task's moves outside the merge. */
@@ -466,18 +468,18 @@ export class MergeStage {
 
   /** You approved a held PR that Orbit is checking or rebasing. The approval waits for that to end, and the chat says so. */
   private async approvedDuring(id: string, check: HeldCheck) {
-    if (check.approved || check.task?.approved) return;
+    if (check.approved || check.given) return;
     log("engine", "approval_waits", { at: check.at }, id);
     // The gate is already deciding without it, and a held PR needs a new approval.
     if (check.at === "gate") return this.d.on.notice(`${id}'s PR was rebased and is at the merge gate again. If the gate holds it, approve it again.`);
     this.d.on.notice(check.at === "finishing" ? `${id}'s PR is already merged on GitHub. Orbit is finishing the task.` : `Orbit is rebasing ${id}'s PR. It merges once that's done, as you asked.`);
-    if (check.task) await this.keepApproval(check.task);
+    if (check.task) await this.keepApproval(check, check.task);
     else check.approved = true;
   }
 
-  /** Saves your approval on the rebase's own copy, so a reload keeps it. Set at once, as the rebase may end during the save. */
-  private async keepApproval(task: Task) {
-    task.approved = true;
+  /** Gives the rebase your approval, and saves it so a reload keeps it. Given at once, as the rebase may end during the save. */
+  private async keepApproval(check: HeldCheck, task: Task) {
+    check.given = true;
     try { await this.d.moves.change(task, { approved: true }); } catch (e) { logError("engine", "approval_unsaved", e, task.id); }
   }
 
@@ -928,7 +930,7 @@ export class MergeStage {
           check.task = task;
           if (check.approved) {
             check.approved = false;
-            await this.keepApproval(task);
+            await this.keepApproval(check, task);
           }
           this.d.on.answered?.(task.id, `Orbit is rebasing the PR after ${after}.`, "orbit");
           const r = await this.rebased(task, view.base ?? task.prBase, "rebase_held", `Couldn't rebase the PR after ${after}. `);
@@ -937,15 +939,15 @@ export class MergeStage {
             const why = tip ? `origin/${on} moved to ${tip}, so this PR conflicted with its base.` : `${merged!.id}'s merge made this PR conflict with its base.`;
             this.line(task, `${why} Orbit rebased it and pushed it.`);
             await moves.change(task, { gate: undefined });
-          } else if (!task.approved) {
+          } else if (!check.given) {
             // Nothing was rebased. The task is held again, so an approval from here is tried when the check ends.
             check.task = undefined;
             await moves.change(task, { status: "needs-you" });
             continue;
           }
           check.at = "gate";
-          if (task.approved) this.sayMerging(task);
-          await this.gate(task, "", task.approved, r.head, true);
+          if (check.given) this.sayMerging(task);
+          await this.gate(task, "", check.given, r.head, true);
         } finally { this.endCheck(task.id, check); }
       } catch (e) {
         if (this.d.reload.paused(e)) { log("engine", "paused_for_reload", { stage: "merge" }, held.id); continue; }

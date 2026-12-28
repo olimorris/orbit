@@ -414,6 +414,47 @@ test("an approval that lands during the rebase waits for it, and a second one ch
   expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
 });
 
+test("an approval that lands while the rebase's own change is being saved merges the PR once, and a second one changes nothing", async () => {
+  const h = await conflictingHeld();
+  const saving = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  const change = h.store.change.bind(h.store);
+  let held = false;
+  h.store.change = async (id, make) => {
+    let hold = false;
+    const now = await change(id, (saved) => {
+      const fields = make(saved);
+      hold = !held && !!fields && "gate" in fields && fields.gate === undefined;
+      return fields;
+    });
+    if (hold) { held = true; saving.resolve(); await go.promise; }
+    return now;
+  };
+  h.kept.go.resolve();
+  h.rebase.go.resolve();
+  await saving.promise;
+  // Not waited for: each approval's own save is behind the one held open.
+  const approvals = [h.approve(), h.approve()];
+  expect(h.notices.filter((n) => n === WAITS)).toHaveLength(1);
+  go.resolve();
+  await Promise.all([h.check, ...approvals]);
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.rebases()).toBe(1);
+  expect(await h.load()).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
+  expect(h.notices.filter((n) => n === WAITS)).toHaveLength(1);
+  expect(h.notices.filter((n) => n === MERGING)).toHaveLength(1);
+});
+
+test("a rebased PR you haven't approved goes back through the gate", async () => {
+  const h = await conflictingHeld();
+  h.kept.go.resolve();
+  h.rebase.go.resolve();
+  await h.check;
+  expect(h.rebases()).toBe(1);
+  expect(h.calls.merged).toEqual([]);
+  expect(await h.load()).toMatchObject({ stage: "merge", status: "needs-you" });
+  expect(h.notices).not.toContain(MERGING);
+});
+
 test("a state check that began before the rebase leaves it alone, so an approval still waits", async () => {
   const h = await conflictingHeld();
   await h.kept.reached.promise;
