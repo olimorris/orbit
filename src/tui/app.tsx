@@ -47,6 +47,8 @@ export type AppProps = {
   /** A message in the chat. images are the ones pasted into it, in the order their [Image N] placeholders appear in text. */
   /** A chat message. picked: it came from the plan question's picker, so it answers the question. */
   onSubmit: (text: string, images?: Image[], picked?: boolean) => void;
+  /** You picked Dismiss question: the open plan question closes with no answer. */
+  onDismissQuestion?: () => void;
   /** Reads the image a paste stands for, from the file it names or the system clipboard. Tests replace it. */
   pasteImage?: (pasted: string) => Promise<Image | undefined>;
   onQuit: () => void;
@@ -507,7 +509,7 @@ function PlanQuestionBlock(props: { text: string; open: boolean; width: number; 
         {(a) => (
           <>
             <Show when={a().body}><Md text={a().body} width={props.width - 2} wrap collapse={collapse()} /></Show>
-            <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} />
+            <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} dismiss />
           </>
         )}
       </Show>
@@ -1753,7 +1755,7 @@ export function App(props: AppProps) {
   // Every key but typing goes through the keymap. Layers turn on by where you are.
   const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking() && !s.comment;
   // The open question's picker: a task's question in its thread, or the plan question in the chat. at is the highlighted
-  // row, and the last row, after the options, is the one you write on.
+  // row. After the options comes the one you write on, and a plan question ends with the one that dismisses it.
   type Open = { key: string; where: "thread" | "chat"; taskId?: string; asked: Asked };
   const asked = createMemo((): Open | undefined => {
     if (s.screen === "tasks") {
@@ -2192,13 +2194,14 @@ export function App(props: AppProps) {
     const a = asked();
     if (!a || !pickLive() || e.ctrl || e.meta || e.super || e.option) return false;
     if (a.where === "chat" && input?.plainText) return false;
-    const last = a.asked.rows.length;
+    const ownAt = a.asked.rows.length;
+    const last = a.where === "chat" ? ownAt + 1 : ownAt;
     const at = pickAt();
     const name = e.name;
     if (name === "up") { setPickAt(Math.max(0, at - 1)); return true; }
     if (name === "down") { setPickAt(Math.min(last, at + 1)); return true; }
-    if (at === last) {
-      if (name === "escape") { setOwn(""); setPickAt(last - 1); }
+    if (at === ownAt) {
+      if (name === "escape") { setOwn(""); setPickAt(ownAt - 1); }
       else if (name === "return" || name === "enter") { const w = own().trim(); if (w) answerAsked(w); }
       else if (name === "backspace") setOwn([...own()].slice(0, -1).join(""));
       else if (name === "space") setOwn(own() + " ");
@@ -2206,14 +2209,20 @@ export function App(props: AppProps) {
       else return false;
       return true;
     }
+    if (at > ownAt) {
+      if (name !== "return" && name !== "enter") return false;
+      log("tui", "plan_dismiss");
+      props.onDismissQuestion?.();
+      return true;
+    }
     if (name === "return" || name === "enter") { answerAsked(`${a.asked.rows[at]![0]}) ${a.asked.rows[at]![1]}`); return true; }
     // In the chat every letter types into the input, so a message can start with any of them.
     if (a.where === "chat") return false;
     if (name === "j") { setPickAt(Math.min(last, at + 1)); return true; }
     if (name === "k") { setPickAt(Math.max(0, at - 1)); return true; }
-    if (name === "i") { setPickAt(last); return true; }
+    if (name === "i") { setPickAt(ownAt); return true; }
     if (!/^[a-z]$/.test(name) || e.shift || NEVER_ANSWER.includes(name)) return false;
-    if (name === ownLetter(a.asked)) { setPickAt(last); return true; }
+    if (name === ownLetter(a.asked)) { setPickAt(ownAt); return true; }
     if (a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
     return false;
   };

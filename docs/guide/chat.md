@@ -18,7 +18,9 @@ The orchestrator can read Orbit's README and these guides, so ask it how to conf
 
 When the orchestrator needs a decision about the plan, it asks in the chat under `◆ Plan question`. The question has lettered options, and the one it recommends starts highlighted. It scrolls into view and stays there until you send a message or it closes.
 
-**To answer**, leave the input empty and use `↑`/`↓` and `enter`. Or type the option's letter and press `enter`. The last row, `Write your own…`, takes any words you like.
+**To answer**, leave the input empty and use `↑`/`↓` and `enter`. Or type the option's letter and press `enter`. `Write your own…` takes any words you like.
+
+**To dismiss it**, move to the last row, `Dismiss question`, and press `enter`. The question closes with no answer, and any config change or files waiting on it aren't written. The orchestrator doesn't reply. It hears at the start of its next turn that you said neither yes nor no, and is told not to ask again unless you bring it up.
 
 **To talk first**, send a message. A typed message, or `orbit say`, answers the question only when it names an option, in any letter case:
 

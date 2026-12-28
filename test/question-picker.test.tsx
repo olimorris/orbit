@@ -46,10 +46,11 @@ async function chat(size = { width: 130, height: 30 }) {
   model.upsertTask({ ...task });
   model.setPlan({ id: "plan-question-a", text: planText, at: Date.now() });
   const sent: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onQuit={() => {}} />, size);
+  const dismissed: string[] = [];
+  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onDismissQuestion={() => { dismissed.push(model.state.plan!.id); model.closePlan(); }} onQuit={() => {}} />, size);
   open.push(t);
   await settle(t);
-  return { model, sent, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); }, type: async (s: string) => { await t.mockInput.typeText(s); await settle(t); } };
+  return { model, sent, dismissed, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); }, type: async (s: string) => { await t.mockInput.typeText(s); await settle(t); } };
 }
 
 const marked = (f: string) => f.split("\n").filter((l) => l.includes("› ")).map((l) => l.replace(/^[\s┃│]*/, "").trim());
@@ -82,6 +83,7 @@ test("a thread's question shows its options and Write your own…, the recommend
   expect(f).toContain("› b) keep it with a warning  (recommended)");
   expect(f).toContain("c) keep it silently");
   expect(f).toContain("Write your own…");
+  expect(f).not.toContain("Dismiss question");
   expect(marked(f)).toHaveLength(1);
   // The question's text still shows, once, and its options only as rows.
   expect(f).toContain("I recommend b: nothing breaks.");
@@ -252,8 +254,54 @@ test("the plan question shows the same picker, and the first highlight is the re
   await t.press("ARROW_DOWN");
   expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
   await t.press("ARROW_DOWN");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› d) Dismiss question");
+  // It's the last row, so down stops there, and up goes back.
+  await t.press("ARROW_DOWN");
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› d) Dismiss question");
+  await t.press("ARROW_UP");
   expect(marked(t.captureCharFrame())[0]).toContain("Write your own…");
   expect(t.sent).toEqual([]);
+  expect(t.dismissed).toEqual([]);
+});
+
+test("the plan question: Dismiss question comes straight after Write your own…, and enter on it dismisses and sends nothing", async () => {
+  const t = await chat();
+  const rows = t.captureCharFrame().split("\n");
+  const at = rows.findIndex((l) => l.includes("c) Write your own…"));
+  expect(rows[at + 1]).toContain("  d) Dismiss question");
+  for (let i = 0; i < 2; i++) await t.press("ARROW_DOWN");
+  const span = t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes("Dismiss question"))!;
+  const { colour } = await import("../src/tui/theme.ts");
+  const { RGBA, TextAttributes } = await import("@opentui/core");
+  expect(span.fg.toInts()).toEqual((typeof colour.needsYou === "string" ? RGBA.fromHex(colour.needsYou) : colour.needsYou as InstanceType<typeof RGBA>).toInts());
+  expect(span.attributes & TextAttributes.BOLD).toBeTruthy();
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.dismissed).toEqual(["plan-question-a"]);
+  expect(t.sent).toEqual([]);
+  const after = t.captureCharFrame();
+  expect(after).toContain("Ship export as one feature?");
+  for (const gone of ["Dismiss question", "Write your own…", "◆ Plan question", "plan question open"]) expect(after).not.toContain(gone);
+});
+
+test("the plan question: a letter on Dismiss question types into the input, its own letter too", async () => {
+  const t = await chat();
+  for (let i = 0; i < 2; i++) await t.press("ARROW_DOWN");
+  await t.press("d");
+  expect(marked(t.captureCharFrame())).toEqual([]);
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(t.sent).toEqual(["d"]);
+  expect(t.dismissed).toEqual([]);
+});
+
+test("the plan question: esc on Write your own… goes back to the last option", async () => {
+  const t = await chat();
+  await t.press("ARROW_DOWN");
+  await t.type("x");
+  t.mockInput.pressEscape();
+  await renderUntil(t, (f) => !f.includes("▏"));
+  expect(marked(t.captureCharFrame())[0]).toStartWith("› b) two features");
 });
 
 test("the plan question: enter sends the highlighted letter and text", async () => {
@@ -340,7 +388,7 @@ async function longChat(size = { width: 130, height: 24 }) {
   return { model, sent, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); } };
 }
 const planQ = { id: "plan-question-late", text: planText, at: Date.now() };
-const showsQuestion = (f: string) => ["Plan question", "Ship export as one feature?", "a) one feature", "b) two features", "Write your own…"].every((x) => f.includes(x));
+const showsQuestion = (f: string) => ["Plan question", "Ship export as one feature?", "a) one feature", "b) two features", "Write your own…", "Dismiss question"].every((x) => f.includes(x));
 
 test("a new plan question scrolls into view with every option", async () => {
   const t = await longChat();
