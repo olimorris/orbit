@@ -504,6 +504,18 @@ At start, `Engine.resume` carries on each task still saved as working, the same 
 
 The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetimeTokens` reads those files, so runs and tasks share the run budget.
 
+## The chat view
+
+`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the keys, the input, the tabs and the rail around it.
+
+- **What it owns.** The chat's scrollbox, the sections, which of them are mounted, their heights and the scroll position. Also the welcome screen, the spinner, the helper lines, and the open plan question's pin and scrolling. Nothing outside the file reads or calls that scrollbox.
+- **What `App` gives it.** The model, the size, whether the chat is on screen, how many rows the queued messages, the input and the `/` list take under it, the state of the question's picker, and which code block the open key opens.
+- **What `App` asks of it.** The named actions in `ChatActions`: go to the top or the end, or scroll a few lines, half a page or a page. The view knows how far each one goes. The key bindings and their guards stay in `App`.
+- **What it asks of `App`.** Only `onTyping`: a new plan question, or a click on its pin, puts you in the input.
+- **When it acts.** Its hooks only note what they saw while a frame draws, and `settleChat` applies it once after the frame. The comment at the top of the file has the timing rules, and [findings.md](findings.md) has why ("The chat: what moves its scroll position").
+
+A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll`), not here.
+
 ## Where to look
 
 | To change | Start in |
@@ -517,3 +529,4 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 | What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts` |
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
+| How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |

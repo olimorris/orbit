@@ -10,7 +10,6 @@
     "test/build-rebase.test.ts": 3898,
     "test/change-model.test.ts": 5550,
     "test/chat-scale.test.tsx": 3027,
-    "test/chat-window.test.ts": 0,
     "test/coalesce.test.ts": 157,
     "test/codex.test.ts": 41,
     "test/commands.test.ts": 1363,
