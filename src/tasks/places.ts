@@ -1,5 +1,5 @@
 // Places shared by every open Orbit on this machine (ADR 0060): which tasks have a worker, which checks are running, and
-// who's next for each. Only used with workers.maxAcrossRepos set.
+// who's next for each. Only used with workers.maxAcrossRepos or workers.maxWhenQuiet set (ADR 0062).
 //
 // The state is one small JSON file, replaced whole. Each change is a new file, numbered one above the last, and the
 // highest number is the state. A file is written in full under another name, then linked into place, which fails if the
@@ -19,9 +19,10 @@ type Pool = { held: string[]; line: Spot[] };
 /**
  * One open Orbit. owner lives as long as its agents do: the supervisor, when there is one. runner is the reloadable part
  * (ADR 0019). Tasks keep their places while the owner lives. Checks and spots in line count only while the runner does.
- * rev: a new ID for each write, so the writer can tell that its change is in the state.
+ * rev: a new ID for each write, so the writer can tell that its change is in the state. lastStart: when it last started a
+ * task, in ms since 1970. Only with workers.maxWhenQuiet set.
  */
-type Orbit = { repo: string; owner: Proc; runner: Proc; rev: string; tasks: Pool; checks: Pool };
+type Orbit = { repo: string; owner: Proc; runner: Proc; rev: string; tasks: Pool; checks: Pool; lastStart?: number };
 type State = { version: number; orbits: Record<string, Orbit> };
 
 /** Where the shared state is kept, under the home folder. */
@@ -35,6 +36,8 @@ const TMP_MS = 60_000;
 const LOOK_MS = 2_000;
 /** The wait before a change that couldn't be saved is tried again. */
 const RETRY_MS = 1_000;
+/** How long after any task starts before an extra one may, so its load shows in the machine's readings first. */
+export const START_GAP_MS = 2 * 60_000;
 /** This Orbit's one spot in the line for workers. */
 const WORKER = "worker";
 
@@ -44,7 +47,7 @@ const empty = (): Pool => ({ held: [], line: [] });
 
 const isProc = (p: any): p is Proc => Number.isInteger(p?.pid) && p.pid > 0 && typeof p.started === "string";
 const isPlaces = (p: any): p is Pool => Array.isArray(p?.held) && Array.isArray(p.line) && p.line.every((s: any) => typeof s?.id === "string" && typeof s.ticket === "number" && typeof s.limit === "number");
-const isOrbit = (o: any): o is Orbit => typeof o?.repo === "string" && isProc(o.owner) && isProc(o.runner) && isPlaces(o.tasks) && isPlaces(o.checks);
+const isOrbit = (o: any): o is Orbit => typeof o?.repo === "string" && isProc(o.owner) && isProc(o.runner) && isPlaces(o.tasks) && isPlaces(o.checks) && (o.lastStart === undefined || typeof o.lastStart === "number");
 
 const exists = (pid: number) => {
   // EPERM means it exists but isn't ours to signal.
@@ -88,28 +91,32 @@ export class Places {
   private gone = new Set<string>();
   private looked?: { at: number; started: Map<number, string> };
   private retry?: ReturnType<typeof setTimeout>;
+  /** Set while the last change couldn't be saved, so it's logged once. */
+  private unsaved = false;
   /** Set once this Orbit has given its places back. It takes no more. */
   closed = false;
 
-  /** max: workers.maxAcrossRepos. */
-  private constructor(private dir: string, private key: string, repo: string, owner: Proc, runner: Proc, readonly max: number) {
+  /** max: workers.maxAcrossRepos. ceiling: workers.maxWhenQuiet. */
+  private constructor(private dir: string, private key: string, repo: string, owner: Proc, runner: Proc, readonly max: number | undefined, private ceiling: number | undefined, private gap: number) {
     this.mine = { repo, owner, runner, rev: "", tasks: empty(), checks: empty() };
   }
 
   /**
    * Joins the other Orbits, writing nothing yet. owner: the process this Orbit's agents live as long as, the supervisor's
-   * under one. After a reload, the tasks' places and the spot in line for a worker are still there. Checks aren't.
+   * under one. After a reload, the tasks' places, the spot in line for a worker and the last start are still there. Checks
+   * aren't. With no max, places are only counted, for extra tasks. startGap: only tests set it.
    */
-  static async open(o: { home: string; repo: string; max: number; owner?: number }): Promise<Places> {
+  static async open(o: { home: string; repo: string; max?: number; maxWhenQuiet?: number; owner?: number; startGap?: number }): Promise<Places> {
     const pid = o.owner ?? process.pid;
     const started = await startTimes([pid, process.pid]);
     const proc = (n: number): Proc => ({ pid: n, started: started?.get(n) ?? "" });
     const owner = proc(pid);
-    const places = new Places(placesDir(o.home), `${procKey(owner)} ${o.repo}`, o.repo, owner, proc(process.pid), o.max);
+    const places = new Places(placesDir(o.home), `${procKey(owner)} ${o.repo}`, o.repo, owner, proc(process.pid), o.max, o.maxWhenQuiet, o.startGap ?? START_GAP_MS);
     // A folder that can't be read is reported when the queue first asks for a place.
     try {
       const before = places.read().orbits[places.key];
-      if (before) places.mine.tasks = before.tasks;
+      if (before) places.mine.tasks = o.max === undefined ? { held: before.tasks.held, line: [] } : before.tasks;
+      if (before?.lastStart !== undefined && o.maxWhenQuiet) places.mine.lastStart = before.lastStart;
     } catch (e) { logError("engine", "read_places", e); }
     return places;
   }
@@ -137,18 +144,56 @@ export class Places {
   /**
    * Takes a place for a task that's about to start. True when it has one, or had one already. Otherwise this Orbit is in
    * line for a worker, behind those that asked before it. It has one spot, whatever the number of its tasks, and goes to
-   * the back once it's served.
+   * the back once it's served. With no max, a task always has one, even when it can't be saved.
    */
   take(task: string): boolean {
+    if (this.max === undefined) { this.put([task], true); return true; }
     return this.ask("tasks", task, WORKER, this.max);
   }
+
+  /**
+   * Takes a place for an extra task, past the normal limits. Only while fewer than the ceiling are held, nothing has
+   * started for a while, and no other Orbit is in line for the normal place it would use up. It never joins the line, and
+   * this Orbit's spot there stays as it was. Throws when it can't be saved.
+   */
+  takeExtra(task: string): boolean {
+    if (this.closed) return false;
+    return this.change((m, others) => {
+      if (!this.fitsExtra(m, others, task)) return false;
+      if (!m.tasks.held.includes(task)) m.tasks.held.push(task);
+      this.started(m);
+      return true;
+    });
+  }
+
+  /** Whether an extra task could take a place now. Finds the Orbits that are gone first. */
+  async freeExtra(): Promise<boolean> {
+    if (this.closed) return false;
+    await this.refresh();
+    return this.fitsExtra(this.mine, this.others(this.read()));
+  }
+
+  private fitsExtra(m: Orbit, others: Orbit[], task?: string): boolean {
+    const held = [m, ...others].reduce((n, o) => n + o.tasks.held.length, 0) - (task && m.tasks.held.includes(task) ? 1 : 0);
+    if (this.ceiling === undefined || held >= this.ceiling) return false;
+    // One that's further ahead than the wait is from before the clock was set back, so it doesn't count.
+    if ([m, ...others].some((o) => o.lastStart !== undefined && Math.abs(Date.now() - o.lastStart) < this.gap)) return false;
+    const line = others.filter((o) => !this.gone.has(procKey(o.runner))).flatMap((o) => o.tasks.line).sort((a, b) => a.ticket - b.ticket);
+    // Each one in line has no normal place to take anyway, or can still take one after this.
+    return line.every((s, i) => held >= s.limit || held + i + 1 < s.limit);
+  }
+
+  private started(m: Orbit) { if (this.ceiling !== undefined) m.lastStart = Date.now(); }
 
   /** Whether a task has a place. */
   has(task: string): boolean { return this.mine.tasks.held.includes(task); }
 
-  /** Gives tasks already running their places, whatever the limit. */
-  put(tasks: string[]) {
-    this.settle((m) => { m.tasks.held = [...new Set([...m.tasks.held, ...tasks])]; });
+  /** Gives tasks their places, whatever the limit. starting: they start work now, rather than carry on. */
+  put(tasks: string[], starting = false) {
+    this.settle((m) => {
+      m.tasks.held = [...new Set([...m.tasks.held, ...tasks])];
+      if (starting) this.started(m);
+    });
   }
 
   give(task: string) {
@@ -165,7 +210,7 @@ export class Places {
   async free(): Promise<boolean> {
     if (this.closed) return false;
     await this.refresh();
-    return this.fits("tasks", WORKER, this.max, this.others(this.read()));
+    return this.max === undefined || this.fits("tasks", WORKER, this.max, this.others(this.read()));
   }
 
   /** This Orbit has nothing to start, so it leaves the line for a worker. */
@@ -199,10 +244,11 @@ export class Places {
     const before = this.mine[kind].line.length;
     const got = this.change((m, others) => {
       const own = m[kind];
-      if (own.held.includes(id)) return true;
+      if (own.held.includes(id)) { if (kind === "tasks") this.started(m); return true; }
       if (this.fits(kind, spot, limit, others, m)) {
         own.held.push(id);
         own.line = own.line.filter((s) => s.id !== spot);
+        if (kind === "tasks") this.started(m);
         return true;
       }
       const has = own.line.find((s) => s.id === spot);
@@ -263,9 +309,10 @@ export class Places {
   /** A change that can't be refused, so it never throws. One that can't be saved counts here, and is tried again. */
   private settle(fn: (mine: Orbit) => void, remove = false) {
     if (this.closed) return;
-    try { this.change(fn, remove); }
+    try { this.change(fn, remove); this.unsaved = false; }
     catch (e) {
-      logError("engine", "save_places", e);
+      if (!this.unsaved) logError("engine", "save_places", e);
+      this.unsaved = true;
       fn(this.mine);
       clearTimeout(this.retry);
       this.retry = setTimeout(() => this.settle(() => {}), RETRY_MS);

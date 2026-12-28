@@ -81,6 +81,29 @@ test("Orbits in separate processes never run more tasks than the shared limit, n
   expect(most("check")).toBe(1);
 }, 60_000);
 
+// With workers at 0, every task starts as an extra, so the ceiling is the only limit.
+for (const [what, max, workers] of [["set", 2, 3], ["unset", undefined, 0]] as const) {
+  test(`with workers.maxAcrossRepos ${what}, extra tasks of Orbits in separate processes never go past the ceiling`, async () => {
+    const [home, shared] = [temp(), temp()];
+    const [go, order] = [join(shared, "go"), join(shared, "order")];
+    const repos = await Promise.all([repoWith(3), repoWith(3), repoWith(3)]);
+    const all = repos.map((repo, i) => {
+      const options: OrbitOptions = { home, repo, name: "abc"[i]!, max, maxWhenQuiet: 3, workers, go, order };
+      const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/orbit.ts"), JSON.stringify(options)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+      onTestFinished(() => p.kill("SIGKILL"));
+      return p;
+    });
+    for (const p of all) await p.stdout.getReader().read();
+    writeFileSync(go, "");
+    expect(await Promise.all(all.map((p) => p.exited))).toEqual([0, 0, 0]);
+    let now = 0, most = 0;
+    const lines = readFileSync(order, "utf8").trim().split("\n").filter((l) => l.slice(1).startsWith("task"));
+    for (const l of lines) most = Math.max(most, (now += l[0] === "+" ? 1 : -1));
+    expect(lines.filter((l) => l[0] === "+")).toHaveLength(9);
+    expect(most).toBe(3);
+  }, 60_000);
+}
+
 test("a task over the shared limit says so, and starts within 5 seconds of a place freeing up in another repo", async () => {
   const home = temp();
   const a = await orbit(home, await repoWith(1));

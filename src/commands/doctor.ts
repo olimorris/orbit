@@ -91,6 +91,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let orchestrator: Settings["orchestrator"] | undefined;
   let keepAwake: boolean | undefined;
   let holdWhenBusy = false;
+  let maxWhenQuiet: number | undefined;
   let skills: Settings["skills"];
   let models: Settings["models"];
   let plugins: Settings["plugins"];
@@ -99,6 +100,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     orchestrator = settings.orchestrator;
     keepAwake = settings.keepAwake;
     holdWhenBusy = settings.holdWhenBusy;
+    maxWhenQuiet = settings.workers.maxWhenQuiet;
     skills = settings.skills;
     models = settings.models;
     plugins = settings.plugins;
@@ -220,6 +222,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   if (keepAwake && !awake) add("warn", "Keep awake", "on · Orbit can't keep this machine awake", "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.");
   const unread = holdWhenBusy ? await unreadable(machine) : [];
   if (unread.length) add("warn", "Hold when busy", `on · Orbit can't read this machine's ${unread.join(" or ")}`, `Orbit carries on as if there's room, so nothing waits for ${unread.join(" or ")}.`);
+  const unknown = maxWhenQuiet ? await unreadable(machine, undefined, true) : [];
+  if (unknown.length) add("warn", "Max when quiet", `${maxWhenQuiet} · Orbit can't read this machine's ${unknown.join(" or ")}`, "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual.");
   const problems = await checkConfig(repo, home);
   const wf = Bun.file(join(repo, ".orbit/workflow.yaml"));
   let y: any = {};

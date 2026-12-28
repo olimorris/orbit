@@ -120,6 +120,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `editor` | `$EDITOR` |
 | `writeFolders` | The folders that are written in full |
 | `workers.maxAcrossRepos` | No shared limit |
+| `workers.maxWhenQuiet` | No extra tasks |
 | `holdWhenBusy` | Off |
 
 A bad `hooks.worktreeSetup` is skipped with no warning. If new worktrees aren't set up, check that it's a command or a list of commands.

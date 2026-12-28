@@ -2310,6 +2310,31 @@ test("the machine is read only with holdWhenBusy on, and not after a quit", asyn
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
+test("workers.maxWhenQuiet alone reads the machine, for extra tasks only, and counts in the shared places", async () => {
+  const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
+  onTestFinished(() => { start.mockRestore(); });
+  const dir = await repo();
+  await myConfig(dir, { maxWhenQuiet: 6 });
+  const r = await withWorker(undefined, dir);
+  expect(start).toHaveBeenCalledTimes(1);
+  const { machine, quiet } = (r.engine as unknown as { limits: { machine?: Machine; quiet?: Machine } }).limits;
+  expect([machine, !!quiet]).toEqual([undefined, true]);
+  expect(sharedPlaces(dir)).toEqual([{ repo: dir, tasks: ["T1"] }]);
+});
+
+test("a reload that swaps workers.maxAcrossRepos for workers.maxWhenQuiet keeps the shared places", async () => {
+  const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
+  onTestFinished(() => { start.mockRestore(); });
+  const dir = await repo();
+  await myConfig(dir, { maxAcrossRepos: 1 });
+  const r = await withWorker(supervisor(), dir);
+  await until(() => sharedPlaces(dir)?.length === 1);
+  await myConfig(dir, { maxWhenQuiet: 6 });
+  await r.reload();
+  r.stop();
+  expect(sharedPlaces(dir)).toEqual([{ repo: dir, tasks: ["T1"] }]);
+});
+
 test("a quit gives the shared places back", async () => {
   const dir = await repo();
   await myConfig(dir, { maxAcrossRepos: 1 });

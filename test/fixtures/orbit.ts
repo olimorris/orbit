@@ -9,9 +9,10 @@ import { Engine, type StartAgent } from "../../src/tasks/engine.ts";
 import { Places } from "../../src/tasks/places.ts";
 import { TaskStore } from "../../src/tasks/store.ts";
 import { withStages } from "./lifecycle.ts";
+import { fakeMachine } from "./machine.ts";
 import { callTool, verdictArgs } from "./stage.ts";
 
-export type OrbitOptions = { home: string; repo: string; name: string; max: number; workers: number; go: string; order: string };
+export type OrbitOptions = { home: string; repo: string; name: string; max?: number; /** Set: extra tasks start with no gap between them, on a machine that is always quiet. */ maxWhenQuiet?: number; workers: number; go: string; order: string };
 const o = JSON.parse(process.argv[2]!) as OrbitOptions;
 
 const no = async (): Promise<never> => { throw new Error("offline"); };
@@ -34,14 +35,16 @@ const agents: StartAgent = async (s) => ({
   async cancel() {}, close() {},
 });
 const store = new TaskStore(o.repo);
-const places = await Places.open({ home: o.home, repo: o.repo, max: o.max });
+const places = await Places.open({ home: o.home, repo: o.repo, max: o.max, maxWhenQuiet: o.maxWhenQuiet, startGap: 0 });
+const quiet = o.maxWhenQuiet ? fakeMachine() : undefined;
 const mark = (sign: string) => `echo "${sign}check ${o.name}" >> ${o.order}`;
 const engine = new Engine(o.repo, withStages({ ...defaultWorkflow, done: { ...defaultWorkflow.done, checks: [`${mark("+")}; sleep 0.1; ${mark("-")}`] } }), store, agents,
-  { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers, sharePaths: true, retryWaits: [], places }, forge);
+  { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers, sharePaths: true, retryWaits: [], places, quiet: quiet?.machine }, forge);
 const server = serveMcp(engine, store);
 const tasks = await store.list();
 console.log("ready");
 while (!existsSync(o.go)) await Bun.sleep(1);
+if (quiet) void (async () => { await quiet.goQuiet(); for (;;) await quiet.pass(3_000); })();
 await engine.resume();
 // With no GitHub to open a PR on, each task blocks once it's through review.
 await Promise.all(tasks.map((t) => engine.moves.next(t.id, (x) => x.status === "blocked")));
