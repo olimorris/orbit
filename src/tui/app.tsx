@@ -902,6 +902,41 @@ export function App(props: AppProps) {
     input.setSelection(end - own[0].length, end);
     return true;
   };
+  /** The long pastes to save with a prompt. A number whose placeholder is gone stands for itself, so a deleted paste isn't saved. */
+  const pastesToSave = (text: string) => {
+    const named = new Set([...text.matchAll(PASTE_PLACEHOLDERS)].map(([all]) => all));
+    const kept = longPastes.map((paste, i) => (named.has(pastePlaceholder(i + 1)) ? paste : pastePlaceholder(i + 1)));
+    return kept.slice(0, kept.findLastIndex((paste, i) => paste !== pastePlaceholder(i + 1)) + 1);
+  };
+  /**
+   * Run on each edit. When it adds a real paste's placeholder a second time, you typed that one, so it must stay words.
+   * The real one takes a new number.
+   */
+  const keepTypedWords = () => {
+    if (!input || !longPastes.length) return;
+    const before = line();
+    const now = input.plainText;
+    const cells = (index: number) => input!.editBuffer.stringIndexToCellOffset(index);
+    const real = longPastes.flatMap((held, i) => {
+      const name = pastePlaceholder(i + 1);
+      const was = before.indexOf(name);
+      if (held === name || was < 0 || was !== before.lastIndexOf(name) || now.indexOf(name) === now.lastIndexOf(name)) return [];
+      // The cursor is where you typed. An edit before the real one moved it along.
+      const moved = was + now.length - before.length;
+      const at = now.startsWith(name, moved) && input!.cursorOffset <= cells(moved) ? moved : was;
+      return now.startsWith(name, at) ? [{ i, held, name, at }] : [];
+    });
+    // Last to first, so the places still to come don't move.
+    for (const { i, held, name, at } of real.sort((a, b) => b.at - a.at)) {
+      const renamed = keepPaste(held, now);
+      longPastes[i] = name;
+      const cursor = input.cursorOffset;
+      const start = cells(at);
+      input.setSelection(start, start + name.length);
+      input.insertText(renamed);
+      input.cursorOffset = cursor > start ? cursor + renamed.length - name.length : cursor;
+    }
+  };
   /** The images whose placeholders are still in the text, in the order they appear. The numbers stay as the user saw them. A deleted placeholder drops its image. */
   const imagesIn = (text: string) => {
     const used = new Set<number>();
@@ -963,6 +998,8 @@ export function App(props: AppProps) {
     measureInput();
   }, { defer: true }));
   const send = () => {
+    // Enter can come before the last edit's own event.
+    keepTypedWords();
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
     // is right. The line then goes as a message. A ! shell line is left alone, and so is a word whose list esc closed.
     let raw = input?.plainText ?? "";
@@ -973,7 +1010,7 @@ export function App(props: AppProps) {
     if (!typed) return;
     if (replyingTo() && runTyped(raw)) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
-    if (talking() && typed !== "!") prompts.add(typed);
+    if (talking() && typed !== "!") prompts.add(typed, pastesToSave(typed));
     const { text: shown, images } = imagesIn(typed);
     const text = pastesIn(shown);
     // /mcp is the one command of Orbit's that takes arguments. Its line is never a message.
@@ -1066,6 +1103,7 @@ export function App(props: AppProps) {
   /** An input you emptied is a new draft. */
   const onEdit = () => {
     if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
+    keepTypedWords();
     if (input?.plainText !== recalled()?.text) setRecalled(undefined);
     props.onDraftChange?.();
     setMoved(0);
@@ -1094,14 +1132,16 @@ export function App(props: AppProps) {
     const at = (was?.at ?? all.length) + dir;
     if (at < 0) return;
     const kept = was?.draft ?? { text: input.plainText, pasted, longPastes };
-    const text = all[at];
+    const prompt = all[at];
+    const text = typeof prompt === "object" ? prompt.text : prompt;
     // A clipboard read still on its way belongs to what was there before.
     draft++;
     setRecalled(text === undefined ? undefined : { at, text, draft: kept });
     input.setText(text ?? kept.text);
-    // A past prompt's placeholders are only text, so the draft's pastes wait with the draft.
+    // The draft's pastes wait with the draft. A past prompt's images aren't saved, so their placeholders are only text.
     pasted = text === undefined ? kept.pasted : new Map();
-    longPastes = text === undefined ? kept.longPastes : [];
+    // A copy, as editing changes the list in place.
+    longPastes = text === undefined ? kept.longPastes : typeof prompt === "object" ? [...prompt.longPastes] : [];
     input.gotoBufferEnd();
     setMoved(0);
     measureInput();
