@@ -8,6 +8,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { AGENTS, type Guard } from "../src/acp/agents.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
+import { hookFolder } from "../src/guard/antigravity.ts";
 import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
@@ -1127,6 +1128,21 @@ test("antigravity: a resumed session proves its hook again, in the new process",
   await session.prompt("hi");
   expect(text()).toBe("echo:hi");
   expect(await failsAgy({ resume: "s7", env: { FAKE_RESUME: "1", FAKE_HOOK: "skip" } })).toContain("couldn't prove");
+});
+
+test("antigravity: a resumed session that still loads its earlier processes' hooks proves the new one", async () => {
+  // Orbit exited first in each full restart, so these folders are left. The last is from an Orbit that named the hook by a
+  // random ID alone, and its ID sorts before almost any other, so the start fails every time if the new name doesn't sort first.
+  const left = [hookFolder(), hookFolder()];
+  const older = hookFolder();
+  onTestFinished(() => { for (const h of [...left, older]) h.remove(); });
+  const file = join(older.dir, ".agents/hooks.json");
+  const [entry] = Object.values(await Bun.file(file).json());
+  await Bun.write(file, JSON.stringify({ "orbit-000000a1b2c3d4e5f6a7b8c9": entry }));
+  const { session } = await startAgy({ resume: "s7", env: { FAKE_RESUME: "1", FAKE_OLD_HOOKS: [...left, older].map((h) => h.dir).join(",") } });
+  expect(session).toMatchObject({ resumed: true, sessionId: "s7" });
+  // The new hook answered, and no earlier one was asked.
+  for (const h of [...left, older]) expect(await Bun.file(join(h.dir, "evidence.jsonl")).exists()).toBe(false);
 });
 
 test("antigravity: with no proof the start fails, says so and stops the process", async () => {
