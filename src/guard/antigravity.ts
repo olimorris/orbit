@@ -68,16 +68,22 @@ export type HookFolder = {
 /**
  * Writes the hook into a new folder outside any worktree. Its name is random: a repo's own .agents/hooks.json can turn a
  * hook off by naming it (docs/findings.md, Antigravity T208).
+ *
+ * The name also sorts before every earlier hook's. A resumed session still loads the hook of the process before it, when
+ * that folder is left. The agent runs hooks in name order and stops at the first deny, so the earlier hook would record
+ * the check's refusal in its own folder, and this one would have no proof (docs/findings.md, Antigravity T357).
  */
 export function hookFolder(): HookFolder {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "orbit-hook-"));
   const id = randomBytes(12).toString("hex");
+  // Counts down as time passes. The zeros put it before a hook from an Orbit that named it by the random ID alone.
+  const newestFirst = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(24, "0");
   const evidence = join(dir, "evidence.jsonl");
   const target = join(dir, `check-${id}.txt`);
   mkdirSync(join(dir, ".agents"));
   writeFileSync(join(dir, ".agents/hooks.json"), JSON.stringify({
     // A timed-out hook lets the call through, so the limit is long and the script gives up well before it.
-    [`orbit-${id}`]: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand(evidence), timeout: 600 }] }] },
+    [`orbit-${newestFirst}-${id}`]: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand(evidence), timeout: 600 }] }] },
   }));
   const wrote = () => existsSync(target);
   return {

@@ -145,6 +145,33 @@ Also found:
 
 Live with `agy` 1.6.4 as the only reviewer. In two runs the review prompt named the file's path once, and the reviewer read it before `submit_verdict`. Not shown: that it catches a broken rule, or what it does when the prompt doesn't name the file.
 
+### A resumed session keeps its earlier process's hook (T357)
+
+Live with `agy` 1.6.4. After a full restart, a review that resumed could fail its guard check with "the agent called a tool and the hook left no record of refusing it", and the task blocked.
+
+**Cause.** `agy` remembers a session's `--add-dir` folders. On `session/resume` it loads the hooks of the earlier process's folder as well as the new one's, if that folder is still on disk. It runs hooks in name order and stops at the first `deny`. The hook's name was a random ID, so about half the time the earlier hook sorted first. It refused the write and recorded that in its own folder. The new folder had no record.
+
+The earlier folder is only left behind when Orbit exits before the agent does, as in `orbit stop`. The write was never let through.
+
+**Evidence.** Each run started a session through `startAgent`, killed the process during its next turn, and resumed the session in a new process. The hook folders were copied before they were deleted.
+
+| Hook names | Failures out of restarts tried |
+| --- | --- |
+| Random (before the fix) | 7 of 16 |
+| New hook sorts first (the fix) | 0 of 5 |
+| New hook sorts last | 3 of 3 |
+| New hook sorts last, earlier folder deleted before the resume | 0 of 2 |
+
+- In all 7 failures the earlier hook's ID sorted first. In all 9 passes the new one's did.
+- In every failure the earlier folder's `evidence.jsonl` had the `deny` for the new folder's `check-<id>.txt`, and the new folder had no `evidence.jsonl`. So the model asked for the right path.
+
+**Through `orbit serve`**, with Antigravity as the only reviewer, no fallback, and `orbit stop` during the review:
+
+- Before the fix, the third restart of one review failed and the task blocked: 1 of 3.
+- With the fix, two reviews were each restarted three times: 0 of 6 failed. Each resumed the same session with up to three earlier folders left, handed in its verdict and moved on to `merge`.
+
+**The fix.** `hookFolder` puts a number that counts down with time in front of the random ID, so the newest hook always sorts first. The rest of the name is as random as before. This relies on `agy` running hooks in name order. If that changes, the check fails as it did before, and no review runs unproven.
+
 ## Usage limits, agent by agent (T285)
 
 **Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:

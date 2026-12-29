@@ -301,7 +301,7 @@ test("Antigravity's hook folder is outside the repo, named at random, and leaves
     const read = (f: typeof a) => JSON.parse(readFileSync(join(f.dir, ".agents/hooks.json"), "utf8")) as Record<string, { PreToolUse: { matcher: string; hooks: { command: string }[] }[] }>;
     const [name] = Object.keys(read(a));
     // A repo can turn a hook off by its name, so the name can't be guessed.
-    expect(name).toMatch(/^orbit-[0-9a-f]{24}$/);
+    expect(name).toMatch(/^orbit-0{8}[0-9]{16}-[0-9a-f]{24}$/);
     expect(Object.keys(read(b))).not.toEqual([name!]);
     expect(a.args).toEqual(["--add-dir", a.dir]);
     const { matcher, hooks } = read(a)[name!]!.PreToolUse[0]!;

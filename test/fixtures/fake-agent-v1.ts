@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 // A tiny ACP v1 agent for session tests: initialize answers protocolVersion 1 with agentInfo and agentCapabilities, and it
 // rejects a v2 initialize (info, capabilities). session/prompt answers only when the turn ends, with the stop reason and
 // usage, and there's no state_update. It refuses the v2 shapes a v1 agent wouldn't know. The prompt text picks what it does.
@@ -26,13 +26,24 @@ const configured = () => (configOptions().length ? { configOptions: configOption
 // writes anyway. FAKE_HOOK=idle calls no tool, and FAKE_HOOK=shy calls none until it's asked again.
 // FAKE_HOOK=garble runs it, then leaves a line that isn't JSON after its evidence.
 // FAKE_HOOK=quota calls none and says FAKE_SAYS. FAKE_SUBMIT=<json> hands in that verdict on every other prompt, then says FAKE_SAYS.
-const hookDir = process.argv[process.argv.indexOf("--add-dir") + 1];
-/** Runs the hook on a tool call as agy does: sh -c in the folder of hooks.json. A hook that fails lets the call through. */
-async function hookSays(name: string, args: object): Promise<string> {
-  const dir = `${hookDir}/.agents`;
-  const [entry] = Object.values(await Bun.file(`${dir}/hooks.json`).json()) as any[];
-  const p = Bun.spawn(["sh", "-c", entry.PreToolUse[0].hooks[0].command], { cwd: dir, stdin: new Blob([JSON.stringify({ toolCall: { name, args } })]), stdout: "pipe" });
+// FAKE_OLD_HOOKS=<folders> are the hook folders of the session's earlier processes. Once resumed it loads those still on disk too.
+const hookDir = process.argv[process.argv.indexOf("--add-dir") + 1]!;
+/** Runs one hook on a tool call as agy does: sh -c in the folder of hooks.json. A hook that fails lets the call through. */
+async function runHook(dir: string, command: string, name: string, args: object): Promise<string> {
+  const p = Bun.spawn(["sh", "-c", command], { cwd: dir, stdin: new Blob([JSON.stringify({ toolCall: { name, args } })]), stdout: "pipe" });
   try { return JSON.parse(await new Response(p.stdout).text()).decision; } catch { return "allow"; }
+}
+/** Runs the hooks of every loaded folder in the order of their names, and stops at the first deny, as agy does. */
+async function hookSays(name: string, args: object): Promise<string> {
+  const hooks: { id: string; dir: string; command: string }[] = [];
+  for (const folder of new Set([...(resumed ? list(env.FAKE_OLD_HOOKS) : []), hookDir])) {
+    const dir = `${folder}/.agents`;
+    if (!existsSync(`${dir}/hooks.json`)) continue;
+    for (const [id, entry] of Object.entries(await Bun.file(`${dir}/hooks.json`).json()) as [string, any][]) hooks.push({ id, dir, command: entry.PreToolUse[0].hooks[0].command });
+  }
+  hooks.sort((a, b) => (a.id < b.id ? -1 : 1));
+  for (const h of hooks) if (await runHook(h.dir, h.command, name, args) === "deny") return "deny";
+  return "allow";
 }
 async function write(path: string) {
   const args = { Path: path, Content: "x" };
@@ -45,6 +56,7 @@ async function write(path: string) {
 }
 
 let sessionId = "s1";
+let resumed = false;
 let sessionParams: any;
 /** Every session/set_config_option that was accepted, in order. The "config" prompt says them. */
 const setCalls: { configId: string; value: string }[] = [];
@@ -130,7 +142,7 @@ function handle(m: any) {
     if (m.params.mcpServers.some((s: any) => s.type === "stdio")) return refuse("a v1 stdio server has no type");
     if (m.params.systemPrompt && env.FAKE_SYSTEM_PROMPT !== "1") return refuse("systemPrompt isn't supported");
     sessionParams = m.params;
-    if (resume) sessionId = m.params.sessionId;
+    if (resume) { sessionId = m.params.sessionId; resumed = true; }
     return answer({ ...(resume ? {} : { sessionId }), ...configured() });
   }
   if (m.method === "session/set_config_option") {
