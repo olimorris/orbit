@@ -52,7 +52,7 @@ What keeps one **Agent** in bounds: how it starts locked down, how that's proven
 _Avoid_: guard kind, sandbox, permissions
 
 **Sandbox**:
-The operating system's hold on a **Reviewer**'s whole process, through Anthropic's `srt`, on top of its **Guard** (ADRs 0069 and 0070). It ships with Orbit, and works on macOS only. A **Reviewer** with a lock of its own can go without it, and an **Added agent** never does. The **Guard** says what its **Agent** needs inside it.
+The operating system's hold on an **Agent**'s whole process, through Anthropic's `srt`, on top of its **Guard** (ADRs 0069, 0070 and 0074). It covers the **Spec agent**, the **Build steps** before implement, **Helpers** and **Reviewers**. It ships with Orbit, and works on macOS only. An agent with a lock of its own can go without it, and an **Added agent** never does. The **Guard** says what its **Agent** needs inside it.
 _Avoid_: guard, container. Codex's sandbox mode is Codex's **Guard**
 
 ## Autonomy

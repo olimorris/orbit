@@ -77,6 +77,21 @@ test("a bad reposWithoutSandbox entry is skipped with a warning, and the good on
   expect(await on({ team: mine, workflow: mine }, settings((s) => s.reposWithoutSandbox))).toEqual([]);
 });
 
+test("a bad allowedSitesForSpecReportAndHelperAgents never opens more than it names, and the repo's files can't set it", async () => {
+  const name = "allowedSitesForSpecReportAndHelperAgents", used = settings((s) => s[name]);
+  const why = (n: number, v: string) => `${FILES.mine}: ${name}[${n}] is ${v}. It must be a host name like "docs.example.com" or "*.example.com", so it's skipped.`;
+  const mine = only(name, ["docs.example.com", "https://a.example", "*", 3]);
+  expect(await skipped({ mine })).toEqual([why(1, '"https://a.example"'), why(2, '"*"'), why(3, "3")]);
+  expect(await on({ mine }, used)).toEqual(["docs.example.com"]);
+  // Every site opens only when it's unset. A slip allows none.
+  expect(await on({ mine: only(name, ["*"]) }, used)).toEqual([]);
+  expect(await skipped({ mine: only(name, "docs.example.com") })).toEqual([`${FILES.mine}: ${name} isn't a list, so only each agent's own sites are allowed.`]);
+  expect(await on({ mine: only(name, "docs.example.com") }, used)).toEqual([]);
+  expect(await on({}, used)).toBeUndefined();
+  expect(await on({ team: mine, workflow: mine }, used)).toBeUndefined();
+  expect((await report({}))[name]).toBe("any | the default");
+});
+
 test("unset and null add no warning for any setting, and neither does a personal-only one in the repo's file", async () => {
   expect(await skipped({})).toEqual([]);
   for (const name of settingNames) {
@@ -130,6 +145,7 @@ const good: Record<SettingName, [value: unknown, shown: string]> = {
   "workers.maxAcrossReposWhenQuiet": [6, "6"],
   holdNewWorkWhenMachineBusy: [true, "on"],
   reposWithoutSandbox: [["~/Code/legacy-app"], "~/Code/legacy-app"],
+  allowedSitesForSpecReportAndHelperAgents: [["docs.example.com", "*.github.com"], "docs.example.com, *.github.com"],
   "checks.timeoutMinutes": [2.5, "2.5"],
   "checks.concurrency": [2, "2"],
   keepAwake: [false, "off"],

@@ -183,7 +183,7 @@ function refused(sys: System, command: "setup" | "undo"): boolean {
   return true;
 }
 
-const OUTSIDE = "Reviewers on Linux still run outside it, until a real agent has been tested in it.";
+const OUTSIDE = "Agents on Linux still run outside it, until a real agent has been tested in it.";
 
 /** Sets the machine up. Gives the exit code: 0 only when the sandbox works. */
 export async function sandboxSetup(sys: System): Promise<number> {

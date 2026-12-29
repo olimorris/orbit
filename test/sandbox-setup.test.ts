@@ -84,7 +84,7 @@ test("setup shows every change first, asks once, then runs only what it showed a
   expect(readFileSync(m.profile, "utf8")).toBe(PROFILE);
   // The draft the profile was copied from is gone.
   expect(existsSync(m.ran[1]!.at(-2)!)).toBe(false);
-  expect(m.text()).toContain("The sandbox works on this machine.\nReviewers on Linux still run outside it");
+  expect(m.text()).toContain("The sandbox works on this machine.\nAgents on Linux still run outside it");
   expect(m.saved()).toEqual({ packages: ["bubblewrap", "libwrap0", "socat"], profile: { text: PROFILE, loaded: true } });
 
   // Again: nothing to ask or change, only the check.
@@ -251,7 +251,7 @@ test("on a Mac setup only checks, and gives the warning's cause and fix", async 
   onMachine("darwin");
   expect(await sandboxSetup(mac())).toBe(1);
   expect(said[0]).toBe("The sandbox doesn't work: srt's files are missing.\nRun `bun install` in Orbit's folder.");
-  const warning = await sandboxLine(["claude"]);
+  const warning = await sandboxLine([{ role: "reviewer", agent: "claude" }]);
   expect(warning!.fix).toBe("Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again.");
   said.length = 0;
   expect(await sandboxUndo(mac())).toBe(0);
@@ -320,12 +320,12 @@ test("advice to change the kernel's setting is never passed on, and no source or
   for (const f of [...new Bun.Glob("{src,docs/guide,prompts}/**/*.{ts,tsx,md}").scanSync(root)]) expect([f, /sysctl -w|sysctl kernel|userns(_clone)?=[01]/.test(readFileSync(join(root, f), "utf8"))]).toEqual([f, false]);
 });
 
-test("doctor says whether a Linux machine is ready, and reviewers stay outside either way", async () => {
+test("doctor says whether a Linux machine is ready, and its agents stay outside either way", async () => {
   const { bin } = onMachine("linux", "installed");
-  const outside = "Claude reviewers stay outside it on Linux until a real agent has been tested in it";
-  expect(await sandboxLine(["claude"], false, linuxReady)).toEqual({ ok: true, label: "Sandbox", detail: `off · this machine isn't ready for it: bubblewrap, socat and ripgrep are missing. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}` });
+  const outside = "Claude's reviewer sessions stay outside it on Linux until a real agent has been tested in it";
+  expect(await sandboxLine([{ role: "reviewer", agent: "claude" }], false, true, linuxReady)).toEqual({ ok: true, label: "Sandbox", detail: `off · this machine isn't ready for it: bubblewrap, socat and ripgrep are missing. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}` });
   for (const p of ["bwrap", "socat", "rg"]) symlinkSync(join(bin, "node"), join(bin, p));
-  expect(await sandboxLine(["claude"], false, linuxReady)).toEqual({ ok: true, label: "Sandbox", detail: `off · this machine is ready for it, but ${outside}` });
+  expect(await sandboxLine([{ role: "reviewer", agent: "claude" }], false, true, linuxReady)).toEqual({ ok: true, label: "Sandbox", detail: `off · this machine is ready for it, but ${outside}` });
 });
 
 test("no session on Linux is sandboxed, even where the sandbox works", async () => {

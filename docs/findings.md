@@ -650,7 +650,7 @@ This is from `srt` 0.0.84's README. Nothing here was run.
 
 ### The web and GitHub issues: mostly lost
 
-With the policy reviewers have, all four roles lose web pages and GitHub issues. They keep web search.
+With the policy reviewers have, all four roles lose web pages and GitHub issues. They keep web search. So these roles don't get that policy (ADR 0074). What they get is tested further down.
 
 Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1.
 
@@ -682,9 +682,62 @@ With the callback, and only `api.anthropic.com` listed:
 
 - `curl https://example.com` got a 200. Without the callback it got a 403.
 - A write outside the temp folder was still refused, and one inside it landed.
-- `curl http://localhost:22` was still refused. The README says a site name that leads to this machine is refused too, which wasn't run.
+- `curl http://localhost:22` was still refused. That was asked for directly. Asked for through `srt`'s proxy it wasn't, see below.
 - **`gh issue view` failed on the certificate**, with `x509: OSStatus -26276`. It's a Go program, and those ask macOS's trust service. With `enableWeakerNetworkIsolation` it worked, and found the login in the keychain.
 - With no callback and `api.github.com` listed, `gh` failed on the same certificate error. So listing the site isn't enough for `gh`.
+
+### A callback that says yes to everything opens this machine's ports
+
+`srt` checks where a site's **name** leads. It takes a yes for `localhost` or an address as meant, so the README's callback lets a script reach every port on the Mac through `srt`'s proxy. Run by hand against a small server on this Mac:
+
+| Asked for through the proxy | Callback that always says yes | Orbit's callback |
+| --- | --- | --- |
+| `localhost`, `127.0.0.1`, `127.1`, `2130706433`, `::ffff:127.0.0.1`, `0.0.0.0` | **Answered** | Refused |
+| This Mac's own network address | **Answered** | Refused |
+| `localtest.me`, a name that leads to `127.0.0.1` | Refused by `srt` | Refused by `srt` |
+| `example.com`, `1.1.1.1` | Answered | Answered |
+
+### srt's proxy cuts a page short when the site closes the connection
+
+Claude's WebFetch of a GitHub issue failed with `aborted` in 6 of 8 tries inside the sandbox, and in 0 of 4 outside it.
+
+- `srt`'s `http-proxy.js` destroys the client's connection when the site closes its own, along with what it hasn't passed on yet.
+- `curl` with `Connection: close` shows it: 5 of 5 pages were cut, at 243,182 to 266,360 bytes of about 271,100. Outside `srt`, 5 of 5 were whole. With the connection kept open, none was cut.
+- `src/guard/any-site.mjs` makes the proxy send the rest first. Then 10 of 10 `curl` pages were whole. WebFetch had no `aborted` in 12 tries, over all four roles.
+- **It isn't fixed where the file isn't loaded:** in a reviewer, or once the user limits the sites.
+
+### All four roles, live through `orbit serve`
+
+Claude Sonnet in every role, claude-agent-acp 0.120.1, `srt` 0.0.84, macOS 27.3. Every one of these sessions, and the reviewer's, logged `sandbox: { on: true }`. The orchestrator's and the worker's logged no `sandbox`. All four handed in through their own tool.
+
+| | Any site, the default | Limited to `example.com` |
+| --- | --- | --- |
+| WebFetch on `example.com` | Pass, all four | Pass, all four |
+| WebSearch | Pass, all four | Pass, all four |
+| `gh issue view` on a public repo | Pass, all four | **Refused**: `host is not on the allow list` |
+| WebFetch on a GitHub issue | Pass, all four, with the fix above | **Refused**: `EGRESS_BLOCKED` |
+| `knowledge_search` | Pass, all four | Pass, all four |
+
+- **`gh` with a list fails even when `api.github.com` is on it**, with `x509: OSStatus -26276`. Run by hand.
+- **Writes.** A script tried the README, new files, the repo from a worktree, a git hook, Python, `.orbit/` and the home folder. Spec, research and helper were refused every one, and couldn't read `.orbit/config.json`. A write to the temp folder landed. Outside the sandbox, all of them landed.
+- **Design never ran that script.** Claude Code's own auto mode refused it as "Unauthorized Access", in every run. That isn't the sandbox. Design has the same policy as research.
+- **Resume.** A spec session and a research session were resumed after `orbit stop` and a new `orbit serve`, both sandboxed. The spec session still knew its word. The research one was cut off mid-turn, and began by saying what its earlier turn had and hadn't done.
+- **`git` warns that it can't write `xcrun_db`** in the Mac's own temp folder. It works anyway.
+- **`orbit stop` can leave an empty `orbit-sandbox-*` folder** when it ends a live session. Seen once, with no policy in it.
+
+### Saved Claude sessions
+
+A new session's ID is random, and Claude can't be told which to use. So the policy opens every name of that shape, and then holds the ones already there. macOS refuses a policy over 65,535 bytes, so eight names share one pattern.
+
+- With 300 saved, a new session was written, none of the 300 changed, and the policy was 8,169 bytes.
+- A resumed session could write only to its own.
+- With 1,000, 1,500 and 3,000 there's no room to hold them all. The session starts and isn't saved.
+- **A new name can match a pattern that holds old ones.** Simulated: about 1 in 5,900 with 100 saved, 1 in 4,000 with 300 and 1 in 2,200 with 900. That session then isn't saved.
+- **`srt` doesn't follow a link inside a pattern.** With `~/.claude` as a link, nothing was saved and a resume failed with "Resource not found". Orbit now passes the real path.
+
+### Not tested
+
+Codex, Linux, Antigravity as a reviewer (its policy didn't change), a private repo's issues, `orbit run`'s report step, a login through a gateway, and opening a PR.
 
 ## Usage limits, agent by agent (T285)
 

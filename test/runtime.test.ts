@@ -1814,15 +1814,20 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   const dir = await repo();
   onMachine("darwin");
   const first = await start(dir, undefined, orchestrator);
-  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
+  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
   await first.reload();
   first.stop();
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
 
-  // One it could cover isn't in use.
+  // It's about the roles the agent has. Here Claude reviews nothing.
   mkdirSync(join(dir, ".orbit"), { recursive: true });
   writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n");
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([expect.stringContaining("Claude's spec and helper sessions still run")]);
+  // One it could cover isn't in use.
+  writeFileSync(join(dir, ".orbit/config.json"), JSON.stringify({ helper: { agent: "codex" } }));
+  writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n  review:\n    reviewers:\n      - agent: codex\n");
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+  rmSync(join(dir, ".orbit/config.json"));
   rmSync(join(dir, ".orbit/workflow.yaml"));
   onMachine("linux");
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
@@ -1830,9 +1835,31 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
 });
 
-test("reposWithoutSandbox reaches each reviewer's session from the personal config alone, and a change counts after a reload", async () => {
+test("the list of allowed sites reaches the roles that look things up, from the personal config alone", async () => {
   const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   onMachine("darwin");
+  const name = "allowedSitesForSpecReportAndHelperAgents", roles = ["spec", "research", "design", "helper", "review", "implement"];
+  const given = async () => {
+    const passed: SessionOptions[] = [];
+    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
+    running.push(r);
+    await r.ready;
+    for (const role of roles) await (r.engine as unknown as { startAgent: StartAgent }).startAgent({ cwd: dir, role, onEvent: () => {} });
+    r.stop();
+    return passed.map((o) => o.allowedSites);
+  };
+  const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ [name]: ["docs.example.com"] })); };
+  list(join(dir, ".orbit/config.json"));
+  expect(await given()).toEqual(["any", "any", "any", "any", undefined, undefined]);
+  list(join(home, ".config/orbit/config.json"));
+  const only = ["docs.example.com"];
+  expect(await given()).toEqual([only, only, only, only, undefined, undefined]);
+});
+
+test("reposWithoutSandbox reaches every role that can be sandboxed, and no worker, from the personal config alone, and a change counts after a reload", async () => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  onMachine("darwin");
+  const ROLES = ["review", "spec", "research", "design", "helper", "implement"], CAN = ROLES.slice(0, -1);
   const passed: SessionOptions[] = [];
   const launch = async () => {
     const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
@@ -1840,7 +1867,7 @@ test("reposWithoutSandbox reaches each reviewer's session from the personal conf
     await r.ready;
     // What the engine starts its agents with.
     const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
-    for (const role of ["review", "implement"]) await start({ cwd: dir, role, onEvent: () => {} });
+    for (const role of ROLES) await start({ cwd: dir, role, onEvent: () => {} });
     return { r, given: passed.splice(0).map((o) => o.withoutSandbox) };
   };
   const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ reposWithoutSandbox: [dir] })); };
@@ -1848,7 +1875,7 @@ test("reposWithoutSandbox reaches each reviewer's session from the personal conf
   list(join(dir, ".orbit/config.json"));
   writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ reposWithoutSandbox: [dir] }));
   const { r, given } = await launch();
-  expect(given).toEqual([false, undefined]);
+  expect(given).toEqual([...CAN.map(() => false), undefined]);
   list(join(home, ".config/orbit/config.json"));
   const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
   await start({ cwd: dir, role: "review", onEvent: () => {} });
@@ -1856,7 +1883,7 @@ test("reposWithoutSandbox reaches each reviewer's session from the personal conf
   await r.reload();
   r.stop();
   const next = await launch();
-  expect(next.given).toEqual([true, undefined]);
+  expect(next.given).toEqual([...CAN.map(() => true), undefined]);
   // Off by choice, so there's nothing to warn about.
   await Bun.sleep(200);
   expect(next.r.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Sandbox "))).toBe(false);

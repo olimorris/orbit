@@ -3,8 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 /**
- * reposWithoutSandbox: the repos whose reviewers run with their own lock alone (ADR 0070). It's apart from settings.ts
- * because src/acp/session.ts needs it too, and the supervisor loads that.
+ * The two settings about the sandbox, both from the personal config only. reposWithoutSandbox lists the repos whose agents run
+ * with their own lock alone (ADR 0070). The other limits the sites that agents which look things up can reach (ADR 0074).
+ * They're apart from settings.ts because src/acp/session.ts needs them too, and the supervisor loads that.
  */
 
 /** Why the sandbox is off in a listed repo, for the session's log and doctor. */
@@ -26,4 +27,18 @@ export function listedNow(repo: string, home = homedir()): boolean {
   let list: unknown;
   try { list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.reposWithoutSandbox; } catch {}
   return Array.isArray(list) && isListed(repo, list.filter(isFullFolder), home);
+}
+
+export const ALLOWED_SITES = "allowedSitesForSpecReportAndHelperAgents";
+
+/** A host name, or every host under one: `*.example.com`. srt takes no scheme, port or path. */
+const SITE = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
+export const isSite = (v: unknown): v is string => typeof v === "string" && SITE.test(v) && (!v.startsWith("*.") || v.split(".").length > 2);
+
+/** What the personal config says now. No file or no setting is any site. One that can't be read allows none, so a slip never opens more. */
+export function allowedSitesNow(home = homedir()): string[] | "any" {
+  let list: unknown;
+  try { list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.[ALLOWED_SITES]; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? "any" : []; }
+  return list === undefined || list === null ? "any" : Array.isArray(list) ? list.filter(isSite) : [];
 }

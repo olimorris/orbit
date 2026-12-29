@@ -2,7 +2,7 @@ import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.t
 import { readKeys, type Keys } from "../tui/keys.ts";
 import { autonomyTable, type Level } from "./autonomy.ts";
 import { isMap } from "./lifecycle.ts";
-import { isFullFolder } from "./without-sandbox.ts";
+import { ALLOWED_SITES, isFullFolder, isSite } from "./without-sandbox.ts";
 
 /**
  * Every simple setting, in one table: the files that may set it, its check, its default and when a change counts. The
@@ -100,6 +100,12 @@ const folders = (so: string) => (raw: unknown, { name }: At): Read<string[]> => 
   };
 };
 
+/** A list of sites. It only ever limits, so a bad value allows none rather than any. */
+const sites = (raw: unknown, { name }: At): Read<string[]> => {
+  if (!Array.isArray(raw)) return { value: [], problems: [`${name} isn't a list, so only each agent's own sites are allowed.`] };
+  return { value: raw.filter(isSite), problems: raw.flatMap((v, i) => (isSite(v) ? [] : [`${name}[${i}] is ${JSON.stringify(v)}. It must be a host name like "docs.example.com" or "*.example.com", so it's skipped.`])) };
+};
+
 const isIconName = (name: string): name is IconName => Object.hasOwn(DEFAULT_ICONS, name);
 function readIcons(raw: unknown, at: At): Read<Partial<Icons>> {
   const names = Object.keys(DEFAULT_ICONS).join(", ");
@@ -139,6 +145,7 @@ export const SETTINGS = {
   "workers.maxAcrossReposWhenQuiet": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, changeCounts: "reload", show: (v) => String(v ?? "off") }),
   "holdNewWorkWhenMachineBusy": setting({ files: PERSONAL, read: mustBe(onOff, "true or false", off), default: () => false, changeCounts: "reload" }),
   "reposWithoutSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
+  [ALLOWED_SITES]: setting<string[] | undefined>({ files: PERSONAL, read: sites, default: () => undefined, changeCounts: "reload", show: (v) => (v ? v.join(", ") || "none but each agent's own" : "any") }),
   "checks.timeoutMinutes": setting({ files: EITHER, read: mustBe(aboveZero, "a number above 0", skipped), default: () => 15, changeCounts: "reload" }),
   "checks.concurrency": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => 1, changeCounts: "reload" }),
   "keepAwake": setting({ files: EITHER, read: mustBe(onOff, "true or false", skipped), default: () => true, changeCounts: "reload" }),

@@ -177,17 +177,25 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
-**Where this is heading.** One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today only reviewers on macOS are in it, and every agent with a lock keeps it. Workers, the orchestrator, spec, research, design and helper agents, Orbit's checks and Linux aren't in it yet.
+**Where this is heading.** One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today only roles that change nothing are in it, on macOS, and every agent with a lock keeps it. Workers, the orchestrator, Orbit's checks and Linux aren't in it yet.
 
-**The sandbox** goes around the lock, for a reviewer only (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)). `src/guard/sandbox.ts` has all of it:
+**The sandbox** goes around the lock, for every role that only reads but the orchestrator (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md) and [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md)). `isSandboxed` has the roles: `spec`, `research`, `design`, `helper`, `review`, and `report` from `orbit run`. `src/guard/sandbox.ts` has all of it:
 
 1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
-2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with the role `review` whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
-3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write.
+2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
+3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so is a spec agent's, which works in the repo itself. A helper's isn't, because it's never resumed.
 4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
-5. **The log.** The reviewer's `session_start` line has `sandbox: { on: true }`, or `on: false` and why.
+5. **The log.** The session's `session_start` line has `sandbox: { on: true }`, or `on: false` and why.
 
-**Turning it off.** `reposWithoutSandbox` is in the personal config only. `startRuntime` reads it once and adds `withoutSandbox` to each reviewer's `SessionOptions`, which reach the supervisor with the start. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
+**Turning it off.** `reposWithoutSandbox` is in the personal config only. `startRuntime` reads it once and adds `withoutSandbox` to the `SessionOptions` of each of those roles, which reach the supervisor with the start. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
+
+**Sites.** A reviewer reaches only its guard's `sites`. The other roles also reach any site, or those in `allowedSitesForSpecReportAndHelperAgents`, which travels as `allowedSites` the way `withoutSandbox` does.
+
+- `srt`'s policy file can't say "any site". Its API takes a callback for that, so `src/guard/any-site.mjs` adds one, loaded with `node --import` before `cli.js`. The check runs `srt` the same way.
+- The callback refuses `localhost` and every address of this machine. `srt` checks where a name leads, but takes a yes to an address as meant.
+- The same file fixes a fault in `srt`'s proxy, which cut a page short when its site closed the connection after it.
+- `gh` needs `enableWeakerNetworkIsolation`, which is on only when any site is allowed.
+- If the callback doesn't load but `srt` works without it, the session runs in the sandbox with its guard's `sites` alone. Its log line has `onlyListedSites` and why, and doctor and the chat warn.
 
 **Setting up Linux.** `orbit sandbox setup` and `undo` are in `src/commands/sandbox.ts` ([ADR 0071](adr/0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md)). They change the machine, and turn the sandbox on for no session.
 
@@ -676,7 +684,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | Helpers | `src/helpers/helpers.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
-| The sandbox around a reviewer | `src/guard/sandbox.ts` |
+| The sandbox around an agent | `src/guard/sandbox.ts` |
 | `orbit sandbox setup` and `undo` | `src/commands/sandbox.ts` |
 | Agents the user adds | `src/config/added-agents.ts`, then `src/guard/added.ts` |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |

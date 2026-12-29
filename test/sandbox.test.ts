@@ -1,14 +1,16 @@
-// The sandbox around a reviewer (ADRs 0069 and 0070), with a fake srt: nothing here needs macOS or a real one.
+// The sandbox around every agent that only reads (ADRs 0069, 0070 and 0074), with a fake srt: nothing here needs macOS or a real one.
 import { afterAll, afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { AGENTS, agentNames, spec } from "../src/acp/agents.ts";
+import { AGENTS, agentNames, spec, type AgentKind } from "../src/acp/agents.ts";
 import { GuardError, killAgents, startAgent, type SessionOptions } from "../src/acp/session.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import type { SandboxNeeds } from "../src/guard/guard.ts";
 import * as off from "../src/config/without-sandbox.ts";
 import { checkSandbox, policyFor, removeSandboxes, sandboxed } from "../src/guard/sandbox.ts";
+import { globToRegex } from "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { fakeSrt, onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -21,13 +23,14 @@ process.env.CLAUDE_CONFIG_DIR = claudeHome;
 afterAll(() => { if (realHome === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = realHome; rmSync(claudeHome, { recursive: true, force: true }); });
 
 const temp = (name: string) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); onTestFinished(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const reviewers = (...agents: AgentKind[]) => agents.map((agent) => ({ role: "reviewer" as const, agent }));
 /** A task's worktree in a new repo. */
 const worktree = () => { const repo = temp("orbit-repo-"); const cwd = join(repo, ".orbit/state/worktrees/T1"); mkdirSync(cwd, { recursive: true }); return { repo, cwd }; };
 const fakes = { claude: ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname], antigravity: ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname] };
 const orbit = [{ name: "orbit", url: "http://127.0.0.1:4567/stage/abc" }];
 const boxesLeft = () => readdirSync(realpathSync(tmpdir())).filter((f) => f.startsWith("orbit-sandbox-"));
 
-/** Starts a reviewer on a fake agent, and reads its policy and its line in the log. */
+/** Starts a reviewer, or another role, on a fake agent, and reads its policy and its line in the log. */
 async function review(agent: "claude" | "antigravity" | "codex", opts: Partial<SessionOptions> = {}) {
   const { repo, cwd } = worktree();
   const dir = temp("orbit-log-"), file = join(dir, "log.jsonl"), kept = join(dir, "policy.json");
@@ -69,10 +72,20 @@ test("no agent's data opens a folder that holds config or code, and only Claude 
   const { cwd } = worktree();
   const saved = join(claudeHome, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(join(saved, "memory"), { recursive: true });
-  for (const f of ["worker.jsonl", "mine.jsonl", "memory/MEMORY.md"]) writeFileSync(join(saved, f), "");
+  const [worker, mine] = ["1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "9f8e7d6c-1a2b-4c3d-8e9f-0a1b2c3d4e5f"];
+  for (const f of [`${worker}.jsonl`, `${mine}.jsonl`, "memory/MEMORY.md"]) writeFileSync(join(saved, f), "");
   // A new session may write a new transcript, but not the worker's. A resumed one may write only its own.
-  expect(claude.writes!({ cwd })).toEqual({ make: saved, allow: [join(saved, "*.jsonl")], deny: expect.arrayContaining([join(saved, "worker.jsonl"), join(saved, "mine.jsonl")]) });
-  expect(claude.writes!({ cwd, resume: "mine" })).toEqual({ make: saved, allow: [join(saved, "mine.jsonl")] });
+  const fresh = claude.writes!({ cwd });
+  expect(fresh).toEqual({ make: saved, allow: [join(saved, "????????-????-????-????-????????????.jsonl")], deny: [expect.any(String)] });
+  const may = (id: string) => [fresh.allow, fresh.deny!].map((all) => all.some((p) => new RegExp(globToRegex(p)).test(join(saved, `${id}.jsonl`))));
+  for (const id of [worker, mine]) expect([id, ...may(id!)]).toEqual([id, true, true]);
+  expect(may("c0ffee00-1111-4222-8333-444455556666")).toEqual([true, false]);
+  expect(claude.writes!({ cwd, resume: mine })).toEqual({ make: saved, allow: [join(saved, `${mine}.jsonl`)] });
+  // A link to the folder is followed, because srt doesn't follow one in a pattern.
+  const link = join(temp("orbit-link-"), "claude");
+  symlinkSync(claudeHome, link);
+  process.env.CLAUDE_CONFIG_DIR = link;
+  try { expect(claude.writes!({ cwd })).toEqual(fresh); } finally { process.env.CLAUDE_CONFIG_DIR = claudeHome; }
   // Claude Code shortens a longer name its own way, so nothing is opened for it.
   expect(claude.writes!({ cwd: "/" + "a".repeat(220) })).toEqual({ allow: [] });
   const conversations = join(homedir(), ".gemini/antigravity-cli/conversations");
@@ -172,13 +185,168 @@ test("without a working srt a reviewer still starts with its own lock, and the l
   expect(await why("codex")).toEqual({ on: false, why: "Orbit has no sandbox settings for Codex" });
 }, 60_000);
 
-test("no role but a reviewer is sandboxed, and its log line says nothing about it", async () => {
+/** The roles besides a reviewer that run inside the sandbox. Research and design work in the task's worktree, the rest in the repo itself. */
+const LOOKING = [["spec", false], ["research", true], ["design", true], ["report", false], ["helper", false]] as const;
+
+test("a Claude spec, research, design or helper session starts inside the sandbox with its hook on, and can write only its temp folder and its own session", async () => {
   onMachine("darwin", "installed");
-  const r = await review("claude", { role: "implement", access: "workspace-write" });
-  (await r.start()).close();
-  expect(r.policy()).toBeUndefined();
-  expect(await r.started()).not.toHaveProperty("sandbox");
+  for (const [role, inTask] of LOOKING) for (const resume of inTask || role === "spec" ? [undefined, "s7"] : [undefined]) {
+    let said = "";
+    const at = worktree(), cwd = inTask ? at.cwd : at.repo;
+    const r = await review("claude", { role, cwd, resume, allowedSites: "any", env: { FAKE_RESUME: "1" }, onEvent: (e) => { if (e.kind === "text") said += e.text; } });
+    const session = await r.start();
+    expect(session.resumed).toBe(!!resume);
+    expect(await r.started()).toMatchObject({ role, resumed: !!resume, sandbox: { on: true } });
+    if (!resume) {
+      await session.prompt("params");
+      const { settings } = JSON.parse(said).session._meta.claudeCode.options;
+      expect([role, settings.hooks.PreToolUse.length, settings.sandbox]).toEqual([role, 1, { enabled: false }]);
+    }
+    session.close();
+    const policy = r.policy();
+    const [tmp, ...rest] = policy.filesystem.allowWrite as string[];
+    const saved = join(claudeHome, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    // Helpers and `orbit run` are never resumed, so theirs isn't saved.
+    expect([role, rest]).toEqual([role, inTask || role === "spec" ? [join(saved, resume ? "s7.jsonl" : "????????-????-????-????-????????????.jsonl")] : []]);
+    expect(tmp).toContain("/orbit-sandbox-");
+    for (const open of [tmp!, ...rest]) for (const shut of [at.repo, at.cwd]) expect([open, shut, shut.startsWith(open) || open.startsWith(shut)]).toEqual([open, shut, false]);
+    expect(policy.filesystem.denyRead).toEqual([join(at.repo, ".orbit")]);
+    expect(policy.filesystem.allowRead).toEqual(inTask ? [at.cwd] : []);
+  }
+}, 60_000);
+
+test("those roles reach any site until a list limits them, and a reviewer never does", async () => {
+  onMachine("darwin", "installed");
+  const own = AGENTS.claude.guard.sandbox!.sites;
+  const given = async (opts: Partial<SessionOptions>) => {
+    const r = await review("claude", opts);
+    (await r.start()).close();
+    const { network, asks, enableWeakerNetworkIsolation } = r.policy();
+    return { sites: network.allowedDomains, asks: !!asks, certificates: !!enableWeakerNetworkIsolation };
+  };
+  for (const role of ["spec", "research", "design", "helper"]) {
+    expect([role, await given({ role, allowedSites: "any" })]).toEqual([role, { sites: own, asks: true, certificates: true }]);
+    expect([role, await given({ role, allowedSites: ["docs.example.com"] })]).toEqual([role, { sites: [...own, "docs.example.com"], asks: false, certificates: false }]);
+  }
+  expect(await given({ role: "review", allowedSites: "any" })).toEqual({ sites: own, asks: false, certificates: false });
+  // `orbit run` passes nothing, so the session looks in the personal config itself.
+  const home = temp("orbit-home-"), { allowedSitesNow } = off;
+  const looks = spyOn(off, "allowedSitesNow").mockImplementation(() => allowedSitesNow(home));
+  onTestFinished(() => { looks.mockRestore(); });
+  expect((await given({ role: "report" })).asks).toBe(true);
+  mkdirSync(join(home, ".config/orbit"), { recursive: true });
+  // One that can't be read opens nothing.
+  for (const [text, sites] of [['{"allowedSitesForSpecReportAndHelperAgents":["docs.example.com","*"]}', [...own, "docs.example.com"]], ["{", own]] as const) {
+    writeFileSync(join(home, ".config/orbit/config.json"), text);
+    expect(await given({ role: "report" })).toEqual({ sites: [...sites], asks: false, certificates: false });
+  }
+}, 60_000);
+
+test("a session that may reach any site still can't reach this machine through srt's proxy", async () => {
+  const { modules } = onMachine("darwin", "installed");
+  const check = await checkSandbox(process.env, false, true);
+  if (!check.works) throw new Error(check.why);
+  expect(check.srt.command[1]).toBe("--import");
+  // It can't be changed from inside, wherever the session may write.
+  expect(check.srt.folders).toEqual([modules, expect.stringMatching(/\/src\/guard\/any-site\.mjs$/)]);
+  const policy = join(temp("orbit-policy-"), "policy.json");
+  writeFileSync(policy, "{}");
+  const mine = Object.values(networkInterfaces()).flat().filter((i) => i && !i.internal && i.family === "IPv4").map((i) => i!.address);
+  const shut = ["localhost", "LOCALHOST.", "a.localhost", "127.0.0.1", "127.1", "2130706433", "0x7f.1", "::1", "[::1]", "::ffff:127.0.0.1", "0.0.0.0", "169.254.169.254", ...mine];
+  const open = ["example.com", "api.github.com", "93.184.216.34"];
+  const p = Bun.spawnSync([...check.srt.command, "--settings", policy, "--", "x"], { env: { ...process.env, FAKE_ASK_SITES: [...shut, ...open].join(" ") } });
+  expect(JSON.parse(p.stdout.toString())).toEqual([...shut.map((h) => [h, false]), ...open.map((h) => [h, true])]);
 });
+
+test("a page arrives whole through srt's proxy when the site closes the connection after it", async () => {
+  const { modules } = onMachine("darwin", "installed");
+  const check = await checkSandbox(process.env, false, true);
+  if (!check.works) throw new Error(check.why);
+  // srt's real proxy, on a unix socket as srt has it, and clients that start reading late. These sizes leave the end of the page waiting in the proxy.
+  const proxy = join(import.meta.dir, "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js");
+  writeFileSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/cli.js"), `
+    import { connect, createServer } from "node:net";
+    import { createHttpProxyServer } from ${JSON.stringify(proxy)};
+    const listen = (server) => new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server.address().port)));
+    const hop = ${JSON.stringify(temp("hop-"))} + "/" + process.pid;
+    await new Promise((ok) => createHttpProxyServer({ filter: () => true }).listen(hop, ok));
+    const lost = async (size) => {
+      const site = await listen(createServer((s) => { s.on("error", () => {}); s.end(Buffer.alloc(size)); }));
+      const client = connect(hop, () => client.write("CONNECT 127.0.0.1:" + site + " HTTP/1.1\\r\\n\\r\\n"));
+      let got = -"HTTP/1.1 200 Connection Established\\r\\n\\r\\n".length;
+      client.on("error", () => {});
+      setTimeout(() => client.on("data", (d) => { got += d.length; }), 300);
+      await new Promise((done) => { client.on("close", done); setTimeout(done, 5000); });
+      return size - got;
+    };
+    const all = await Promise.all(Array.from({ length: 20 }, (_, n) => lost((n + 1) * 30_000)));
+    console.log(all.filter((bytes) => bytes !== 0).length);
+    process.exit(0);
+  `);
+  const cut = (command: string[]) => Bun.spawnSync(command, { env: process.env }).stdout.toString().trim();
+  expect(cut(check.srt.command)).toBe("0");
+  // When srt stops cutting pages itself, this fails, and Orbit's fix can go.
+  expect(Number(cut([check.srt.command[0]!, check.srt.command.at(-1)!]))).toBeGreaterThan(0);
+}, 60_000);
+
+test("when only opening every site is broken, the session stays in the sandbox with its listed sites, and doctor warns", async () => {
+  const { modules } = onMachine("darwin", "installed");
+  rmSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/sandbox/address.js"));
+  const r = await review("claude", { role: "research", allowedSites: "any" });
+  (await r.start()).close();
+  expect((await r.started()).sandbox).toEqual({ on: true, onlyListedSites: expect.stringContaining("srt didn't run a write it should allow") });
+  expect(r.policy()).toMatchObject({ network: { allowedDomains: AGENTS.claude.guard.sandbox!.sites } });
+  expect(r.policy()).not.toHaveProperty("asks");
+  expect(r.policy()).not.toHaveProperty("enableWeakerNetworkIsolation");
+  expect(await sandboxLine([{ role: "report", agent: "claude" }])).toMatchObject({ ok: "warn", detail: expect.stringContaining("on · Claude's research and design sessions run inside it, but none can open other sites or GitHub: ") });
+  // Reviewers never use it.
+  expect(await sandboxLine(reviewers("claude"))).toMatchObject({ ok: true });
+});
+
+test("a new spec session starts in a repo with hundreds of saved sessions, and holds every one", async () => {
+  onMachine("darwin", "installed");
+  const { repo } = worktree(), saved = join(claudeHome, "projects", repo.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(saved, { recursive: true });
+  const ids = Array.from({ length: 600 }, () => randomUUID());
+  for (const id of ids) writeFileSync(join(saved, `${id}.jsonl`), "");
+  const r = await review("claude", { role: "spec", cwd: repo });
+  (await r.start()).close();
+  const held = (r.policy().filesystem.denyWrite as unknown[]).filter((p): p is string => typeof p === "string" && p.startsWith(saved)).map((p) => new RegExp(globToRegex(p)));
+  expect(ids.filter((id) => !held.some((p) => p.test(join(saved, `${id}.jsonl`))))).toEqual([]);
+  // srt writes each twice, and macOS refuses a policy over 65,535 bytes.
+  expect(held.reduce((sum, p) => sum + 2 * p.source.length, 0)).toBeLessThan(55_000);
+  // With more than it can hold, none is open, so the session isn't saved.
+  for (let n = 0; n < 1500; n++) writeFileSync(join(saved, `${randomUUID()}.jsonl`), "");
+  expect(AGENTS.claude.guard.sandbox!.writes!({ cwd: repo })).toEqual({ allow: [] });
+}, 60_000);
+
+test("a worker and the orchestrator aren't sandboxed, and their log line says nothing about it", async () => {
+  onMachine("darwin", "installed");
+  for (const [role, access] of [["implement", "workspace-write"], ["orchestrator", "read-only"]] as const) {
+    const r = await review("claude", { role, access, allowedSites: "any" });
+    (await r.start()).close();
+    expect(r.policy()).toBeUndefined();
+    expect(await r.started()).not.toHaveProperty("sandbox");
+  }
+});
+
+test("without a working srt the other roles start with their own lock too, and Codex keeps its own sandbox mode", async () => {
+  const why = async (role: string, agent: "claude" | "codex", opts: Partial<SessionOptions> = {}) => {
+    const r = await review(agent, { role, ...opts });
+    (await r.start()).close();
+    expect(r.policy()).toBeUndefined();
+    return (await r.started()).sandbox;
+  };
+  for (const [role] of LOOKING.slice(0, 3)) {
+    onMachine("darwin");
+    expect([role, await why(role, "claude")]).toEqual([role, { on: false, why: "srt's files are missing" }]);
+    onMachine("darwin", "installed");
+    expect([role, await why(role, "claude", { withoutSandbox: true })]).toEqual([role, { on: false, why: "this repo is in reposWithoutSandbox in ~/.config/orbit/config.json" }]);
+    expect([role, await why(role, "codex")]).toEqual([role, { on: false, why: "Orbit has no sandbox settings for Codex" }]);
+  }
+  const dead = await review("claude", { role: "helper", env: { FAKE_DIE_INIT: "no luck" } });
+  expect((await dead.start().then(() => undefined, (e: Error) => e))?.message).toContain("(This session ran inside the sandbox.)");
+}, 60_000);
 
 test("a reviewer that fails inside the sandbox isn't started outside it, and the error says where it was", async () => {
   onMachine("darwin", "installed");
@@ -221,7 +389,7 @@ test("only the srt that Orbit ships runs, in a clone and in an npm install", asy
 test("a node that's missing, too old or broken is named, and doctor says how to fix it", async () => {
   onMachine("darwin", "installed", { node: null });
   expect(await checkSandbox()).toEqual({ works: false, reason: "node", why: "Node.js isn't on PATH, and srt runs on it" });
-  expect(await sandboxLine(["claude"])).toEqual({ ok: "warn", label: "Sandbox", detail: "off · Node.js isn't on PATH, and srt runs on it. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes", fix: expect.stringContaining("https://nodejs.org") });
+  expect(await sandboxLine(reviewers("claude"))).toEqual({ ok: "warn", label: "Sandbox", detail: "off · Node.js isn't on PATH, and srt runs on it. Claude's reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes", fix: expect.stringContaining("https://nodejs.org") });
   onMachine("darwin", "installed", { node: "22.11.0" });
   expect(await checkSandbox()).toEqual({ works: false, reason: "node", why: "Node.js 22.11.0 is too old, and srt needs 22.12.0 or newer" });
   onMachine("darwin", "installed", { node: "22.12.0" });
@@ -304,16 +472,17 @@ test("doctor's line comes from the same check, for the reviewers that can be san
   const before = process.env.FAKE_SRT;
   onTestFinished(() => { if (before === undefined) delete process.env.FAKE_SRT; else process.env.FAKE_SRT = before; });
   onMachine("darwin", "installed");
-  expect(await sandboxLine(["codex"])).toBeUndefined();
-  expect(await sandboxLine(["claude", "codex", "antigravity"])).toEqual({ ok: true, label: "Sandbox", detail: "on · Claude and Antigravity reviewers run inside it" });
+  expect(await sandboxLine(reviewers("codex"))).toBeUndefined();
+  expect(await sandboxLine(reviewers("claude", "codex", "antigravity"))).toEqual({ ok: true, label: "Sandbox", detail: "on · Claude's reviewer and Antigravity's reviewer sessions run inside it" });
+  expect(await sandboxLine([{ role: "helper", agent: "claude" }, { role: "spec", agent: "claude" }, { role: "report", agent: "claude" }, { role: "reviewer", agent: "codex" }])).toMatchObject({ ok: true, detail: "on · Claude's spec, research and design and helper sessions run inside it" });
   process.env.FAKE_SRT = "leaky";
-  expect(await sandboxLine(["claude"])).toMatchObject({ ok: "warn", detail: "off · srt let through a write it should refuse. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes", fix: expect.stringContaining("#the-sandbox-is-off") });
+  expect(await sandboxLine(reviewers("claude"))).toMatchObject({ ok: "warn", detail: "off · srt let through a write it should refuse. Claude's reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes", fix: expect.stringContaining("#the-sandbox-is-off") });
   onMachine("darwin");
-  expect(await sandboxLine(["claude"])).toMatchObject({ ok: "warn", detail: "off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes", fix: "Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again." });
+  expect(await sandboxLine(reviewers("claude"))).toMatchObject({ ok: "warn", detail: "off · srt's files are missing. Claude's reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes", fix: "Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again." });
   onMachine("darwin", undefined, { layout: "npm" });
-  expect((await sandboxLine(["claude"]))?.fix).toBe("Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.");
+  expect((await sandboxLine(reviewers("claude")))?.fix).toBe("Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.");
   onMachine("linux", "installed");
-  expect(await sandboxLine(["antigravity"])).toEqual({ ok: true, label: "Sandbox", detail: "off · it hasn't been tested on Linux yet, so Antigravity reviewers are held only by their own locks" });
+  expect(await sandboxLine(reviewers("antigravity"))).toEqual({ ok: true, label: "Sandbox", detail: "off · it hasn't been tested on Linux yet, so Antigravity's reviewer sessions are held only by their own locks" });
   // Not a warning, and nothing to install.
-  expect(await sandboxLine(["antigravity"], true)).not.toHaveProperty("fix");
+  expect(await sandboxLine(reviewers("antigravity"), true)).not.toHaveProperty("fix");
 });

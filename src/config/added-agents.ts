@@ -1,5 +1,6 @@
 import { AGENTS, agentNames, type AddedAgent } from "../acp/agents.ts";
 import { isMap } from "./lifecycle.ts";
+import { isSite } from "./without-sandbox.ts";
 
 /**
  * Reads `addedAgents`, the ACP agents a user adds (ADR 0072). Only the personal config may hold it: a cloned repo that could
@@ -11,9 +12,6 @@ const KEYS = ["name", "command", "allowedSites", "writableFolders", "allowLocalP
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 const NAME = /^[A-Za-z0-9][\w.-]*$/;
-/** A host name, or every host under one: `*.example.com`. srt takes no scheme, port or path. */
-const SITE = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
-const isSite = (s: string) => SITE.test(s) && (!s.startsWith("*.") || s.split(".").length > 2);
 const isFull = (path: string) => path.startsWith("/") || path.startsWith("~/");
 
 const taken = new Set(agentNames.flatMap((n) => [n, AGENTS[n].label.toLowerCase()]));

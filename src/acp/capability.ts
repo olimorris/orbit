@@ -122,23 +122,30 @@ export function heldLine(kind: AgentKind, used: boolean, sandbox: SandboxCheck, 
   return refused ? { ok: "warn", label, detail: `${detail} · the sandbox refused it something`, fix: refused } : { ok: true, label, detail };
 }
 
+/** A role whose session runs in the sandbox, and the agent that has it. */
+export type SandboxedRole = { role: "spec" | "report" | "helper" | "reviewer"; agent: AgentKind };
+const CALLED = { spec: "spec", report: "research and design", helper: "helper", reviewer: "reviewer" } as const;
+const listOf = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0]!);
+
 /**
- * What the sandbox does for these reviewers, from the same check each session makes: doctor's line, and the chat's warning
- * when it can't run. Undefined when none of them can run in it. An agent that only the sandbox holds has heldLine instead.
- * off: the user listed this repo in reposWithoutSandbox. linux: whether this machine is ready for it, which only doctor asks.
- * No session is in it there either way (ADR 0071). checked: the check's answer, when the caller has it.
+ * What the sandbox does for these roles, from the same check each session makes: doctor's line, and the chat's warning when it
+ * can't run. Undefined when no agent of theirs can run in it. An agent that only the sandbox holds has heldLine instead.
+ * off: the user listed this repo in reposWithoutSandbox. anySite: the roles that look things up may reach any site. linux:
+ * whether this machine is ready for it, which only doctor asks. No session is in it there either way (ADR 0071).
  */
-export async function sandboxLine(reviewers: AgentKind[], off = false, linux?: () => Promise<{ ready: true } | { ready: false; why: string }>, checked?: SandboxCheck): Promise<Finding | undefined> {
-  const names = reviewers.map(spec).filter((a) => a.guard.sandbox && !a.guard.onlySandbox).map((a) => a.label);
-  if (!names.length) return undefined;
-  const who = `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]} reviewers`;
+export async function sandboxLine(roles: SandboxedRole[], off = false, anySite = true, linux?: () => Promise<{ ready: true } | { ready: false; why: string }>): Promise<Finding | undefined> {
+  const inside = roles.filter(({ agent }) => { const { guard } = spec(agent); return guard.sandbox && !guard.onlySandbox; });
+  if (!inside.length) return undefined;
+  const kinds = [...new Set(inside.map((r) => r.agent))];
+  const who = listOf(kinds.map((kind) => `${spec(kind).label}'s ${listOf((Object.keys(CALLED) as SandboxedRole["role"][]).filter((role) => inside.some((r) => r.agent === kind && r.role === role)).map((role) => CALLED[role]))}`)) + " sessions";
   const label = "Sandbox";
   const alone = "held only by their own locks";
   if (linux && machine.platform === "linux") {
     const found = await linux(), outside = `${who} stay outside it on Linux until a real agent has been tested in it`;
     return { ok: true, label, detail: found.ready ? `off · this machine is ready for it, but ${outside}` : `off · this machine isn't ready for it: ${found.why}. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}` };
   }
-  const check = checked ?? await checkSandbox(process.env, off);
+  const check = await checkSandbox(process.env, off, anySite && inside.some((r) => r.role !== "reviewer"));
+  if (check.works && check.onlyListed) return { ok: "warn", label, detail: `on · ${who} run inside it, but none can open other sites or GitHub: ${check.onlyListed}`, fix: `${repairInstall(machine.root)} Run \`orbit doctor --all\` to check again.` };
   if (check.works) return { ok: true, label, detail: `on · ${who} run inside it` };
   if (check.reason === "platform" || check.reason === "off") return { ok: true, label, detail: `off · ${check.why}, so ${who} are ${alone}` };
   return { ok: "warn", label, detail: `off · ${check.why}. ${who} still run, ${alone}, so macOS isn't stopping their writes`,

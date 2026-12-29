@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions", "config"]
 paths: ["package.json", "src/guard/sandbox.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69]
-amended_by: [71, 72]
+amended_by: [71, 72, 74]
 ---
 
 # Ship the sandbox with Orbit, on by default
@@ -15,6 +15,8 @@ Changed in part by [0071](0071-set-up-the-linux-sandbox-with-one-command-the-use
 Changes part of [0069](0069-run-reviewers-inside-the-sandbox-where-its-installed.md): the sandbox comes with Orbit, instead of being the user's to install, and a setting can turn it off in one repo. The check, the policy and the rest of 0069 stand.
 
 [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md) adds the first agents with no lock of their own, and enforces what's said about them here.
+
+Changed in part by [0074](0074-run-every-agent-that-only-reads-inside-the-sandbox.md): `reposWithoutSandbox`, the check and the warnings cover spec, research, design and helper agents too, not only reviewers.
 
 ## Context
 

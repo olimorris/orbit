@@ -78,6 +78,7 @@ Ask for something that takes a lot of reading and changes no code, such as "revi
 While it works, the chat ends with a line such as `⠋ Architecture review · 3m12s · Read src/runtime.ts`. When it's done, the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
 
 - A helper reads your checkout, uncommitted changes included. It can't edit files, commit or start other helpers.
+- On a Mac, a Claude helper runs in [the sandbox](agents.md#sandbox). It can open web pages and GitHub issues, but nothing in `.orbit/`, so it can't read Orbit's log.
 - Name a skill and the helper gets it, as in "audit the tests with the worthwhile-tests skill". It can't use a plugin's skill.
 - To stop one, ask in the chat, such as "stop the architecture review". `orbit halt` stops them all.
 - It carries on through `/reload`, and `/restart` waits for it. Quitting Orbit stops it. The orchestrator tells you at the next start, and you can ask again.

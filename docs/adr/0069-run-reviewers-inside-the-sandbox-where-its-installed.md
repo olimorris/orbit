@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
 amends: [67]
-amended_by: [70, 72]
+amended_by: [70, 72, 74]
 ---
 
 # Run reviewers inside the sandbox where it's installed
@@ -15,6 +15,8 @@ Changed in part by [0070](0070-ship-the-sandbox-with-orbit-on-by-default.md): `s
 Changes part of [0067](0067-describe-every-agents-guard-in-one-shape.md): a guard can also say what its agent needs inside a sandbox. Each agent's own lock and its proof stand. It takes up one part of [0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md), which stays declined: reviewers, on macOS, when the user has installed the sandbox.
 
 Partly changed by [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md): an agent the user adds has no lock of its own, so it never starts without the sandbox. The user says which sites and folders it opens.
+
+Changed in part by [0074](0074-run-every-agent-that-only-reads-inside-the-sandbox.md): spec, research, design and helper agents are sandboxed too, and can reach more than their agent's own sites. Where the text below says no other role is sandboxed, 0074 replaces it.
 
 ## Context
 
