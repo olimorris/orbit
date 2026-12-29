@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTS, isAgent, roleRefusal } from "../acp/agents.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
-import { filtersSkills, GuardError, isChecksCall, liveModelName, loadsPlugins, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
+import { filtersSkills, isChecksCall, liveModelName, loadsPlugins, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, pluginSkillRefusal, pluginsFor, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type PluginRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Settings, type Workflow, neverClash } from "../config/workflow.ts";
@@ -14,11 +14,12 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { HOLD_MS, waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
-import { limitOf, resetTime } from "../acp/limits.ts";
+import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, type Holds, limitedNote, runIsIdle, slotless, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
+import { FallbackFailed, putPick, RETRY_OR_CHANGE, ReviewerSeats, sameRun, saveLimitHit, type Outcome, type ReviewerSeat, type Round, type RunsNow, type SeatSession } from "./reviewer-seat.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import type { Places } from "./places.ts";
@@ -158,8 +159,6 @@ type Worker = Seat & { stage: string; agent: AgentKind; extra: string[]; /** The
 /** A stage session's repeat watch. nudge or stop is set when a count hits its threshold. cancel is set while a turn runs. */
 type Loop = { watch: RepeatWatch; stage: string; nudge?: Repeat; stop?: Repeat; cancel?: () => Promise<void> };
 type Rejoin = { task: Task; start: () => void };
-/** A reviewer's session, kept open while its task can come back to review. head is the commit its last verdict judged. */
-type Reviewer = { seat: Seat; head: string; /** The review stage it judges for, which its tokens count under. */ stage: string };
 
 /** A stage agent called report_blocked: it can't go on. The task blocks with its reason. */
 class StageBlocked extends Error {}
@@ -186,10 +185,6 @@ const shellWord = (f: string) => (/^[\w@%+=:,./-]+$/.test(f) ? f : `'${f.replace
 export class BudgetError extends Error {}
 /** worktreeSetup failed. */
 export class SetupError extends Error {}
-/** A review's fallback failed too. final: on a usage limit, or an outside error past its retries, so no move can clear it. */
-class FallbackFailed extends Error {
-  constructor(message: string, readonly final: boolean) { super(message); }
-}
 /** A task's stage has nobody to go to until a usage limit resets, so the task waits. */
 class LimitWait extends Error { constructor(readonly limited: Limited) { super(limitedNote(limited)); } }
 /** An error no move can clear, so the task's card goes to you at once at every level: a spent budget, a usage limit, a failed worktreeSetup. */
@@ -199,27 +194,6 @@ export { MAX_ROUNDS };
 
 /** How a thread line about a pick starts. The thread keeps such a line in its quiet view. */
 const MODEL_CHANGED = "Model changed: ";
-/** What to do about a worker or reviewer whose agent or model is wrong. */
-const CHANGE_IT = "type /model in its thread to give it another.";
-/** How the error of a worker or reviewer that handed nothing in ends. */
-const RETRY_OR_CHANGE = ` Retry it. If its agent or model is wrong, ${CHANGE_IT}`;
-
-/**
- * Why a reviewer was handed to the fallback, and its error. left: you picked it a new model in the middle of that review,
- * so it's off the fallback, and only a usage limit can hand that review over again.
- */
-type Handover = { cause: "limit" | "failed" | "guard"; error: string; left?: true };
-/** A handover's cause in the thread and the feed. */
-const HANDED: Record<Handover["cause"], string> = { limit: "usage limit", failed: "failed twice", guard: "guard check failed" };
-/** The same cause in the reason a task blocks. */
-const WENT_WRONG: Record<Handover["cause"], string> = { limit: "hit its usage limit", failed: "failed twice", guard: "failed its guard check" };
-/** An error on one line, without the advice that only fits a block. */
-const inShort = (error: string) => trim((error.endsWith(RETRY_OR_CHANGE) ? error.slice(0, -RETRY_OR_CHANGE.length) : error).replace(/\s+/g, " ").trim(), 500);
-/** fallback.json. An older Orbit saved a list of the reviewers, and handed over only on a usage limit. */
-const parseHandovers = (text: string | undefined): [string, Handover][] => {
-  const saved = JSON.parse(text || "{}") as string[] | Record<string, Handover>;
-  return Array.isArray(saved) ? saved.map((name) => [name, { cause: "limit", error: "" }]) : Object.entries(saved);
-};
 /** How long a live session gets to take a new model or effort. */
 const SWITCH_MS = 20_000;
 
@@ -230,7 +204,6 @@ export type OpenAgent = { key: string; name: string; who: string; now: AgentRef;
 
 /** Of what several reviewers wait for, the one that comes last: the review needs every reviewer. */
 const lastDue = (waits: Limited[]): Limited | undefined => waits.toSorted((a, b) => b.until - a.until)[0];
-const sameRun = (a: AgentRef | undefined, b: AgentRef) => !!a && a.agent === b.agent && a.model === b.model && a.effort === b.effort;
 const modelOption = (options?: OfferedOption[]) => options?.find((o) => o.id === "model") ?? options?.find((o) => o.category === "model");
 const effortOption = (agent: AgentKind, options?: OfferedOption[]) => options?.find((o) => o.id === AGENTS[agent].effortId);
 
@@ -244,8 +217,6 @@ export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "or
 /** The wait before each retry of an outside error. Once they're used up, the task blocks. */
 const RETRY_WAITS = [30_000, 60_000, 120_000];
 
-/** The shortest wait before a limited agent is tried again, whatever its message says. */
-const LIMIT_GAP = 60_000;
 /** The longest the queue sleeps before it looks at the tasks waiting for a usage limit again. A timer stops while the machine sleeps, so a long one would come late. */
 const LIMIT_POLL = 60_000;
 /** How often the queue looks for a free shared place while a task waits for one, and after an error reading or saving them. */
@@ -279,8 +250,6 @@ function notSynced(reason: SkipReason, base: string): string {
 
 /** The task file there until a worker's turn is checked: what was uncommitted outside its owned paths before it. */
 const TURN = "turn.json";
-/** The task file with the reviewers handed to the fallback agent, and why, so a reload keeps them there. */
-const FALLBACKS = "fallback.json";
 /** The task's file that says its next build only runs the checks. It holds the title of the stop. */
 const RECHECK = "recheck";
 /** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
@@ -388,10 +357,8 @@ export class Engine {
   private turning = new Set<string>();
   /** Tasks a message to the worker is starting a turn for. */
   private messaging = new Set<string>();
-  /** Each task's open reviewer sessions, by reviewer name, so a re-review resumes them. */
-  private reviewers = new Map<string, Map<string, Reviewer>>();
-  /** Reviewers handed to the fallback agent, as "<task> <reviewer>". */
-  private fallen = new Map<string, Handover>();
+  /** Each task's reviewers: their sessions, and who judges for them. */
+  private readonly reviewers: ReviewerSeats;
   /** Each task's latest run_checks, which a hand-in with no change since reuses. */
   private readonly checkRuns: CheckRuns;
   /** Each task's last hand-in, as the turn record to put back if a handover stops its checks (owed). */
@@ -442,6 +409,12 @@ export class Engine {
         commit: (task, extra) => this.commit(task, extra),
       },
       reload: this.reload,
+    });
+    this.reviewers = new ReviewerSeats({
+      store, reload: this.reload, now: () => Date.now(), limitGap: limits.limitGap,
+      stopped: async (id) => this.reload.closing || !!haltRefusal(repo) || (await store.load(id))?.status === "dropped",
+      settle: (task) => this.settle(task), overBudget: (e) => e instanceof BudgetError, retriesLeft: (id) => this.retriesLeft(id),
+      feed: (id, item) => on.feed(id, item), say: (task, text) => this.threadLine(task, text),
     });
     this.mergeStage = new MergeStage({ repo, store, moves: this.moves, forge, workflow, on, checkWait: limits.checkWait, rebase: this.rebases, work: this.mergeWork(), reload: this.reload });
     const allowed = () => !haltRefusal(repo);
@@ -1134,7 +1107,7 @@ export class Engine {
     const stage = await this.startStage(task);
     if (stage.kind === "merge") return undefined;
     if (stage.kind === "review") {
-      const waits = reviewerSeats(this.stagesOf(task), stage).flatMap((seat) => { const c = this.judgeFor(task, stage, seat); return "ref" in c ? [] : [c.wait?.until ?? Infinity]; });
+      const waits = this.reviewersOf(task, stage).flatMap((seat) => seat.startsAt() ?? []);
       return waits.length ? Math.max(...waits) : undefined;
     }
     // A worker's next job can go to escalate, which nextAgentOf knows for the stage the task is on.
@@ -1387,10 +1360,7 @@ export class Engine {
     }
     this.rebasingBuild.delete(task.id);
     // The reviewers' last verdicts were on commits that are gone, so they judge the whole change again.
-    if (task.base !== from) {
-      for (const r of this.reviewers.get(task.id)?.values() ?? []) r.seat.session.close();
-      this.reviewers.delete(task.id);
-    }
+    if (task.base !== from) this.reviewers.close(task.id);
     await this.store.write(task.id, DUE, "");
   }
 
@@ -2080,8 +2050,8 @@ export class Engine {
     return (e) => { this.count(id, stage, e); if (e.kind === "text") holder.text += e.text; };
   }
 
-  private reviewEvents(id: string, holder: Reviewer): (e: AgentEvent) => void {
-    return (e) => { if (e.kind === "text") holder.seat.text += e.text; if (e.kind === "denied") (holder.seat.denied ??= []).push(e.title); this.count(id, holder.stage, e); };
+  private reviewEvents(id: string, stage: string, seat: Seat): (e: AgentEvent) => void {
+    return (e) => { if (e.kind === "text") seat.text += e.text; if (e.kind === "denied") (seat.denied ??= []).push(e.title); this.count(id, stage, e); };
   }
 
   private stepEvents(task: Task, name: string, w: Seat): (e: AgentEvent) => void {
@@ -2298,16 +2268,21 @@ export class Engine {
 
   /** The seat's open session, if it has one. */
   private sessionOf(id: string, seat: TaskSeat): AgentSession | undefined {
-    if (seat.role === "review") return this.reviewers.get(id)?.get(seat.label)?.seat.session;
+    if (seat.role === "review") return this.reviewers.session(id, seat.label);
     const w = this.workers.get(id);
     return w?.stage === seat.stage.name ? w.session : undefined;
+  }
+
+  /** The reviewer a seat in the list is, or undefined for a worker. */
+  private reviewerOf(id: string, { stage, label, ref }: TaskSeat): ReviewerSeat | undefined {
+    return stage.kind === "review" ? this.reviewers.of(id, stage, { name: label, ref }) : undefined;
   }
 
   /** What a seat runs now: its open session's own word, else what it ran last, else what its first session will run. */
   private runs(id: string, seat: TaskSeat): AgentRef {
     const { picks, running } = this.store.models(id);
     const last = running?.[seat.label];
-    const ref = last?.stage === seat.stage.name ? last : picks?.[seat.key] ?? seat.ref;
+    const ref = this.reviewerOf(id, seat)?.runs() ?? (last?.stage === seat.stage.name ? last : picks?.[seat.key] ?? seat.ref);
     const options = this.sessionOf(id, seat)?.options;
     const model = modelOption(options)?.current ?? ref.model;
     const effort = effortOption(ref.agent, options)?.current ?? ref.effort;
@@ -2345,10 +2320,11 @@ export class Engine {
     if (!seats.length) return { why: `No worker or reviewer on ${id} has work left` };
     return { agents: seats.map((seat) => {
       const now = this.runs(id, seat);
+      const reviewer = this.reviewerOf(id, seat);
       const pick = task.picks?.[seat.key];
       const last = task.running?.[seat.label];
-      const waits = pick && last?.stage === seat.stage.name && !sameRun(last, pick) && !this.onFallback(id, seat.label);
-      return { key: seat.key, name: seat.name, who: seat.who, now, ...(waits ? { next: pick } : {}), options: this.sessionOf(id, seat)?.options, refused: this.refusals(seat) };
+      const next = reviewer ? reviewer.waiting() : pick && last?.stage === seat.stage.name && !sameRun(last, pick) ? pick : undefined;
+      return { key: seat.key, name: seat.name, who: seat.who, now, ...(next ? { next } : {}), options: this.sessionOf(id, seat)?.options, refused: this.refusals(seat) };
     }) };
   }
 
@@ -2386,28 +2362,15 @@ export class Engine {
     if (effort) ref.effort = effort;
     const set = session && same ? await this.switchLive(id, session, now, ref) : undefined;
     // The seat may have moved to another session meanwhile. Then the pick waits for the one after it.
-    const live = !!set?.ok && this.sessionOf(id, seat) === session;
+    const still = this.sessionOf(id, seat) === session;
+    const live = !!set?.ok && still;
     if (set?.ok) ref = set.ref;
-    this.store.patchModels(id, (m) => {
-      (m.picks ??= {})[key] = ref;
-      if (this.sessionOf(id, seat) !== session || !set) return;
-      const at = (m.running ??= {});
-      const name = liveModelName(ref.agent, session!.options);
-      // A switch that failed half way and couldn't be undone left the session on the new model.
-      if (live || set.model) at[seat.label] = { stage: seat.stage.name, ...(live ? ref : { ...now, model: set.model }), ...(name ? { name } : {}) };
-      if (!live) return;
-      const ran = ((m.ran ??= {})[seat.stage.name] ??= []);
-      if (!ran.includes(refName(ref))) ran.push(refName(ref));
-    });
-    // A pick is newer than the handover, so the reviewer leaves the fallback.
-    if (seat.role === "review" && this.onFallback(id, seat.label)) {
-      const slot = `${id} ${seat.label}`;
-      const review = this.store.state(id).review;
-      // A review in progress, or waiting to be retried, has had its one handover.
-      if ((review && !review.done[seat.label]) || this.retries.has(id)) this.fallen.set(slot, { ...this.fallen.get(slot)!, left: true });
-      else this.fallen.delete(slot);
-      await this.saveFallen(id);
-    }
+    const name = liveModelName(ref.agent, session?.options);
+    // A switch that failed half way and couldn't be undone left the session on the new model.
+    const runsNow: RunsNow | undefined = still && set && (live || set.model) ? { live, running: { stage: seat.stage.name, ...(live ? ref : { ...now, model: set.model }), ...(name ? { name } : {}) } } : undefined;
+    const reviewer = this.reviewerOf(id, seat);
+    if (reviewer) await reviewer.take(ref, { now: runsNow, retrying: this.retries.has(id) });
+    else this.store.patchModels(id, (m) => putPick(m, seat, ref, runsNow));
     const text = `${MODEL_CHANGED}${seat.who} runs ${AGENTS[ref.agent].label} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
     log("engine", "model_changed", { seat: seat.label, stage: seat.stage.name, ...ref, live }, id);
     await this.store.event(id, { type: "model", seat: seat.label, stage: seat.stage.name, ...ref, live });
@@ -2426,7 +2389,7 @@ export class Engine {
     const done = this.pumping.then(async () => {
       const task = await this.store.load(id);
       if (!task?.limited || task.status !== "queued") return;
-      const wait = task.stage === "review" ? this.limitWait(task, this.reviewStage(task)) : this.limitOn(task, await this.nextAgentOf(task));
+      const wait = task.stage === "review" ? this.reviewWaits(task, this.reviewStage(task)) : this.limitOn(task, await this.nextAgentOf(task));
       if (wait && (wait.agent !== task.limited.agent || wait.until !== task.limited.until)) await this.moves.waitForQuota(task, wait);
       if (wait) return;
       await this.change(task, { limited: undefined, note: undefined });
@@ -2467,10 +2430,7 @@ export class Engine {
     const limit = limitOf(e);
     if (limit === undefined || !ref || this.reload.closing) return e;
     this.forced.delete(task.id);
-    const now = Date.now(), reset = resetTime(limit, now);
-    const until = reset === undefined ? undefined : Math.max(reset, now + (this.limits.limitGap ?? LIMIT_GAP));
-    log("engine", "usage_limit", { ref: refName(ref), limit, ...(until === undefined ? {} : { until: new Date(until).toISOString() }) }, task.id);
-    this.store.saveLimit(ref, until);
+    const until = saveLimitHit(this.store, task.id, ref, limit, { now: Date.now(), gap: this.limits.limitGap });
     return until === undefined ? e : new LimitWait({ agent: ref.agent, until });
   }
 
@@ -3223,7 +3183,7 @@ export class Engine {
     this.forgetRetries(task.id);
     this.release(task.id);
     this.forgetStep(task.id);
-    await this.leaveFallback(task.id);
+    await this.reviewers.leaveFallback(task.id);
     // While closing there's nobody to tell. The next Orbit puts the card back.
     if (await this.moves.block(task, note, { quiet: this.reload.closing, final, holds: this.expects(task) })) void this.hook("taskBlocked", task);
   }
@@ -3332,7 +3292,7 @@ export class Engine {
       if (Object.keys(kept).length) this.resumable.set(t.id, new Map(Object.entries(kept)));
       this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; });
       // A restart puts each reviewer back on its own agent.
-      if (await this.store.read(t.id, FALLBACKS)) await this.saveFallen(t.id);
+      await this.reviewers.startAgain(t.id);
     }
     const carried: Task[] = [];
     /** Working when Orbit closed, with no reload to park them. */
@@ -3431,7 +3391,7 @@ export class Engine {
       // true is from an Orbit that escalated a whole task.
       for (const name of s.escalated === true ? [this.buildStageOf(t).name] : s.escalated || []) this.escalated.add(`${t.id} ${name}`);
       if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
-      if (t.status !== "done" && t.status !== "dropped") for (const [name, handover] of parseHandovers(await this.store.read(t.id, FALLBACKS))) this.fallen.set(`${t.id} ${name}`, handover);
+      if (t.status !== "done" && t.status !== "dropped") await this.reviewers.restore(t.id);
     }
     const taken = new Set<string>();
     for (const l of live) {
@@ -3469,10 +3429,8 @@ export class Engine {
         onEvent = this.feed(task, stage, true);
       } else if (role === "review") {
         seat.watch = { cwd: task.worktree! };
-        const holder: Reviewer = { seat, head: seatOf.head!, stage };
-        const open = this.reviewers.get(task.id) ?? new Map<string, Reviewer>();
-        this.reviewers.set(task.id, open.set(label, holder));
-        onEvent = this.reviewEvents(task.id, holder);
+        this.reviewers.rejoin(task.id, label, this.reviewerSession(seat), seatOf.head);
+        onEvent = this.reviewEvents(task.id, stage, seat);
       } else {
         seat.watch = { cwd: task.worktree! };
         this.steps.set(task.id, seat);
@@ -3710,7 +3668,7 @@ export class Engine {
         // An earlier round's record says nothing about the fix for this review.
         await this.forgetRound(task);
       }
-      const verdicts = await this.runReviewers(task, stage, i, rejoined);
+      const verdicts = await this.runRound(task, stage, i, rejoined);
       rejoined = false;
       const { pass, risk } = combine(verdicts);
       const reviews = (await this.reviewsOf(task, stage.name)) + 1;
@@ -3825,43 +3783,21 @@ export class Engine {
     return this.advance(task, to);
   }
 
-  /** Whether a reviewer is on the fallback and stays there. One handed over for a usage limit goes back once its agent's reset time has passed. */
-  private staysFallen(slot: string, main: AgentRef): boolean {
-    const handover = this.fallen.get(slot);
-    if (!handover || handover.left) return false;
-    return handover.cause !== "limit" || !((this.store.limits()[refName(main)] ?? Infinity) <= Date.now());
+  private reviewersOf(task: Task, stage: ReviewStage): ReviewerSeat[] {
+    return reviewerSeats(this.stagesOf(task), stage).map((reviewer) => this.reviewers.of(task.id, stage, reviewer));
   }
 
-  /**
-   * Who judges for a reviewer now: the agent it's set to, or the stage's fallback while that one is out of quota. With
-   * neither, when the first of them is due back, if either said. tried: what hit a limit or failed already in this review. force: your
-   * retry, which tries the reviewer's own agent whatever is on record.
-   */
-  private judgeFor(task: Task, stage: ReviewStage, seat: { name: string; ref: AgentRef }, { tried, force }: { tried?: Set<string>; force?: boolean } = {}): { ref: AgentRef; spare: boolean } | { wait?: Limited } {
-    const known = this.store.limits();
-    const main = this.store.models(task.id).picks?.[reviewerKey(stage.name, seat.name)] ?? seat.ref;
-    const spare = stage.fallback;
-    const free = (ref: AgentRef, anyway = false) => !tried?.has(refName(ref)) && (anyway || !((known[refName(ref)] ?? 0) > Date.now()));
-    if (free(main, force) && (force || !this.staysFallen(`${task.id} ${seat.name}`, main))) return { ref: main, spare: false };
-    if (spare && free(spare)) return { ref: spare, spare: true };
-    // One that failed isn't waited for: its limits say nothing about when it can review.
-    const handover = this.fallen.get(`${task.id} ${seat.name}`);
-    const failed = !!handover && !handover.left && handover.cause !== "limit";
-    const wait = [...(failed ? [] : [main]), ...(spare ? [spare] : [])].flatMap((r) => { const until = known[refName(r)]; return until === undefined ? [] : [{ agent: r.agent, until }]; })
-      .sort((a, b) => a.until - b.until)[0];
-    return { wait };
+  /** What the stage's review must wait for before every reviewer has an agent to go to, or undefined when it can start. forced: your retry. */
+  private reviewWaits(task: Task, stage: ReviewStage, forced = false): Limited | undefined {
+    return lastDue(this.reviewersOf(task, stage).flatMap((seat) => seat.waitsFor(forced) ?? []));
   }
 
-  /** What the stage's review must wait for before every reviewer has an agent to go to, or undefined when it can start. */
-  private limitWait(task: Task, stage: ReviewStage, force = false): Limited | undefined {
-    return lastDue(reviewerSeats(this.stagesOf(task), stage).flatMap((seat) => { const c = this.judgeFor(task, stage, seat, { force }); return "ref" in c || !c.wait ? [] : [c.wait]; }));
-  }
-
-  private async runReviewers(task: Task, stage: ReviewStage, i: number, rejoined = false): Promise<Verdict[]> {
-    const force = !!task.tryLimited;
-    if (force) await this.change(task, { tryLimited: undefined });
+  /** One round of a review stage: every reviewer judges the same diff, side by side. Returns their verdicts, or throws why the round can't end. */
+  private async runRound(task: Task, stage: ReviewStage, i: number, rejoined = false): Promise<Verdict[]> {
+    const forced = !!task.tryLimited;
+    if (forced) await this.change(task, { tryLimited: undefined });
     // Before any of them starts, so no reviewer judges a round that has to run again.
-    const wait = rejoined ? undefined : this.limitWait(task, stage, force);
+    const wait = rejoined ? undefined : this.reviewWaits(task, stage, forced);
     if (wait) throw new LimitWait(wait);
     const spec = (await this.store.read(task.id, "spec.md")) ?? "";
     const base = this.base.get(task.id)!;
@@ -3877,8 +3813,6 @@ export class Engine {
     const { criteria, docsToKeepCurrent: docs } = this.workflow.done;
     const done = (criteria.map((c) => "- " + c).join("\n") || "- The spec's acceptance criteria")
       + (docs.length ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.` : "");
-    const open = (this.reviewers.get(task.id) ?? new Map<string, Reviewer>());
-    this.reviewers.set(task.id, open);
     // The reviewers mustn't hear that a check passed when it was only excused.
     const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
     const passed = [...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task, i)])];
@@ -3893,192 +3827,20 @@ export class Engine {
     const shotsText = shots.length ? shots.map((s) => `- ${shotLabel(s)}: ${s.path}`).join("\n") : "None were handed in.";
     // A worker runs in its worktree, so the repo's own skills are the ones there.
     const skills = workerSkillsText(workerSkills(this.store.dir(task.id)), skillFolders(task.worktree!));
-    const runs = reviewerSeats(stages, stage).map(async ({ name, ref: r }) => {
-      const judged = saved?.done[name];
-      if (judged) return judged;
-      const full = `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}${skills}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``;
-      const slot = `${task.id} ${name}`;
-      const spare = stage.fallback;
-      const spareName = spare && refName(spare);
-      const onSpare = () => !!spare && this.onFallback(task.id, name);
-      const handed = () => `${HANDED[this.fallen.get(slot)!.cause]}, handed to ${spareName}`;
-      /** What the feed line adds once the fallback has the review. */
-      const by = () => (onSpare() ? ` (${handed()})` : "");
-      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: "Review by " + name + by(), status: "in_progress" });
-      // A reviewer that errors, reports it's blocked, or ends without handing in a verdict has failed. It gets one more try, in a fresh session, then the fallback takes over. With none, the task blocks.
-      let failure = "";
-      const key = reviewerKey(stage.name, name);
-      /** A pick waits for this reviewer's next session. One on the fallback stays there: only a new pick moves it. */
-      const owed = () => !onSpare() && this.owesPick(task.id, key, name);
-      /** What this reviewer's open session runs, a live model change included. */
-      const runsNow = () => this.store.models(task.id).running?.[name];
-      const tried = new Set<string>();
-      let limitError: unknown;
-      /** A usage limit is no try of the reviewer's. A pick made since goes first, then the fallback, as judgeFor says. */
-      const hitLimit = (ref: AgentRef, limit: string, e: unknown) => {
-        tried.add(refName(ref));
-        limitError = e;
-        const now = Date.now(), reset = resetTime(limit, now);
-        const until = reset === undefined ? undefined : Math.max(reset, now + (this.limits.limitGap ?? LIMIT_GAP));
-        log("engine", "usage_limit", { reviewer: name, ref: refName(ref), limit, ...(until === undefined ? {} : { until: new Date(until).toISOString() }) }, task.id);
-        this.store.saveLimit(ref, until);
-      };
-      /** The agent for this reviewer's next session. Throws when there's none: to wait for one that said when it's back, else with its limit, which blocks the task. */
-      const nextAgent = (): AgentRef => {
-        const c = this.judgeFor(task, stage, { name, ref: r }, { tried, force });
-        if (!("ref" in c)) {
-          if (c.wait) throw new LimitWait(c.wait);
-          if (onSpare()) throw bothFailed(WENT_WRONG.limit, limitOf(limitError) ?? String(limitError), true);
-          throw limitError;
-        }
-        if (!c.spare) { if (onSpare()) this.fallen.delete(slot); }
-        else if (!onSpare()) handOver("limit", limitOf(limitError) ?? "");
-        return c.ref;
-      };
-      /** Throws when a quit, a halt or a drop ended the turn: the reviewer didn't fail. */
-      const unlessStopped = async (error: string) => {
-        if (this.reload.closing || haltRefusal(this.repo) || (await this.store.load(task.id))?.status === "dropped") throw new Error(error);
-      };
-      /** Throws when a stop, a reload or a spent budget comes before a handover. The next Orbit runs the review again. */
-      const mayHandOver = async (error: string) => {
-        await unlessStopped(error);
-        this.reload.stopIfDraining();
-        // A turn that failed was never checked against the budget.
-        await this.settle(task);
-        await unlessStopped(error);
-      };
-      /** Gives this reviewer's reviews to the fallback, and says so. */
-      const handOver = (cause: Handover["cause"], error: string) => {
-        const why = inShort(error);
-        this.fallen.set(slot, { cause, error: why });
-        log("engine", "reviewer_fallback", { reviewer: name, fallback: spareName, cause, error }, task.id);
-        const said = `${HANDED[cause]}, handed to ${spareName}`;
-        this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${said}`, status: "in_progress" });
-        this.threadLine(task, `Review by ${name}: ${said}${cause === "limit" ? "" : `: ${why}`}`);
-      };
-      /**
-       * Whether this review has another agent to go to, with its own two tries. cause is why ref can't give a
-       * verdict, or undefined when it has a try left. The failure was the old model's, so a pick that waits comes first.
-       * Otherwise the review goes to the fallback, once. A usage limit never comes here: hitLimit and nextAgent deal with it.
-       */
-      const movesOn = async (cause: "failed" | "guard" | undefined, ref: AgentRef, error: string, waiting: boolean): Promise<boolean> => {
-        if (!spare) return false;
-        await unlessStopped(error);
-        if (waiting) return true;
-        if (!cause || this.fallen.has(slot)) return false;
-        await mayHandOver(error);
-        // Your retry forces the reviewer's own agent, which would otherwise be picked again.
-        tried.add(refName(ref));
-        handOver(cause, error);
-        await this.saveFallen(task.id);
-        return true;
-      };
-      /** The fallback couldn't give a verdict either. */
-      const bothFailed = (what: string, error: string, final = false) => {
-        const { cause, error: before } = this.fallen.get(slot)!;
-        const main = this.store.models(task.id).picks?.[key] ?? r;
-        const away = (this.store.limits()[refName(main)] ?? 0) > Date.now();
-        return new FallbackFailed(`Reviewer ${name} and its fallback ${spareName} both failed, so the task wasn't judged.\n\n- ${name} ${WENT_WRONG[cause]}${before ? `: ${before}` : ""}\n- ${spareName} ${what}: ${inShort(error)}\n\nA retry starts with ${name}${away ? " once its limit has reset, and with " + spareName + " until then" : ""}. If an agent or model is wrong (the model may not exist), ${CHANGE_IT}`, final);
-      };
-      const first = open.get(name)?.seat;
-      for (let attempt = first?.join ? (first.flow as ReviewFlow).attempt : 0; attempt < 2; attempt++) {
-        let seat = open.get(name);
-        let prompt = full;
-        // The turn in hand ended, or never went out before a reload, so a waiting pick takes over in a new session.
-        const join = seat?.seat.join;
-        // So does the agent it goes to now, when a usage limit or its reset has changed that.
-        let ref = r;
-        if (!this.reload.draining && (!join || (join.unsent && join.attempt === 0))) {
-          ref = nextAgent();
-          const now = runsNow();
-          if (seat && (owed() || (now && refName(now) !== refName(ref)))) {
-            open.delete(name); seat.seat.session.close();
-            seat = undefined;
-          }
-        }
-        if (seat && !seat.seat.join) {
-          // A re-review carries on in the reviewer's own session, so it gets only what changed since its last verdict.
-          const since = await git.diff(task.worktree!, seat.head).catch(() => undefined);
-          prompt = since === undefined ? full
-            : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}${skills}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
-          log("engine", "review_resumed", { reviewer: name, since: seat.head.slice(0, 7), chars: prompt.length }, task.id);
-        } else if (!seat) {
-          const holder = { stage: stage.name } as Reviewer;
-          holder.seat = { session: undefined as never as AgentSession, grant: undefined as never as Grant, text: "", watch: { cwd: task.worktree! } };
-          if (spare) await this.saveFallen(task.id);
-          const pick = () => this.store.models(task.id).picks?.[key];
-          let opened: Awaited<ReturnType<Engine["openSession"]>>;
-          try { opened = await this.openSession(task, stage.name, "review", name, {
-            cwd: task.worktree!, ...this.role(ref, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), agentsRule(task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
-            onEvent: this.reviewEvents(task.id, holder),
-          }); }
-          catch (e) {
-            // An agent can hit its limit before its first prompt, as it proves its guard.
-            const limit = limitOf(e);
-            if (this.reload.closing || e instanceof Paused) throw e;
-            if (limit !== undefined) { hitLimit(ref, limit, e); if (spare) await mayHandOver(limit); attempt = spare ? -1 : attempt - 1; continue; }
-            if (!spare) throw e;
-            // What it runs is saved only once it has started, so owed() would count the pick that just failed.
-            const picked = pick();
-            const waiting = !onSpare() && !!picked && !sameRun(ref, picked);
-            failure = String(e instanceof Error ? e.message : e);
-            const guard = e instanceof GuardError && !onSpare();
-            const outside = !(e instanceof GuardError) && !!outsideError(failure);
-            // The task waits and runs the review again, as for any outside error. A dropped network would stop the fallback too.
-            if (outside && this.retriesLeft(task.id)) throw e;
-            log("engine", "reviewer_error", { reviewer: name, attempt, error: failure, starting: true }, task.id);
-            if (await movesOn(guard ? "guard" : outside || attempt > 0 ? "failed" : undefined, ref, failure, waiting)) { attempt = -1; continue; }
-            if (onSpare() && outside) throw bothFailed("couldn't start", failure, true);
-            if (guard || outside) throw e;
-            continue;
-          }
-          holder.seat.session = opened.session; holder.seat.grant = opened.grant;
-          seat = holder;
-          open.set(name, seat);
-          // Picked while this session was starting. It hasn't been prompted, so it closes now: the pick may have to wait
-          // for a usage limit, and a later review must not take this session for one that has judged.
-          if (owed()) { open.delete(name); seat.seat.session.close(); attempt--; continue; }
-        }
-        let got: Handoff;
-        seat.seat.flow = { attempt };
-        try { got = await this.handoff(task, `reviewer ${onSpare() ? spareName : name}`, seat.seat, prompt); }
-        catch (e) {
-          if (this.reload.handedOver(e)) throw e;
-          const ran = runsNow() ?? ref;
-          open.delete(name); seat.seat.session.close();
-          const limit = limitOf(e);
-          // A spent budget isn't the reviewer's failure, and quitting isn't one either.
-          if (this.reload.closing || e instanceof BudgetError || e instanceof Paused) throw e;
-          if (limit !== undefined) { hitLimit(ran, limit, e); if (spare) await mayHandOver(limit); attempt = spare ? -1 : attempt - 1; continue; }
-          failure = String(e instanceof Error ? e.message : e);
-          log("engine", "reviewer_error", { reviewer: name, attempt, error: failure }, task.id);
-          if (await movesOn(attempt > 0 ? "failed" : undefined, ran, failure, owed())) attempt = -1;
-          continue;
-        }
-        if (got.kind === "submitted") {
-          seat.head = head;
-          // This review is over, so the next one can be handed over again.
-          if (this.fallen.get(slot)?.left) { this.fallen.delete(slot); await this.saveFallen(task.id); }
-          // Your retry worked, so the limit has ended early for every task.
-          const ran = runsNow();
-          if (force && ran && (this.store.limits()[refName(ran)] ?? 0) > Date.now()) this.store.saveLimit(ran, Date.now());
-          const v: Verdict = { reviewer: name, verdict: got.value.verdict, risk: got.value.risk, summary: got.value.summary, findings: got.value.findings };
-          this.store.patchState(task.id, (s) => {
-            if (s.review) s.review.done[name] = v;
-            const at = s.seats?.[name];
-            if (at) at.head = head;
-          });
-          this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: ${v.verdict}, ${v.risk} risk${by()}`, status: "completed" });
-          return v;
-        }
-        open.delete(name); seat.seat.session.close();
-        failure = `It reported it can't review: "${trim(got.reason, 500)}"`;
-        log("engine", "reviewer_blocked", { reviewer: name, attempt, reason: got.reason }, task.id);
-        if (await movesOn(attempt > 0 ? "failed" : undefined, runsNow() ?? ref, failure, owed())) attempt = -1;
-      }
-      this.on.feed(task.id, { kind: "tool", id: "review-" + name, title: `Review by ${name}: failed${by()}`, status: "failed" });
-      if (onSpare()) throw bothFailed(WENT_WRONG.failed, failure);
-      throw new Error(`Reviewer ${name} failed twice, so the task wasn't judged. ${failure} Retry it. If its agent or model is wrong (the model may not exist), ${CHANGE_IT}`);
+    const round = {
+      task, head, forced,
+      prompt: `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}${skills}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``,
+      promptSince: async (judged: string) => {
+        const since = await git.diff(task.worktree!, judged).catch(() => undefined);
+        return since === undefined ? undefined
+          : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}${skills}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+      },
+    };
+    const runs = reviewerSeats(stages, stage).map(async (reviewer) => {
+      const start: Round["start"] = (ref) => this.startReviewer(task, stage, reviewer.name, ref);
+      const end: Outcome = await this.reviewers.of(task.id, stage, reviewer).verdict({ ...round, start });
+      if ("verdict" in end) return end.verdict;
+      throw "wait" in end ? new LimitWait(end.wait) : end.error;
     });
     try { return await Promise.all(runs); }
     catch (e) {
@@ -4095,31 +3857,26 @@ export class Engine {
     }
   }
 
-  /** The task's reviewers in fallen, by name. */
-  private fallenOf(taskId: string): [string, Handover][] {
-    return [...this.fallen].filter(([slot]) => slot.startsWith(taskId + " ")).map(([slot, h]) => [slot.slice(taskId.length + 1), h]);
+  /** Starts a reviewer's session on this agent, read-only in the task's worktree. */
+  private async startReviewer(task: Task, stage: ReviewStage, name: string, ref: AgentRef): Promise<SeatSession> {
+    const seat: Seat = { session: undefined as never, grant: undefined as never, text: "", watch: { cwd: task.worktree! } };
+    const { session, grant } = await this.openSession(task, stage.name, "review", name, {
+      cwd: task.worktree!, ...this.role(ref, "read-only"), instructions: [this.prompts.reviewer, adrRule("reviewer", this.prompts.adr), contributingRule("reviewer", task.worktree!), agentsRule(task.worktree!), stage.instructions].filter(Boolean).join("\n\n"), headless: true,
+      onEvent: this.reviewEvents(task.id, stage.name, seat),
+    });
+    seat.session = session;
+    seat.grant = grant;
+    return this.reviewerSession(seat);
   }
 
-  /** Whether the fallback has this reviewer's reviews. */
-  private onFallback(taskId: string, reviewer: string): boolean {
-    const handover = this.fallen.get(`${taskId} ${reviewer}`);
-    return !!handover && !handover.left;
-  }
-
-  private saveFallen(taskId: string) { return this.store.write(taskId, FALLBACKS, JSON.stringify(Object.fromEntries(this.fallenOf(taskId)))); }
-
-  /** The task blocked, so its next review starts with the configured reviewers, in new sessions. */
-  private async leaveFallback(taskId: string) {
-    const handed = this.fallenOf(taskId);
-    if (!handed.length) return;
-    const open = this.reviewers.get(taskId);
-    for (const [name, { left }] of handed) {
-      this.fallen.delete(`${taskId} ${name}`);
-      if (left) continue;
-      open?.get(name)?.seat.session.close();
-      open?.delete(name);
-    }
-    await this.saveFallen(taskId);
+  /** A reviewer's session, as its seat uses it. One taken over from before a reload is given before it's attached, so nothing of it is read yet. */
+  private reviewerSession(seat: Seat): SeatSession {
+    return {
+      get agent() { return seat.session; },
+      get pending() { return seat.join && { attempt: (seat.flow as ReviewFlow).attempt, unsent: !!seat.join.unsent && seat.join.attempt === 0 }; },
+      ask: (task, who, prompt, attempt) => { seat.flow = { attempt }; return this.handoff(task, who, seat, prompt); },
+      close: () => seat.session.close(),
+    };
   }
 
   /** Whether an outside error in this task's stage would still be waited out. */
@@ -4288,8 +4045,7 @@ export class Engine {
     this.specs.delete(taskId);
     this.workers.get(taskId)?.session.close();
     this.workers.delete(taskId);
-    for (const r of this.reviewers.get(taskId)?.values() ?? []) r.seat.session.close();
-    this.reviewers.delete(taskId);
+    this.reviewers.close(taskId);
   }
 
   /** Removes worktrees left by tasks that finished before this run, such as from an older Orbit. */
@@ -4694,14 +4450,14 @@ export class Engine {
   closeAll() {
     this.quitting = true;
     // A turn in hand is cut off by this. Its record goes when the session closes, so the restart is told here.
-    for (const id of new Set([...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()])) {
+    for (const id of new Set([...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()])) {
       this.store.patchState(id, (s) => { for (const seat of Object.values(s.seats ?? {})) if (seat.turn) seat.cutOff = true; });
     }
     clearTimeout(this.limitTimer);
     this.stopWatchingPlaces();
     this.stopWatchingMemory();
     this.stopWatchingQuiet();
-    this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.keys(), ...this.steps.keys()]) this.finish(id); }
+    this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()]) this.finish(id); }
 }
 
 /** Where Orbit's own updates of your base branch left HEAD. In a file, so a reload keeps it. */

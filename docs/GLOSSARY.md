@@ -36,6 +36,10 @@ _Avoid_: spec writer, planner
 An **Agent** session that judges one **Task** in the **Review** stage, giving a verdict, findings and a **Risk**. Reviewers run side by side.
 _Avoid_: checker, judge
 
+**Reviewer seat**:
+One **Reviewer**'s place in one **Task**'s **Review** stage. It keeps its name whoever judges for it: the reviewer's own **Agent**, your **Model pick**, or the stage's `fallback`.
+_Avoid_: slot, reviewer session
+
 **Adapter**:
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
 

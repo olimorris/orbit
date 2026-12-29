@@ -115,6 +115,14 @@ test("with that fallback limited too, the task waits for the first that lets bot
   expect((await h.verdicts()).sort()).toEqual(["antigravity approve", "claude/opus approve"]);
 });
 
+test("two reviewers that hit their limits in the same round wait for the later one", async () => {
+  const w = world({ antigravity: [resetsIn(600)], "claude/opus": [LONG] });
+  const h = engineOn(await tempRepo(), w, { reviewers: [AGY, OPUS] });
+  await h.make();
+  expect((await h.waits()).limited).toEqual({ agent: "claude", until: h.store.limits()["claude/opus"]! });
+  expect(ran(w).sort()).toEqual(["antigravity", "claude/opus"]);
+});
+
 test("still limited when the time comes: the new time replaces the old, and no count changes", async () => {
   const w = world({ antigravity: [resetsIn(1), resetsIn(2)] });
   const h = engineOn(await tempRepo(), w, { reviewers: [AGY] });

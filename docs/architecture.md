@@ -53,13 +53,31 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 `/model` in a thread opens the same picker on a first view, the task's workers and reviewers. It's one of the thread's own slash commands (`TASK_COMMANDS`), which the TUI runs itself with the same code as their keys. None of them reaches an agent or `Runtime`'s chat commands. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open.
 
 - **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
-- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before a seat's next prompt the engine checks for one (`owesPick`). If there is one, it closes the session and opens another on the pick, with the spec or the full review prompt.
+- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before the next prompt, `Engine.owesPick` checks for one for a worker, and a reviewer's seat checks its own. If there is one, the session closes and another opens on the pick, with the spec or the full review prompt.
 
 Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` by session label, and the models each stage `ran`. It's its own file so that a pick is on disk at once, with no task change to wait for. `TaskStore` merges the file onto the task at each load and save.
 
 A reviewer's name is its key for sessions, verdicts, overrules and the fallback. It comes from the stage list the task started with and never changes with a pick. So two reviewers on the same model stay two.
 
-A worker's pick beats `escalate` in its stage. A reviewer that hits its usage limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. `Engine.judgeFor` makes that choice before each of a reviewer's turns: the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all, and `resetTime` in `src/acp/limits.ts` reads the time ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). A reviewer that fails twice or fails its guard check goes to `fallback` too (ADR 0057), and no reset time brings it back. The engine keeps each handover's cause and error in the task's `fallback.json`, which a reload reads back and a block or a restart clears. A failed guard check reaches the engine as a `GuardError`: the supervisor's `failed` message carries `guard: true` beside the text, and `client.ts` rebuilds the error. Switching the lifecycle clears the picks.
+A worker's pick beats `escalate` in its stage.
+
+A **Reviewer seat** (`src/tasks/reviewer-seat.ts`) is one reviewer of one task's review stage, and it answers who judges for that reviewer now. It owns the reviewer's session, tries, usage limits, fallback and pick, and saves them in the task's `fallback.json`, `models.json` and `step.json` and in `limits.json`. The engine keeps the queue, the round (`Engine.runRound`: the diff, the prompt and combining the verdicts), the fix rounds and the waits after an outside error. It asks the seat:
+
+| When | What the engine asks |
+|---|---|
+| A round runs | `verdict`. It returns a verdict, what to wait for (the agent and the time), or why the review can't be judged. A quit, reload, halt, drop or spent budget is thrown instead |
+| The queue looks at a waiting review | `startsAt` |
+| A round is about to start, or you pick a model while the task waits | `waitsFor` |
+| The model picker opens, or you pick | `runs` and `waiting`, then `take` with the pick |
+| A reload, or a full restart | `ReviewerSeats.restore` and `rejoin`, or `startAgain` |
+| The task blocks | `ReviewerSeats.leaveFallback` |
+| The task is rebased or ends | `ReviewerSeats.close` |
+
+`ReviewerSeats` holds every task's seats between those calls. What a seat needs from outside, such as starting a session, the diff since its last verdict and the time, is passed in. So `test/reviewer-seat.test.ts` runs one with no engine or git repo.
+
+Before each session or prompt the seat chooses the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). A reviewer that hits its limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. A reviewer that fails twice or fails its guard check goes to `fallback` too (ADR 0057), and no reset time brings it back. `fallback.json` keeps each handover's cause and error. A reload reads it back, and a block or a restart clears it. A failed guard check reaches the seat as a `GuardError`: the supervisor's `failed` message carries `guard: true` beside the text, and `client.ts` rebuilds the error. Switching the lifecycle clears the picks.
+
+`saveLimitHit` in the same file turns any role's limit message into the saved time: what `resetTime` in `src/acp/limits.ts` reads, but at least a minute from now.
 
 A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `waited.json`, and the stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
 
@@ -162,7 +180,7 @@ Reviewers look for one of these that the worker skipped:
 
 1. **What it had.** When a worker's session starts, `openSession` saves its bundled skills as `given` in the task's `worker-skills.json`. A session with none clears the last one's.
 2. **What it opened.** `session.ts` puts `skill` on the `tool` event that completes a skill call. A failed call has none. `meter` adds the name to `opened` in the same file, which covers all the task's worker sessions. It's a file of its own because `step.json` isn't read after a full restart.
-3. **What reviewers get.** `runReviewers` adds a section before the diff, in the full prompt and the re-review prompt (`workerSkillsText` in `review.ts`). It gives each skill's name, whether it was opened, its description and the path to its `SKILL.md`, so a reviewer on any agent can read it. With nothing in `given`, there's no section. A plugin's skill is listed with no description or path, because `skillFile` looks only in the skills folders.
+3. **What reviewers get.** `Engine.runRound` adds a section before the diff, in the full prompt and the re-review prompt (`workerSkillsText` in `review.ts`). It gives each skill's name, whether it was opened, its description and the path to its `SKILL.md`, so a reviewer on any agent can read it. With nothing in `given`, there's no section. A plugin's skill is listed with no description or path, because `skillFile` looks only in the skills folders.
 
 A stage session can also turn on Claude Code plugins, from `plugins` in the config (ADR 0053). `openSession` reads both files through `loadPluginRules`, and `pluginsFor` picks the ones for the role. They reach the session as `SessionOptions.plugins`. `startAgent` refuses an agent whose registry entry has no `plugins: true`. Then `checkPlugins` in `src/acp/plugins.ts` runs `claude plugin list --json` and reads each plugin's folder, before the agent starts. It returns the plugin's skills, or why it can't be turned on: not installed, hooks it can't read, or a `PermissionRequest` hook. `session.ts` sends the plugin as `true` in `enabledPlugins` and adds its skills to the list. With no plugin for the role, none of this runs and the request is unchanged.
 
@@ -573,6 +591,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | To change | Start in |
 |---|---|
 | A stage's prompt or what happens after it | `src/tasks/engine.ts` |
+| Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |

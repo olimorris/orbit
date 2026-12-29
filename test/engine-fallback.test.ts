@@ -170,6 +170,15 @@ test("a fallback that fails blocks the task, even when another reviewer's error 
   expect(h.waited()).toEqual([]);
 });
 
+test("a reviewer that can't go on blocks the task, even when another only waits for its limit", async () => {
+  const h = await handing({ claude: { turn: fails(() => new UsageLimitError("claude", "Individual quota reached. Resets in 3h.")) }, antigravity: { turn: fails(() => new Error("bang")) } },
+    { workflow: { reviewers: [{ agent: "claude", model: "opus" }, { agent: "antigravity" }], reviewFallback: undefined } });
+  await h.reach("T1", "blocked");
+  expect(await h.note()).toStartWith("Reviewer antigravity failed twice, so the task wasn't judged. bang");
+  // The other finished first: its limit is on record.
+  expect(Object.keys(h.store.limits())).toEqual(["claude/opus"]);
+});
+
 for (const [what, error, orchestrators] of [["usage limit goes to you at once", () => new UsageLimitError("codex", "Quota exceeded."), false], ["other failure goes to the orchestrator first", () => new Error("bang"), true]] as const) {
   test(`at hands-off, a fallback's ${what}`, async () => {
     const h = await handing({ claude: { turn: fails(() => new Error("boom")) }, codex: { turn: fails(error) } }, { autonomy: "hands-off" });
