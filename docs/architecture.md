@@ -177,6 +177,8 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
+**Where this is heading.** One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today only reviewers on macOS are in it, and every agent with a lock keeps it. Workers, the orchestrator, spec, research, design and helper agents, Orbit's checks and Linux aren't in it yet.
+
 **The sandbox** goes around the lock, for a reviewer only (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)). `src/guard/sandbox.ts` has all of it:
 
 1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.

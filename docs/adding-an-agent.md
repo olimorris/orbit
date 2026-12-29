@@ -13,7 +13,7 @@ To add one to the registry:
 2. Add its [entry](#the-registry-entry) to the registry, `AGENTS` in `src/acp/agents.ts`.
 3. Run a [live headless test](#live-headless-test), and prove the guard in it.
 
-Then add it to [Agents](guide/agents.md), which tells users what it can run and how to log in. No shared code should need to know its name.
+Then add it to [Agents](guide/agents.md), which tells users what it can run and how to log in. An agent is an entry of data: its command, its sites, where it saves sessions, how its own sandbox is turned off and how to check its login. Shared code never tests which agent it has, and anything one agent needs beyond data has to be justified in an ADR. Today's guards still carry locks of their own, which [ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md) is to remove.
 
 ## The registry entry
 
