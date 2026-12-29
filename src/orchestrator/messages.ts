@@ -8,7 +8,7 @@ import { ignoreOrbitFiles } from "../tasks/git.ts";
 import { isQuestion } from "../tasks/thread.ts";
 import type { coalesce } from "../tui/coalesce.ts";
 import { agentCommand, namesOption, type Message, type Model } from "../tui/model.ts";
-import type { Conversation } from "./conversation.ts";
+import type { Conversation, OnHeld } from "./conversation.ts";
 
 /** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent and the worker (its answer lands in the thread later). */
 export type Routed = { to: "spec agent" | "orchestrator" | "worker"; sent: boolean; text: string };
@@ -33,17 +33,20 @@ export function userMessages(o: Options) {
   const { repo, home, demo, model, chunks, conversation, engine, note } = o;
 
   /** Sends your answer to the plan question to the orchestrator. Resolves to what it said, or "" when the answer was refused. */
-  const answerPlan = async (text: string, images?: Image[]): Promise<string> => {
+  const answerPlan = async (text: string, images?: Image[], onHeld?: OnHeld): Promise<string> => {
     // Refused before it's recorded, so the question stays open.
     if (conversation.refusesMessage("Answer") || conversation.refusesImages(images)) return "";
     chunks.flush();
-    const about = model.answerPlan(text)!;
+    const about = model.state.plan!;
+    // While a restart waits, the answer is a queued message: the question closes, and the answer goes in the chat when its turn starts.
+    const typed = conversation.restarting ? text : undefined;
+    if (typed === undefined) model.answerPlan(text); else model.closePlan();
     log("tui", "plan_answer", { message: about.id });
     if (!demo) engine.planAnswered();
     // A config change or files outside the repo that the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
     const changed = demo ? undefined : settlePending(repo, about.id, text, home);
     if (changed) note(changed);
-    return conversation.shown(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`, { images });
+    return conversation.answer(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`, { images, typed, onHeld });
   };
 
   /** Closes the plan question with no answer, from the picker's last row. It starts no turn: the orchestrator hears in its next one. */
@@ -77,26 +80,26 @@ export function userMessages(o: Options) {
    * A message in the chat: the orchestrator answers it there. picked: it came from the plan question's picker.
    * /setup is Orbit's own: the chat shows it, and the orchestrator gets the setup guidance in its place.
    * Sent while the orchestrator isn't idle, it's a queued message (Conversation.say). /setup and plan answers go in the
-   * chat at once.
-   * Resolves to what the orchestrator said, when its turn ends.
+   * chat at once. While a restart waits, all of them are queued messages.
+   * Resolves to what the orchestrator said, when its turn ends. onHeld: called if a waiting restart holds that turn.
    */
-  const say = (text: string, images?: Image[], picked?: boolean) => {
+  const say = (text: string, images?: Image[], picked?: boolean, onHeld?: OnHeld) => {
     const setup = !picked && text.trim() === "/setup";
     if (setup && demo) { note("The demo can't plan a config.", "bad"); return Promise.resolve(""); }
     const command = !!agentCommand(text, model.state.commands);
     const open = model.state.plan;
     // The picker's words answer the open plan question whatever they say. A typed message answers it only when it names an option.
-    if (open && (picked || (!command && !setup && namesOption(text, open.text)))) return answerPlan(text, images);
+    if (open && (picked || (!command && !setup && namesOption(text, open.text)))) return answerPlan(text, images, onHeld);
     // The orchestrator is known by now in practice. If it isn't, the turn makes the same check of the images.
     if (conversation.refusesMessage("Send it") || conversation.refusesImages(images)) return Promise.resolve("");
     if (setup) {
-      chunks.flush();
-      model.say(text);
-      const said = conversation.shown(setupText(), { images, plan: open?.text });
+      const typed = conversation.restarting ? text.trim() : undefined;
+      if (typed === undefined) { chunks.flush(); model.say(text); }
+      const said = conversation.answer(setupText(), { images, plan: open?.text, typed, onHeld });
       return startSetup().then(() => said);
     }
     // Any other message leaves the plan question open, and the orchestrator hears that it is.
-    return conversation.say(text, { images, command, plan: open?.text });
+    return conversation.say(text, { images, command, plan: open?.text, onHeld });
   };
 
   /** Whether the orchestrator has a question open on the task, which a reply answers. */
@@ -105,8 +108,8 @@ export function userMessages(o: Options) {
   /** Whether a reply in the task's thread would go to its worker now (ADR 0024): hands-on, a build stage, and no open question from the orchestrator. */
   const toWorker = async (taskId: string) => !demo && o.autonomy() === "hands-on" && !openQuestion(taskId) && (await engine.canMessageWorker(taskId));
 
-  /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. */
-  const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[]): Promise<Routed> => {
+  /** Sends a reply in a task's thread on its way. `record` returns the waiting message it was about, if any. onHeld: as for say. */
+  const reply = async (taskId: string, text: string, record: () => Message | undefined, images?: Image[], onHeld?: OnHeld): Promise<Routed> => {
     // In the spec stage a reply goes to the task's spec agent, which revises the spec.
     if (model.state.tasks.find((t) => t.id === taskId)?.stage === "spec") {
       if (demo) { log("tui", "thread_route", { to: "spec agent", message: record()?.id }, taskId); return { to: "spec agent", sent: false, text: "" }; }
@@ -132,7 +135,7 @@ export function userMessages(o: Options) {
     const about = record();
     log("tui", "thread_route", { to: "orchestrator", message: about?.id }, taskId);
     if (about && isQuestion(about) && !demo) await engine.questionAnswered(taskId);
-    const said = await conversation.reply(taskId, `[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`, images);
+    const said = await conversation.reply(taskId, `[The user replied in ${taskId}'s thread]\n${text}\n\nThe thread's recent history, oldest first:\n${model.history(taskId)}\n\nAnswer in a few lines. Your answer goes in the thread, not the chat.`, { images, onHeld });
     return { to: "orchestrator", sent: true, text: said };
   };
 

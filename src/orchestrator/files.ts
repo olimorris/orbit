@@ -11,9 +11,10 @@ import type { SavedChat } from "../tui/model.ts";
  * An orchestrator turn that hasn't started. text is the prompt. No text: a wake-up, which only carries news.
  * typed: what you typed, while it's a queued message: it isn't in the chat until the turn starts. shell and plan are
  * what else its prompt holds, kept apart so a message that joins it is put in the right place.
- * closed: a command, /setup or a plan answer was sent from the chat after it, so no message joins it.
+ * closed: no message joins it. It's a plan answer or /setup, or one of those or a command was sent from the chat after it.
+ * yours: a command you sent that's in the chat already, so it has no typed. Orbit's own /compact has neither.
  */
-export type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean; typed?: string; shell?: string; plan?: string; closed?: boolean };
+export type Queued = { text?: string; thread?: string; images?: Image[]; command?: boolean; typed?: string; shell?: string; plan?: string; closed?: boolean; yours?: boolean };
 /** helper: the record of the helper it tells the outcome of. quiet: it goes with the next turn that has something else to say, and never starts one. */
 export type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string; quiet?: boolean };
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */

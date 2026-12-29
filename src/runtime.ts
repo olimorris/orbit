@@ -17,7 +17,7 @@ import { wrapSession } from "./tasks/live.ts";
 import { Reload } from "./tasks/reload.ts";
 import { Helpers } from "./helpers/helpers.ts";
 import { chatCommands } from "./orchestrator/commands.ts";
-import { Conversation } from "./orchestrator/conversation.ts";
+import { Conversation, type OnHeld } from "./orchestrator/conversation.ts";
 import { userMessages, type Routed } from "./orchestrator/messages.ts";
 import { modelCommands } from "./orchestrator/models.ts";
 import { haltRefusal } from "./halt/state.ts";
@@ -481,8 +481,8 @@ export async function startRuntime(opts: {
      */
     /** Whether a reply in the task's thread goes to its worker, which takes it at once. Ask before userReply: recording the reply closes an open question. */
     toWorker: messages.toWorker,
-    async userReply(taskId: string, text: string, images?: Image[]): Promise<Routed> {
-      return messages.reply(taskId, text, () => recordReply(model, taskId, text), images);
+    async userReply(taskId: string, text: string, images?: Image[], onHeld?: OnHeld): Promise<Routed> {
+      return messages.reply(taskId, text, () => recordReply(model, taskId, text), images, onHeld);
     },
     /**
      * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Orbit

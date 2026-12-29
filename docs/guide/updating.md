@@ -36,7 +36,9 @@ If the new code can't start, Orbit prints the error and your agents stay alive. 
 
 `/restart` starts all of Orbit again in the same terminal. It waits for running turns to end, and nothing new starts meanwhile. The chat says how many it's waiting for, such as `Restarting once 2 agents finish their turns. Nothing new starts.`
 
-While it waits, the orchestrator takes no messages. Type `/restart cancel` to stop waiting and carry on.
+You can keep typing while it waits. What you send in the chat shows in grey above the input, and the orchestrator gets it once Orbit is back. It answers a reply in a task's thread then too.
+
+Type `/restart cancel` to stop waiting and carry on. The orchestrator gets what you sent straight away.
 
 Afterwards, tasks carry on from the stage they were at, and your conversation comes back. If the orchestrator can't pick it up again, the chat says so and it starts a fresh one.
 

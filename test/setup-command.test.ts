@@ -11,6 +11,7 @@ import { serve } from "../src/commands/serve.ts";
 import { savePendingChange } from "../src/config/change.ts";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
+import { supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
 setDefaultTimeout(30_000);
@@ -162,6 +163,45 @@ test("with no orbit init, git doesn't list config.json after /setup and a yes to
   expect(existsSync(join(dir, ".orbit/config.json"))).toBe(true);
   expect(await $`git status --porcelain -uall`.cwd(dir).text()).toBe("");
 });
+
+for (const ends of ["restart", "cancel"] as const) {
+  test(`/setup sent while a restart waits shows in grey, and its guidance goes after a ${ends}`, async () => {
+    const [dir, home] = [await repo(), await temp()];
+    const open = async (sup: ReturnType<typeof supervisor>) => {
+      const r = await startRuntime({ cwd: dir, demo: false, home, supervisor: sup.client });
+      running.push(r);
+      await r.ready;
+      return r;
+    };
+    let sup = supervisor([], [], { id: "acp-1" });
+    let r = await open(sup);
+    void r.say("one");
+    await until(() => sup.prompts.length === 1);
+    const asked = r.restart();
+    if (!("done" in asked)) throw new Error("expected a wait");
+    void r.say("/setup");
+    void r.say("two");
+    expect(r.model.state.queued).toEqual(["/setup", "two"]);
+    expect(r.model.state.items.filter((i) => i.kind === "you")).toHaveLength(1);
+    if (ends === "cancel") r.cancelRestart();
+    sup.end();
+    if (ends === "restart") {
+      expect(await asked.done).toBe(true);
+      r.stop();
+      running.splice(0);
+      sup = supervisor([], [], { id: "acp-1" });
+      r = await open(sup);
+    }
+    const n = ends === "restart" ? 1 : 2;
+    await until(() => sup.prompts.length === n);
+    expect(sup.prompts[n - 1]).toContain(opening);
+    sup.end();
+    await until(() => sup.prompts.length === n + 1);
+    sup.end();
+    await r.idle();
+    expect(r.model.state.items.flatMap((i) => (i.kind === "you" ? [i.text] : []))).toEqual(["one", "/setup", "two"]);
+  });
+}
 
 test("orbit say \"/setup\" starts the same turn", async () => {
   const dir = await repo();

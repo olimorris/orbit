@@ -495,3 +495,60 @@ test("orbit reload while a restart waits refuses, and orbit restart --cancel aft
   await s.stopped;
   expect(s.restarted()).toBe(true);
 });
+
+/** Serves with an orchestrator whose turns end only when told to, answering "answer N". */
+async function answering(agent: StartAgent = hangs) {
+  const dir = await tempRepo();
+  const prompts: string[] = [];
+  const ends: (() => void)[] = [];
+  const orchestrator: StartAgent = async (o) => ({
+    prompt(text: string) { const n = prompts.push(text); return new Promise<void>((r) => ends.push(() => { o.onEvent({ kind: "text", text: `answer ${n}` }); r(); })); },
+    async cancel() {}, close() {},
+  });
+  const s = await serve(dir, { agents: { start: agent, orchestrator } });
+  running.push(s);
+  return { dir, s, prompts, ends };
+}
+const HELD_SAY = { out: "Orbit is waiting to restart. The orchestrator gets your message once it's back. Read the answer then with: orbit chat", code: 0 };
+
+test("while a restart waits, orbit say and orbit reply return at once and say where to read the answer", async () => {
+  const g = gated();
+  const { dir, s, prompts, ends } = await answering(g.agent);
+  await task(s);
+  await until(() => g.ends.length === 1);
+  await new TaskStore(dir).save({ id: "T9", title: "Busy", stage: "merge", status: "needs-you", owned: ["b"] });
+  s.runtime.model.upsertTask({ id: "T9", title: "Busy", stage: "merge", status: "needs-you", owned: ["b"] });
+  await remote(dir, "restart", []);
+
+  expect(await remote(dir, "say", ["hello"])).toEqual(HELD_SAY);
+  expect(JSON.parse((await remote(dir, "say", ["again", "--json"])).out)).toEqual({ reply: null, held: true });
+  expect(await remote(dir, "reply", ["T9", "why?"])).toEqual({ out: HELD_SAY.out.replace("orbit chat", "orbit thread T9"), code: 0 });
+  expect(JSON.parse((await remote(dir, "reply", ["T9", "well?", "--json"])).out)).toMatchObject({ to: "orchestrator", sent: true, reply: null, held: true });
+  expect(s.runtime.model.state.queued).toEqual(["hello\n\nagain"]);
+  expect(prompts).toEqual([]);
+
+  // A cancel sends it with no restart.
+  await remote(dir, "restart", ["--cancel"]);
+  await until(() => prompts.length === 1);
+  expect(prompts[0]).toEndWith("hello\n\nagain");
+  ends[0]!();
+  await until(() => prompts.length === 2);
+  expect((await remote(dir, "chat", [])).out).toContain("you: hello\n\nagain\norchestrator: answer 1");
+});
+
+test("a restart lets the running say print its answer, and one behind it return as held", async () => {
+  const { dir, s, prompts, ends } = await answering();
+  const one = remote(dir, "say", ["one"]);
+  await until(() => prompts.length === 1);
+  const two = remote(dir, "say", ["two"]);
+  await until(() => s.runtime.model.state.queued.length === 1);
+  await remote(dir, "restart", []);
+  // Before the running turn ends.
+  expect(await two).toEqual(HELD_SAY);
+  expect(s.restarted()).toBe(false);
+  ends[0]!();
+  expect(await one).toEqual({ out: "answer 1", code: 0 });
+  await s.stopped;
+  expect(s.restarted()).toBe(true);
+  expect(prompts).toHaveLength(1);
+});

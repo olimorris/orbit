@@ -8,7 +8,7 @@ import type { SessionInfo } from "../supervisor/wire.ts";
 import type { Engine, StartAgent } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
 import type { Reload } from "../tasks/reload.ts";
-import { counted, type TaskStore } from "../tasks/store.ts";
+import { counted, type IdleWake, type TaskStore } from "../tasks/store.ts";
 import type { coalesce } from "../tui/coalesce.ts";
 import type { Model } from "../tui/model.ts";
 import type { News, Queued, Saved, SavedPick } from "./files.ts";
@@ -72,6 +72,11 @@ export type Change = { start(next: NextSession): void };
 /** A restart that waits for running turns, until it's cancelled or commits. */
 export type Restart = { cancel: PromiseWithResolvers<void>; cancelled: boolean; committed: boolean };
 
+/** Called when a waiting restart holds the turn, so its answer comes only after the restart or a cancel. */
+export type OnHeld = () => void;
+/** A turn that hasn't started. failed: why the orchestrator hadn't started when its message was sent. onHeld: one for each message in it that asked. */
+type Sent = { said: Promise<string>; failed?: string; onHeld: OnHeld[] };
+
 const COMPACT = "/compact";
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
@@ -122,8 +127,8 @@ export class Conversation {
   private updates: News[] = [];
   /** The news the starting turn has taken. Saved with the rest until the turn is sent. */
   private taken: News[] = [];
-  /** What each waiting turn resolves to, and why the orchestrator hadn't started when its message was sent. Not saved. */
-  private sent = new WeakMap<Queued, { said: Promise<string>; failed?: string }>();
+  /** What each waiting turn resolves to, and what else is known of it. Not saved. */
+  private sent = new WeakMap<Queued, Sent>();
 
   // The turn in hand
 
@@ -253,10 +258,10 @@ export class Conversation {
 
   /** Whether a message can't be taken, since nothing would send it: the chat is then told. again: what to do once Orbit is back. */
   refusesMessage(again: "Send it" | "Answer"): boolean {
-    // Under a supervisor a reload saves the message, and the next runtime sends it.
-    const how = this.reloading && !this.o.supervisor ? "reloading" : this.restart ? "restarting" : undefined;
-    if (how) this.note(`Orbit is ${how}, so the orchestrator didn't get that. ${again} again once it's back.`);
-    return !!how;
+    // Under a supervisor a reload saves the message, and the next runtime sends it. A restart that waits queues it.
+    if (!this.reloading || this.o.supervisor) return false;
+    this.note(`Orbit is reloading, so the orchestrator didn't get that. ${again} again once it's back.`);
+    return true;
   }
 
   /** Whether the plan question can't be dismissed, since nothing would tell the next orchestrator: the chat is then told. */
@@ -269,22 +274,22 @@ export class Conversation {
   // What the user sent. Each resolves to what the orchestrator said, when its turn ends.
 
   /**
-   * A message in the chat. Sent while the orchestrator isn't idle, it's a queued message: it waits above the input, later
-   * ones join it, and it goes in the chat when its turn starts. command: it's one of the agent's slash commands.
-   * plan: the plan question it leaves open.
+   * A message in the chat. Sent while the orchestrator isn't idle or a restart waits, it's a queued message: it waits
+   * above the input, later ones join it, and it goes in the chat when its turn starts. command: it's one of the agent's
+   * slash commands. plan: the plan question it leaves open.
    */
-  say(text: string, { images, command, plan }: { images?: Image[]; command?: boolean; plan?: string } = {}): Promise<string> {
+  say(text: string, { images, command, plan, onHeld }: { images?: Image[]; command?: boolean; plan?: string; onHeld?: OnHeld } = {}): Promise<string> {
     const { model, chunks } = this.o;
-    const held = !this.isIdle();
+    const held = !this.isIdle() || !!this.restart;
     if (!held) { chunks.flush(); model.say(text); }
-    this.setBusy(true);
+    this.busyWithYours();
     const typed = held ? { typed: text } : {};
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
-    if (command) { this.closeQueued(); return this.turn({ text, images, command, ...typed }); }
+    if (command) { this.closeQueued(); return this.turn({ text, images, command, ...(held ? typed : { yours: true }) }, onHeld); }
     const shell = model.takeShell();
     // It joins the last queued message, unless something else was sent from the chat after that.
     const joins = held ? this.waiting.findLast((q) => q.typed !== undefined && !q.command && !q.closed) : undefined;
-    if (!joins) return this.turn({ text: messagePrompt(text, shell, plan), images, ...typed, ...(held && shell ? { shell } : {}), ...(held && plan ? { plan } : {}) });
+    if (!joins) return this.turn({ text: messagePrompt(text, shell, plan), images, ...typed, ...(held && shell ? { shell } : {}), ...(held && plan ? { plan } : {}) }, onHeld);
     joins.typed += "\n\n" + text;
     if (shell) joins.shell = joins.shell ? joins.shell + "\n\n" + shell : shell;
     // As it is now: one closed since the first message has no note.
@@ -293,23 +298,27 @@ export class Conversation {
     if (images?.length) joins.images = [...(joins.images ?? []), ...images];
     const entry = this.sent.get(joins)!;
     entry.failed ??= this.startError;
+    if (onHeld) { if (this.restart) onHeld(); else entry.onHeld.push(onHeld); }
     this.save();
     this.showQueued();
     log("engine", "queued_message_joined", { chars: text.length });
     return entry.said;
   }
 
-  /** A plan answer or /setup, which the chat shows already. prompt: what the orchestrator gets for it. */
-  shown(prompt: string, { images, plan }: { images?: Image[]; plan?: string } = {}): Promise<string> {
-    this.setBusy(true);
+  /**
+   * A plan answer or /setup. prompt: what the orchestrator gets for it. typed: what you sent, when the chat doesn't show
+   * it because a restart waits. It's then a queued message that no later one joins.
+   */
+  answer(prompt: string, { images, plan, typed, onHeld }: { images?: Image[]; plan?: string; typed?: string; onHeld?: OnHeld } = {}): Promise<string> {
+    this.busyWithYours();
     this.closeQueued();
-    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell(), plan), images });
+    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell(), plan), images, ...(typed === undefined ? {} : { typed, closed: true }) }, onHeld);
   }
 
   /** A reply in a task's thread, which the orchestrator answers there. */
-  reply(taskId: string, prompt: string, images?: Image[]): Promise<string> {
-    this.setBusy(true);
-    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell()), thread: taskId, images });
+  reply(taskId: string, prompt: string, { images, onHeld }: { images?: Image[]; onHeld?: OnHeld } = {}): Promise<string> {
+    this.busyWithYours();
+    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell()), thread: taskId, images }, onHeld);
   }
 
   /** The user closed the plan question with no answer. It starts no turn: the orchestrator hears in its next one. */
@@ -360,7 +369,9 @@ export class Conversation {
   restartBegins(): Readonly<Restart> | "restarting" | "reloading" {
     if (this.restart) return "restarting";
     if (this.reloading) return "reloading";
-    return (this.restart = { cancel: Promise.withResolvers(), cancelled: false, committed: false });
+    this.restart = { cancel: Promise.withResolvers(), cancelled: false, committed: false };
+    for (const q of this.waiting) for (const held of this.sent.get(q)?.onHeld.splice(0) ?? []) held();
+    return this.restart;
   }
   /** Every turn has ended, so the restart is past cancelling. False when it was cancelled first. */
   restartCommits(restart: Readonly<Restart>): boolean {
@@ -391,6 +402,8 @@ export class Conversation {
   }
 
   private note(text: string, tone?: Parameters<Model["notice"]>[1]) { this.o.chunks.flush(); this.o.model.notice(text, tone); }
+  /** Something from you is on its way. A turn that a restart holds shows no spinner, since nothing is thinking. */
+  private busyWithYours() { if (!this.restart) this.setBusy(true); }
   private setBusy(b: boolean) { this.o.model.setBusy(b); this.checkIdle(); }
   private checkIdle() { if (this.isIdle()) for (const r of this.idlers.splice(0)) r(); }
   private queueNow(): Saved { return { turns: this.waiting, news: [...this.taken, ...this.updates], running: this.running }; }
@@ -407,14 +420,15 @@ export class Conversation {
   }
 
   /** Queues a turn behind the others. With command, its text is one of the agent's slash commands: it goes alone, and news waits for the next turn. */
-  private turn(queued: Queued = {}): Promise<string> {
+  private turn(queued: Queued = {}, onHeld?: OnHeld): Promise<string> {
     this.pending++;
     this.waiting.push(queued);
     this.save();
     if (queued.typed !== undefined) this.showQueued();
     // Read as you send, so a message sent while the orchestrator is still starting gets only the start's own notice.
-    const entry: { said: Promise<string>; failed?: string } = { said: this.queue, failed: queued.text ? this.startError : undefined };
+    const entry: Sent = { said: this.queue, failed: queued.text ? this.startError : undefined, onHeld: onHeld ? [onHeld] : [] };
     this.sent.set(queued, entry);
+    if (this.restart) for (const held of entry.onHeld.splice(0)) held();
     return (entry.said = this.queue = this.queue.then(() => this.run(queued, entry)));
   }
 
@@ -440,14 +454,19 @@ export class Conversation {
   private async run(queued: Queued, entry: { failed?: string }): Promise<string> {
     const { store, engine, inFlight } = this.o;
     const { thread, command = false } = queued;
-    // Counted as a turn while it may run, so a drain waits for it.
-    let end = inFlight.begin("turn");
+    // Counted as a turn while it may run, so a drain waits for it. A restart waits for running turns only, so one it holds isn't counted.
+    let end = () => {};
+    const held = async () => { end(); while (this.restart) await this.restart.cancel.promise; end = inFlight.begin("turn"); };
     try {
       if (this.reloading) return "";
       if (!queued.text && this.updates.every((u) => u.quiet) && !store.idleWake().length) { this.leave(queued); this.save(); return ""; }
+      // Before the session is waited for, so a turn sent while a restart waits doesn't hold it up.
+      if (this.restart) await held(); else end = inFlight.begin("turn");
       const news = command ? [] : this.updates.splice(0);
       this.taken = news;
       await this.starting;
+      // Before anything drops the turn, so a message to an orchestrator that didn't start goes to the next one.
+      if (this.restart) await held();
       if (this.handedOn()) return "";
       if (!this.live) {
         this.leave(queued);
@@ -460,18 +479,19 @@ export class Conversation {
       }
       // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
       if (queued.images?.length && !this.live.images) { this.leave(queued); this.save(); this.refusesImages(queued.images); this.setBusy(false); return ""; }
-      // A restart waits for running turns only, so this one isn't counted while it holds.
-      if (this.restart) {
-        end();
-        await this.restart.cancel.promise;
-        end = inFlight.begin("turn");
+      let idle: IdleWake[] = [];
+      let lines: string[] = [];
+      for (;;) {
+        // Judged as late as it can be, so work that has started since the wake-up was queued counts.
+        idle = command ? [] : await engine.idleNow().catch((e) => { logError("engine", "judge_idle", e); return []; });
+        // The news of what just stopped goes with it, so its own wake-up finds none left.
+        if (idle.length) news.push(...this.updates.splice(0));
+        // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the turn and its news.
+        lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await this.movesOf(u.task) : "")));
+        if (!this.restart) break;
+        // A restart began meanwhile. Both are read again once it's cancelled.
+        await held();
       }
-      // Judged as late as it can be, so work that has started since the wake-up was queued counts.
-      const idle = command ? [] : await engine.idleNow().catch((e) => { logError("engine", "judge_idle", e); return []; });
-      // The news of what just stopped goes with it, so its own wake-up finds none left.
-      if (idle.length) news.push(...this.updates.splice(0));
-      // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the turn and its news.
-      const lines = await Promise.all(news.map(async (u) => "- " + u.text + (u.task ? await this.movesOf(u.task) : "")));
       if (this.handedOn()) return "";
       // From here to the prompt nothing waits, so a reload finds the turn either queued or running.
       // An idle wake-up another prompt has given already, or work has started since.
