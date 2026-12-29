@@ -667,7 +667,24 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1.
 - **`gh` also failed for the two control agents.** Claude Code's own sandbox, which this Mac's user settings turn on, refused `api.github.com`. Inside `srt` that sandbox is off, so there the refusal is `srt`'s. Run by hand outside both, `gh` worked.
 - The URL was `cli/cli/issues/1`, which GitHub sends to a pull request. The site is refused before that matters.
 
-**Not checked:** `gh` with `api.github.com` allowed. `srt`'s README says Go programs such as `gh` can also need `enableWeakerNetworkIsolation`, which opens a way to leak data. Also not checked: a private repo, and the control for spec and design.
+**Not checked:** a private repo, and the control for spec and design.
+
+### Letting a session reach any site
+
+`srt` can do it, but not from its policy file. Run by hand on the same versions, with no agent, in a scratch folder.
+
+| Tried | Result |
+| --- | --- |
+| `"*"` or `"*.com"` in `allowedDomains` | Refused: "Overly broad patterns". The command doesn't run |
+| `SandboxManager.initialize(config, async () => true)`, the ask callback in `srt`'s README | Any site opens. The command line has no option for it, so the test added the callback with `node --import`, before `srt`'s own `cli.js` ran |
+
+With the callback, and only `api.anthropic.com` listed:
+
+- `curl https://example.com` got a 200. Without the callback it got a 403.
+- A write outside the temp folder was still refused, and one inside it landed.
+- `curl http://localhost:22` was still refused. The README says a site name that leads to this machine is refused too, which wasn't run.
+- **`gh issue view` failed on the certificate**, with `x509: OSStatus -26276`. It's a Go program, and those ask macOS's trust service. With `enableWeakerNetworkIsolation` it worked, and found the login in the keychain.
+- With no callback and `api.github.com` listed, `gh` failed on the same certificate error. So listing the site isn't enough for `gh`.
 
 ## Usage limits, agent by agent (T285)
 
