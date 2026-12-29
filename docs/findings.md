@@ -646,6 +646,29 @@ This is from `srt` 0.0.84's README. Nothing here was run.
 
 **Also untested on macOS:** a worker with plugins or its own MCP servers, several sandboxed workers at once, a long build, and clean-up when a worker is stopped. T362 covers clean-up for a reviewer.
 
+## The sandbox runtime around spec, research, design and helper agents (T380, 29 Dec 2026)
+
+### The web and GitHub issues: mostly lost
+
+With the policy reviewers have, all four roles lose web pages and GitHub issues. They keep web search.
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1.
+
+**How it ran.** A throwaway script started one Claude session per role through `startAgent` in `src/acp/session.ts`, with Orbit's hook and policy on. Spec and helper worked in the repo, and research and design in a linked worktree. Each tried each thing once. It didn't go through `orbit serve`. The results are what each agent reported, with the error it got.
+
+| | Spec | Research | Design | Helper | Control, outside `srt` |
+| --- | --- | --- | --- | --- | --- |
+| WebFetch on `example.com`, which isn't listed | **Fail** | **Fail** | **Fail** | **Fail** | Pass, research and helper |
+| WebSearch | Pass | Pass | Pass | Pass | Pass, research and helper |
+| `gh issue view` on a public repo | **Fail** | **Fail** | **Fail** | **Fail** | Pass, run by hand with no agent |
+| WebFetch on a `github.com` issue URL | **Fail** | **Fail** | **Fail** | **Fail** | Pass, research and helper |
+
+- WebFetch fails with `EGRESS_BLOCKED`, and `gh` with `host is not on the allow list` for `api.github.com`.
+- **`gh` also failed for the two control agents.** Claude Code's own sandbox, which this Mac's user settings turn on, refused `api.github.com`. Inside `srt` that sandbox is off, so there the refusal is `srt`'s. Run by hand outside both, `gh` worked.
+- The URL was `cli/cli/issues/1`, which GitHub sends to a pull request. The site is refused before that matters.
+
+**Not checked:** `gh` with `api.github.com` allowed. `srt`'s README says Go programs such as `gh` can also need `enableWeakerNetworkIsolation`, which opens a way to leak data. Also not checked: a private repo, and the control for spec and design.
+
 ## Usage limits, agent by agent (T285)
 
 **Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:

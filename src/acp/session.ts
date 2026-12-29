@@ -6,7 +6,7 @@ import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import { listedNow } from "../config/without-sandbox.ts";
-import { cantHold, checkSandbox, removeSandboxes, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
+import { cantHold, checkSandbox, isSandboxed, removeSandboxes, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { addedSpec, agentCommand, AGENTS, DEFAULT_AGENT, effortOption, isAgent, isNewer, isVersion, roleRefusal, spec, type AddedAgent, type AgentKind, type AgentSpec } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
@@ -688,7 +688,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const spawn = () => Bun.spawn(box?.command ?? command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env: { ...env, ...box?.env } });
   let proc: ReturnType<typeof spawn>;
   try {
-    if (opts.role === "review") {
+    if (isSandboxed(opts.role)) {
       const check = guard.sandbox ? await checkSandbox(env, opts.withoutSandbox ?? listedNow(repoOf(opts.cwd))) : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
       // Nothing else would hold it, so it never starts.
       if (!check.works && guard.onlySandbox) throw new GuardError("reason" in check ? cantHold(agent.label, check) : `${agent.label} can't start: ${check.why}.`);

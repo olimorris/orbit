@@ -17,6 +17,13 @@ import { MARK, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts"
 /** What the sandbox runs on. Tests change it, so none depends on the machine it runs on. */
 export const machine: { platform: string; /** Where node is looked for. Default: the session's own PATH. */ path?: string; /** Orbit's own folder, which srt is found from. Default: the running one. */ root?: string; /** What reads macOS's log. */ log?: string } = { platform: process.platform };
 
+/**
+ * The session roles that run inside the sandbox: every one that only reads. `report` is a report step in `orbit run`. Workers
+ * (`implement`) and the orchestrator aren't here yet.
+ */
+const SANDBOXED_ROLES = new Set(["spec", "research", "design", "report", "helper", "review"]);
+export const isSandboxed = (role?: string) => role !== undefined && SANDBOXED_ROLES.has(role);
+
 const SRT = "@anthropic-ai/sandbox-runtime";
 
 /** How long one run of the check may take. */
