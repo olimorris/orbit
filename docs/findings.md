@@ -10,7 +10,7 @@ Don't read it whole. List the headings with `grep -n '^#' docs/findings.md`, or 
 - Every session loads the user's own settings too, including their hooks. A SessionStart hook that acts on "this terminal tab" (like Rex's session naming) would act on Orbit's tab, so workers and reviewers run without terminal identity env vars (`headlessEnv` in `src/acp/session.ts`).
 - The package exports only its library. Run `node_modules/.bin/claude-agent-acp`, not a path inside `dist/`.
 - Sessions start in `auto` permission mode.
-- `usage_update` carries the context size, not tokens spent, so budgets don't use it. The reply to a prompt carries `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) in the unstable schema, and Orbit reads that per turn. Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Orbit counts input + cache write + output (thought as output) and keeps cache reads apart.
+- `usage_update` carries the context size, not tokens spent, so budgets don't use it. Tokens spent come in `token_usage` updates, one per model call (see "Token counts since SDK 2.16 (T363)"). Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Orbit counts input + cache write + output (thought as output) and keeps cache reads apart.
 - A usage limit can come back as a normal reply or as an error, so Orbit looks for both. See "Usage limits, agent by agent (T285)".
 
 ## ACP v2: prompts, turn ends, config options and permission requests
@@ -19,7 +19,7 @@ Checked live in December 2026 against claude-agent-acp 0.114.0 and codex-acp 2.1
 
 - `initialize` with `protocolVersion: 2` works on both. The request has `info` (not `clientInfo`) and `capabilities`. The response has `info` and `capabilities.session`.
 - `session/prompt` returns at once with `{ messageId }`. The turn's progress is `session/update` `state_update`: `running`, then `idle` with `stopReason` and `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Codex's idle had no `stopReason`, so Orbit reads it as `end_turn`. User messages echo as `user_message` (Claude) or `user_message_chunk` (Codex).
-- Idle's `usage` is an unstable field. With the stable `experimental/v2` import the SDK drops it without a word, and no tokens arrive. Use `experimental/v2/unstable`.
+- Token counts are an unstable part of ACP. With the stable `experimental/v2` import the SDK drops them without a word. Use `experimental/v2/unstable`. How they arrive changed: see "Token counts since SDK 2.16 (T363)".
 - An idle snapshot can repeat, and Codex sends `running` when the session starts, before any prompt. Orbit ends a turn at an idle only when something happened since the last one (a state change, a user message echo, text or a tool update), so a repeated snapshot doesn't end the next turn early or count tokens twice.
 - Claude echoes the prompt as a `user_message` update with a `messageId` (a UUID), before the reply to `session/prompt` comes back. A turn ends at the first idle after that echo. An idle before it belongs to an older turn. An idle with `stopReason: "error"` ends the turn at once, even with no update before it.
 - Codex isn't confirmed to echo the message. `echoesPrompt` in `session.ts` is false for it, so its turn ends at the first idle after the prompt is accepted, as before. Turn it on once a live Codex run shows the echo.
@@ -32,6 +32,16 @@ Checked live in December 2026 against claude-agent-acp 0.114.0 and codex-acp 2.1
 - A permission request has `title`, `subject` and `options`: no `toolCall`. `subject` is `{ type: "tool_call", toolCall }` or `{ type: "command", command, cwd }`. A tool call arrives only as `tool_call_update` upserts (the first for an ID has the title, later ones may have none), not `tool_call`. Both adapters ran an `echo` without a permission request, in their default modes.
 - Claude (`mode` `auto`) and Codex (`mode` `agent`) both expose their permission mode as a config option too. Orbit sets Codex's (see "codex-acp") and leaves Claude's alone.
 - Claude advertises `capabilities.session.mcp` with both `http` and `stdio`. In v2 each is an object, and `{}` means supported, like `prompt.image`. `session.ts` refuses to start an agent that lacks the transport an MCP server needs. A fake agent must send `{}`, not `true`.
+
+### Token counts since SDK 2.16 (T363)
+
+Read from the code of SDK 2.16.1, claude-agent-acp 0.120.1 and codex-acp 2.18.0, on 29 Dec 2026. Antigravity's part was checked live on `agy` 1.6.4.
+
+- **The SDK removed `usage` from the v1 prompt reply and the v2 idle, even in the unstable imports.** It drops the field without an error, so an upgrade alone makes Orbit count no tokens and budgets never stop anything. Only the type check and `test/session.test.ts` show it.
+- **A v2 agent sends a `token_usage` update for each model call.** `session.ts` adds them up and reports them once, at the idle. One that arrives between turns is reported at once.
+- **The counts nest differently.** In `token_usage`, `inputTokens` includes the cached reads and writes. In the old `usage` it didn't. Orbit takes them off, or cache reads would count against budgets.
+- **Antigravity still sends the old `usage` on its reply**, even when the client asks for `token_usage` (`clientCapabilities.session.tokenUsage`). `keepUsage` in `session.ts` copies it into the reply's `_meta`, which the SDK keeps. Orbit doesn't ask a v1 agent for `token_usage`, so nothing is counted twice.
+- **A subagent's calls can come under its own session ID**, which Orbit doesn't read. No Claude role has the sub-agent tool. Codex wasn't checked.
 
 ## Resuming sessions after a restart (T200)
 

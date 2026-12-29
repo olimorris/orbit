@@ -19,7 +19,7 @@ export type AgentSpec = {
   label: string;
   /** The command that starts the agent's ACP server. A packaged adapter's first word is its bin name: `agentCommand` swaps in the newest copy. */
   command: string[];
-  /** The npm package of the adapter. Pinned exactly in package.json: the bundled copy, and the last resort. Orbit installs newer versions itself and runs the newest copy there is (ADR 0064). None: the command comes from PATH. */
+  /** The npm package of the adapter. package.json gives its minimum version, with no upper limit, so a new install gets the newest one as the bundled copy (ADR 0065). Orbit installs newer versions itself and runs the newest copy there is (ADR 0064). None: the command comes from PATH. */
   package?: string;
   guard: Guard;
   /** The ACP protocol version the agent speaks. Default 2. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). */

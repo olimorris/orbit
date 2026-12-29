@@ -49,9 +49,9 @@ Add the agent's name to the `login` type in `src/acp/agents.ts`, and its check t
 
 `checkAgent` in `src/acp/capability.ts` is what doctor calls per agent: the login, the adapter, and per role whether the guard and offered options fit. Add tests in `test/doctor.test.ts` for a role that passes and one that fails with a fix line.
 
-## Pin or PATH
+## Minimum version or PATH
 
-With a `package`, pin it exactly in `package.json` (`bun add --exact`). The pinned copy is the last resort. Orbit looks up the package's `latest` version on npm, installs a newer one in `~/.config/orbit/adapters/`, and uses it once it has opened an ACP session. Each session runs the highest version among the copy on PATH, Orbit's own and the bundled one (ADR 0064). The adapter must print its version for `--version`, or a PATH copy behind a shim never runs. Doctor says which copy runs. It fails when that's the bundled one and it isn't the pinned version. Without a `package`, the command comes from PATH and doctor reports `--version`, with no pin.
+With a `package`, add it to `package.json` with a minimum version and no upper limit, such as `bun add "<package>@>=1.2.3"`. Use the version you tested. Don't use an exact version or a caret, because then a new install can miss the newest one (ADR 0065). The bundled copy is the last resort. Orbit looks up the package's `latest` version on npm, installs a newer one in `~/.config/orbit/adapters/`, and uses it once it has opened an ACP session. Each session runs the highest version among the copy on PATH, Orbit's own and the bundled one (ADR 0064). The adapter must print its version for `--version`, or a PATH copy behind a shim never runs. Doctor says which copy runs. It fails when that's the bundled one and it's older than the minimum. Without a `package`, the command comes from PATH and doctor reports `--version`, with no minimum.
 
 ## ACP v1
 
