@@ -1,4 +1,4 @@
-// The sandbox around a reviewer (ADR 0068), with a fake srt: nothing here needs macOS or a real one.
+// The sandbox around a reviewer (ADR 0069), with a fake srt: nothing here needs macOS or a real one.
 import { afterAll, afterEach, expect, onTestFinished, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";

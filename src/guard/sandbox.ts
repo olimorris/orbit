@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Lock, SandboxNeeds } from "./guard.ts";
 
 /**
- * Anthropic's sandbox runtime (`srt`) around a reviewer (ADR 0068). It's optional and macOS only. The operating system then
+ * Anthropic's sandbox runtime (`srt`) around a reviewer (ADR 0069). It's optional and macOS only. The operating system then
  * stops the reviewer's writes and requests, whatever its own lock does. What an agent needs inside it is data on its guard.
  */
 

@@ -17,7 +17,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import { CRITERION_ID, diffId, NOTE_KEYS, PICK_KEYS, proseSections, rowId, specRows, walkRows, type Mark, type Row } from "./comment.ts";
 import { DiffBlock, DiffLine } from "./diff.tsx";
-import { isQuestion, resultLabel, skillsGiven } from "../tasks/thread.ts";
+import { isQuestion, resultLabel, sentBack, skillsGiven, type Happened } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
@@ -48,8 +48,8 @@ type ThreadEntry =
   | { kind: "worker"; text: string }
   /** held: why the PR is held, listed under it. */
   | ({ kind: "stage"; stage: Stage; at: number; held?: string[] } & StageSays)
-  /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. A model you changed stays too. */
-  | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean }
+  /** keep: quiet shows it even with an ask open, as a lifecycle switch is part of what you're asked. A model you changed stays too. model: it's that line. */
+  | { kind: "answered"; answer: Answer["kind"]; text: string; at: number; keep?: boolean; model?: boolean }
   | { kind: "new" }
   /** How a stage ended without moving on: "Merged by Orbit, as you approved." or a drop. */
   | { kind: "outcome"; text: string; at: number; dropped: boolean; /** How a finished task got here. Only its last outcome has it. */ path?: TaskPath }
@@ -133,14 +133,19 @@ export type SpecItem = {
   waiting?: boolean;
 };
 
-/** How the orchestrator's send-back starts, as the answer to the message it settled. */
+// How the sentences start in threads saved before an event said what happened. Only `fromWords` reads them. Don't reword them.
+/** The orchestrator's send-back, as the answer to the message it settled. */
 const SENT_BACK = "the orchestrator sent back: ";
 /** The same answer to a send-back decided for you: its note is in the `Decided for you` line instead. */
 const SENT_BACK_FOR_YOU = "the orchestrator sent it back to its worker";
-/** How the line for a send-back decided for you starts, before its note. */
+/** A send-back decided for you, before its note. */
 const DECIDED_SENT_BACK = "Decided for you: Sent it back to the worker with the note: ";
-/** How Orbit's own send-back starts, for a failed check or the review bot. */
+/** Orbit's own send-back, for a failed check or the review bot. */
 const ORBIT_SENT_BACK = "Sent back to the worker: ";
+/** Anything else the orchestrator decided for you. */
+const DECIDED = "Decided for you: ";
+/** A worker or reviewer's changed model. */
+const MODEL_CHANGED = "Model changed: ";
 
 /** One stage of the path. passed: a review's verdict, left out when none was saved. */
 export type PathStep = { stage: Stage; passed?: boolean };
@@ -152,13 +157,35 @@ type ResultEvent = Extract<ThreadEvent, { kind: "result" }>;
 const isReview = (e: ThreadEvent): e is ResultEvent => e.kind === "result" && e.role === "review";
 const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
 
-/** What a send-back said: the first line after its prefix. Undefined for any other event. */
+/** What a move, or an answer that dealt with a message, says happened. Undefined for any other event. */
+function happened(e: ThreadEvent): Happened | undefined {
+  if (e.kind === "move") return e.what ? e : fromWords(e);
+  if (e.kind === "answer" && e.answer.kind === "handled") return e.answer.what ? e.answer : fromWords(e);
+  return undefined;
+}
+
+/** What happened, worked out from the sentence of an event saved without it. Nothing else may read a sentence for this. */
+function fromWords(e: Extract<ThreadEvent, { kind: "move" | "answer" }>): Happened | undefined {
+  if (e.kind === "answer") {
+    const { text } = e.answer;
+    return text.startsWith(SENT_BACK) ? sentBack(text.slice(SENT_BACK.length)) : text === SENT_BACK_FOR_YOU ? sentBack() : undefined;
+  }
+  const { text } = e;
+  if (text.startsWith("Moved to ")) return { what: "stage" };
+  const end = /^(Done|Dropped)(?:: (.*))?$/s.exec(text);
+  if (end) return { what: "ended", outcome: end[1] === "Done" ? "done" : "dropped", ...(end[2] ? { note: end[2] } : {}) };
+  if (text.startsWith(ORBIT_SENT_BACK)) return sentBack(text.slice(ORBIT_SENT_BACK.length));
+  if (text.startsWith(DECIDED_SENT_BACK)) return sentBack(noteOnce(text.slice(DECIDED_SENT_BACK.length).trim()));
+  if (text.startsWith(DECIDED)) return { what: "decided" };
+  if (text.startsWith(MODEL_CHANGED)) return { what: "model" };
+  if (/^Switched to \S+$/.test(text)) return { what: "lifecycle" };
+  return { what: "note" };
+}
+
+/** Why a send-back sent the task back, when its event says. Undefined for any other event. */
 function sentBackWords(e: ThreadEvent): string | undefined {
-  const text = e.kind === "move" ? e.text : e.kind === "answer" && e.answer.kind === "handled" ? e.answer.text : "";
-  const prefix = (e.kind === "move" ? [ORBIT_SENT_BACK, DECIDED_SENT_BACK] : [SENT_BACK]).find((p) => text.startsWith(p));
-  if (!prefix) return undefined;
-  const said = text.slice(prefix.length).trim();
-  return (prefix === DECIDED_SENT_BACK ? noteOnce(said) : said).split("\n")[0]!.trim() || undefined;
+  const h = happened(e);
+  return h?.what === "sent-back" ? h.note : undefined;
 }
 
 /** A decided send-back's note. Older threads saved it twice, the second time as its own reason. */
@@ -185,7 +212,7 @@ export function pathOf(events: ThreadEvent[], rounds: Map<ThreadEvent, number>, 
   const visits: Visit[] = [{ stage: "spec", from: 0, events: [] }];
   events.forEach((e, i) => {
     const last = visits.at(-1)!;
-    if (e.kind === "move" && e.text.startsWith("Moved to ") && e.stage !== last.stage) visits.push({ stage: e.stage, from: i, events: [] });
+    if (e.kind === "move" && happened(e)?.what === "stage" && e.stage !== last.stage) visits.push({ stage: e.stage, from: i, events: [] });
     else last.events.push(e);
   });
   const kind = (v?: Visit) => v && kindOf(task, v.stage);
@@ -297,6 +324,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   };
   const over = () => { if (question?.who) question.over = true; };
   for (const [n, e] of events.entries()) {
+    const h = happened(e);
     if (n === askMoved) add(e.at, { kind: "ask", id: open!.id, full: !quiet });
     if (startsSpec(e, section)) enter(e, "spec");
     if (e.kind === "brief") add(e.at, { kind: "brief", text: e.text, at: e.at, ...(e.skills?.length ? { skills: skillsGiven(e.skills) } : {}) });
@@ -306,7 +334,7 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
       if (a.kind === "reply") say(e.at, "you", a.text);
       else if (lastAnswer.get(e.id) === e) {
         const line: ThreadItem = { kind: "answered", answer: a.kind, at: e.at, text: a.kind === "handled" ? a.text.replace(/^./, (c) => c.toUpperCase()) : "You " + answerWords(a.text, e.id) };
-        if (a.kind === "handled" && (a.text.startsWith(SENT_BACK) || a.text === SENT_BACK_FOR_YOU)) question?.sentBack.push(line);
+        if (h?.what === "sent-back") question?.sentBack.push(line);
         add(e.at, line);
       }
     }
@@ -320,20 +348,19 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
     }
     else if (e.kind === "result") add(e.at, { kind: "result", label: resultLabel(e), text: e.text, at: e.at, ...(e.role === "review" ? { review: { who: e.reviewer ?? "reviewer", verdict: e.verdict ?? "", risk: e.risk ?? "", round: roundOf(e) } } : {}) }, ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })));
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
-    else if (e.kind === "move" && (/^Switched to \S+$/.test(e.text) || e.text.startsWith(MODEL_CHANGED))) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true });
+    else if (e.kind === "move" && (h?.what === "lifecycle" || h?.what === "model")) add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at, keep: true, ...(h.what === "model" ? { model: true } : {}) });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move") {
       if (e.stage !== section) enter(e, e.stage);
       // A task dropped at spec has no move before its end, so the end can bring the heading too.
-      const end = /^(Done|Dropped)(: (.*))?$/s.exec(e.text.trim());
-      if (end) {
-        const text = (end[3] ?? end[1]!).replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
+      if (h?.what === "ended") {
+        const text = (h.note?.trim() || (h.outcome === "done" ? "Done" : "Dropped")).replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
         // A message closed with the outcome's own words (a merge outside Orbit) would say it twice.
         for (const x of out.filter((x) => x.kind === "answered" && x.answer === "handled" && x.text === text)) out.splice(out.indexOf(x), 1);
-        add(e.at, { kind: "outcome", at: e.at, dropped: end[1] === "Dropped", text });
+        add(e.at, { kind: "outcome", at: e.at, dropped: h.outcome === "dropped", text });
       }
     }
-    if (e.kind === "result" || (e.kind === "move" && /^(Done|Dropped)(: |$)/.test(e.text))) over();
+    if (e.kind === "result" || h?.what === "ended") over();
   }
   if (newest && moved.has(newest)) newest.tail = true;
   if (task?.status === "done" || task?.status === "dropped") {
@@ -376,15 +403,12 @@ function buildItems(events: ThreadEvent[], messages: Message[], feed: Feed[], si
   return shown.filter((i, n) => holds(i) || (n >= start && (i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i))));
 }
 
-/** How the engine's line about a changed worker or reviewer starts. */
-const MODEL_CHANGED = "Model changed: ";
-
 /** What an answered message was, from its ID: T3-spec-a is a spec. */
 /**
  * A `move` event that isn't a stage change: the engine's notes (a push warning, say) come in as moves tagged "build". Only
- * "Moved to <stage>", "Done" and "Dropped" are stage headings. A note is a line of its own, and never starts a round.
+ * a stage change and a task's end are stage headings. A note is a line of its own, and never starts a round.
  */
-export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !/^(Moved to |(Done|Dropped)(: |$))/.test(e.text);
+export const isNote = (e: ThreadEvent): boolean => e.kind === "move" && !["stage", "ended"].includes(happened(e)!.what);
 
 /** Whether an event starts a visit to spec that no move was saved for: a brief, or a note or spec at the top of a thread that has none. */
 const startsSpec = (e: ThreadEvent, section?: Stage) =>
@@ -1075,9 +1099,9 @@ function Entry(props: { item: ThreadItem; model: Model; taskId: string; last: bo
       </Match>
       <Match when={props.item.kind === "answered" && props.item}>
         {(it) => {
-          const a = () => it() as { answer: Answer["kind"]; text: string; at: number };
+          const a = () => it() as { answer: Answer["kind"]; text: string; at: number; model?: boolean };
           // Its end says when the change takes over, so this one wraps where the others are cut.
-          if (a().text.startsWith(MODEL_CHANGED)) return (
+          if (a().model) return (
             <box flexDirection="row">
               <text fg={answerColour(a().answer)} wrapMode="none" flexShrink={0}>{answerMark(a().answer) + " "}</text>
               <text fg={colour.text} wrapMode="word" width={Math.max(1, props.width - iconWidth(answerMark(a().answer)) - 1)}>

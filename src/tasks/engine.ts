@@ -27,7 +27,7 @@ import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import { buildStageAt, lifecycleOf, refName, reviewerKey, reviewerSeats, spent, workerKey, workerMessagesSection, type IdleWake, type Limited, type Running, type Task, type TaskStore, type WorkerMessage } from "./store.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
-import { type Actions, type Choice, type Message, type PlanQuestion } from "./thread.ts";
+import { sentBack, type Actions, type Choice, type Happened, type Message, type PlanQuestion, type SentBack } from "./thread.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { changedSource, SOURCE, syncBase, type Kept, type SkipReason } from "../merge/sync.ts";
 import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
@@ -79,8 +79,8 @@ export type Listener = {
   card(c: Card): void;
   /** The brief the orchestrator gave a new task, the first thing in its thread, with the skills it gave the task. */
   brief?(taskId: string, text: string, skills?: TaskSkill[]): void;
-  /** A line in a task's thread, such as a round that escalated to a stronger agent. stage is the task's stage now. */
-  thread?(taskId: string, text: string, stage: Stage): void;
+  /** A line in a task's thread, such as a round that escalated to a stronger agent. stage is the task's stage now. what is what happened, a plain note when left out. */
+  thread?(taskId: string, text: string, stage: Stage, what?: Happened): void;
   /** A stage agent's hand-in or progress line, for its task's thread. */
   report?(taskId: string, event: StageEvent): void;
   /** The worker's answer to the user's message (hands-on), for the task's thread. The hook shows it and saves it. With none, the engine only saves it. */
@@ -97,8 +97,9 @@ export type Listener = {
   /**
    * The orchestrator or Orbit dealt with a task, so anything waiting on you about it is answered. The orchestrator did,
    * unless `by` says Orbit. `text` goes in the thread. The chat says `chat` instead, or nothing when a notice already does.
+   * `what` marks a send-back.
    */
-  answered?(taskId: string, text: string, by?: "orbit", chat?: string | false): void;
+  answered?(taskId: string, text: string, by?: "orbit", chat?: string | false, what?: SentBack): void;
   /**
    * Something the orchestrator should know. With wake, Orbit starts a turn so it hears now, like after a task
    * stops: blocked or waiting on the user. Without, it hears at the start of its next turn, like after one ends. taskId is
@@ -192,7 +193,7 @@ const unclearable = (e: unknown) => e instanceof BudgetError || e instanceof Set
 
 export { MAX_ROUNDS };
 
-/** How a thread line about a pick starts. The thread keeps such a line in its quiet view. */
+/** How a thread line about a pick starts. */
 const MODEL_CHANGED = "Model changed: ";
 /** How long a live session gets to take a new model or effort. */
 const SWITCH_MS = 20_000;
@@ -859,7 +860,7 @@ export class Engine {
       log("engine", "lifecycle_switched", { from: found.lifecycleName, to: name }, id);
       await this.store.event(id, { type: "lifecycle", from: found.lifecycleName, to: name });
       this.on.answered?.(id, "Withdrawn: the lifecycle changed", "orbit");
-      this.threadLine(task, `Switched to ${name}`);
+      this.threadLine(task, `Switched to ${name}`, { what: "lifecycle" });
       this.on.update?.(`The user switched ${id} to the ${name} lifecycle.`, false, id);
       const message = `Switched ${id} to ${name}. ${halted ? "Its spec is drafted again when the halt is lifted." : "The spec agent is drafting its spec again."}`;
       this.on.notice(message);
@@ -1304,7 +1305,7 @@ export class Engine {
     if (delegated) await this.recordDecided(task, "send_back", `Sent it back to the worker with the note: ${note.trim()}`, note);
     // The queue's notice tells the chat. The note is for the worker, so only the thread has it, once: a delegated
     // decision's own line has it already.
-    this.on.answered?.(id, delegated ? "sent it back to its worker" : "sent back: " + note, undefined, false);
+    this.on.answered?.(id, delegated ? "sent it back to its worker" : "sent back: " + note, undefined, false, sentBack(delegated ? undefined : note));
     this.forgetRetries(id);
     this.oweNote(id, note);
     await this.oweRebase(task);
@@ -1380,7 +1381,8 @@ export class Engine {
     const note = `The PR's required ${checks.length > 1 ? "checks" : "check"} ${names} failed, and failed again after a rerun. Fix what they report, then finish with submit_build.\n\n${output}`;
     await this.change(task, { checkSentBack: true, gate: undefined });
     log("engine", "check_send_back", { pr: task.pr, checks }, task.id);
-    this.threadLine(task, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
+    const why = `${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.`;
+    this.threadLine(task, `Sent back to the worker: ${why}\n\n${trim(output, 1500)}`, sentBack(why));
     await this.choice(task, "send_back", note, { by: "orbit", checks });
     this.forgetRetries(task.id);
     // The work got as far as its PR, so an earlier wait for a usage limit is over with.
@@ -1401,7 +1403,8 @@ export class Engine {
     const note = botPrompt(bot, comments);
     const round = `round ${sent.length} of ${bot.rounds}`;
     log("engine", "bot_send_back", { pr: task.pr, check: bot.check, head, round: sent.length, of: bot.rounds, comments: comments.length }, task.id);
-    this.threadLine(task, `Sent back to the worker: the review bot's check ${bot.check} failed, ${round}.\n\n${trim(commentsText(comments), 1500)}`);
+    const why = `the review bot's check ${bot.check} failed, ${round}.`;
+    this.threadLine(task, `Sent back to the worker: ${why}\n\n${trim(commentsText(comments), 1500)}`, sentBack(why));
     await this.choice(task, "send_back", note, { by: "orbit", checks: [bot.check] });
     this.forgetRetries(task.id);
     // The work got as far as its PR, so an earlier wait for a usage limit is over with.
@@ -1516,13 +1519,13 @@ export class Engine {
     // A send-back's reason is its note, which the decision already has.
     const line = `Decided for you: ${decision}${why && move !== "send_back" ? `. Reason: ${why}` : ""}`;
     await this.store.event(task.id, { type: "decided", move, decision, reason: why });
-    this.threadLine(task, line);
+    this.threadLine(task, line, move === "send_back" ? sentBack(why) : { what: "decided" });
     if (chat) this.on.notice(chat);
   }
 
-  /** A line in the task's thread, under the stage it's at. */
-  private threadLine(task: Task, text: string) {
-    this.on.thread?.(task.id, text, task.stage);
+  /** A line in the task's thread, under the stage it's at. what: left out for a plain note. */
+  private threadLine(task: Task, text: string, what?: Happened) {
+    this.on.thread?.(task.id, text, task.stage, what);
   }
 
   /** Records one of the orchestrator's choices on a task, in its events. */
@@ -2386,7 +2389,7 @@ export class Engine {
     // Read again at once: the task's own flow may have saved it since.
     const saved = this.store.current(id) ?? task;
     this.on.task(saved);
-    this.threadLine(saved, text);
+    this.threadLine(saved, text, { what: "model" });
     this.on.update?.(`The user changed a model on ${id}. ${text}`, false, id);
     if (saved.limited) await this.waitAgain(id);
     return text;

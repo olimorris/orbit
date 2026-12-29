@@ -177,7 +177,7 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
-**The sandbox** goes around the lock, for a reviewer only ([ADR 0068](adr/0068-run-reviewers-inside-the-sandbox-where-its-installed.md)). `src/guard/sandbox.ts` has all of it:
+**The sandbox** goes around the lock, for a reviewer only ([ADR 0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md)). `src/guard/sandbox.ts` has all of it:
 
 1. **The check.** `checkSandbox` finds `srt` on the session's PATH and runs it twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with the role `review` whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one.
 2. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link.
@@ -463,6 +463,7 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 
 The TUI builds a thread from `thread.jsonl` and the task (`threadItems` in `src/tui/thread.tsx`). `docs/design-system.md` has the layout.
 
+- **What happened.** Each of Orbit's own lines is a `move` event. It carries what happened (`what`: a stage change, an ending, a send-back and so on) beside its sentence, with any words the view needs on their own. An `answer` that was a send-back says so the same way. The view reads that and never the sentence, so a sentence can be reworded. Events saved before `what` fall back to their wording, in one function (`fromWords`).
 - **A late reply.** A reply to your message goes above the divider of a stage that started before it arrived, so it stays with your message.
 - **A question.** It takes the place of the task's other message, and one is open per task. When it closes and the task is still stopped, `Moves` posts the other message again. The orchestrator is told to say in the chat only that the task needs an answer there.
 - **The model's name.** The live line and the header show the model the session reports. Before the session starts, or when the agent gives no usable name, they show the config's label.
