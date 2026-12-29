@@ -11,6 +11,7 @@ import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { GuardError } from "../src/acp/session.ts";
 import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
+import { halt, lift } from "../src/halt/state.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
@@ -1054,4 +1055,61 @@ test("a note carried through a stage's approval reaches the worker after a reloa
   expect(workerOf(sup, "T1")!.prompts[0]).toContain(NOTE);
   expect(promptsWith(sup, NOTE)).toHaveLength(1);
   await restartMidTurn(repo, next, sup, workflow);
+});
+
+/** T1 sent back with NOTE, in a rebase whose conflict its worker is resolving: main changed the same file while T1 was blocked. */
+async function sentBackInConflict() {
+  const repo = await tempRepo();
+  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  let first = true;
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (h.meta.role !== "implement" || !first) return false;
+    first = false;
+    await Bun.write(join(h.o.cwd, "a.txt"), "ours\n");
+    await callTool(h.o, "report_blocked", { reason: "stuck" });
+    return true;
+  });
+  const old = engineOn(repo, sup.start, {}, forge, oneWorker);
+  await old.engine.createTask(task);
+  await until(() => old.status("T1") === "blocked");
+  await $`echo theirs > a.txt && git add a.txt && git commit -qm theirs`.cwd(origin);
+  await old.engine.sendBack("T1", NOTE);
+  const resolving = () => { const h = workerOf(sup, "T1"); return h?.running && h.prompts.at(-1)!.includes("conflict markers") ? h : undefined; };
+  await until(() => !!resolving());
+  expect(promptsWith(sup, NOTE)).toHaveLength(0);
+  return { repo, sup, old, resolving };
+}
+
+for (const how of ["a reload", "a full restart"] as const) test(`a sent-back build gets its note in the turn after its rebase's conflict turn, once, with ${how} during the conflict turn`, async () => {
+  const { repo, sup, old, resolving } = await sentBackInConflict();
+  const next = how === "a reload" ? await reload(repo, old, sup, {}, oneWorker) : await restart(repo, old, sup);
+  await until(() => !!resolving());
+  const h = resolving()!;
+  await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
+  await callTool(h.o, "submit_build", { summary: "Resolved." });
+  sup.end(h);
+  await until(() => promptsWith(sup, NOTE).length === 1);
+  expect(sup.held.flatMap((x) => x.prompts).filter((p) => p.includes("conflict markers"))).toHaveLength(how === "a reload" ? 1 : 2);
+  expect(next.store.nextJob("T1")).toBeUndefined();
+  await restartMidTurn(repo, next, sup);
+});
+
+test("a halt during a sent-back build's conflict turn keeps the note for when it's lifted", async () => {
+  const { repo, sup, old, resolving } = await sentBackInConflict();
+  halt(repo);
+  sup.end(resolving()!, "Stopped");
+  await until(() => old.status("T1") === "blocked");
+  expect(old.store.nextJob("T1")).toEqual({ job: { note: NOTE } });
+  lift(repo);
+  await old.engine.lifted();
+  await until(() => !!resolving());
+  const h = resolving()!;
+  await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
+  await callTool(h.o, "submit_build", { summary: "Resolved." });
+  sup.end(h);
+  await until(() => promptsWith(sup, NOTE).length === 1);
+  old.engine.closeAll();
 });

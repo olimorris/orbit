@@ -175,7 +175,7 @@ test("send_back refuses a task that can't go back, and sends a stopped one back 
   expect(await err("T2")).toContain("is working, so there's nothing to send back");
   const ok = await call(rpc, "send_back", { id: "T3", note: "Fix the tests" });
   expect(ok.result.content[0].text).toBe("Sent T3 back. Orbit tells you when it stops.");
-  expect(store.state("T3").note).toBe("Fix the tests");
+  expect(store.nextJob("T3")).toEqual({ job: { note: "Fix the tests" } });
   expect((await store.load("T3"))!.status).not.toBe("blocked");
   // Once it has gone back it is moving, so a second send_back is refused.
   const followed = await call(rpc, "send_back", { id: "T3", note: "again" });

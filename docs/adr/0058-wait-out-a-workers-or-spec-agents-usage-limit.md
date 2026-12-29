@@ -3,6 +3,7 @@ date: 2026-12-27
 topics: ["orchestrator"]
 paths: ["src/tasks/engine.ts", "src/tasks/reviewer-seat.ts", "src/tasks/moves.ts", "src/tasks/live.ts", "src/merge/stage.ts"]
 amends: [56, 24]
+amended_by: [68]
 ---
 
 # Wait out a worker's or spec agent's usage limit

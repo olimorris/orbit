@@ -104,3 +104,17 @@ for (const restarts of [false, true]) test(`a worker's usage limit in a sent bac
   expect([end.stage, end.sentBack, end.rounds ?? 0]).toEqual(["merge", 1, 0]);
   expect(end.base).not.toBe(s.t2.base);
 });
+
+test("a merge that waited for a worker's usage limit tells the worker after a restart, once, and is owed nothing once its PR is held", async () => {
+  const s = await two(["CONFLICTING"], undefined, [LIMIT]);
+  const waiting = waits(s);
+  await s.mergeT1(); await waiting;
+  await s.engine.pump();
+  expect(s.store.nextJob("T2")).toEqual({ waited: true });
+  s.engine.closeAll();
+  const { store } = await s.again();
+  const held = () => s.tasks.get("T2")?.status === "needs-you" && s.prompts.filter((p) => p.includes("Orbit is rebasing")).length === 2;
+  await until(held);
+  expect(s.prompts.filter((p) => p.includes("then ran out of quota"))).toHaveLength(1);
+  expect(store.nextJob("T2")).toBeUndefined();
+});

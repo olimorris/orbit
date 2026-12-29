@@ -32,10 +32,11 @@ export const LONG = "Individual quota reached. Resets in 3h.";
 export type World = { limits: Record<string, string | string[] | undefined>; verdicts: ("approve" | "changes")[]; reviews: { seat: string; ran: string; prompt: string; at: number; session: number }[]; built: string[]; work: Work };
 export const world = (limits: World["limits"] = {}, verdicts: World["verdicts"] = []): World => ({ limits, verdicts, reviews: [], built: [], work: { turns: [], hits: {} } });
 
-/** The spec agent's and workers' turns. hits: what each says instead of working, by what it runs, one message a try. does: a worker's turn, in place of its own. */
+/** The spec agent's and workers' turns. hits: what each says instead of working, by what it runs, one message a try. breaks: the same, for an outside error. does: a worker's turn, in place of its own. */
 type Work = {
   turns: { role: string; task: string; ran: string; prompt: string; images: number; at: number; session: number }[];
   hits: Record<string, string[] | undefined>;
+  breaks?: Record<string, string[] | undefined>;
   does?: (o: StageSessionOptions, prompt: string) => Promise<unknown>;
 };
 
@@ -54,6 +55,8 @@ export function agents(w: World): StartAgent {
         // What it had done by then stays uncommitted.
         if (limit && o.role === "implement") await $`echo half > ${o.task + ".txt"}`.cwd(o.cwd);
         if (limit) throw new UsageLimitError(o.agent!, limit);
+        const broke = w.work.breaks?.[ran]?.shift();
+        if (broke) throw new Error(broke);
         if (o.role === "implement" && w.work.does) { w.built.push(o.task!); return void (await w.work.does(o, text)); }
       }
       if (o.role === "spec") return void (await callTool(o, "submit_spec", { markdown: specMarkdown(owned!, "SPEC DRAFT") }));

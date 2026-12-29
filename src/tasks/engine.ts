@@ -149,8 +149,8 @@ const adrRule = (role: keyof typeof ADR_RULES, dir?: string) =>
 
 /** A session Orbit prompts for a stage. watch is set for a read-only one: Orbit checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
 type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Orbit refused this turn, such as a command in a read-only session. */ denied?: string[] };
-/** deliver: a message the user sends the worker during the turn goes in a prompt after it, and the turn's hand-in is set aside. unchanged: says whether the turn changed no files, which then owes no hand-in. */
-type HandoffOptions = { deliver?: boolean; unchanged?: () => Promise<boolean> };
+/** deliver: a message the user sends the worker during the turn goes in a prompt after it, and the turn's hand-in is set aside. unchanged: says whether the turn changed no files, which then owes no hand-in. carries: the prompt holds the task's owed job, so the saved one is cleared as it goes out. */
+type HandoffOptions = { deliver?: boolean; unchanged?: () => Promise<boolean>; carries?: boolean };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
 type Join = { attempt: number; before?: TurnRecord["before"]; unsent?: { text: string; images?: Image[] }; /** The hand-in of a turn whose checks were stopped: nothing is sent or waited for. */ kept?: Handoff; run: () => Promise<void> };
 /** stage: the build stage this worker runs. */
@@ -227,13 +227,6 @@ const PLACE_ERROR_POLL = 30_000;
 const GONE_WAITS = [5_000, 10_000, 20_000, 30_000];
 
 /**
- * The task file there while a worker or spec agent waits for a usage limit, until its stage starts again: the job it was
- * on, if a new turn wouldn't know it. A restart keeps it.
- */
-const WAITED = "waited.json";
-type Waited = { job?: Job };
-
-/**
  * Moves tasks through the lifecycle. This is code, not a model: the orchestrator proposes tasks,
  * and the engine decides what runs next and what comes to you.
  */
@@ -266,16 +259,18 @@ let holds = 0;
 /** The task file there once the user has replied about the spec: from then on the spec is theirs. */
 const SPEC_USER = "spec-user";
 type Switched = { draft?: string; reply?: string };
-/** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto and the note, once it starts. */
+/** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto, once it starts. */
 const DUE = "rebase-due.json";
 /** The task file there from a review's fix round until review starts again, from the first review stage. */
 const REFIX = "review-again";
 /** The task file naming the build stages the task has moved on from, so a rerun of the reviews doesn't build them again. */
 const BUILT = "built.json";
 /** from: the task's base before the rebase, so one a reload cut off still knows the rebase moved it. */
-type Due = { branch?: string; note?: string; from?: string };
+type Due = { branch?: string; from?: string };
 /** Why a task waits when only workers.maxAcrossRepos holds it back. */
 const sharedNote = (max: number) => `Waiting for the limit shared by your open Orbits. It lets ${max} ${max === 1 ? "task" : "tasks"} run at once.`;
+/** What a worker that takes over after a usage limit is told. */
+const TAKES_OVER = "A worker started on this task, then ran out of quota. Its work is in this worktree, so carry on from it.";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
 export class Engine {
@@ -317,11 +312,9 @@ export class Engine {
   private warnedUnmetered = new Set<AgentKind>();
   private configError?: string;
   private pumping: Promise<void> = Promise.resolve();
-  /** What the orchestrator said when it sent a task back, for the worker's next turn. */
-  private feedback = new Map<string, string>();
   /** The retries of outside errors a task's stage has had. timer is set while one waits. In memory, so a restart starts again. */
   private retries = new Map<string, { tries: number; timer?: ReturnType<typeof setTimeout> }>();
-  /** What each task's turn in hand is for, which a retry would otherwise lose. */
+  /** What each task's turn in hand is for. When the turn has to be given again, it's saved as the task's next job. */
   private unfinished = new Map<string, Job>();
   /** Tasks you retried while their worker or spec agent waited: it's tried whatever limit is on record. */
   private forced = new Set<string>();
@@ -397,10 +390,14 @@ export class Engine {
     readonly reload: Reload = new Reload(),
   ) {
     git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS, limits.places?.max === undefined ? undefined : limits.places, limits.machine);
-    // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting.
-    const forgetSeats = (t: Task) => { if (t.status === "done" || t.status === "dropped") store.patchState(t.id, (s) => { for (const seat of Object.values(s.seats ?? {})) delete seat.sessionId; }); };
+    // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting. It has no next turn either.
+    const forgetEnded = (t: Task) => {
+      if (t.status !== "done" && t.status !== "dropped") return;
+      store.patchState(t.id, (s) => { for (const seat of Object.values(s.seats ?? {})) delete seat.sessionId; });
+      store.clearNextJob(t.id);
+    };
     // A PR's checks can be read between a task's save and it being shown, so the newest reading goes on last.
-    this.moves = new Moves({ repo, store, on: { ...on, task: (t) => { forgetSeats(t); on.task(store.withPrChecks(t)); } }, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
+    this.moves = new Moves({ repo, store, on: { ...on, task: (t) => { forgetEnded(t); on.task(store.withPrChecks(t)); } }, forge, cleanUp: (t) => this.cleanUp(t), level: () => this.autonomy() });
     this.rebases = new Rebase({
       store, moves: this.moves, on, worker: this.rebaseWorker(), maxRounds: MAX_ROUNDS,
       widen: (task, files) => this.widen(task, files),
@@ -570,7 +567,7 @@ export class Engine {
     for (const [id, r] of this.retries) {
       if (!r.timer) continue;
       clearTimeout(r.timer);
-      void this.store.load(id).then((t) => (t?.status === "working" ? this.blocked(t, "Stopped while waiting to retry.") : undefined))
+      void this.store.load(id).then((t) => (t?.status === "working" ? this.blocked(t, "Stopped while waiting to retry.", { keepJob: true }) : undefined))
         .catch((e) => logError("engine", "halt_retry", e, id));
     }
   }
@@ -754,10 +751,7 @@ export class Engine {
       const name = waiting.stage;
       if (choice !== "approve") return this.moves.drop(task, `You rejected the ${name} stage.`, { notice: `Rejected ${task.id}'s ${name} stage.`, news: `The user rejected ${task.id}'s ${name} stage. Ask what they want changed, then create a new task.` });
       const next = this.stagesOf(task)[await this.onward(task, this.at(task))];
-      if (waiting.note) {
-        this.feedback.set(task.id, waiting.note);
-        this.store.patchState(task.id, (s) => { s.note = waiting.note; });
-      }
+      if (waiting.note) this.oweNote(task.id, waiting.note);
       await this.change(task, { step: next?.name });
       await this.queue(task, `Approved ${task.id}'s ${name} stage.`, next?.kind === "build" ? "A worker is starting." : "It's carrying on.");
     } else if (kind === "spec") {
@@ -787,8 +781,8 @@ export class Engine {
           return void this.pump();
         }
         if (task.limited) await this.change(task, { tryLimited: true });
-        if (task.stage === "spec") void this.draftSpec(task, undefined);
-        else if (task.stage === "merge") void this.mergeStage.run(task); else await this.queue(task);
+        if (task.stage === "spec") void this.draftOwed(task);
+        else if (task.stage === "merge") void this.mergeOwed(task); else await this.queue(task);
       }
     } else if (kind === "review") {
       if (choice === "approve") {
@@ -842,7 +836,8 @@ export class Engine {
       this.specs.delete(id);
       this.forgetRetries(id);
 
-      const job = (await this.takeWaited(id))?.job;
+      const job = this.store.nextJob(id)?.job;
+      this.store.clearNextJob(id);
       const before = await this.switchedFrom(id);
       // The draft you were shown. A revision that hasn't passed its checks overwrites spec.md.
       const draft = this.drafts.get(id) ?? before?.draft ?? (await this.store.read(id, "spec.md"));
@@ -882,7 +877,7 @@ export class Engine {
   /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. also: what else changes with it. */
   private async queue(task: Task, said?: string | false, starting = "A worker is starting.", also: Partial<Task> = {}) {
     // A task blocked in review goes back to review, not the start of build. A note from the orchestrator sends it to the worker instead.
-    const stage = this.atReviewStage(task) && !this.feedback.has(task.id) ? "review" : "build";
+    const stage = this.atReviewStage(task) && !this.owesNote(task.id) ? "review" : "build";
     // A task that moves on waits for no approval.
     await this.store.write(task.id, APPROVAL, "");
     if (!(await this.change(task, { ...also, stage, status: "queued", note: undefined, limited: undefined }))) return;
@@ -998,7 +993,7 @@ export class Engine {
         }
         const deps = (task.after ?? []).map((d) => byId.get(d));
         const spent = this.overTask(task, budget.tokensPerTask);
-        if (spent) { await this.blocked(task, spent, true); continue; }
+        if (spent) { await this.blocked(task, spent, { final: true, keepJob: true }); continue; }
         // A spec agent, or a merge's worker, needs no free worker, and waits for no other task and no paths.
         if (slotless(task)) {
           const note = "Waiting: the run's token budget is spent.";
@@ -1013,7 +1008,7 @@ export class Engine {
         }
         const dropped = deps.find((d) => !d || d.status === "dropped");
         if (dropped) {
-          await this.blocked(task, `${dropped?.id ?? "A task it builds on"} was dropped, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`);
+          await this.blocked(task, `${dropped?.id ?? "A task it builds on"} was dropped, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`, { keepJob: true });
           continue;
         }
         const waiting = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
@@ -1123,7 +1118,7 @@ export class Engine {
   private async startStage(task: Task): Promise<LifecycleStage> {
     const stages = this.stagesOf(task);
     let i = this.at(task);
-    if (this.feedback.has(task.id)) {
+    if (this.owesNote(task.id)) {
       const build = stages.slice(0, i + 1).findLast((s) => s.kind === "build");
       return build ?? stages[i]!;
     }
@@ -1167,24 +1162,35 @@ export class Engine {
     if (!task || task.status !== "queued" || !slotless(task) || (task.limited && task.limited.until > Date.now())) return;
     if (this.reload.draining || this.reload.closing || haltRefusal(this.repo)) return;
     log("engine", "carried_on", { stage: task.stage, step: task.step }, id);
-    const job = (await this.takeWaited(id))?.job;
     let run: Promise<void>;
     if (task.stage === "merge") {
-      this.pickingUp.add(id);
-      run = this.mergeStage.run(task);
-    } else {
-      const said = job && "reply" in job ? job : undefined;
-      run = this.draftSpec(task, said?.reply, said?.images, undefined, undefined, said?.byOrchestrator);
-    }
+      run = this.mergeOwed(task);
+    } else run = this.draftOwed(task);
     await Promise.race([run, this.moves.next(id, (t) => t.status !== "queued")]);
   }
 
-  /** What a task's worker or spec agent was on when it began to wait for a usage limit. Its stage starts again now, so the record goes. */
-  private async takeWaited(id: string): Promise<Waited | undefined> {
-    const saved = await this.store.read(id, WAITED);
-    if (!saved) return undefined;
-    await this.store.write(id, WAITED, "");
-    return JSON.parse(saved);
+  /** Saves a note for the worker's next turn, in place of any job it was owed. That it waited for a usage limit stays. */
+  private oweNote(id: string, note: string) {
+    this.store.setNextJob(id, { ...this.store.nextJob(id), job: { note } });
+  }
+
+  /** Whether a note waits for the task's worker. A fix round that waits isn't one. */
+  private owesNote(id: string): boolean {
+    const job = this.store.nextJob(id)?.job;
+    return !!job && "note" in job;
+  }
+
+  /** Drafts the spec, or revises it for the words the spec agent is still owed. */
+  private draftOwed(task: Task): Promise<void> {
+    const job = this.store.nextJob(task.id)?.job;
+    const said = job && "reply" in job ? job : undefined;
+    return this.draftSpec(task, said?.reply, said?.images, undefined, undefined, said?.byOrchestrator);
+  }
+
+  /** Runs the merge. It has no job of its own, as it finds its conflict again, but a worker that takes over after a usage limit is told so. */
+  private mergeOwed(task: Task): Promise<void> {
+    if (this.store.nextJob(task.id)?.waited) this.pickingUp.add(task.id);
+    return this.mergeStage.run(task);
   }
 
   /** The run is idle with news to tell, but a halt or a spent budget holds it back. */
@@ -1300,8 +1306,7 @@ export class Engine {
     // decision's own line has it already.
     this.on.answered?.(id, delegated ? "sent it back to its worker" : "sent back: " + note, undefined, false);
     this.forgetRetries(id);
-    this.feedback.set(id, note);
-    this.store.patchState(id, (s) => { s.note = note; });
+    this.oweNote(id, note);
     await this.oweRebase(task);
     await this.queue(task, `The orchestrator sent ${id} back.`);
     return task;
@@ -1310,16 +1315,15 @@ export class Engine {
   /** A task stopped at build with a branch to its name is rebased before its worker's next turn. */
   private async oweRebase(task: Task) {
     if (task.stage !== "build" || !task.worktree || !task.branch) return;
-    // One still owed keeps where it's going and where it started. The note is the new one's.
-    const { branch, from } = JSON.parse((await this.store.read(task.id, DUE)) || "{}") as Due;
-    await this.store.write(task.id, DUE, JSON.stringify({ branch, from }));
+    // One still owed keeps where it's going and where it started.
+    if (!(await this.store.read(task.id, DUE))) await this.store.write(task.id, DUE, "{}");
   }
 
   /**
    * The rebase a sent back or retried build owes, onto the branch its PR would target. A task stacked on an unmerged
    * parent isn't rebased. rejoin: a worker's turn in it outlived a reload.
    */
-  private async rebaseDue(task: Task, note: string | undefined, rejoin?: RebaseRejoin) {
+  private async rebaseDue(task: Task, rejoin?: RebaseRejoin) {
     const saved = await this.store.read(task.id, DUE);
     if (!saved) return;
     let due: Due = JSON.parse(saved);
@@ -1336,7 +1340,7 @@ export class Engine {
         return undefined;
       }) : undefined;
       if (!target?.rebase) return this.store.write(task.id, DUE, "");
-      due = { branch: target.branch, note, from: due.from ?? task.base };
+      due = { branch: target.branch, from: due.from ?? task.base };
       await this.store.write(task.id, DUE, JSON.stringify(due));
       // A turn that stopped before its check left its record. It's checked now, before the files move under it.
       const unchecked = await this.store.read(task.id, TURN);
@@ -1379,8 +1383,8 @@ export class Engine {
     this.threadLine(task, `Sent back to the worker: ${checks.length > 1 ? "checks" : "check"} ${names} failed again after a rerun.\n\n${trim(output, 1500)}`);
     await this.choice(task, "send_back", note, { by: "orbit", checks });
     this.forgetRetries(task.id);
-    this.feedback.set(task.id, note);
-    this.store.patchState(task.id, (s) => { s.note = note; });
+    // The work got as far as its PR, so an earlier wait for a usage limit is over with.
+    this.store.setNextJob(task.id, { job: { note } });
     await this.queue(task, `Orbit sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
   }
 
@@ -1400,8 +1404,8 @@ export class Engine {
     this.threadLine(task, `Sent back to the worker: the review bot's check ${bot.check} failed, ${round}.\n\n${trim(commentsText(comments), 1500)}`);
     await this.choice(task, "send_back", note, { by: "orbit", checks: [bot.check] });
     this.forgetRetries(task.id);
-    this.feedback.set(task.id, note);
-    this.store.patchState(task.id, (s) => { s.note = note; });
+    // The work got as far as its PR, so an earlier wait for a usage limit is over with.
+    this.store.setNextJob(task.id, { job: { note } });
     await this.queue(task, `Orbit sent ${task.id} back for the review bot's comments, ${round}.`);
   }
 
@@ -1762,7 +1766,7 @@ export class Engine {
       const revised = joined?.revised ?? (reply !== undefined || switched?.draft !== undefined);
       for (let round = joined?.round ?? 0; ; round++) {
         w!.flow = { round, revised, ...(said ? { said } : {}) };
-        const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined);
+        const { markdown } = await this.submission(task, "spec agent", w!, prompt, round === 0 ? images : undefined, { carries: true });
         if (stoodDown()) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
         const problems = await this.owed(task, () => this.stageChecks(task, this.repo, spec.checks));
@@ -1779,7 +1783,7 @@ export class Engine {
       if (!this.canWait(e)) logError("engine", "spec_failed", e, task.id);
       if (said) this.unfinished.set(task.id, said);
       if (this.canWait(e)) return await this.waitForQuota(task, e.limited);
-      await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
+      await this.blocked(task, String(e instanceof Error ? e.message : e), { final: unclearable(e) });
     } finally { checked?.(true); end(); }
   }
 
@@ -2044,6 +2048,8 @@ export class Engine {
 
   /** The spec agent can't take images: say so, and leave the spec waiting for a reply. closed: its card went when the reply was taken, so it's posted again. */
   private async noImages(task: Task, who: string, closed: boolean) {
+    // The reply was refused, so no later turn is owed it.
+    this.store.clearNextJob(task.id);
     this.noImagesNotice(task, who);
     if (closed) return this.toUser(task, this.drafts.get(task.id) ?? (await this.store.read(task.id, "spec.md")) ?? "", true);
     await this.change(task, { status: "needs-you" });
@@ -2220,7 +2226,7 @@ export class Engine {
     const owned = this.ownedNow(task);
     const there = (await git.committedFiles(wt, task.base!)).length > 0 || (await git.dirtyFiles(wt)).some((f) => isOwned(wt, f, owned));
     const heard = workerMessagesSection("The user's messages to the worker", this.store.workerMessages(task.id).filter((m) => m.sent && !text.includes(m.text))).trim();
-    return [there ? "A worker started on this task, then ran out of quota. Its work is in this worktree, so carry on from it." : "", heard, text].filter(Boolean).join("\n\n");
+    return [there ? TAKES_OVER : "", heard, text].filter(Boolean).join("\n\n");
   }
 
   /**
@@ -2407,7 +2413,7 @@ export class Engine {
   private async nextAgentOf(task: Task): Promise<AgentRef> {
     if (task.stage === "spec") return this.specStage(task) as AgentRef;
     const stage = this.buildStageOf(task);
-    const { job } = JSON.parse((await this.store.read(task.id, WAITED)) || "{}") as Waited;
+    const job = this.store.nextJob(task.id)?.job;
     // A fix round goes to escalate.
     return this.workerRef(task, stage, job && "fix" in job ? stage.escalate : undefined);
   }
@@ -2474,12 +2480,12 @@ export class Engine {
     const before = joined ? joined.codex : { head: now ? now.head : await git.headSha(task.worktree!), pushed };
     const was = optional ? await this.marks(task, now) : undefined;
     w.flow = { ...flow, job: this.unfinished.get(task.id), putBack: joined?.putBack ?? false, codex: before, extra };
-    // The note is in this turn's message now.
-    this.store.patchState(task.id, (s) => { delete s.note; });
+    // A turn in a rebase, or for the user's messages, doesn't have the task's owed job in its prompt.
+    const carries = !optional && (flow.then === "build" || flow.then === "review");
     let reply: string;
     let held = await this.beforeTurn(task, extra, now?.dirty);
     if (!joined?.putBack) {
-      const got = await this.handoff(task, "worker", w, text, undefined, { deliver: true, unchanged: optional ? async () => (await this.marks(task)) === was : undefined });
+      const got = await this.handoff(task, "worker", w, text, undefined, { deliver: true, carries, unchanged: optional ? async () => (await this.marks(task)) === was : undefined });
       if (got === undefined) return undefined;
       if (got.kind === "blocked") {
         log("engine", "stage_agent_blocked", { who: "worker", reason: got.reason }, task.id);
@@ -2637,6 +2643,8 @@ export class Engine {
    */
   async build(task: Task, rejoined = false, rebase?: RebaseRejoin) {
     const end = this.reload.begin("flow", task.id);
+    /** Until the owed job is read, a failure such as a setup command's isn't its turn's, so it stays owed. */
+    let unread = true;
     try {
       // Dropped just as the queue started it. The drop's clean-up may have run before it took a slot, so that goes back here.
       if (!(await this.change(task, { stage: "build", status: "working", note: undefined }))) return this.release(task.id);
@@ -2658,19 +2666,23 @@ export class Engine {
         if (wt.missed) this.on.notice(`${task.id} started from your local ${wt.missed.from}, because fetching ${wt.missed.base ? `origin/${wt.missed.base}` : "from origin"} failed. It may miss recent merges. Orbit rebases it onto origin before its PR opens, if it can fetch then.`, "bad");
       }
       await this.setUp(task);
-      const due = await this.store.read(task.id, DUE);
-      // It waited for a usage limit, so its worker gets the same job again. A newer note from the orchestrator goes before it.
-      const waited = await this.takeWaited(task.id);
-      const job = this.feedback.has(task.id) ? undefined : waited?.job;
-      if (job && "fix" in job) this.unfinished.set(task.id, job);
+      // The job stays saved until the turn that carries it starts: a rebase's own turn can come first.
+      const { job, waited } = this.store.nextJob(task.id) ?? {};
+      unread = false;
+      const note = job && "note" in job ? job.note : undefined;
+      const fix = job && "fix" in job ? job : undefined;
+      if (fix) this.unfinished.set(task.id, fix);
       if (waited) this.pickingUp.add(task.id);
-      const note = this.feedback.get(task.id) ?? (job && "note" in job ? job.note : undefined) ?? (due ? (JSON.parse(due) as Due).note : undefined);
-      this.feedback.delete(task.id);
+      // An empty note, or a reply to a spec that's been approved since, is for no worker.
+      if (job && !note && !fix) this.store.setNextJob(task.id, { waited });
       // You asked to run the checks again. A note from the orchestrator goes to the worker instead.
       const stopped = await this.store.read(task.id, RECHECK);
       if (stopped) {
         this.reload.stopIfHandingOver();
-        if (!note) return await this.recheck(task, stopped);
+        if (!note) {
+          this.store.clearNextJob(task.id);
+          return await this.recheck(task, stopped);
+        }
         await this.store.write(task.id, RECHECK, "");
       }
       if (note) this.unfinished.set(task.id, { note });
@@ -2689,11 +2701,13 @@ export class Engine {
         this.reload.stopIfHandingOver();
         if (!rejoined && !rebase) this.finish(task.id);
       }
-      await this.rebaseDue(task, note, rebase);
+      await this.rebaseDue(task, rebase);
       this.base.set(task.id, task.base!);
       const owed = this.unfinished.get(task.id);
       if (owed && "fix" in owed) return await this.redoFix(task, owed);
       if (resume) {
+        // No worker takes over.
+        this.store.clearNextJob(task.id);
         log("engine", "resume_at_review", {}, task.id);
         return await this.review(task);
       }
@@ -2706,7 +2720,7 @@ export class Engine {
       }
       await this.walk(task, this.at(task), note, redo);
     } catch (e) {
-      await this.failed(task, e);
+      await this.failed(task, e, unread);
     } finally { end(); }
   }
 
@@ -3126,14 +3140,14 @@ export class Engine {
     await this.passed(task, this.stagesOf(task).findIndex((s) => s.name === stage.name), (await this.store.read(task.id, "build.md")) ?? "");
   }
 
-  /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. */
-  private async failed(task: Task, e: unknown) {
+  /** A step threw. A halt closes every session, so a task it stopped isn't logged as an error. keepJob: as in blocked(). */
+  private async failed(task: Task, e: unknown, keepJob = false) {
     // A halt or a quit comes first: the task carries on after it, and its review waits then.
     if (this.canWait(e)) return this.waitForQuota(task, e.limited);
     if (e instanceof Paused) { this.paused.add(task.id); log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
-    await this.blocked(task, String(e instanceof Error ? e.message : e), unclearable(e));
+    await this.blocked(task, String(e instanceof Error ? e.message : e), { final: unclearable(e), keepJob });
   }
 
   /** Whether the task waits for this usage limit now. After a halt or a quit it carries on, and meets the limit then. */
@@ -3146,11 +3160,11 @@ export class Engine {
    * due. A worker's or spec agent's job is saved first. A review reads its own from the task's files.
    */
   private async waitForQuota(task: Task, limited: Limited) {
-    if (task.stage !== "review") await this.store.write(task.id, WAITED, JSON.stringify({ job: this.unfinished.get(task.id) } satisfies Waited));
     if (this.stoodDown(task)) return;
+    if (task.stage !== "review") this.store.setNextJob(task.id, { job: this.unfinished.get(task.id) ?? this.store.nextJob(task.id)?.job, waited: true });
     this.rebasingBuild.delete(task.id);
     this.forgetRetries(task.id);
-    this.forgetStep(task.id);
+    this.forgetStep(task.id, true);
     await this.moves.waitForQuota(task, limited, this.expects(task));
     this.freeSlot(task.id);
     void this.pump();
@@ -3159,8 +3173,11 @@ export class Engine {
   /** The orchestrator's turn ended: each stopped task it was handed that's still stopped gets its card. */
   stoppedTurnEnded(told: { id: string; stopped: string }[]) { return this.moves.handBack(told); }
 
-  /** A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. */
-  private async blocked(task: Task, note: string, final = false) {
+  /**
+   * A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. The stop clears
+   * the job its next turn was owed, except a halt's. keepJob: it stopped before any turn could take the job, so your retry still gives it.
+   */
+  private async blocked(task: Task, note: string, { final = false, keepJob = false } = {}) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
     const rebasing = this.rebasingBuild.delete(task.id);
     if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Orbit is closing"))) return;
@@ -3171,7 +3188,8 @@ export class Engine {
       log("engine", "halted_task", { stage: task.stage }, task.id);
       this.forgetRetries(task.id);
       this.release(task.id);
-      this.forgetStep(task.id);
+      // One still saved had no turn yet, or its turn is due again: it's given once the halt is lifted.
+      this.forgetStep(task.id, true);
       await this.change(task, { status: "blocked", halted: true, note: `Stopped by orbit halt (${halted}). It carries on when the halt is lifted.` });
       return;
     }
@@ -3185,7 +3203,7 @@ export class Engine {
     }
     this.forgetRetries(task.id);
     this.release(task.id);
-    this.forgetStep(task.id);
+    this.forgetStep(task.id, keepJob);
     await this.reviewers.leaveFallback(task.id);
     // While closing there's nobody to tell. The next Orbit puts the card back.
     if (await this.moves.block(task, note, { quiet: this.reload.closing, final, holds: this.expects(task) })) void this.hook("taskBlocked", task);
@@ -3198,14 +3216,18 @@ export class Engine {
   private retryLater(task: Task, outside: Outside, message: string, n: number, waits: number[]) {
     const wait = waits[n - 1]!;
     const { id, stage } = task;
-    this.forgetStep(id);
-    const owed = this.unfinished.get(id);
-    // Saved, so a reload during the wait keeps the send-back's note.
-    if (owed && "note" in owed) this.store.patchState(id, (s) => { s.note = owed.note; });
+    this.forgetStep(id, true);
+    this.oweUnfinished(id);
     log("engine", "outside_retry", { stage, try: n, of: waits.length, wait, message }, id);
     this.threadLine(task, `${outside} error, trying again in ${wait / 1000}s (${n} of ${waits.length}): ${message}`);
     const timer = this.reload.closing ? undefined : setTimeout(() => void this.retry(id, stage).catch((e) => logError("engine", "outside_retry_failed", e, id)), wait);
     this.retries.set(id, { tries: n, timer });
+  }
+
+  /** The turn in hand has to be given again, so its job is owed to the next one. Saved, so a reload or a restart keeps it. */
+  private oweUnfinished(id: string) {
+    const job = this.unfinished.get(id);
+    if (job) this.store.setNextJob(id, { ...this.store.nextJob(id), job });
   }
 
   /** The wait is over: runs the task's stage again, as your retry of a blocked task does. */
@@ -3218,20 +3240,16 @@ export class Engine {
     // Dropped, halted or moved on while it waited.
     if (this.retries.get(id) !== waiting || !task || task.status !== "working" || task.stage !== stage) return;
     waiting.timer = undefined;
-    if (haltRefusal(this.repo)) return this.blocked(task, "Stopped while waiting to retry.");
+    if (haltRefusal(this.repo)) return this.blocked(task, "Stopped while waiting to retry.", { keepJob: true });
     return this.rerun(task);
   }
 
   /** Runs the task's stage again, from where it stopped. */
   private async rerun(task: Task) {
     const { id, stage } = task;
-    const owed = this.unfinished.get(id);
-    if (stage === "spec") {
-      const said = owed && "reply" in owed ? owed : undefined;
-      return void this.draftSpec(task, said?.reply, said?.images, undefined, undefined, said?.byOrchestrator);
-    }
-    if (stage === "merge") return void this.mergeStage.run(task);
-    if (owed && "note" in owed) this.feedback.set(id, owed.note);
+    if (stage === "merge") return void this.mergeOwed(task);
+    this.oweUnfinished(id);
+    if (stage === "spec") return void this.draftOwed(task);
     // As your retry does. A rebase that failed is no longer owed, so without this it would be skipped.
     await this.oweRebase(task);
     // It still holds its slot and paths, so it starts at once.
@@ -3246,8 +3264,8 @@ export class Engine {
       // Never saved as blocked with no halt, or the run could be taken for idle. So a build or review loses its halt as it's queued.
       if (task.stage === "spec" || task.stage === "merge") await this.change(task, { halted: undefined, note: undefined, status: "working" });
       log("engine", "halt_carried_on", { stage: task.stage, step: task.step }, task.id);
-      if (task.stage === "spec") void this.draftSpec(task);
-      else if (task.stage === "merge") void this.mergeStage.run(task);
+      if (task.stage === "spec") void this.draftOwed(task);
+      else if (task.stage === "merge") void this.mergeOwed(task);
       else await this.queue(task, false, undefined, { halted: undefined });
     }
     const pumped = this.pump();
@@ -3279,6 +3297,11 @@ export class Engine {
     const saved = async () => (await this.store.list()).filter((t) => !this.created.has(t.id));
     const planned = this.store.planQuestion();
     if (planned) this.on.plan?.(planned);
+    // Before anything reads what a task's next turn is owed. One that has ended is owed nothing.
+    for (const t of await saved()) {
+      this.store.adoptOldJob(t.id);
+      if (t.status === "done" || t.status === "dropped") this.store.clearNextJob(t.id);
+    }
     // An Orbit that quit while a check waited for the machine left its note. pump() replaces a queued task's.
     for (const t of await saved()) if (t.status !== "queued" && waitedFor(t.note)) await this.change(t, { note: undefined });
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
@@ -3286,16 +3309,14 @@ export class Engine {
     for (const { task } of rejoining.values()) if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
     if (this.active.size) this.limits.places?.put([...this.active]);
     // Without a live session most of what's saved isn't read, and what's left over would mislead a later reload.
-    // The session IDs are kept: the sessions started again can resume them. A note no worker's turn has had yet is kept too.
+    // The session IDs are kept: the sessions started again can resume them.
     if (!live.length) for (const t of await saved()) {
       const kept: Record<string, SeatRecord> = {};
       for (const [label, seat] of Object.entries(this.store.state(t.id).seats ?? {})) {
         if (seat.sessionId && seat.agent && seat.stage && t.status !== "done" && t.status !== "dropped") kept[label] = { agent: seat.agent, stage: seat.stage, sessionId: seat.sessionId, ...((seat.turn || seat.cutOff) && t.status === "working" ? { cutOff: true } : {}) };
       }
       if (Object.keys(kept).length) this.resumable.set(t.id, new Map(Object.entries(kept)));
-      const note = t.status !== "done" && t.status !== "dropped" ? this.store.state(t.id).note : undefined;
-      if (note !== undefined) this.feedback.set(t.id, note);
-      this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; if (note !== undefined) s.note = note; });
+      this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; });
       // A restart puts each reviewer back on its own agent.
       await this.reviewers.startAgain(t.id);
     }
@@ -3319,7 +3340,7 @@ export class Engine {
       } else if (task.status === "working" && task.parked) {
         carried.push(task);
       } else if (task.status === "working" && haltRefusal(this.repo)) {
-        await this.blocked(task, `Orbit closed while this was at ${task.stage}.`);
+        await this.blocked(task, `Orbit closed while this was at ${task.stage}.`, { keepJob: true });
       } else if (task.status === "working") {
         restarted.push(task);
       } else if (task.status === "blocked" && task.halted) {
@@ -3366,8 +3387,8 @@ export class Engine {
       await this.change(task, { parked: undefined });
       log("engine", "carried_on", { stage: task.stage, step: task.step }, task.id);
       // A reload that stopped a small task's checks leaves its brief to be tried again.
-      if (task.stage === "spec") void ((await this.store.read(task.id, FROM_BRIEF)) ? this.briefThenDraft(task, (await this.store.read(task.id, "brief.md")) ?? "") : this.draftSpec(task));
-      else if (task.stage === "merge") void this.mergeStage.run(task);
+      if (task.stage === "spec") void ((await this.store.read(task.id, FROM_BRIEF)) ? this.briefThenDraft(task, (await this.store.read(task.id, "brief.md")) ?? "") : this.draftOwed(task));
+      else if (task.stage === "merge") void this.mergeOwed(task);
       else {
         this.carriedOn.add(task.id);
         await this.queue(task, false);
@@ -3392,7 +3413,6 @@ export class Engine {
     const tasks = new Map((await this.store.list()).map((t) => [t.id, t]));
     for (const t of tasks.values()) {
       const s = this.store.state(t.id);
-      if (s.note !== undefined) this.feedback.set(t.id, s.note);
       // true is from an Orbit that escalated a whole task.
       for (const name of s.escalated === true ? [this.buildStageOf(t).name] : s.escalated || []) this.escalated.add(`${t.id} ${name}`);
       if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
@@ -3509,10 +3529,10 @@ export class Engine {
     await this.reload.around("flow", task.id, () => this.review(task, true).catch((e) => this.failed(task, e)));
   }
 
-  /** A task stopped, so nothing of its turns is left to carry on. */
-  private forgetStep(id: string) {
+  /** A task stopped, so nothing of its turns is left to carry on. keepJob: its next turn is still owed its job. */
+  private forgetStep(id: string, keepJob = false) {
+    if (!keepJob) this.store.clearNextJob(id);
     this.store.patchState(id, (s) => {
-      delete s.note;
       delete s.review;
       for (const seat of Object.values(s.seats ?? {})) delete seat.turn;
     });
@@ -3905,7 +3925,7 @@ export class Engine {
         return true;
       },
       // The merge got through: its PR is held for you or for a fix task.
-      release: (id) => { this.forgetRetries(id); this.release(id); },
+      release: (id) => { this.forgetRetries(id); this.store.clearNextJob(id); this.release(id); },
       createTask: (input, mark) => this.createTask(input, mark),
       done: async (task) => {
         this.taskDone(task);
@@ -4187,7 +4207,7 @@ export class Engine {
     for (const id of stopped) {
       const task = await this.store.load(id);
       if (!task || task.status !== "working") continue;
-      this.forgetStep(id);
+      this.forgetStep(id, true);
       this.threadLine(task, `Orbit's restart was cancelled. This carried on from ${task.stage}.`);
       log("engine", "carried_on", { stage: task.stage, step: task.step }, id);
       await this.rerun(task);
@@ -4349,6 +4369,10 @@ export class Engine {
         else if (this.reload.draining) w.grant.take();
         this.reload.stopIfDraining();
         at(() => record);
+        // Not before: a prompt a drain or a limit stopped leaves the job owed.
+        if (opts.carries) this.store.clearNextJob(task.id);
+        // A rebase's turn can be the one that tells the worker of the work already there. The job stays owed.
+        else if (send.text.includes(TAKES_OVER)) this.store.setNextJob(task.id, { job: this.store.nextJob(task.id)?.job });
         tell();
         run = () => w.session.prompt(send.text, send.images);
       }
@@ -4437,8 +4461,8 @@ export class Engine {
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */
-  private async submission(task: Task, who: string, w: Seat, prompt: string, images?: Image[]): Promise<Record<string, any>> {
-    const got = await this.handoff(task, who, w, prompt, images);
+  private async submission(task: Task, who: string, w: Seat, prompt: string, images?: Image[], opts?: HandoffOptions): Promise<Record<string, any>> {
+    const got = await this.handoff(task, who, w, prompt, images, opts);
     if (got.kind === "blocked") {
       log("engine", "stage_agent_blocked", { who, reason: got.reason }, task.id);
       throw new StageBlocked(`The ${who} can't go on: ${trim(got.reason, 1000)}`);

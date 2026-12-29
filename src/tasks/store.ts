@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { PlanQuestion, ThreadEvent } from "./thread.ts";
-import type { StepState } from "./live.ts";
+import type { NextJob, StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef, TaskSkill } from "../config/workflow.ts";
@@ -221,6 +221,7 @@ export type IdleWake = { key: string; id: string; what: string; held?: boolean }
 const LIMITS = ".orbit/state/limits.json";
 const MODELS = "models.json";
 const PR_CHECKS = "pr-checks.json";
+const NEXT_JOB = "next-job.json";
 
 /** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
@@ -507,6 +508,40 @@ export class TaskStore {
     const was = JSON.stringify(s);
     change(s);
     if (JSON.stringify(s) !== was) this.replace(id, "step.json", JSON.stringify(s));
+  }
+  /** What the task's next turn is owed. Looking clears nothing. Missing or unreadable counts as none. */
+  nextJob(id: string): NextJob | undefined {
+    return this.json<NextJob>(id, NEXT_JOB);
+  }
+  /** Saves what the task's next turn is owed, in place of what was. With neither a job nor a wait, or on an ended task, that's nothing. */
+  setNextJob(id: string, { job, waited }: NextJob) {
+    const status = this.current(id)?.status;
+    if ((!job && !waited) || status === "done" || status === "dropped") return this.clearNextJob(id);
+    this.replace(id, NEXT_JOB, JSON.stringify({ ...(job ? { job } : {}), ...(waited ? { waited } : {}) } satisfies NextJob));
+  }
+  clearNextJob(id: string) {
+    rmSync(join(this.dir(id), NEXT_JOB), { force: true });
+  }
+  /**
+   * Moves a job an older Orbit saved into the record: the note in step.json, else the job in waited.json, else the note
+   * in rebase-due.json. The old copies go once it's saved, so it isn't given twice.
+   */
+  adoptOldJob(id: string) {
+    const note = (this.state(id) as { note?: string }).note;
+    const waited = this.json<NextJob>(id, "waited.json");
+    const due = this.json<{ note?: string }>(id, "rebase-due.json");
+    const job = note !== undefined ? { note } : waited?.job ?? (due?.note !== undefined ? { note: due.note } : undefined);
+    if (job || waited) {
+      const now = this.nextJob(id);
+      this.setNextJob(id, { job: job ?? now?.job, waited: !!waited || now?.waited });
+    }
+    if (note !== undefined) this.patchState(id, (s) => { delete (s as { note?: string }).note; });
+    rmSync(join(this.dir(id), "waited.json"), { force: true });
+    if (due?.note !== undefined) this.replace(id, "rebase-due.json", JSON.stringify({ ...due, note: undefined }));
+  }
+  /** One of a task's JSON files, read at once. Missing, empty or unreadable counts as none. */
+  private json<T extends object>(id: string, name: string): T | undefined {
+    try { return JSON.parse(readFileSync(join(this.dir(id), name), "utf8")) ?? undefined; } catch { return undefined; }
   }
   /** The warning on a merged task that waits until you dismiss it, in its warning.md. Missing or unreadable counts as none. */
   warning(id: string): string | undefined {

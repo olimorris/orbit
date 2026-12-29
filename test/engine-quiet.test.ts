@@ -185,7 +185,7 @@ test("a worker due to fix review findings is held by its own model's usage limit
   await m.goQuiet();
   const at = async (model: string) => {
     const h = await orbit(await repoWith(queued(1, { step: "review" })), m, { workers: 0, workflow: { implement: { agent: "claude", model: "opus" }, reviewers: [{ agent: "claude", model: "haiku" }] } });
-    await h.store.write("T1", "waited.json", JSON.stringify({ job: { fix: "Fix it." } }));
+    h.store.setNextJob("T1", { job: { fix: "Fix it.", then: "review" }, waited: true });
     h.store.saveLimit({ agent: "claude", model }, Date.now() + 3_600_000);
     await h.engine.resume();
     return h;
