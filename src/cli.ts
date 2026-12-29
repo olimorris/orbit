@@ -43,6 +43,11 @@ Usage:
                      Keeps knowledge notes, ROADMAP.md and the config. Refuses while Orbit runs here
   orbit prune      Remove done and dropped tasks older than --days N (default pruneTasksAfterDays, else 30), with their
                      worktrees and local branches, after you confirm (--yes skips it). Refuses while Orbit runs here
+  orbit sandbox setup
+                     Get Linux ready for Orbit's sandbox. Shows each change and asks first, then checks that it works.
+                     Linux reviewers stay outside it for now. On a Mac it only checks
+  orbit sandbox undo
+                     Remove what setup added, after you confirm
 
 Headless, for an agent to run a live test with no TUI:
   orbit serve                       Run Orbit with no screen, in this repo. Leave it running
@@ -151,6 +156,14 @@ if (cmd === "prune") {
     if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
   }
   try { console.log((await prune(repo, plan)).join("\n")); process.exit(0); }
+  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+}
+
+if (cmd === "sandbox") {
+  // No flag skips the question.
+  if (rest.length !== 1 || (rest[0] !== "setup" && rest[0] !== "undo")) { console.error("Usage: orbit sandbox setup | orbit sandbox undo"); process.exit(1); }
+  const { sandboxSetup, sandboxUndo, thisSystem } = await import("./commands/sandbox.ts");
+  try { process.exit(await (rest[0] === "setup" ? sandboxSetup : sandboxUndo)(thisSystem())); }
   catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
 }
 

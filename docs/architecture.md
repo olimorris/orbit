@@ -187,6 +187,16 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 
 **Turning it off.** `reposWithoutSandbox` is in the personal config only. `startRuntime` reads it once and adds `withoutSandbox` to each reviewer's `SessionOptions`, which reach the supervisor with the start. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
 
+**Setting up Linux.** `orbit sandbox setup` and `undo` are in `src/commands/sandbox.ts` ([ADR 0071](adr/0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md)). They change the machine, and turn the sandbox on for no session.
+
+- `checkSandbox` answers no on Linux before it runs anything. The check itself is `tryShippedSrt`, which setup and doctor call there. A session never does.
+- Everything they touch goes through one `System` object, so the tests need no Linux and no `sudo`. Each step has one command, which is both what's shown and what runs.
+- What `apt` would add comes from `apt-get -s`, which changes nothing. Undo asks it the same way, and keeps a package whose removal would take something else with it.
+- `attached` in `src/commands/apparmor.ts` reads every file in `/etc/apparmor.d` for a profile that applies to `bwrap` or `srt`'s helper. Where it can't tell, it says there is one.
+- The profile is copied from a temp file and read back before it's loaded, so one that was swapped on the way never loads.
+- What setup added is in `~/.config/orbit/sandbox-setup.json`: the packages, the profile's text and whether it's loaded. It's written before each step and put right after, so a step that's cut short is still in it. It goes once there's nothing left to undo.
+- `forbiddenCommand` refuses both to every role. Only `src/cli.ts` calls them.
+
 When the check fails, the session starts with its lock alone. When the check passes and the agent then fails, nothing starts it again outside.
 
 | Agent | What holds it | Covers |
@@ -655,6 +665,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | How a session talks ACP | `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
 | The sandbox around a reviewer | `src/guard/sandbox.ts` |
+| `orbit sandbox setup` and `undo` | `src/commands/sandbox.ts` |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |
 | The words around your message or the news in its prompt | `src/orchestrator/prompts.ts` |
 | The orchestrator's saved chat and state files | `src/orchestrator/saved.ts`, `src/orchestrator/files.ts` |

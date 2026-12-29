@@ -58,9 +58,9 @@ On a Mac, Claude and Antigravity reviewers run inside [Anthropic's sandbox](http
 It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
 - **Codex reviewers** aren't in it. They have Codex's own sandbox mode.
-- **On Linux** no reviewer is in it, because it hasn't been tested there yet.
+- **On Linux** no reviewer is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put reviewers in it.
 
-To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why.
+To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why. On Linux it says whether the machine is ready.
 
 If it can't run, reviews carry on with each agent's own guard. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
 

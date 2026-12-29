@@ -1814,7 +1814,7 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   const dir = await repo();
   onMachine("darwin");
   const first = await start(dir, undefined, orchestrator);
-  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder."]);
+  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
   await first.reload();
   first.stop();
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);

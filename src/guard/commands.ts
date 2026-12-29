@@ -19,6 +19,8 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  * `-c`, `-e` or the like, or code piped or redirected into it, also behind bash -c, env and sudo. Code run that way
  * can write any file with no write target in the command line. A script file or module is allowed.
  *
+ * No role may run `orbit sandbox setup` or `undo`, which change the system with sudo (ADR 0071).
+ *
  * It still can't see: a script file such as `python3 tool.py` or `bun run x` that writes, aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
  * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.
  */
@@ -54,6 +56,22 @@ export function calls(command: string, depth = 0): string[][] {
   const unquoted = command.replace(/'[^']*'/g, "''");
   if (depth < 4) for (const m of unquoted.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) out.push(...calls(m[1] ?? m[2] ?? "", depth + 1));
   return out.filter((c) => c.length);
+}
+
+const NOT_YOURS = "Only the user runs orbit sandbox setup and orbit sandbox undo, because they change the system with sudo. Tell the user to run it in a terminal of their own.";
+/** Programs that run a command given to them as one piece of text. */
+const RUNS_TEXT = /^(sh|bash|zsh|dash|fish|ksh|eval|script|su|sudo|env|xargs|watch|timeout|nohup|ssh|expect|tmux|screen|osascript|bun|python[\d.]*|node(js)?|perl[\d.]*|ruby[\d.]*|php[\d.]*)$/;
+/** Orbit's program, by any path or package name, or its cli.ts run with bun. */
+const ORBIT = /^(orbit(@.*)?|cli\.ts)$/;
+
+/** Whether a call starts orbit sandbox setup or undo, also behind sudo, env or bash -c. */
+function changesSystem(raw: string[], depth = 0): boolean {
+  // A redirect can go between any two words, with the number of what it redirects before it.
+  const words = raw.filter((w, i) => !/^[<>]$/.test(w) && !/^[<>]$/.test(raw[i - 1] ?? "") && !(/^\d$/.test(w) && /^[<>]$/.test(raw[i + 1] ?? "")));
+  const [first = ""] = words.filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !RUNNERS.has(basename(w)) && !w.startsWith("-"));
+  if (/^(echo|printf|grep|rg)$/.test(basename(first))) return false;
+  if (words.some((w, i) => ORBIT.test(basename(w)) && words[i + 1] === "sandbox" && /^(setup|undo)$/.test(words[i + 2] ?? ""))) return true;
+  return depth < 4 && (words.some((w) => RUNS_TEXT.test(basename(w))) || /\s/.test(words[0] ?? "")) && words.some((w) => /\s/.test(w) && calls(w, depth + 1).some((c) => changesSystem(c, depth + 1)));
 }
 
 const RUNNERS = new Set(["sudo", "env", "command", "exec", "time", "nohup", "nice", "xargs", "builtin", "then", "do", "else", "!", "if", "while", "until"]);
@@ -241,6 +259,7 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
   const tmp = role === "agent" ? scratchAllowed(rawCalls.flatMap((r) => [r, ...unwrap(r)]), cwd) : undefined;
   let envSet = false;
   for (const raw of rawCalls) {
+    if (changesSystem(raw)) return NOT_YOURS;
     if (setsEnv(raw)) envSet = true;
     const leads = leadsEnv(raw);
     for (const words of unwrap(raw)) {

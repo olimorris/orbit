@@ -82,7 +82,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 ## The sandbox is off
 
-> Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`.
+> Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
 **Why.** The [sandbox around reviewers](agents.md#sandbox-for-reviewers) can't run on this Mac. `srt` is the program that makes it. Reviews carry on with each agent's own guard, so a script in the repo that a reviewer sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
@@ -98,9 +98,32 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `srt didn't run a write it should allow` | If Orbit is itself inside a sandbox, start it outside: one can't run inside another. Otherwise reinstall Orbit |
 | `srt let through a write it should refuse`, or `srt couldn't be checked` | Reinstall Orbit. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) |
 
-`orbit doctor --all` says `on` once it's fixed. The next review is then in the sandbox, with no restart, unless the fix changed your PATH.
+Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next review is then in the sandbox, with no restart, unless the fix changed your PATH.
 
 To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo).
+
+## `orbit sandbox setup` fails
+
+> The sandbox doesn't work on this machine: srt didn't run a write it should allow: the system refused it a user namespace.
+
+**Why.** Something on this Linux machine still stops the sandbox. Your reviews aren't affected: on Linux, reviewers run outside it for now. Setup hasn't been run on a real Linux machine yet, so there may be causes that aren't listed here.
+
+**What to do.** It depends on what setup says:
+
+| Message | What it means |
+| --- | --- |
+| `... already has an AppArmor profile for /usr/bin/bwrap` | Ubuntu, another program or you added a profile. Orbit never changes it, and the sandbox may not work with it. Ubuntu's own `bwrap-userns-restrict` probably stops it. Find out what needs that profile before you change it |
+| `Orbit can't read ..., so it can't tell whether bwrap already has an AppArmor profile` | A file in `/etc/apparmor.d` is closed to you. Look in it with `sudo`. If it has nothing for `bwrap`, make it readable and run setup again |
+| `The bwrap on your PATH is ...` | Orbit only writes a profile for `/usr/bin/bwrap`. Put `/usr/bin` first on your PATH, or remove the other one |
+| `apt can't install ...` | Run `sudo apt-get update`, then setup again |
+| `apt would remove ...` | The packages clash with something you have. Sort that out with `apt` first |
+| `This step failed: ...` | `sudo` or the command itself failed, and its own message is above. Setup lists what was changed. Fix the cause and run it again |
+| `... still not on your PATH` | `apt` put it in `/usr/bin`. Add that to your PATH |
+| `Orbit can only set a machine up with apt` | Install what it names in your system's own way, then run setup again to check |
+| `the system refused it a user namespace` | With no profile named, load Orbit's again: run `orbit sandbox undo`, then `orbit sandbox setup` |
+| A message about `srt's files` or Node.js | The same fix as on a [Mac](#the-sandbox-is-off) |
+
+**To go back,** run `orbit sandbox undo`. It removes the profile and the packages that setup added, after you type `yes`. If you've edited the profile, it stays. Unload it with `sudo apparmor_parser -R /etc/apparmor.d/orbit-bwrap`, then delete the file.
 
 ## Config that stops Orbit launching
 

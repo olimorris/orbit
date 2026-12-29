@@ -791,7 +791,7 @@ test("doctor says whether the sandbox is on when a reviewer can use it, and a mi
   onMachine("darwin");
   expect(await line("claude")).toMatchObject([{ ok: "warn", detail: expect.stringMatching(/^off · srt's files are missing/) }]);
   onMachine("linux");
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · it hasn't been tested on Linux yet/), fix: undefined }]);
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · this machine isn't ready for it: .*Run `orbit sandbox setup`.* Claude reviewers stay outside it on Linux/), fix: undefined }]);
   // A repo the user listed is off by choice, so it isn't a warning.
   onMachine("darwin", "installed");
   await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: [dir] }));

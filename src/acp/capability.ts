@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { installedIn, isNewer, minimumOf, modulesDir, ORBIT_ROOT, pickAdapter, repairInstall, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
 import { WITHOUT_SANDBOX } from "../config/without-sandbox.ts";
-import { checkSandbox, machine } from "../guard/sandbox.ts";
+import { checkSandbox, machine, type SandboxCheck } from "../guard/sandbox.ts";
 
 export type { Exec };
 
@@ -100,11 +100,19 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   return { lines, role };
 }
 
+/** What to do about a sandbox that doesn't work, for the warning, doctor and `orbit sandbox setup`. */
+export function sandboxFix(check: Extract<SandboxCheck, { works: false }>): string {
+  const repair = repairInstall(machine.root);
+  return check.reason === "missing" ? repair : check.reason === "node" ? "Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it."
+    : `${repair} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.`;
+}
+
 /**
  * What the sandbox does for these reviewers, from the same check each session makes: doctor's line, and the chat's warning
  * when it can't run. Undefined when none of them can run in it. off: the user listed this repo in reposWithoutSandbox.
+ * linux: whether this machine is ready for it, which only doctor asks. No session is in it there either way (ADR 0071).
  */
-export async function sandboxLine(reviewers: AgentKind[], off = false): Promise<Finding | undefined> {
+export async function sandboxLine(reviewers: AgentKind[], off = false, linux?: () => Promise<{ ready: true } | { ready: false; why: string }>): Promise<Finding | undefined> {
   const names = reviewers.map(spec).filter((a) => a.guard.sandbox).map((a) => a.label);
   if (!names.length) return undefined;
   const who = `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]} reviewers`;
@@ -112,11 +120,13 @@ export async function sandboxLine(reviewers: AgentKind[], off = false): Promise<
   const alone = "held only by their own locks";
   // The setting changes nothing where the sandbox can't be on.
   if (off && machine.platform === "darwin") return { ok: true, label, detail: `off · ${WITHOUT_SANDBOX}, so ${who} are ${alone}` };
+  if (linux && machine.platform === "linux") {
+    const found = await linux(), outside = `${who} stay outside it on Linux until a real agent has been tested in it`;
+    return { ok: true, label, detail: found.ready ? `off · this machine is ready for it, but ${outside}` : `off · this machine isn't ready for it: ${found.why}. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}` };
+  }
   const check = await checkSandbox();
   if (check.works) return { ok: true, label, detail: `on · ${who} run inside it` };
   if (check.reason === "platform") return { ok: true, label, detail: `off · ${check.why}, so ${who} are ${alone}` };
-  const repair = repairInstall(machine.root);
   return { ok: "warn", label, detail: `off · ${check.why}. ${who} still run, ${alone}, so macOS isn't stopping their writes`,
-    fix: check.reason === "missing" ? repair : check.reason === "node" ? "Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it."
-      : `${repair} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.` };
+    fix: `${sandboxFix(check)} Run \`orbit sandbox setup\` to check again.` };
 }

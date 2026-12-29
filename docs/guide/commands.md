@@ -15,6 +15,8 @@ Run these from your repo's root. `orbit help` prints the same list.
 | `orbit budget reset` | Count the run budget from now. See [Budget reset](#budget-reset) |
 | `orbit reset [--yes]` | Remove every task, worktree and task branch. See [Reset](#reset) |
 | `orbit prune [--days N] [--yes]` | Remove old done and dropped tasks. See [Prune](#prune) |
+| `orbit sandbox setup` | Get a Linux machine ready for Orbit's sandbox. On a Mac, check that it works. See [Sandbox](#sandbox) |
+| `orbit sandbox undo` | Remove what setup added |
 | `orbit help` (or `--help`, `-h`) | Print the commands |
 | `orbit --version` (or `-v`) | Print Orbit's version. In a clone, it adds the commit it runs from, such as `orbit 0.0.0 (225955c)` |
 
@@ -82,6 +84,26 @@ Both lifecycle flags use the built-in template, never your personal file.
 - **Refuses** in the same cases as `orbit reset`.
 
 Orbit also prunes each time it starts, without asking. Set `pruneTasksAfterDays` to `0` in your personal `config.json` to stop that. `orbit prune` by hand then uses 30 days. Task IDs aren't reused after a prune.
+
+## Sandbox
+
+`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox-for-reviewers). It hasn't been run on a real Linux machine yet. Linux reviewers stay outside the sandbox for now, even once it's done.
+
+It shows every command it will run and why it needs `sudo`, then asks you to type `yes`. `sudo` asks for your password itself, and Orbit never sees it.
+
+- **Installs** whichever of `bubblewrap`, `socat` and `ripgrep` are missing, with `apt`.
+- **Adds** an AppArmor profile for `bwrap`, when Ubuntu blocks it and it has no profile. Any program on the machine could then use `bwrap` to get the same permission: a user namespace with its own admin rights.
+- **Checks** that the sandbox works, and says so or says why not. It exits 0 only when it works.
+
+If everything is already in place, it only runs the check. On a Mac it only ever runs the check. On a Linux without `apt` it names what's missing and changes nothing.
+
+`orbit sandbox undo` removes what setup added, after you type `yes`. These stay:
+
+- a package you already had
+- a package that something else now needs
+- the profile, if you've edited it
+
+Both need a terminal, and no flag skips the question. Orbit refuses them to every agent, so run them yourself. That refusal reads the command line, so a script could get past it. [If setup fails](troubleshooting.md#orbit-sandbox-setup-fails) says what each message means.
 
 ## Environment variables
 
