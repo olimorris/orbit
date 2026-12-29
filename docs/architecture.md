@@ -177,7 +177,7 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
-**The sandbox** goes around the lock, for a reviewer only ([ADR 0068](adr/0068-run-reviewers-inside-the-sandbox-where-its-installed.md)). `src/guard/sandbox.ts` has all of it:
+**The sandbox** goes around the lock, for a reviewer only ([ADR 0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md)). `src/guard/sandbox.ts` has all of it:
 
 1. **The check.** `checkSandbox` finds `srt` on the session's PATH and runs it twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with the role `review` whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one.
 2. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link.

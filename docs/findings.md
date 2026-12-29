@@ -280,7 +280,7 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 
 ### Reviewers in the sandbox, through Orbit (T374, 29 Dec 2026)
 
-Claude and Antigravity reviewed side by side, each inside `srt` with its own lock on as well (ADR 0068). What T362 left open for them works on macOS.
+Claude and Antigravity reviewed side by side, each inside `srt` with its own lock on as well (ADR 0069). What T362 left open for them works on macOS.
 
 Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13, claude-agent-acp 0.120.1, `agy` 1.6.5. Claude had every other role. `srt` was installed in a temp folder and put on PATH for the test.
 

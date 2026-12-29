@@ -57,7 +57,7 @@ Never write a guard from docs or `--help` alone. A guard counts only when a **li
 
 ## The sandbox
 
-On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt` when it's installed ([ADR 0068](adr/0068-run-reviewers-inside-the-sandbox-where-its-installed.md)). Without the data, the agent is never sandboxed. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt` when it's installed ([ADR 0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md)). Without the data, the agent is never sandboxed. The type is `SandboxNeeds` in `src/guard/guard.ts`:
 
 - `sites`: the domains it reaches for its model and login. All others are refused.
 - `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
