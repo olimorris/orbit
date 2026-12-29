@@ -77,8 +77,8 @@ function branches(p: string): string[] | undefined {
 
 /**
  * A set of characters as srt and macOS both read it. srt has no "not", so one is written as all the others. macOS folds
- * case in a set, and turns a range that starts or ends on a capital into another one. So letters are written small, and
- * no range ends on a capital. One character matches one byte there, so only plain ASCII is ever in a set.
+ * case in a set, and a range that holds a capital can then open other letters. So letters are written small, and no range
+ * holds a capital. One character matches one byte there, so only plain ASCII is ever in a set.
  */
 function setOf(body: string): string | undefined {
   const not = body[0] === "!" || body[0] === "^";
@@ -92,26 +92,20 @@ function setOf(body: string): string | undefined {
   }
   const small = (c: number) => (c >= 65 && c <= 90 ? c + 32 : c);
   const folded = new Set([...said].map(small));
-  const has = (c: number) => c !== 47 && (c >= 65 && c <= 90 ? undefined : folded.has(c) !== not);
-  const runs: [number, number][] = [];
-  for (let c = 32, open = -1; c <= 127; c++) {
-    // Capitals join the characters on both sides of them and never end a run: macOS has made them small by then.
-    const on = c < 127 && has(c);
-    if (on === undefined) continue;
-    if (on && open < 0) open = c;
-    if (on || open < 0) continue;
-    runs.push([open, c - 1 >= 65 && c - 1 <= 90 ? 64 : c - 1]);
-    open = -1;
-  }
-  let text = "";
-  for (let [from, to] of runs) {
+  const has = (c: number) => c !== 47 && !(c >= 65 && c <= 90) && folded.has(c) !== not;
+  const char = String.fromCharCode;
+  // A `-` comes first and is in no run. Anywhere else it could make a range of the characters beside it.
+  let text = has(45) ? "-" : "";
+  for (let from = 32; from < 127; from++) {
+    if (from === 45 || !has(from)) continue;
+    let to = from;
+    while (to + 1 < 127 && to + 1 !== 45 && has(to + 1)) to++;
+    const next = to;
     // srt ends a set at its first `]`, so that one can only be inside a range.
     if (from === 93) from++;
     if (to === 93) to--;
-    if (from > to) continue;
-    const range = to - from > 1 ? `${String.fromCharCode(from)}-${String.fromCharCode(to)}` : [...new Set([from, to])].map((c) => String.fromCharCode(c)).join("");
-    // A `-` on its own comes first, or it would make a range of its neighbours.
-    text = range === "-" ? range + text : text + range;
+    if (from <= to) text += to - from > 1 ? `${char(from)}-${char(to)}` : from === to ? char(from) : char(from) + char(to);
+    from = next;
   }
   return text === "" ? undefined : `[${text}]`;
 }

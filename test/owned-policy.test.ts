@@ -53,6 +53,33 @@ test("where srt reads a pattern its own way, the policy still means what isOwned
   expect(ownedPolicy("/code/[a]*", ["src/*.ts"]).write.map((w) => new RegExp(globToRegex(w as string)).test("/code/ab/src/x.ts"))).toEqual([false]);
 });
 
+test("a set opens no character that isOwned refuses, whether or not case counts", () => {
+  const ascii = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter((c) => c !== "/");
+  /** The characters a set opens. Folding both sides is macOS, and folding neither is a disk where case counts. */
+  const opened = (set: string, flags: string) => {
+    const rules = ownedPolicy(cwd, [`src/${set}*.ts`]).write.map((w) => new RegExp(globToRegex(w as string), flags));
+    return ascii.filter((c) => rules.some((r) => r.test(`${cwd}/src/${c}.ts`)));
+  };
+  const said = (set: string, c: string) => [c.toLowerCase(), c.toUpperCase()].map((x) => isOwned(cwd, `src/${x}.ts`, [`src/${set}*.ts`]));
+  const sets = ["[a,-]", "[+.-]", "[!a]", "[!A]", "[@[]", "[@Z[]", "[,-]", "[-a]", "[--/]", "[!-]", "[!,.]", "[^+.-]", "[!@[]", "[]^-]", "[!]]", "[ ~-]", "[\\\\-]", "[^_]", "[!^]", "[_^]"];
+  // Every pair and triple of the characters that mean something in a set or sit beside the capitals.
+  const odd = ["-", "a", "z", "M", "@", "[", "`", ",", ".", "^", "_", "+", "0"];
+  for (const x of odd) for (const y of odd) for (const z of ["", ...odd]) for (const not of ["", "!"]) {
+    // Not one that isOwned reads as a range, which the sets above and the next test have.
+    if (y === "-" && z) continue;
+    if (x !== "^") sets.push(`[${not}${x}${y}${z}]`);
+  }
+  for (const set of sets) for (const flags of ["", "i"]) {
+    // A set that leaves a letter out leaves out both cases of it.
+    const over = opened(set, flags).filter((c) => { const [low, up] = said(set, c); return /^\[[!^]/.test(set) ? !(low && up) : !(low || up); });
+    expect([set, flags, over]).toEqual([set, flags, []]);
+  }
+  // And they aren't just shut.
+  expect(opened("[a,-]", "i")).toEqual([",", "-", "A", "a"]);
+  expect(opened("[+.-]", "")).toEqual(["+", "-", "."]);
+  expect(opened("[!a]", "i")).toEqual(ascii.filter((c) => c.toLowerCase() !== "a"));
+});
+
 test("random patterns never open a file that isOwned refuses", () => {
   // The same patterns each time.
   let seed = 7;
