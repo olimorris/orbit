@@ -10,6 +10,7 @@ const say = (text: string) => update({ sessionUpdate: "agent_message_chunk", con
 const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 122, cachedReadTokens: 100, cachedWriteTokens: 7, thoughtTokens: 3 };
 
 // FAKE_NO_HTTP=1 takes no HTTP MCP servers, FAKE_NO_IMAGES=1 no images. FAKE_SYSTEM_PROMPT=1 and FAKE_RESUME=1 advertise those.
+// FAKE_VERSION=<version> is the version it gives, and an empty one gives none.
 // FAKE_RESUME_FAIL=<text> answers session/resume with that error.
 const agentCapabilities = {
   promptCapabilities: { image: env.FAKE_NO_IMAGES !== "1" },
@@ -134,7 +135,7 @@ function handle(m: any) {
   if (m.method === undefined) { say("outcome:" + JSON.stringify(m.result?.outcome)); return end(); }
   if (m.method === "initialize") {
     if (m.params.protocolVersion !== 1 || m.params.info || m.params.capabilities || !m.params.clientInfo) return refuse("expected a v1 initialize");
-    return answer({ protocolVersion: 1, agentInfo: { name: "fake-v1", version: "1" }, agentCapabilities });
+    return answer({ protocolVersion: 1, ...(env.FAKE_VERSION === "" ? {} : { agentInfo: { name: "fake-v1", version: env.FAKE_VERSION ?? "1" } }), agentCapabilities });
   }
   if (m.method === "session/new" || m.method === "session/resume") {
     const resume = m.method === "session/resume";

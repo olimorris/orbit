@@ -3,13 +3,15 @@ date: 2026-12-23
 topics: ["agents", "permissions"]
 paths: ["src/acp/agents.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/guard/antigravity.ts", "docs/adding-an-agent.md"]
 amends: [5, 14, 22, 24]
-amended_by: [57]
+amended_by: [57, 67]
 ---
 # Let Antigravity only review
 
 ## Status
 
 Changes [ADR 0014](0014-run-every-stage-on-any-agent.md): its "every role honours its configured agent" now has an exception. An agent whose guard covers only a reviewer is refused in every other role. The rest of 0014 stands, and Claude and Codex still run every role.
+
+Changed by [0067](0067-describe-every-agents-guard-in-one-shape.md): there are no guard kinds. What `read-only-hook` meant here is now Antigravity's guard description in `src/guard/antigravity.ts`.
 
 ## Context
 

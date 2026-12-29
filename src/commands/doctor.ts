@@ -120,7 +120,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     for (const l of cap.lines) add(l.ok, l.label, l.detail, l.fix);
   }
 
-  // Each role's agent, model and effort, and whether the agent offers what the role needs: a mode option for a sandbox agent, the model and the effort.
+  // Each role's agent, model and effort, and whether the agent offers what the role needs: what its guard needs, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
   if (roles.length) {

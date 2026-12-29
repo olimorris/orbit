@@ -43,6 +43,10 @@ _Avoid_: slot, reviewer session
 **Adapter**:
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
 
+**Guard**:
+What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/guard/`, and all have the same shape (ADR 0067). It isn't a sandbox.
+_Avoid_: guard kind, sandbox, permissions
+
 ## Autonomy
 
 Set by ADR 0024.

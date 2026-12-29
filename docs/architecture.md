@@ -40,7 +40,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 
 ## /model and /agents
 
-`/model` and `/agents` open one picker (`src/tui/picker.tsx`, state in `picker.ts`) for the orchestrator's agent, model and effort, for this run of Orbit. It has two views: the agents, and one agent's models (the first five, the running model, and a "More models" row that unfolds the rest). `/model` opens on the running agent's models, `/agents` on the agent list. `→`/`enter` opens an agent, `←` goes back, `tab` cycles the effort and `esc` closes. The panel's height is capped to the terminal's: the list scrolls inside it and the heading, effort line and footer stay. In `--demo` it opens with sample agents and refuses to apply. The demo also refuses `/new`, `/clear`, `/resume`, `/setup`, `/reload`, `/restart` and changes with `/mcp`. `modelCommands` (`src/orchestrator/models.ts`) fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (`guard: "none"`, protocol 1, or no MCP of its own while `orchestrator.useAgentsOwnMcpServers` is on) or whose probe fails shows its reason and can't be opened. Enter on a model (`Runtime.pickModel`):
+`/model` and `/agents` open one picker (`src/tui/picker.tsx`, state in `picker.ts`) for the orchestrator's agent, model and effort, for this run of Orbit. It has two views: the agents, and one agent's models (the first five, the running model, and a "More models" row that unfolds the rest). `/model` opens on the running agent's models, `/agents` on the agent list. `→`/`enter` opens an agent, `←` goes back, `tab` cycles the effort and `esc` closes. The panel's height is capped to the terminal's: the list scrolls inside it and the heading, effort line and footer stay. In `--demo` it opens with sample agents and refuses to apply. The demo also refuses `/new`, `/clear`, `/resume`, `/setup`, `/reload`, `/restart` and changes with `/mcp`. `modelCommands` (`src/orchestrator/models.ts`) fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (its guard doesn't cover the orchestrator, or it has no MCP of its own while `orchestrator.useAgentsOwnMcpServers` is on) or whose probe fails shows its reason and can't be opened. Enter on a model (`Runtime.pickModel`):
 
 - Same agent, model or effort changed, and the session has `setOption`: it sets them on the live session. The chat and the session stay.
 - Same agent but no `setOption`, or setting it fails: a fresh orchestrator session, as `/new` starts one, with the pick.
@@ -164,7 +164,26 @@ A seat whose turn the restart cut off gets one prompt in the resumed session: "O
 
 Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one for each agent a stage needs: the spec agent, each build stage's worker, each review stage's reviewers and each report stage's agent. It sends them prompts through the supervisor.
 
-The agent registry (`src/acp/agents.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and login. Callers pass a session its owned paths and access, and `session.ts` picks the guard from the registry. A `hook` agent (Claude) gets the PreToolUse hook built from the owned paths. A `sandbox` agent (Codex) gets its `mode` option set from the access. A `read-only-hook` agent (Antigravity) gets a hook that allows only file reads and Orbit's own MCP tools, and starts only for a reviewer (`roleRefusal` in `agents.ts`, ADR 0040). `hookFolder` in `src/guard/antigravity.ts` writes that hook to a temp folder outside the worktree, and `session.ts` passes the folder with `--add-dir` and deletes it once the process exits. Before `startAgent` returns, new or resumed, the session is asked for one write and the hook must have recorded refusing it. If not, the start fails and the process stops. Only that prompt's tokens reach the caller. The log has it as `guard_proof` or `guard_unproven`. An agent with no guard never starts. An agent whose entry says `protocol: 1` speaks ACP v1 and `session.ts` runs it through the SDK's v1 client (ADR 0039). `v1Session` there gives it the shape of a v2 session: a v1 prompt's reply ends its turn, so it becomes the idle update, and Orbit adds the `running` and `requires_action` states itself. Nothing past `session.ts` can tell the two apart. Antigravity and Gemini are the v1 agents. Gemini's guard is still `none` because it hasn't been verified live, so it runs no role yet (docs/findings.md, Gemini T205). `session.ts` runs in the supervisor, so `agents.ts`, `plugins.ts`, `guard/owned.ts` and `guard/antigravity.ts` are loaded once: a change to any of them needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`.
+The agent registry (`src/acp/agents.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and tool-call limit. Callers pass a session its owned paths and access.
+
+An agent's **Guard** is one description in `src/guard/`, and all have the same shape (`Guard` in `guard.ts`, [ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). `session.ts`, doctor and the engine read the shape, and none of them tests which agent it has:
+
+1. **Who it covers.** `roleRefusal` in `agents.ts` turns away a role the guard doesn't cover, before a process starts. An agent whose guard covers no role never starts.
+2. **The lock.** `session.ts` calls the guard's `lock()` for each session, and adds its arguments, environment and `_meta` settings. A probe is locked too, for an agent that needs it. The lock is cleaned up once the process has exited.
+3. **The version.** An agent whose guard has an `oldestVersion` must give that version or a newer one in its `initialize` reply.
+4. **The mode.** It's set before the model and effort, on a new or resumed session.
+5. **The proof.** A lock can have a prompt that must leave evidence. It's sent before `startAgent` returns, and only its tokens and commands reach the caller.
+
+A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
+
+| Agent | What holds it | Covers |
+| --- | --- | --- |
+| Claude | A PreToolUse hook built from the owned paths | Every role |
+| Codex | Its `mode` option, set from the access | Every role |
+| Antigravity | A hook that allows only file reads and Orbit's own tools. It's in a temp folder outside the worktree, and must refuse one write before the session starts (ADR 0040) | Reviewer |
+| Gemini | Nothing yet, because no guard has been verified live (docs/findings.md, Gemini T205) | None |
+
+An agent whose entry says `protocol: 1` speaks ACP v1 and `session.ts` runs it through the SDK's v1 client (ADR 0039). `v1Session` there gives it the shape of a v2 session: a v1 prompt's reply ends its turn, so it becomes the idle update, and Orbit adds the `running` and `requires_action` states itself. Nothing past `session.ts` can tell the two apart. Antigravity and Gemini are the v1 agents. `session.ts` runs in the supervisor, so `agents.ts`, `plugins.ts` and everything in `src/guard/` are loaded once: a change to any of them needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`.
 
 A packaged adapter has up to three copies: the one on PATH (Orbit's own `node_modules/.bin` counts as bundled), Orbit's own under `~/.config/orbit/adapters/<adapter>/<version>/`, and the bundled one. `package.json` gives each adapter a minimum version with no upper limit, so a new install gets npm's newest one, while a clone gets the one in `bun.lock` (ADR 0065). The ACP SDK is exact, because `session.ts` is written against it. At each session start `agentCommand` runs the highest version (`pickAdapter`, ADR 0064). A PATH copy whose version can't be read never runs, and doctor warns about it. Doctor names the copy that runs, and fails when that's the bundled one and it's older than the minimum.
 
@@ -611,6 +630,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
+| What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |
 | The words around your message or the news in its prompt | `src/orchestrator/prompts.ts` |
 | The orchestrator's saved chat and state files | `src/orchestrator/saved.ts`, `src/orchestrator/files.ts` |

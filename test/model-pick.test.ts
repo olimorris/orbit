@@ -80,7 +80,7 @@ test("the picker lists the running agent from its live session, and probes the o
   expect(t.picker()).toMatchObject({ view: "models", agent: "claude" });
   await t.until(() => t.group("codex").state !== "checking");
   expect(t.group("codex")).toMatchObject({ state: "ready", effort: "high", models: [{ value: "gpt-5", name: "GPT-5", desc: "Frontier" }] });
-  // Gemini can't run: guard "none". It isn't probed, and has no rows to pick.
+  // Gemini can't run: its guard covers no role. It isn't probed, and has no rows to pick.
   expect(t.group("gemini")).toMatchObject({ state: "unavailable", reason: expect.stringContaining("can't be kept in bounds") });
   // Antigravity's guard only covers a reviewer, so the picker says so and never probes it.
   expect(t.group("antigravity")).toMatchObject({ state: "unavailable", models: [], reason: roleRefusal("antigravity", "orchestrator") });

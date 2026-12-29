@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AGENTS, isAgent, roleRefusal } from "../acp/agents.ts";
+import { AGENTS, isAgent, roleRefusal, spec } from "../acp/agents.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
 import { filtersSkills, isChecksCall, liveModelName, loadsPlugins, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
@@ -209,8 +209,8 @@ const effortOption = (agent: AgentKind, options?: OfferedOption[]) => options?.f
 
 /** Why this agent's guard rules out a role, or undefined when it covers it. */
 export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "orchestrator" | "helper"): string | undefined {
-  const { label, guard } = AGENTS[kind] as { label: string; guard: string };
-  if (guard === "none") return `${label} can't be kept in bounds, so it can't run ${{ implement: "a worker", review: "a reviewer", orchestrator: "the orchestrator", helper: "a helper" }[role]}.`;
+  const { label, guard } = spec(kind);
+  if (guard.covers === "none") return `${label} can't be kept in bounds, so it can't run ${{ implement: "a worker", review: "a reviewer", orchestrator: "the orchestrator", helper: "a helper" }[role]}.`;
   return roleRefusal(kind, role);
 }
 

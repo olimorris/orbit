@@ -6,9 +6,11 @@ import { Engine } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
-import { AGENTS, type Guard } from "../src/acp/agents.ts";
+import { AGENTS } from "../src/acp/agents.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import { hookFolder } from "../src/guard/antigravity.ts";
+import { codexGuard } from "../src/guard/codex.ts";
+import type { Guard } from "../src/guard/guard.ts";
 import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
@@ -832,6 +834,19 @@ test("a saved session ID is resumed with the current options, and the session sa
   expect(JSON.stringify(lines.filter((l) => l.task === "T-resume" && l.event === "session_resumed"))).toContain('"sessionId":"s7"');
 });
 
+test("the log says whether each session is read-only, and false for a Claude session that isn't", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  onTestFinished(stopLog);
+  await start({ agent: "claude", access: "read-only", task: "T-claude" });
+  await start({ agent: "codex", access: "read-only", task: "T-codex", env: { FAKE_MODES: "read-only,workspace-write" } });
+  flushLog();
+  const starts = async () => (await events_of(file)).filter((l) => l.event === "session_start");
+  await pollUntil(async () => (await starts()).length === 2);
+  expect((await starts()).map((l) => [l.task, l.readOnly])).toEqual([["T-claude", false], ["T-codex", true]]);
+});
+
 test("a session with no resume ID reports the agent's session ID and isn't resumed", async () => {
   const { session } = await start();
   expect(session.sessionId).toBe("s1");
@@ -893,7 +908,7 @@ const fakeV1 = ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).p
 const gemini = AGENTS.gemini as { guard: Guard };
 const geminiGuard = gemini.guard;
 afterEach(() => { gemini.guard = geminiGuard; });
-const startV1 = (opts: Partial<SessionOptions> = {}) => { gemini.guard = "sandbox"; return start({ agent: "gemini", command: fakeV1, ...opts }); };
+const startV1 = (opts: Partial<SessionOptions> = {}) => { gemini.guard = codexGuard; return start({ agent: "gemini", command: fakeV1, ...opts }); };
 const statesOf = (events: AgentEvent[]) => events.flatMap((e) => (e.kind === "state" ? [e.state] : []));
 const failsV1 = (opts: Partial<SessionOptions>) => startV1(opts).then(() => "", (e: Error) => e.message);
 

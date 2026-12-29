@@ -80,11 +80,12 @@ The user wants a clean, quiet UI. Most of their corrections take something away.
 
 ## Agent-agnostic
 
-Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 (ADRs 0012 to 0015, 0039 and 0040). Claude and Codex cover every role. Keep it that way:
+Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 (ADRs 0012 to 0015, 0039, 0040 and 0067). Claude and Codex cover every role. Keep it that way:
 
 - Nothing outside `src/acp/session.ts` may depend on which agent runs a session, or which ACP version it speaks.
+- Each agent's guard is one description in `src/guard/`, all in the same shape. Shared code reads the shape. It never tests which agent it has, or how that agent is held.
 - An agent with no verified guard can run no role. Gemini is the one such agent.
-- An agent with a `read-only-hook` guard can only review, and proves its hook runs before each session starts. Antigravity is the one such agent.
+- An agent whose guard holds only read-only can only review. Antigravity is the one such agent, and it proves its hook runs before each session starts.
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
 - Orbit wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
 - A feature one agent lacks fails closed, with a clear error and a `orbit doctor` line.
