@@ -17,7 +17,7 @@ export type AgentEvent =
   | { kind: "tool"; id: string; title: string; status?: string; detail?: string; /** The ACP tool kind, such as "edit". */ toolKind?: string; /** What the agent sent as the call's input (ACP rawInput), when it sends one. */ input?: unknown; locations?: { path: string; line?: number | null }[]; /** The skill this call opened. Set only on the update that completes it. */ skill?: string }
   /** The tokens in the context now, and the context window's size. size is 0 when the agent gives none. */
   | { kind: "usage"; used: number; size: number }
-  /** Tokens one turn used, from the agent's reply to a prompt. Cache reads are kept apart: they don't count against budgets. */
+  /** Tokens one turn used, or a model call made between turns. Cache reads are kept apart: they don't count against budgets. */
   | { kind: "tokens"; input: number; output: number; cacheRead: number; cacheWrite: number }
   | { kind: "done"; stopReason: string }
   /** The agent's own report of what it's doing: working, finished, or waiting on a permission or an answer. */
@@ -329,13 +329,34 @@ export function decidePermission(params: PermissionParams, readOnly?: boolean, g
 type Usage = { totalTokens?: number | null; inputTokens?: number; outputTokens?: number; cachedReadTokens?: number | null; cachedWriteTokens?: number | null; thoughtTokens?: number | null };
 
 /**
- * One turn's tokens from an idle's usage. Cache reads are kept apart. Both adapters count thinking inside outputTokens
- * and report it again as thoughtTokens, so thought tokens are added only when totalTokens shows they aren't in output.
+ * One turn's tokens from the usage on a v1 prompt's reply. Cache reads are kept apart. An agent can count thinking inside
+ * outputTokens and report it again as thoughtTokens, so thought tokens are added only when totalTokens shows they aren't in output.
  */
 export function tokensOf(u: Usage) {
   const input = u.inputTokens ?? 0, out = u.outputTokens ?? 0, cacheRead = u.cachedReadTokens ?? 0, cacheWrite = u.cachedWriteTokens ?? 0, thought = u.thoughtTokens ?? 0;
   const apart = thought > 0 && typeof u.totalTokens === "number" && u.totalTokens >= input + out + cacheRead + cacheWrite + thought;
   return { input, output: out + (apart ? thought : 0), cacheRead, cacheWrite };
+}
+
+/** One v2 `token_usage` update's tokens. Here inputTokens has the cached ones in it, and outputTokens the thinking. */
+function reportedTokens(u: Usage) {
+  const cacheRead = u.cachedReadTokens ?? 0, cacheWrite = u.cachedWriteTokens ?? 0;
+  return { input: Math.max(0, (u.inputTokens ?? 0) - cacheRead - cacheWrite), output: u.outputTokens ?? 0, cacheRead, cacheWrite };
+}
+
+/** Where keepUsage puts a v1 reply's usage. */
+const USAGE_META = "orbit/usage";
+
+/** The SDK drops `usage` from a v1 prompt's reply, and Antigravity counts its tokens nowhere else in the protocol. It keeps `_meta`, so the usage goes there. */
+function keepUsage(stream: acp1.Stream): acp1.Stream {
+  const readable = stream.readable.pipeThrough(new TransformStream<acp1.AnyMessage, acp1.AnyMessage>({
+    transform(m, out) {
+      const result = (m as { result?: { usage?: unknown; _meta?: object | null } | null }).result;
+      if (result?.usage) result._meta = { ...result._meta, [USAGE_META]: result.usage };
+      out.enqueue(m);
+    },
+  }));
+  return { writable: stream.writable, readable };
 }
 
 /** Starts a session on the adapter for `opts.agent`. */
@@ -419,7 +440,7 @@ function v1Session(session: acp1.ActiveSession, conn: ClientConnection1): V1Sess
     for (;;) {
       try {
         const m = await session.nextUpdate();
-        if (m.kind === "stop") { stop({ stopReason: m.response.stopReason, usage: m.response.usage }); continue; }
+        if (m.kind === "stop") { stop({ stopReason: m.response.stopReason, usage: m.response._meta?.[USAGE_META] }); continue; }
         const u = m.update;
         if (u.sessionUpdate === "config_option_update") configOptions = asV2(u.configOptions);
         if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") merge(u);
@@ -544,7 +565,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           try { return answer(live1?.permission(params) ?? { subject: { type: "tool_call", toolCall: params.toolCall }, options: params.options }); }
           finally { live1?.state("running"); }
         })
-        .connect(acp1.ndJsonStream(...stream)) as unknown as ClientConnection)
+        .connect(keepUsage(acp1.ndJsonStream(...stream))) as unknown as ClientConnection)
     : acp.client({ name: "orbit" })
         .onRequest("session/request_permission", async ({ params }) => answer(params as PermissionParams))
         .connect(acp.ndJsonStream(...stream));
@@ -681,14 +702,19 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let active = false;
   const seen = new Set<string>();
 
+  const tokens = (t: ReturnType<typeof tokensOf>, raw: object) => {
+    log("acp", "tokens", { role: opts.role, agent: kind, sessionId: session.sessionId, ...t, ...raw }, opts.task);
+    emit({ kind: "tokens", ...t });
+  };
+  // A v2 agent reports each model call on its own. A turn's calls are added up and reported once, at its idle.
+  let calls: (ReturnType<typeof tokensOf> & { calls: number }) | undefined;
+  const reportCalls = () => { if (calls) { const { calls: n, ...t } = calls; calls = undefined; tokens(t, { calls: n }); } };
+
   const onIdle = (u: { stopReason?: string | null; usage?: Usage | null; error?: { message?: string } | null }) => {
     const stopReason = u.stopReason ?? "end_turn";
     note("stop", { stopReason });
-    if (u.usage) {
-      const t = tokensOf(u.usage);
-      log("acp", "tokens", { role: opts.role, agent: kind, sessionId: session.sessionId, ...t, raw: u.usage }, opts.task);
-      emit({ kind: "tokens", ...t });
-    }
+    if (u.usage) tokens(tokensOf(u.usage), { raw: u.usage });
+    reportCalls();
     emit({ kind: "done", stopReason });
     const error = stopReason === "error" ? (u.error?.message ?? "the agent stopped with an error") : stopProblem(stopReason);
     if (!turn) return;
@@ -762,6 +788,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         emit({ kind: "tool", id: u.toolCallId, title: u.title ?? "", status: u.status ?? undefined, detail, ...(u.kind ? { toolKind: u.kind } : {}), ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}), ...(u.locations?.length ? { locations: u.locations.map((l: { path: string; line?: number | null }) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) })) } : {}), ...(skill ? { skill } : {}) });
       }
       else if (u.sessionUpdate === "usage_update") { note("usage", { used: u.used, size: u.size }); emit({ kind: "usage", used: u.used, size: u.size ?? 0 }); }
+      else if (u.sessionUpdate === "token_usage") {
+        const t = reportedTokens(u.usage), had = calls;
+        calls = { input: (had?.input ?? 0) + t.input, output: (had?.output ?? 0) + t.output, cacheRead: (had?.cacheRead ?? 0) + t.cacheRead, cacheWrite: (had?.cacheWrite ?? 0) + t.cacheWrite, calls: (had?.calls ?? 0) + 1 };
+        // Between turns there's no idle to wait for.
+        if (state === "idle") reportCalls();
+      }
       else if (u.sessionUpdate === "available_commands_update") commands(u.availableCommands);
       else note("update", { sessionUpdate: u.sessionUpdate });
     }

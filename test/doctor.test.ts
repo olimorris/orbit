@@ -294,19 +294,24 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
   }
 });
 
-test("doctor fails the adapter line when the installed version isn't the pin, and says Gemini can run no role yet", async () => {
+test("doctor fails the adapter line when the installed version is older than the minimum, and says Gemini can run no role yet", async () => {
   const dir = await tempRepo();
-  const root = await mkdtemp(join(tmpdir(), "orbit-pins-"));
+  const root = await mkdtemp(join(tmpdir(), "orbit-minimum-"));
   const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
-  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": "1.2.3" } }));
+  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": ">=1.2.3" } }));
   const realPath = process.env.PATH;
   process.env.PATH = join(root, "empty");
   const line = async () => (await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Claude adapter");
   try {
-    await adapter("1.2.3");
-    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (pinned 1.2.3)" });
-    await adapter("1.2.4");
-    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.4 is installed, but Orbit pins 1.2.3" });
+    for (const version of ["1.2.3", "1.2.4", "1.3.0", "2.0.0", "1.2.4-preview.1"]) {
+      await adapter(version);
+      expect(await line()).toMatchObject({ ok: true, detail: `claude-agent-acp ${version} bundled (needs 1.2.3 or newer)` });
+    }
+    await adapter("1.2.2");
+    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.2 bundled is too old (needs 1.2.3 or newer)", fix: "Run `bun install` in Orbit's folder." });
+    // An agent no role uses only warns.
+    const unused = await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: dir, used: false, root, path: "", home: join(dir, "home") });
+    expect(unused.lines[0]).toMatchObject({ ok: "warn", detail: expect.stringContaining("too old") });
 
     await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
     const gemini = (await doctor(dir, undefined, async () => { throw new Error("protocol v1"); }, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Implement");
@@ -320,10 +325,10 @@ test("doctor fails the adapter line when the installed version isn't the pin, an
   }
 });
 
-test("doctor's adapter line says a PATH copy runs, passes when it is the pin or newer, and warns when it can't be read", async () => {
+test("doctor's adapter line says a PATH copy runs, passes when it is the minimum or newer, and warns when it's older or can't be read", async () => {
   const root = await mkdtemp(join(tmpdir(), "orbit-path-"));
   const pkg = "@agentclientprotocol/claude-agent-acp";
-  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: "1.2.3" } }));
+  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: ">=1.2.3" } }));
   await Bun.write(join(root, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version: "1.2.3" }));
   // A global install: bin/claude-agent-acp is a symlink into lib/node_modules/<pkg>/dist/index.js.
   const global = async (version: string) => {
@@ -344,7 +349,7 @@ test("doctor's adapter line says a PATH copy runs, passes when it is the pin or 
     expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: expect.stringContaining("1.3.0 from PATH") });
     // An older one loses to the bundled copy.
     await global("1.2.2");
-    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (pinned 1.2.3)" });
+    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (needs 1.2.3 or newer)" });
     // Orbit's own copy runs when it's the newest.
     const own = join(root, "home/.config/orbit/adapters/claude-agent-acp/1.4.0/node_modules/.bin/claude-agent-acp");
     await Bun.write(own, "");
@@ -358,6 +363,19 @@ test("doctor's adapter line says a PATH copy runs, passes when it is the pin or 
     expect(await line(join(root, "plain"))).toMatchObject({ ok: "warn", detail: expect.stringContaining("unreadable") });
     // No PATH copy: the bundled check applies.
     expect(await line(join(root, "nothing"))).toMatchObject({ ok: true, detail: expect.stringContaining("bundled") });
+    // With the bundled copy missing, an older copy runs, with a warning.
+    await rm(join(root, "node_modules"), { recursive: true, force: true });
+    await global("1.2.2");
+    const fix = "Run `bun install` in Orbit's folder.";
+    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: "warn", detail: expect.stringMatching(/1\.2\.2 from PATH .* is too old \(needs 1\.2\.3 or newer\)$/), fix });
+    await Bun.write(own.replace("1.4.0", "1.2.1"), "");
+    expect(await line(join(root, "nothing"))).toMatchObject({ ok: "warn", detail: "claude-agent-acp 1.2.1 installed by Orbit is too old (needs 1.2.3 or newer)", fix });
+    // No minimum in package.json. The fix doesn't pin it.
+    await rm(join(root, "home"), { recursive: true, force: true });
+    await Bun.write(join(root, "package.json"), "{}");
+    const none = await line(join(root, "nothing"));
+    expect(none).toMatchObject({ ok: false, detail: "claude-agent-acp has no minimum version in Orbit's package.json" });
+    expect(none.fix).not.toMatch(/--exact|>=|pin/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -368,15 +386,15 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
   const pkg = "@agentclientprotocol/claude-agent-acp";
   const root = join(tmp, "node_modules/@olimorris/orbit");
   const adapter = (version: string) => Bun.write(join(tmp, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version }));
-  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: "1.2.3" } }));
+  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: ">=1.2.3" } }));
   const line = async () => (await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: tmp, used: true, root, path: "", home: join(tmp, "home") })).lines[0]!;
   const fix = "Reinstall Orbit: `bun install -g --force @olimorris/orbit`.";
   try {
     expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp isn't on PATH or installed", fix });
-    await adapter("1.2.4");
+    await adapter("1.2.2");
     expect(await line()).toMatchObject({ ok: false, fix });
     await adapter("1.2.3");
-    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (pinned 1.2.3)" });
+    expect(await line()).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (needs 1.2.3 or newer)" });
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -714,7 +732,7 @@ test("doctor checks agy and its login when a role uses Antigravity, passes it as
   const reviewer = (effort: string) => `stages:\n  review:\n    reviewers:\n      - agent: antigravity\n        effort: ${effort}\n    fallback:\n      agent: antigravity\n`;
   try {
     const good = await report(reviewer("low"));
-    expect(line(good, "Antigravity adapter")).toMatchObject({ ok: true, detail: "agy 1.6.3 on PATH (no pin)" });
+    expect(line(good, "Antigravity adapter")).toMatchObject({ ok: true, detail: "agy 1.6.3 on PATH" });
     expect(line(good, "Antigravity")).toMatchObject({ ok: true, detail: "logged in" });
     expect(line(good, "Reviewer 1")).toMatchObject({ ok: true, detail: expect.stringContaining("read-only, kept by Orbit's hook") });
     expect(line(good, "Review fallback")).toMatchObject({ ok: true });

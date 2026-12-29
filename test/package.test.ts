@@ -3,6 +3,7 @@ import { $ } from "bun";
 import { chmod, copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AGENTS, isVersion, type AgentSpec } from "../src/acp/agents.ts";
 
 const root = join(import.meta.dir, "..");
 
@@ -13,6 +14,19 @@ test("the package is publishable as @olimorris/orbit, with the orbit command", a
   expect(pkg.publishConfig.access).toBe("public");
   expect(pkg.repository.url).toBe("git+https://github.com/olimorris/orbit.git");
   expect(pkg.bin).toEqual({ orbit: "bin/orbit" });
+});
+
+test("a new install takes any adapter from the minimum up, and one exact ACP SDK", async () => {
+  const { dependencies } = await Bun.file(join(root, "package.json")).json();
+  for (const { package: name } of Object.values(AGENTS) as AgentSpec[]) {
+    if (!name) continue;
+    const range: string = dependencies[name];
+    const minimum = range.match(/\d+\.\d+\.\d+/)![0];
+    const [major, minor] = minimum.split(".").map(Number) as [number, number];
+    for (const version of [minimum, `${major}.${minor + 1}.0`, `${major + 1}.0.0`]) expect([name, version, Bun.semver.satisfies(version, range)]).toEqual([name, version, true]);
+    expect(Bun.semver.satisfies("0.0.1", range)).toBe(false);
+  }
+  expect(isVersion(dependencies["@agentclientprotocol/sdk"])).toBe(true);
 });
 
 test("the packed file holds only what an install needs", async () => {

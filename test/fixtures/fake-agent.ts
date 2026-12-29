@@ -1,10 +1,14 @@
 export {};
 // A tiny ACP v2 agent for session tests. It speaks newline-delimited JSON-RPC on stdio the way the real adapters do:
 // session/prompt answers at once with a messageId, and the turn's progress comes as state_update (running, then idle
-// with the stop reason and usage). The prompt text picks what it does.
+// with the stop reason). Each model call's tokens come in a token_usage update. The prompt text picks what it does.
 const send = (m: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
 const update = (sessionId: string, u: object) => send({ method: "session/update", params: { sessionId, update: u } });
-const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 122, cachedReadTokens: 100, cachedWriteTokens: 7, thoughtTokens: 3 };
+/** The model calls of an ordinary turn. As ACP has it, inputTokens includes the cached tokens and outputTokens the thinking. */
+const usage = [
+  { inputTokens: 56, outputTokens: 3, totalTokens: 59, cachedReadTokens: 45, cachedWriteTokens: 7, thoughtTokens: 3 },
+  { inputTokens: 61, outputTokens: 2, totalTokens: 63, cachedReadTokens: 55, cachedWriteTokens: 0, thoughtTokens: 0 },
+];
 const noSystemPrompt = process.env.FAKE_NO_SYSTEM_PROMPT === "1";
 // FAKE_IMAGES=1 advertises capabilities.session.prompt.image. The "blocks" prompt says the content blocks the last prompt held.
 const takesImages = process.env.FAKE_IMAGES === "1";
@@ -39,7 +43,8 @@ const valid: Record<string, string[]> = { model: ["fake-small", "fake-large"], m
 const commands = (names: string) => names.split(",").filter(Boolean).map((name) => ({ type: "command", name, description: "does " + name }));
 
 const running = (id: string) => update(id, { sessionUpdate: "state_update", state: "running", background: [] });
-const idle = (id: string, extra: object = { stopReason: "end_turn", usage }) => update(id, { sessionUpdate: "state_update", state: "idle", background: [], ...extra });
+const spend = (id: string, calls: object[]) => { for (const u of calls) update(id, { sessionUpdate: "token_usage", model: "fake-small", usage: u }); };
+const idle = (id: string, { usage: calls = [], ...end }: { usage?: object[]; [k: string]: unknown } = { stopReason: "end_turn", usage }) => { spend(id, calls); update(id, { sessionUpdate: "state_update", state: "idle", background: [], ...end }); };
 const say = (id: string, text: string, messageId = "a1") => update(id, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
 
 /** What a prompt does after the agent has accepted it: the echo, the response, then the turn. */
@@ -109,7 +114,9 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
   }
   // "offer:a,b" replaces the session's slash commands.
   if (text.startsWith("offer:")) { update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: commands(text.slice(6)) }); return idle(sessionId); }
-  if (text === "sparse") return idle(sessionId, { stopReason: "end_turn", usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } });
+  if (text === "sparse") return idle(sessionId, { stopReason: "end_turn", usage: [{ inputTokens: 4, outputTokens: 2, totalTokens: 6 }] });
+  // A model call that ends after the turn did, such as a background task's.
+  if (text === "late-usage") { idle(sessionId); return setTimeout(() => spend(sessionId, [usage[0]!]), 20); }
   // A turn that ends, then a second idle that only repeats the snapshot.
   if (text === "repeat") { say(sessionId, "first"); idle(sessionId); return setTimeout(() => idle(sessionId), 20); }
   if (text === "slow") { say(sessionId, "slow "); return setTimeout(() => { say(sessionId, "done"); idle(sessionId); }, 300); }

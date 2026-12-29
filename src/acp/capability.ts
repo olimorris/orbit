@@ -23,7 +23,7 @@ type Input = {
   repo: string;
   /** Whether a role uses the agent. An agent nobody uses only warns about a missing login or adapter. */
   used: boolean;
-  /** Orbit's own folder, where package.json pins the adapters. Default: the running one. */
+  /** Orbit's own folder, where package.json gives each adapter's minimum version. Default: the running one. */
   root?: string;
   /** The PATH to look for a packaged adapter on. Default: the process's. Tests pass a fake. */
   path?: string;
@@ -55,8 +55,11 @@ const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
   },
 };
 
+/** The version in a range such as `>=1.2.3`. Bun.semver.order throws on the range itself, and `satisfies` refuses a newer prerelease. */
+const minimumOf = (range: unknown) => (typeof range === "string" ? range.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined);
+
 /**
- * What Orbit needs of one agent, in one place: it's logged in, a copy of its adapter runs, no older than the pin, and,
+ * What Orbit needs of one agent, in one place: it's logged in, a copy of its adapter runs, no older than the minimum, and,
  * per role and given what a probe found, it offers its guard's needs, the model and the effort. Doctor calls it for each agent in use.
  */
 export async function checkAgent(kind: AgentKind, input: Input): Promise<Capability> {
@@ -65,7 +68,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   const missing = input.used ? false : "warn";
   const lines: Finding[] = [];
   if (a.package) {
-    const pin: string | undefined = (await Bun.file(join(root, "package.json")).json().catch(() => ({})))?.dependencies?.[a.package];
+    const minimum = minimumOf((await Bun.file(join(root, "package.json")).json().catch(() => ({})))?.dependencies?.[a.package]);
     const installed = Bun.file(join(modulesDir(a.package, root), a.package, "package.json"));
     // An npm install has no folder of Orbit's to run `bun install` in.
     const repair = installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.";
@@ -77,21 +80,22 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     if (runs.from !== "bundled") {
       const detail = `${name} ${runs.version} ${runs.from === "PATH" ? `from PATH (${runs.bin})` : "installed by Orbit"}`;
       // Only when the bundled copy is missing, since it would win.
-      lines.push(isNewer(pin, runs.version) ? { ok: "warn", label, detail: `${detail} is older than Orbit's pin ${pin}`, fix: repair } : { ok: true, label, detail });
-    } else if (!pin) lines.push({ ok: missing, label, detail: `${name} isn't pinned in Orbit's package.json`, fix: `Run \`bun add --exact ${a.package}\` in Orbit's folder.` });
+      lines.push(isNewer(minimum, runs.version) ? { ok: "warn", label, detail: `${detail} is too old (needs ${minimum} or newer)`, fix: repair } : { ok: true, label, detail });
+    } else if (!minimum) lines.push({ ok: missing, label, detail: `${name} has no minimum version in Orbit's package.json`,
+      fix: installedIn(root) ? repair : `Add ${a.package} to the dependencies in Orbit's package.json with a minimum version, then run \`bun install\`.` });
     else if (!(await installed.exists())) lines.push({ ok: missing, label, detail: `${name} isn't on PATH or installed`, fix: repair });
     else {
       const version = (await installed.json()).version;
-      lines.push(version === pin
-        ? { ok: true, label, detail: `${name} ${version} bundled (pinned ${pin})` }
-        : { ok: missing, label, detail: `${name} ${version} is installed, but Orbit pins ${pin}`, fix: repair });
+      lines.push(isNewer(minimum, version)
+        ? { ok: missing, label, detail: `${name} ${version} bundled is too old (needs ${minimum} or newer)`, fix: repair }
+        : { ok: true, label, detail: `${name} ${version} bundled (needs ${minimum} or newer)` });
     }
   } else {
-    // No package: the command comes from PATH, and has no pin to check against.
+    // No package: the command comes from PATH, and Orbit sets no minimum version for it.
     const label = `${a.label} adapter`;
     const found = Bun.which(a.command[0]!, { PATH: input.path ?? process.env.PATH ?? "" });
     const version = found ? (await input.exec([a.command[0]!, "--version"], input.repo)).out.split("\n")[0] : undefined;
-    lines.push(found ? { ok: true, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH (no pin)` }
+    lines.push(found ? { ok: true, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH` }
       : { ok: missing, label, detail: `${a.command[0]} isn't on PATH`, fix: `Install ${a.label} so \`${a.command.join(" ")}\` runs.` });
   }
   const login = await logins[a.login](input);

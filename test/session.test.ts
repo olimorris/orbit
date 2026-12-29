@@ -108,8 +108,8 @@ test("a prompt streams the agent's text, tool calls and usage, then reports the 
   expect(failed.title).toBe("Edit b.ts");
   expect(failed.detail).toContain("denied");
   expect(events).toContainEqual({ kind: "usage", used: 1234, size: 200000 });
-  // Thought tokens are already inside output (totalTokens says so), so they aren't added again. Cache reads and writes are kept apart.
-  expect(events).toContainEqual({ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 });
+  // The turn's two model calls are added up and reported once. Thought tokens are already inside output, and cached ones inside input, so neither counts twice.
+  expect(events.filter((e) => e.kind === "tokens")).toEqual([{ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 }]);
   expect(events).toContainEqual({ kind: "done", stopReason: "end_turn" });
 });
 
@@ -120,6 +120,14 @@ test("a reply without cache or thought tokens counts them as zero, and one witho
   events.length = 0;
   await session.prompt("no-usage");
   expect(events.some((e) => e.kind === "tokens")).toBe(false);
+});
+
+test("tokens of a model call that ends between turns are reported at once", async () => {
+  const { session, events, until } = await start();
+  await session.prompt("late-usage");
+  const tokens = () => events.filter((e) => e.kind === "tokens");
+  await until(() => tokens().length === 2);
+  expect(tokens()[1]).toEqual({ kind: "tokens", input: 4, output: 3, cacheRead: 45, cacheWrite: 7 });
 });
 
 test("a prompt that ends in an error rejects and tells the caller", async () => {
