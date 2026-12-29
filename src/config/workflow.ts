@@ -102,6 +102,8 @@ export type Settings = {
   keepAwake: boolean;
   /** Whether new work is held while the machine is short of memory or CPU, from the personal config only (ADR 0061). */
   holdNewWorkWhenMachineBusy: boolean;
+  /** The repos whose reviewers run outside the sandbox (ADR 0070), as the user wrote them. From the personal config only. */
+  reposWithoutSandbox: string[];
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
   /** The skills that come with a model, from the top-level modelSkills: list (ADR 0051). Unset: none do. */
@@ -287,6 +289,7 @@ export const defaultSettings: Settings = {
   checks: { timeoutMinutes: defaultOf("checks.timeoutMinutes"), concurrency: defaultOf("checks.concurrency") },
   keepAwake: defaultOf("keepAwake"),
   holdNewWorkWhenMachineBusy: defaultOf("holdNewWorkWhenMachineBusy"),
+  reposWithoutSandbox: defaultOf("reposWithoutSandbox"),
 };
 
 async function readIf(path: string): Promise<string | undefined> {
@@ -700,6 +703,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     checks: { timeoutMinutes: get("checks.timeoutMinutes"), concurrency: get("checks.concurrency") },
     keepAwake: get("keepAwake"),
     holdNewWorkWhenMachineBusy: get("holdNewWorkWhenMachineBusy"),
+    reposWithoutSandbox: get("reposWithoutSandbox"),
     ...(skills.length ? { skills } : {}),
     ...(modelRules.length ? { modelSkills: modelRules } : {}),
     ...(plugins.length ? { plugins } : {}),

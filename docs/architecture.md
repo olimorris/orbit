@@ -177,12 +177,15 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
-**The sandbox** goes around the lock, for a reviewer only ([ADR 0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md)). `src/guard/sandbox.ts` has all of it:
+**The sandbox** goes around the lock, for a reviewer only (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)). `src/guard/sandbox.ts` has all of it:
 
-1. **The check.** `checkSandbox` finds `srt` on the session's PATH and runs it twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with the role `review` whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one.
-2. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link.
-3. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `srt --settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
-4. **The log.** The reviewer's `session_start` line has `sandbox: { on: true }`, or `on: false` and why.
+1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
+2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with the role `review` whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
+3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write.
+4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
+5. **The log.** The reviewer's `session_start` line has `sandbox: { on: true }`, or `on: false` and why.
+
+**Turning it off.** `reposWithoutSandbox` is in the personal config only. `startRuntime` reads it once and adds `withoutSandbox` to each reviewer's `SessionOptions`, which reach the supervisor with the start. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
 
 When the check fails, the session starts with its lock alone. When the check passes and the agent then fails, nothing starts it again outside.
 

@@ -789,7 +789,11 @@ test("doctor says whether the sandbox is on when a reviewer can use it, and a mi
   // Claude has every other role here, and none of those is sandboxed.
   expect(await line("codex")).toEqual([]);
   onMachine("darwin");
-  expect(await line("claude")).toMatchObject([{ ok: "warn", detail: expect.stringMatching(/^off · srt isn't on PATH/) }]);
+  expect(await line("claude")).toMatchObject([{ ok: "warn", detail: expect.stringMatching(/^off · srt's files are missing/) }]);
   onMachine("linux");
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · .*macOS only/) }]);
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · it hasn't been tested on Linux yet/), fix: undefined }]);
+  // A repo the user listed is off by choice, so it isn't a warning.
+  onMachine("darwin", "installed");
+  await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: [dir] }));
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: "off · this repo is in reposWithoutSandbox in ~/.config/orbit/config.json, so Claude reviewers are held only by their own locks" }]);
 });

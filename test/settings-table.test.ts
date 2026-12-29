@@ -65,6 +65,18 @@ for (const { name, bad, says, used, load, row } of newlyReported) {
   });
 }
 
+test("a bad reposWithoutSandbox entry is skipped with a warning, and the good ones still count", async () => {
+  const mine = { reposWithoutSandbox: ["~/a", "b", 3] };
+  const why = (n: number, v: string) => `${FILES.mine}: reposWithoutSandbox[${n}] is ${v}. It must be a folder that is absolute or starts with ~/, so it's skipped.`;
+  expect(await skipped({ mine })).toEqual([why(1, '"b"'), why(2, "3")]);
+  expect(await on({ mine }, settings((s) => s.reposWithoutSandbox))).toEqual(["~/a"]);
+  const wrong = { mine: { reposWithoutSandbox: "~/a" } };
+  expect(await skipped(wrong)).toEqual([`${FILES.mine}: reposWithoutSandbox isn't a list, so the sandbox stays on.`]);
+  expect(await on(wrong, settings((s) => s.reposWithoutSandbox))).toEqual([]);
+  // The repo's own files never set it.
+  expect(await on({ team: mine, workflow: mine }, settings((s) => s.reposWithoutSandbox))).toEqual([]);
+});
+
 test("unset and null add no warning for any setting, and neither does a personal-only one in the repo's file", async () => {
   expect(await skipped({})).toEqual([]);
   for (const name of settingNames) {
@@ -117,6 +129,7 @@ const good: Record<SettingName, [value: unknown, shown: string]> = {
   "workers.maxAcrossRepos": [4, "4"],
   "workers.maxAcrossReposWhenQuiet": [6, "6"],
   holdNewWorkWhenMachineBusy: [true, "on"],
+  reposWithoutSandbox: [["~/Code/legacy-app"], "~/Code/legacy-app"],
   "checks.timeoutMinutes": [2.5, "2.5"],
   "checks.concurrency": [2, "2"],
   keepAwake: [false, "off"],

@@ -5,7 +5,8 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
-import { checkSandbox, removeSandboxes, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
+import { listedNow, WITHOUT_SANDBOX } from "../config/without-sandbox.ts";
+import { checkSandbox, removeSandboxes, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { agentCommand, DEFAULT_AGENT, isAgent, isNewer, isVersion, roleRefusal, spec, type AgentKind } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
@@ -135,6 +136,8 @@ export type SessionOptions = {
    * adapter doesn't offer it. Claude ignores it: its hook keeps it to `owned`.
    */
   access?: "read-only" | "workspace-write";
+  /** Whether the user turned the sandbox off for this repo (reposWithoutSandbox). Only a reviewer reads it. Unset, it's looked up in the personal config, as `orbit run` has it. */
+  withoutSandbox?: boolean;
   /** The paths the session may edit, relative to cwd. Claude's guard enforces them. Defaults to none. */
   owned?: string[];
   /** Which commands the guard allows: an "agent" (the default) or the "orchestrator", which only reads the repo. */
@@ -551,7 +554,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const lock = guard.lock?.({ owned: opts.owned ?? [], role: opts.guardRole ?? "agent" }) ?? {};
   const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env, ...lock.env };
   const command = [...adapter, ...(lock.args ?? [])];
-  // Around the lock, not instead of it. Without srt a reviewer has the lock alone.
+  // Around the lock, not instead of it. Where the sandbox can't run, a reviewer has the lock alone.
   let box: Sandboxed | undefined;
   let sandbox: { on: true } | { on: false; why: string } | undefined;
   const cleanUp = () => { lock.remove?.(); box?.remove(); };
@@ -559,7 +562,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let proc: ReturnType<typeof spawn>;
   try {
     if (opts.role === "review") {
-      const check = guard.sandbox ? await checkSandbox(env) : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
+      const check = !guard.sandbox ? { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` }
+        : opts.withoutSandbox ?? listedNow(repoOf(opts.cwd)) ? { works: false as const, why: WITHOUT_SANDBOX }
+        : await checkSandbox(env);
       if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, lock, mcp: opts.mcp });
       sandbox = check.works ? { on: true } : { on: false, why: check.why };
     }

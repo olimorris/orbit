@@ -53,20 +53,28 @@ stages:
 
 ## Sandbox for reviewers
 
-On a Mac, Claude and Antigravity reviewers can run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime). macOS itself then stops a reviewer, and any script in the repo it sets off, from changing your files. It's optional, and [How it works](how-it-works.md#the-sandbox-around-reviewers) says what it stops.
+On a Mac, Claude and Antigravity reviewers run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime). macOS itself then stops a reviewer, and any script in the repo it sets off, from changing your files. [How it works](how-it-works.md#the-sandbox-around-reviewers) says what it stops.
 
-To turn it on, install it. There's no setting:
+It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
-```sh
-npm install -g @anthropic-ai/sandbox-runtime
-orbit doctor --all
+- **Codex reviewers** aren't in it. They have Codex's own sandbox mode.
+- **On Linux** no reviewer is in it, because it hasn't been tested there yet.
+
+To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why.
+
+If it can't run, reviews carry on with each agent's own guard. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
+
+### Turn it off for a repo
+
+If it breaks something in one repo, list that repo in your personal `config.json`, then run `/reload`:
+
+```json
+{ "reposWithoutSandbox": ["~/Code/legacy-app"] }
 ```
 
-It needs Node 22.12 or newer. Doctor's `Sandbox` line says `on`, or `off` and why. Orbit tries the sandbox out each time a reviewer starts, so there's nothing to restart.
+Reviewers there have only their own guard. A repo's own files can't turn it off.
 
-If it's missing or stops working, reviews carry on without it. To turn it off, uninstall it.
-
-Some things may not work inside it:
+### What may not work inside it
 
 - **Your own MCP servers.** One you gave to reviewers runs under the same rules, so it can't write files or reach its own sites.
 - **Other ways to log in.** Only the sites a normal login uses are open. One that goes through a company gateway or a cloud provider may fail.

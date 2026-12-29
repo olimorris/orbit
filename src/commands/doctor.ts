@@ -12,6 +12,7 @@ import { checkAgent, sandboxLine, type Capability, type Exec } from "../acp/capa
 import { checkPlugins } from "../acp/plugins.ts";
 import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
 import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, modelSkills, pluginSkillRefusal, pluginsFor, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
+import { isListed } from "../config/without-sandbox.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -69,6 +70,9 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
   ];
 }
 
+/** The agents that review, each once, fallbacks included. */
+export const reviewerAgents = (roles: Role[]): AgentKind[] => [...new Set(roles.filter((r) => r.skill === "reviewer" && isAgent(r.ref.agent)).map((r) => r.ref.agent))];
+
 /** Checks what Orbit needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
 export async function doctor(repo: string, forge: Pick<Forge, "required" | "squashAllowed"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string, machine = systemReadings()): Promise<Check[]> {
   const checks: Check[] = [];
@@ -92,6 +96,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let keepAwake: boolean | undefined;
   let holdNewWorkWhenMachineBusy = false;
   let maxAcrossReposWhenQuiet: number | undefined;
+  let reposWithoutSandbox: string[] = [];
   let skills: Settings["skills"];
   let models: Settings["modelSkills"];
   let plugins: Settings["plugins"];
@@ -101,6 +106,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     keepAwake = settings.keepAwake;
     holdNewWorkWhenMachineBusy = settings.holdNewWorkWhenMachineBusy;
     maxAcrossReposWhenQuiet = settings.workers.maxAcrossReposWhenQuiet;
+    reposWithoutSandbox = settings.reposWithoutSandbox;
     skills = settings.skills;
     models = settings.modelSkills;
     plugins = settings.plugins;
@@ -123,7 +129,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   // Each role's agent, model and effort, and whether the agent offers what the role needs: what its guard needs, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
-  const sandbox = await sandboxLine([...new Set(roles.filter((r) => r.skill === "reviewer").map((r) => r.ref.agent))]);
+  const sandbox = await sandboxLine(reviewerAgents(roles), isListed(repo, reposWithoutSandbox, home));
   if (sandbox) add(sandbox.ok, sandbox.label, sandbox.detail, sandbox.fix);
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();

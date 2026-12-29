@@ -3,6 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
 amends: [67]
+amended_by: [70]
 ---
 
 # Run reviewers inside the sandbox where it's installed

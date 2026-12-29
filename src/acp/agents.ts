@@ -138,6 +138,12 @@ export const isVersion = (v: unknown): v is string => typeof v === "string" && V
 /** Compares as versions, so 0.120.0 beats 0.119.2. No version loses to any. */
 export const isNewer = (a: string | undefined, b: string | undefined) => a !== undefined && (b === undefined || Bun.semver.order(a, b) > 0);
 
+/** The version in a range such as `>=1.2.3`, or in what `--version` printed. Bun.semver.order throws on the range itself, and `satisfies` refuses a newer prerelease. */
+export const minimumOf = (range: unknown) => (typeof range === "string" ? range.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined);
+
+/** How to put back a dependency that's missing or wrong. An npm install has no folder of Orbit's to run `bun install` in. */
+export const repairInstall = (root = ORBIT_ROOT) => (installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.");
+
 /** Where Orbit keeps the versions of one adapter it installed: a folder for each, named by its version. Only src/acp/adapters.ts writes here, and only a version that has answered over ACP gets its name. */
 export const adapterDir = (kind: AgentKind, home = homedir()) => join(home, ".config/orbit/adapters", AGENTS[kind].command[0]);
 

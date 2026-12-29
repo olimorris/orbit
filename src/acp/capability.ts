@@ -1,7 +1,8 @@
 import { join } from "node:path";
-import { installedIn, isNewer, modulesDir, ORBIT_ROOT, pickAdapter, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
+import { installedIn, isNewer, minimumOf, modulesDir, ORBIT_ROOT, pickAdapter, repairInstall, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
-import { checkSandbox } from "../guard/sandbox.ts";
+import { WITHOUT_SANDBOX } from "../config/without-sandbox.ts";
+import { checkSandbox, machine } from "../guard/sandbox.ts";
 
 export type { Exec };
 
@@ -30,9 +31,6 @@ type Input = {
   home?: string;
 };
 
-/** The version in a range such as `>=1.2.3`, or in what `--version` printed. Bun.semver.order throws on the range itself, and `satisfies` refuses a newer prerelease. */
-const minimumOf = (range: unknown) => (typeof range === "string" ? range.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined);
-
 /**
  * What Orbit needs of one agent, in one place: it's logged in, a copy of its adapter runs, no older than the minimum, and,
  * per role and given what a probe found, it offers its guard's needs, the model and the effort. Doctor calls it for each agent in use.
@@ -45,8 +43,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   if (a.package) {
     const minimum = minimumOf((await Bun.file(join(root, "package.json")).json().catch(() => ({})))?.dependencies?.[a.package]);
     const installed = Bun.file(join(modulesDir(a.package, root), a.package, "package.json"));
-    // An npm install has no folder of Orbit's to run `bun install` in.
-    const repair = installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.";
+    const repair = repairInstall(root);
     const name = a.package.split("/").pop()!;
     const label = `${a.label} adapter`;
     const { runs, unreadable } = await pickAdapter(kind, { path: input.path, root, home: input.home, cwd: input.repo, exec: input.exec });
@@ -103,17 +100,23 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   return { lines, role };
 }
 
-/** Doctor's line for the sandbox, from the same check each session makes. Undefined when no reviewer among these can run in it. */
-export async function sandboxLine(reviewers: AgentKind[]): Promise<Finding | undefined> {
+/**
+ * What the sandbox does for these reviewers, from the same check each session makes: doctor's line, and the chat's warning
+ * when it can't run. Undefined when none of them can run in it. off: the user listed this repo in reposWithoutSandbox.
+ */
+export async function sandboxLine(reviewers: AgentKind[], off = false): Promise<Finding | undefined> {
   const names = reviewers.map(spec).filter((a) => a.guard.sandbox).map((a) => a.label);
   if (!names.length) return undefined;
   const who = `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]} reviewers`;
   const label = "Sandbox";
-  const alone = `${who} run with their own guard alone`;
+  const alone = "held only by their own locks";
+  // The setting changes nothing where the sandbox can't be on.
+  if (off && machine.platform === "darwin") return { ok: true, label, detail: `off · ${WITHOUT_SANDBOX}, so ${who} are ${alone}` };
   const check = await checkSandbox();
   if (check.works) return { ok: true, label, detail: `on · ${who} run inside it` };
-  if (check.reason === "platform") return { ok: true, label, detail: `off · ${check.why}, so ${alone}` };
-  const install = "`npm install -g @anthropic-ai/sandbox-runtime`";
-  return { ok: "warn", label, detail: `off · ${check.why}, so ${alone}`,
-    fix: check.reason === "missing" ? `It's optional. To turn it on, run ${install}. It needs Node 22.12 or newer.` : `Reviews still run. To turn it on, update srt with ${install}, and check that Node is 22.12 or newer.` };
+  if (check.reason === "platform") return { ok: true, label, detail: `off · ${check.why}, so ${who} are ${alone}` };
+  const repair = repairInstall(machine.root);
+  return { ok: "warn", label, detail: `off · ${check.why}. ${who} still run, ${alone}, so macOS isn't stopping their writes`,
+    fix: check.reason === "missing" ? repair : check.reason === "node" ? "Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it."
+      : `${repair} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.` };
 }
