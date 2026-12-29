@@ -5,7 +5,7 @@ import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { choiceOrder, isQuestion, resultLabel, skillsGiven, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type ThreadEvent } from "../tasks/thread.ts";
+import { choiceOrder, isQuestion, resultLabel, skillsGiven, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type SentBack, type ThreadEvent } from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
 import { chooseSeat, cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
 import type { ResumeChat, ResumeState } from "./resume.ts";
@@ -758,12 +758,13 @@ export function createModel(init: Partial<State> = {}) {
     /**
      * The orchestrator dealt with a task, so anything still waiting about it is answered. A warning is only yours to
      * dismiss. The thread gets `text`. The chat gets `chat` in place of the message's title and `text`, or nothing when false.
+     * what: set when it was a send-back.
      */
-    handled(taskId: string, text: string, chat?: string | false) {
+    handled(taskId: string, text: string, chat?: string | false, what?: SentBack) {
       state.messages.forEach((x, i) => {
         if (x.taskId !== taskId || x.answer || cardKind(x.id) === "warning") return;
-        set("messages", i, "answer", { kind: "handled", text });
-        addThread(taskId, { kind: "answer", id: x.id, answer: { kind: "handled", text } });
+        set("messages", i, "answer", { kind: "handled", text, ...what });
+        addThread(taskId, { kind: "answer", id: x.id, answer: { kind: "handled", text, ...what } });
         if (chat !== false) record("handled", chat ?? `${x.title} - ${text}`);
       });
     },
@@ -780,8 +781,8 @@ export function createModel(init: Partial<State> = {}) {
       if (i === -1) set("tasks", (xs) => [...xs, t]);
       else {
         const was = { stage: state.tasks[i]!.stage, status: state.tasks[i]!.status };
-        if (was.stage !== t.stage) addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage });
-        else if (was.status !== t.status && (t.status === "done" || t.status === "dropped")) addThread(t.id, { kind: "move", stage: t.stage, text: (t.status === "done" ? "Done" : "Dropped") + (t.note ? ": " + t.note : "") });
+        if (was.stage !== t.stage) addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage, what: "stage" });
+        else if (was.status !== t.status && (t.status === "done" || t.status === "dropped")) addThread(t.id, { kind: "move", stage: t.stage, text: (t.status === "done" ? "Done" : "Dropped") + (t.note ? ": " + t.note : ""), what: "ended", outcome: t.status, ...(t.note ? { note: t.note } : {}) });
         set("tasks", i, t);
       }
       if (t.stage !== "plan") set("planning", false);

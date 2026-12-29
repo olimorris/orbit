@@ -463,6 +463,7 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 
 The TUI builds a thread from `thread.jsonl` and the task (`threadItems` in `src/tui/thread.tsx`). `docs/design-system.md` has the layout.
 
+- **What happened.** Each of Orbit's own lines is a `move` event. It carries what happened (`what`: a stage change, an ending, a send-back and so on) beside its sentence, with any words the view needs on their own. An `answer` that was a send-back says so the same way. The view reads that and never the sentence, so a sentence can be reworded. Events saved before `what` fall back to their wording, in one function (`fromWords`).
 - **A late reply.** A reply to your message goes above the divider of a stage that started before it arrived, so it stays with your message.
 - **A question.** It takes the place of the task's other message, and one is open per task. When it closes and the task is still stopped, `Moves` posts the other message again. The orchestrator is told to say in the chat only that the task needs an answer there.
 - **The model's name.** The live line and the header show the model the session reports. Before the session starts, or when the agent gives no usable name, they show the config's label.

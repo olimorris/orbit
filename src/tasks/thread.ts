@@ -11,7 +11,24 @@ export const choiceOrder: readonly Choice[] = ["approve", "reject", "again"];
 export type Actions = [string, string?, string?];
 
 /** How a message was answered: a key, a written reply, or the orchestrator dealt with it. */
-export type Answer = { kind: "yes" | "no" | "reply" | "handled"; text: string };
+export type Answer = { kind: "yes" | "no" | "reply" | "handled"; text: string } & (SentBack | { what?: undefined });
+
+/** A task went back to its worker. note: the first line of why, when this event is the one that says it. */
+export type SentBack = { what: "sent-back"; note?: string };
+/**
+ * What a line of Orbit's own in a thread is about, saved beside its sentence. Code reads this and never the sentence, so
+ * the wording is free to change. An ended task's note is what its sentence says after "Done" or "Dropped".
+ */
+export type Happened =
+  | SentBack
+  | { what: "ended"; outcome: "done" | "dropped"; note?: string }
+  | { what: "stage" | "decided" | "model" | "lifecycle" | "note" };
+
+/** A send-back, with the first line of its note. The whole note is in the sentence. */
+export function sentBack(note = ""): SentBack {
+  const first = note.trim().split("\n")[0]!.trim();
+  return { what: "sent-back", ...(first ? { note: first } : {}) };
+}
 
 /** Something that needs you, in a task's thread. Workers, reviewers and Orbit send them. */
 export type Message = {
@@ -47,7 +64,8 @@ export type ThreadEvent =
   | { kind: "answer"; at: number; id: string; answer: Answer }
   /** Your words outside an answer, or the orchestrator's or (at hands-on) the worker's reply to them. */
   | { kind: "say"; at: number; from: "you" | "orchestrator" | "worker"; text: string }
-  | { kind: "move"; at: number; stage: Stage; text: string }
+  /** Events saved before `what` have only the sentence. */
+  | ({ kind: "move"; at: number; stage: Stage; text: string } & (Happened | { what?: undefined }))
   /**
    * What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. A spec draft also
    * names its owned paths and the checks the build must pass.
