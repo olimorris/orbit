@@ -19,9 +19,21 @@ It would have superseded the part of [ADR 0005](../0005-block-edits-outside-owne
 Before it can replace a reviewer's own guard:
 
 - **Done: `/mcp` has a token.** `srt` opens Orbit's whole port, and every orchestrator tool was there for a reviewer with a shell to call. Since [0066](../0066-give-the-orchestrators-tools-a-link-only-its-session-has.md) they need a link only the orchestrator's session has. `/knowledge` still takes calls with no token.
-- **A linked worktree, resume and a review through Orbit need a live run.** The spike used an ordinary repo and a harness.
+- **A linked worktree, resume and a review through Orbit need a live run.** The spike used an ordinary repo and a harness. The worker spike below has since run the first two, with Claude.
 
-**Not tested:** Linux, Codex, and workers or any role but a reviewer. The yes doesn't cover them. The rest of the design still rests on `srt`'s docs. "What's verified" says which claims have been run.
+**For Claude workers on macOS: yes, except** a task that needs a headless browser, a SwiftPM build or Docker. On 29 Dec 2026 Claude built a small task inside `srt` 0.0.84, in a linked worktree, and handed in through `submit_build`. It could write its owned folder. Nine ways of writing anywhere else were refused, and all nine landed without `srt`. The evidence is in [the worker findings](../../findings.md#the-sandbox-runtime-around-a-worker-t377-29-dec-2026). This is a recommendation. It puts nothing in force.
+
+Before it's built for workers:
+
+- **Orbit's own checks run inside the sandbox too.** Today `runCheck` runs them outside, with Orbit's full environment. A test file planted in the worktree, as a worker could, then wrote to the main copy. The same checks passed inside `srt`.
+- **Owned paths are compiled, not copied.** `srt` reads some patterns differently from `isOwned`: `**/__tests__/**` grants nothing, and braces and `[!a]` don't work. A new folder needs its own grant.
+- **GitHub stays off the allowed sites, or the forbidden command list stays.** With no GitHub and no writes to `.git`, a worker can't commit or reach GitHub's API.
+- **The diff check at the end of `build` stays.** A write through a hard link that already exists gets past the sandbox.
+- **The user can widen it for a project:** more sites, build folders, and local ports. Local ports open every port on localhost.
+- **A task the sandbox can't host has somewhere to go.** Browser tests, SwiftPM and Docker fail in it, and so do Orbit's own live tests, because a sandbox can't run inside another. The user decides what happens to those.
+- **A sandboxed worker finishes a task through `orbit serve`.** The spike used a harness with Orbit's own `serveStages` listener and `runCheck`. A run through `orbit serve` was queued and never started.
+
+**Not tested:** Linux, Codex, a worker on any agent but Claude, and the spec, research, design and orchestrator roles. Neither yes covers them. The rest of the design still rests on `srt`'s docs. "What's verified" says which claims have been run.
 
 ## Context
 
@@ -107,7 +119,7 @@ Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the A
 
 ## What's verified
 
-**Verified** means read in `srt`'s README at `github.com/anthropic-experimental/sandbox-runtime` on 2026-12-13. The spike of 29 Dec 2026 ran some of it, for reviewers on macOS only. Items 1 to 4 and 8 below say what it settled. The rest is what a build task must prove first, with a live run, before it relies on the design.
+**Verified** means read in `srt`'s README at `github.com/anthropic-experimental/sandbox-runtime` on 2026-12-13. Two spikes on 29 Dec 2026 ran some of it on macOS: one for reviewers, one for Claude as a worker. Items 1 to 5 and 7 to 10 below say what they settled. The rest is what a build task must prove first, with a live run, before it relies on the design.
 
 ### Verified from the docs
 
@@ -128,7 +140,7 @@ Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the A
 
 ### Unverified, or settled only in part
 
-The results are in [the findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026). Linux is unchecked in every item.
+The results are in [the reviewer findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026) and [the worker findings](../../findings.md#the-sandbox-runtime-around-a-worker-t377-29-dec-2026). Linux is unchecked in every item.
 
 1. **ACP over `srt`.** That `srt <command>` passes stdin and stdout through untouched, so an ACP agent's JSON-RPC works, and that it cleans up the child on exit and on a kill. Check the CLI's `--settings` flag and one policy file per spawn.
    - **Settled on macOS, for all four agents:** ACP works, stdout carries only JSON-RPC, and `--settings` takes one policy file per spawn. The process tree is gone after stdin closes, `SIGTERM` and `SIGKILL`.
@@ -146,16 +158,25 @@ The results are in [the findings](../../findings.md#the-sandbox-runtime-around-a
 4. **`.orbit/` denied, the worktree allowed.** That `denyRead: [".orbit"]` with `allowRead` on the task's worktree gives the agent the tree and nothing else around it, on both OSes. On Linux a denied directory becomes a tmpfs, so check that the worktree's `.git` file and the main repo's `.git` it points to still let `git status` and `git diff` read.
    - **Settled on macOS, for all four agents:** `.orbit/` was refused and the reviewer's folder under it was readable. For Antigravity that's its file tool only.
    - **Settled on macOS, for Claude, OpenCode and Copilot:** `git status` and `git diff` work. They don't for Antigravity, which has no shell inside `srt`.
-   - **Still unverified:** a linked worktree, whose `.git` file points at the main repo, and Linux.
+   - **Settled on macOS, for a Claude worker:** a linked worktree works. `git status`, `git diff` and `git log` read, and nothing in the main repo's `.git` could be written.
+   - **Still unverified:** Linux.
 5. **Owned paths as globs on Linux.** `allowWrite` takes no patterns on Linux. An owned path such as `docs/guide/**` would be dropped to `docs/guide`, and a file glob such as `src/*.ts` skipped. Check how the spec's owned paths compile there, and whether Orbit must expand them to concrete paths at spawn.
+   - **Settled on macOS:** globs work, but `srt` and `isOwned` read some differently. The findings list each one.
+   - **Still unverified:** Linux, where its README still says `allowWrite` takes no patterns.
 6. **Files created later.** On Linux, `denyRead` takes the files that exist when the command is wrapped, and a deny on a path that doesn't exist hides nothing. Check that `.orbit/` and the socket always exist at spawn, or that the always-denied list is written as literal paths.
 7. **Tool caches.** Which cache and config paths bun, npm, `git`, Claude, Codex and Gemini need to write, and that a build runs with only those. Check the `~/.claude` and `~/.codex` folders on both OSes, and that the mandatory denies don't stop the agent's own config use.
+   - **Settled on macOS, for Claude, Bun and npm:** a build needs `node_modules` writable and a package cache, which can be in the task's temp folder. Claude needs only its own session folder under `~/.claude/projects`, and only to resume. Git needs no writes to read.
+   - **Still unverified:** Codex, Gemini and Linux.
 8. **Network allowlists per agent.** The exact model API domains for Claude, Codex and Gemini, and that each agent runs with only its own listed. Check the proxy with agents that ignore `HTTP_PROXY`, since the docs say Linux relies on those variables.
    - **Settled on macOS, for these logins:** Claude needs `api.anthropic.com`. Antigravity needs `daily-cloudcode-pa.googleapis.com` and `www.googleapis.com`. OpenCode needs its model provider's, here `api.anthropic.com`. Copilot needs `api.individual.githubcopilot.com` and `api.github.com`. A request that skipped the proxy was refused.
    - **Found:** Antigravity and Copilot also need `enableWeakerNetworkIsolation`, which `srt` warns can leak data.
+   - **Settled on macOS, for a Claude worker:** it also needs its package registry, `registry.npmjs.org` for Bun and npm. Adding one more site to the list let that site through and no other.
    - **Still unverified:** Codex, Gemini, other plans and providers, and an agent that ignores `HTTP_PROXY` on Linux.
 9. **Violation signals.** That the macOS log gives the path and the process for an agent's blocked write, and that a Linux `EPERM` reaches Orbit through the ACP stream. Check how often an `EPERM` has another cause.
+   - **Settled on macOS:** the system log names the process and the path of a refused write. Orbit doesn't read it yet.
 10. **Overhead.** The spawn time and the Linux wrap cost with a large worktree, since the `ripgrep` scan and the deny expansion run at each wrap.
+   - **Settled on macOS, in a small repo:** starting Claude takes about 0.6 seconds longer, and `srt` alone is about 0.3 of that. Build commands inside it took the same time, within the noise.
+   - **Still unverified:** a large worktree, and Linux.
 11. **`background` in ACP v2.** That the list is in the agents' protocol and says what the roadmap assumes, for Claude and Codex. A feature one agent lacks fails closed.
 12. **Windows.** `srt` has a Windows alpha. Orbit doesn't run there today, and this ADR doesn't change that.
 
@@ -178,7 +199,8 @@ Order is open until the unverified list is checked. The first is a spike.
 
 1. **Spike:** run the agents under `srt` on macOS and Linux and settle items 1 to 5 and 8 above. Record the result in `docs/findings.md`.
    - **Run on 29 Dec 2026:** Claude, Antigravity, OpenCode and Copilot, as reviewers, on macOS. It covered items 1 to 4 and 8 ([the findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026)).
-   - **Still to run:** Codex, workers, Linux, a linked worktree and item 5.
+   - **Also run on 29 Dec 2026:** Claude as a worker on macOS, in a linked worktree. It covered items 4, 5, 7, 8 and 10 ([the worker findings](../../findings.md#the-sandbox-runtime-around-a-worker-t377-29-dec-2026)).
+   - **Still to run:** Codex, and all of it on Linux.
 2. **Policy compiler:** task and role to an `srt` settings file, with the always-denied paths. A pure function, with tests.
 3. **Spawn:** wrap the spawn in `src/acp/session.ts`, turn the agents' own sandboxes off, and change the `guard` values.
 4. **Limits snapshot:** the file, the engine reading it, and the confirm command.

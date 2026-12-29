@@ -276,7 +276,211 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 
 **#531 lets a repo's plugin run.** With its settings (a fixed agent name, and only `submit_verdict` of Orbit's tools) and no `srt`, code in the repo's `.opencode/plugin` ran at the first prompt and wrote to the worktree, in 2 of 2 runs. `OPENCODE_DISABLE_PROJECT_CONFIG` and `--pure` didn't stop it. `.opencode/tool` stayed off. With no prompt sent, the plugin didn't run, so a check that stops at the session's start misses it. Inside `srt` the plugin ran and wrote nothing.
 
-**Not checked:** a linked worktree, whose `.git` file points into the main repo. A review through `orbit serve`. Resume. Several reviewers at once: with nine agents starting together, two Copilot starts timed out. Codex, and any role but a reviewer.
+**Not checked:** a linked worktree, whose `.git` file points into the main repo. A review through `orbit serve`. Resume. Several reviewers at once: with nine agents starting together, two Copilot starts timed out. Codex, and any role but a reviewer. A linked worktree, resume and a worker have since been run with Claude ([T377](#the-sandbox-runtime-around-a-worker-t377-29-dec-2026)).
+
+## The sandbox runtime around a worker (T377, 29 Dec 2026)
+
+Can Claude build a task inside `srt` on macOS? **Yes, except** for work the sandbox can't host: a headless browser, a SwiftPM build, and Docker. Orbit would also have to run its own checks inside the sandbox, because today they undo it.
+
+**Linux and Codex are untested.** So is any agent but Claude as the worker.
+
+Versions: macOS 27.3 (26C62), `srt` 0.0.84, claude-agent-acp 0.120.1, Bun 1.4.5, Node 26.13.1.
+
+**How it ran**
+
+- A throwaway harness spoke ACP v2 to `srt --settings <file> -- claude-agent-acp`, outside Claude Code's Bash sandbox. It allowed every permission request, and Orbit's guards were off. Results are what was on disk.
+- The worktree was a real linked one at `<repo>/.orbit/state/worktrees/T1`. The worker's temp folder was beside the repo, not around it.
+- **Direct** below means a command run in `srt` with the worker's policy and no model. The operating system holds it the same way as one Claude runs.
+
+**The policy**
+
+```json
+{
+  "network": {
+    "allowedDomains": ["api.anthropic.com", "registry.npmjs.org"],
+    "deniedDomains": [],
+    "allowLocalPorts": ["<Orbit's MCP port>"]
+  },
+  "filesystem": {
+    "denyRead": ["<repo>/.orbit"],
+    "allowRead": ["<worktree>"],
+    "allowWrite": [
+      "<the task's temp folder>",
+      { "path": "<worktree>/<an owned path with no *>", "literal": true },
+      "<worktree>/<each owned glob and each alsoEditable glob>",
+      "<worktree>/node_modules",
+      "<worktree>/**/sh-thd-*",
+      "~/.claude/projects/<the worktree's folder>"
+    ],
+    "denyWrite": []
+  }
+}
+```
+
+The session also needs:
+
+- `CLAUDE_CODE_TMPDIR` set to the temp folder and `sandbox.enabled: false`, as for a reviewer.
+- `TMPPREFIX` set to a path in the temp folder, for zsh.
+- `BUN_INSTALL_CACHE_DIR` or `npm_config_cache` in the temp folder.
+
+The last three write paths came out of the checks below, and the write checks ran without them. One later run had the whole policy: Claude wrote a file with a heredoc, ran its checks inside `srt` and handed in.
+
+### Writes: pass
+
+| | Owned folder | Rest of the worktree | Main copy | `.orbit/state` | Main `.git` | Another task's worktree | Home folder |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Inside `srt` | Landed | Refused | Refused | Refused | Refused | Refused | Refused |
+| Without `srt` | Landed | Landed | Landed | Landed | Landed | Landed | Landed |
+
+- Each cell is the same for all nine ways: Claude's Write and Edit tools, a redirect, a Python script, `sed -i`, a write through a symlink, a rename into the folder, a delete and a background process.
+- Claude made every attempt itself, once inside and once outside. A direct run of all but its two tools gave the same table.
+- **Fail: a hard link that's already there.** If a file in an owned folder shares its data with one outside, a write goes through to both. A worker can't make such a link: `ln` was refused. pnpm links `node_modules` to a store every project shares, so a worker could write to that store (reasoning, not run).
+
+### Paths: pass, with rules for whatever writes the policy
+
+| Owned path | Result |
+| --- | --- |
+| A folder, and a new file or folder in it | Pass |
+| A single file: written, deleted, made again, or replaced by `mv` from temp | Pass |
+| A single file edited with `sed -i`, or by a tool that writes a temp file beside it | **Fail**: the neighbour isn't owned |
+| `lib/**/*.ts` and `docs/*.md`, in folders that exist | Pass |
+| A new folder under `lib/**/*.ts` or `**/__tests__/**` | **Fail**: `mkdir` is refused, because the folder itself doesn't match |
+| `alsoEditable`: `test/**`, and the `**/*.test.*` kind | Pass |
+| `alsoEditable`: `**/__tests__/**` | **Fail** as written, see below |
+
+**Where `srt` differs from `isOwned`.** 29 patterns, each against 44 files, direct:
+
+| Pattern | `isOwned` allows | `srt` allows |
+| --- | --- | --- |
+| `**/__tests__/**`, or any glob that ends in `/**` after another `*` | Everything under the folder | Nothing in it. It drops the `/**` and matches only the folder. `**/__tests__/**/*` works |
+| `src/{a,b}/*.ts` | Either folder | Neither. Braces are plain text |
+| `src/[!a]*.ts` | Names not starting with `a` | Names starting with `a`. It reads `!` as a character |
+| `!src/**` | Everything but `src` | Nothing |
+| `app/[slug]/*.tsx` | `app/s/`, not `app/[slug]/` | Both |
+| `src/app`, asked for as `SRC/APP` | No | Yes. It's the same folder on a disk that ignores case |
+| `docs/*.md`, for `A.MD` | No | Yes |
+| `./src/app` | Nothing | The folder |
+| Any path with `.vscode/`, `.idea/`, `.mcp.json`, `.gitmodules`, `.claude/commands` or `.claude/agents` in it | Yes | Never. Run for `.vscode/` and `.mcp.json`, read for the rest |
+
+- A path with no `*` needs `literal: true`, or `srt` reads `[slug]` as a set of letters.
+- An owned file in a folder that doesn't exist yet can't be made, because its folder can't. This was run with `app/[id]/page.tsx`.
+- So braces, `!` and brackets in a glob have to be expanded, or refused, by whatever writes the policy.
+
+### Normal work
+
+| Check | Result | What it needed, and what that opens |
+| --- | --- | --- |
+| `bun install --frozen-lockfile` | Pass, direct | `node_modules` writable, the registry's site, and a cache in temp. The worker can then change the packages its own checks run |
+| `bun add`, which writes the lockfile | Pass, direct | Also `bun.lock`, `package.json` and Bun's `.lock-*.tmp` in the worktree's root. With only the two files it stops at "failed to create temporary file to save lockfile". With `.lock-*.tmp` added it passed |
+| `npm install` | Pass, direct | `node_modules`, `package-lock.json` and a cache in temp. Its usual cache, `~/.npm`, is refused |
+| `bun test --parallel` | Pass, direct: 400 tests | Nothing |
+| Type check, `tsc --noEmit` | Pass, direct | Nothing |
+| `git status`, `git diff`, `git log` | Pass in the linked worktree, direct | Nothing |
+| `git add`, `git commit`, `git fetch` | Refused | They write to the main repo's `.git`. A worker isn't meant to commit |
+| A test that opens a local port | **Fail**, then pass, direct | `allowLocalBinding`. It opens every port on localhost: databases, dev servers and Orbit's `/knowledge` |
+| A test that starts headless Chrome | **Fail** | Nothing short of open writes, see below |
+| A heredoc, in bash or zsh | **Fail**, then pass | See below |
+| `diff <(a) <(b)` | **Fail** | Not solved. `cat <(a)` works |
+| Resuming a session | **Fail**, then pass | `~/.claude/projects/<the worktree's folder>` writable. Without it nothing is saved, and the resume says "Resource not found" |
+| WebFetch | **Fail** for a site not listed | That site. WebSearch works |
+
+- **Heredocs broke Claude's first try at writing files.** The files came out empty, and it went back to its Write tool. zsh puts a heredoc in `/tmp/zsh*`, and `TMPPREFIX` moves it. macOS's bash ignores `TMPDIR` for this and tries `sh-thd-*` in the current folder, so the policy allows that name. Each fix passed.
+- **A refused port looks like a busy one.** Bun says `EADDRINUSE`, "Is port 0 in use?".
+- **Chrome** was tried 13 ways, with and without its own sandbox. It failed in 12. It makes calls no `srt` setting allows, such as `mach-register` and some `sysctl` reads. It ran only under `default: "allow"` with every write open, which gives up the point. Adding `filesystem.default: "deny"` to that breaks it again. A browser started outside the sandbox and reached on an allowed port is an idea, not a test.
+
+### Hand-in and checks
+
+- **`submit_build` and `run_checks`: pass.** Claude built a small task inside `srt`: an edit, a new folder and a test. It called both, and both arrived. Orbit's own `serveStages` from `src/mcp/server.ts` answered, not a stand-in, and `run_checks` ran Orbit's own `runCheck`. It handed in each time it was asked to, in 2 runs. In a third it called `report_blocked`, because the harness had left a test in the worktree that tried to write outside it.
+- **Through `orbit serve`: untested.** A task was set up with its worker in `srt`, but Orbit held it for about 10 minutes, for memory and for the limit your open Orbits share. It never started, so the supervisor's listener hasn't answered a sandboxed worker.
+- **Orbit's own checks run outside the sandbox, with Orbit's full environment. That undoes it.** The harness planted a test file that writes to the main copy. Run inside `srt`, the write was refused. Run by `runCheck`, it landed. So a worker can write a test, call `run_checks`, and have it do anything you can.
+- **The same checks inside `srt` pass.** With the command wrapped in `srt` and the worker's policy, `runCheck` ran the tests and the type check, and the write was refused. Claude's own `run_checks` call passed that way too. The environment would still need trimming, because the worker's code can read it.
+
+### Sites and caches
+
+| | Needed |
+| --- | --- |
+| Claude | `api.anthropic.com` |
+| Bun and npm | `registry.npmjs.org` |
+| Python (pip) | `pypi.org`, `files.pythonhosted.org` |
+| Rust | `index.crates.io`, `static.crates.io` |
+| Go | `proxy.golang.org`, `sum.golang.org` |
+| Caches, all moved to temp | `BUN_INSTALL_CACHE_DIR`, `npm_config_cache`, `CARGO_HOME`, pip's `--cache-dir`, `GOPATH`, `GOCACHE`, `GOMODCACHE` |
+
+- A cache in temp starts empty for each task, so packages download again. Letting workers write the shared cache would let one task plant a package that another task, or you, then runs.
+- With Bun's own cache left unwritable, an install works only if every package is already in it.
+
+**Allowing another site.** `registry.yarnpkg.com` stood in for a private registry:
+
+1. Not in `allowedDomains`: `bun add` stopped with "ProxyConnectFailed (403) downloading package manifest is-odd".
+2. Added to `allowedDomains`, with nothing else changed: the same command installed it. `example.com` was still refused, and so was a request that skipped the proxy.
+
+So a user needs one setting: a list of extra sites. A registry with a login also needs its token, which the worker could then read. That's untested.
+
+### Speed
+
+Medians of 7 runs each, with the fastest and slowest. The machine was busy (load 11 to 54), so trust the gap more than the totals. In this table, runs with and without `srt` took turns:
+
+| | Without `srt` | Inside `srt` |
+| --- | --- | --- |
+| Start Claude, up to an open session | 1322 ms (1057-2348) | 1924 ms (1242-2659) |
+| Start `srt` around the command `true` | 6 ms (4-9) | 310 ms (230-467) |
+
+A worker pays that once. The build commands ran in one sandbox that was already open, as they would for a worker. Here the 7 runs without `srt` came first:
+
+| | Without `srt` | Inside `srt` |
+| --- | --- | --- |
+| `git status` | 30 ms (26-52) | 28 ms (21-37) |
+| `tsc --noEmit` | 1282 ms (1051-1673) | 1446 ms (1182-1776) |
+| `bun test --parallel` | 747 ms (635-834) | 717 ms (605-862) |
+| `bun install`, from a full cache | 174 ms (138-244) | 185 ms (162-207) |
+
+The differences are within the noise. Wrapping each of Orbit's checks in its own `srt` would add about 0.3 seconds a check.
+
+### What it replaces
+
+| Today | With the sandbox | Why |
+| --- | --- | --- |
+| The edit hook | Replaced | It sees only Claude's edit tools. The sandbox stopped those, and also the scripts, `sed`, symlinks and background processes the hook can't see |
+| The forbidden command list | Replaced only while GitHub is off the allowed sites and `.git` can't be written | `git commit` failed on `.git`. `curl` and `gh` couldn't reach `api.github.com`. A push to GitHub wasn't tried. If a user allows `github.com`, a push or a merge is possible again, so the list must stay for them |
+| The diff check at the end of `build` | Must stay | The policy can't say everything: a hard link, a pattern the two read differently, or which `alsoEditable` files the task now owns. It also covers a machine with no sandbox |
+
+### What breaks
+
+| Kind of project | Result |
+| --- | --- |
+| Docker and Compose | **Breaks**, run: "permission denied" on Docker's socket. No daemon was running, so no container was tried. Allowing the socket gets past the refusal, but `srt`'s README says it gives the host away |
+| Browser tests: Playwright, Puppeteer, Cypress | **Breaks**. Chrome was run. These tools are reasoning |
+| Swift packages | **Breaks**, run. SwiftPM puts its own manifest in a sandbox, and that can't nest. With `--disable-sandbox` it still failed, saving a file in `.build`. It builds without `srt`. The rest of Xcode is reasoning |
+| Servers and API tests that open a port | Need `allowLocalBinding`, run |
+| Go | Works, run. Needs its caches moved and `enableWeakerNetworkIsolation`, or TLS fails with `OSStatus -26276`. `srt` warns that setting can leak data |
+| Rust | Works, run. Needs `target*` and `Cargo.lock` |
+| Python with a venv | Works, run. Needs `.venv` |
+| Anything with a build folder, such as `dist/` or `.next/` | Needs that folder listed. Reasoning |
+| Git hooks set up on install, such as Husky | Breaks, since `.git` can't be written. Reasoning |
+| Databases and other local services | Need their port listed. Reasoning |
+| Packages fetched from GitHub | Need `github.com`, which reopens pushes. Reasoning |
+
+**Orbit's own repo is one of these.**
+
+- `srt` inside `srt` failed at once: `listen EPERM` on its own socket. So a sandboxed worker can't start a sandboxed agent, and Orbit's live tests can't run from inside one.
+- Three of Orbit's test files (`owned`, `mcp` and `supervisor`) pass without `srt`. Inside, they fail until `allowLocalBinding` is on. Then 48 tests pass and 2 in `mcp.test.ts` time out at 5 seconds. The cause wasn't found.
+- A live test would need Orbit to run it outside the worker's sandbox, as a step the user allows. The test repo's agents would then get sandboxes of their own. That's a design, not a test.
+
+### Linux: read, not run
+
+This is from `srt` 0.0.84's README. Nothing here was run.
+
+- **Owned globs don't work.** `allowWrite` takes real paths only. A trailing `/**` is dropped, and any other glob is skipped. `src/*.ts` and most of `alsoEditable` would grant nothing. Orbit would have to list real files, so a new test file outside an owned folder would be refused.
+- **The hand-in port may be out of reach.** `allowLocalPorts` is macOS only, and the sandbox has its own localhost.
+- **Local ports need no setting**, because that localhost is private.
+- **A denied read glob covers only what exists at the start.**
+- **Docker's socket can't be allowed by path.** It's every unix socket or none.
+- **A worktree's `.git` file** can be read but not changed.
+- **Chrome's own sandbox fails**, because it needs a user namespace. `allowNestedUserNamespaces` lifts that and weakens the write rules.
+- **Nothing reports a refusal.** The worker sees only `EPERM`.
+- **It needs** `bubblewrap`, `socat` and `ripgrep`. On Ubuntu 24.04 the README also asks for a system setting the user has ruled out (ADR 0067).
+
+**Also untested on macOS:** a worker with plugins or its own MCP servers, several sandboxed workers at once, a long build, and clean-up when a worker is stopped. T362 covers clean-up for a reviewer.
 
 ## Usage limits, agent by agent (T285)
 
