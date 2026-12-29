@@ -3,7 +3,7 @@
 import type { Renderable, ScrollBoxRenderable } from "@opentui/core";
 import { expect, test } from "bun:test";
 import { createSignal } from "solid-js";
-import { MarkdownStyles } from "../src/tui/app.tsx";
+import { MarkdownStyles } from "../src/tui/lines.tsx";
 import { ChatView, type ChatActions } from "../src/tui/chat-view.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { closeRenders, planText, settle, testRender } from "./fixtures/tui.tsx";

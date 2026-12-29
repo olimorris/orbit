@@ -102,7 +102,7 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
 }
 
 test("background steps share one block, apart from what you read", async () => {
-  const { groupItems } = await import("../src/tui/app.tsx");
+  const { groupItems } = await import("../src/tui/lines.tsx");
   expect(groupItems(["you", "tool", "notice", "record", "orchestrator", "notice", "warning"]))
     .toEqual([{ activity: false, items: [0] }, { activity: true, items: [1, 2, 3] }, { activity: false, items: [4] }, { activity: true, items: [5] }, { activity: false, items: [6] }]);
 });
@@ -188,7 +188,7 @@ test("! turns the input rule's labels yellow, and clearing it turns them dim aga
 });
 
 test("a command's output shows its last 20 lines", async () => {
-  const { shellTail } = await import("../src/tui/app.tsx");
+  const { shellTail } = await import("../src/tui/lines.tsx");
   const out = Array.from({ length: 30 }, (_, i) => "line " + (i + 1)).join("\n") + "\n";
   const lines = shellTail(out).split("\n");
   expect(lines.length).toBe(20);

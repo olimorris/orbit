@@ -1,7 +1,7 @@
 import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { TextAttributes, type BoxRenderable, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
-import { ActivityLine, AgentLine, CodeBlock, Item, Keys, LinkedText, Md, YouLine, clip, groupItems, shortTokens } from "./app.tsx";
-import { TOOLS_SHOWN, clock, codeRows, mdBlocks, prParts } from "./tools.ts";
+import { ActivityLine, AgentLine, CodeBlock, Item, Keys, LinkedText, Md, YouLine, answerColour, answerMark, clipRuns, groupItems } from "./lines.tsx";
+import { TOOLS_SHOWN, clip, clock, codeRows, mdBlocks, prParts } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
 import { TaskName, mark, markColour, onPrClick } from "./panel.tsx";
 import { prNumber, taskName } from "../tasks/name.ts";
@@ -24,16 +24,7 @@ import { openInBrowser } from "./browser.ts";
 import { cardKind } from "../tasks/moves.ts";
 import { FOLD_LINES, foldKey, foldLine, foldName, isOpen, selectShown } from "./fold.ts";
 import { diffSpec, parseSpec, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
-import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, dockOf, heldReasons, withoutReasons, liveText, movedAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
-
-/** How long ago, short: now, 4m, 2h, 3d. */
-export function ago(at: number, now = Date.now()): string {
-  const m = Math.floor((now - at) / 60_000);
-  return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
-}
-
-export const answerMark = (k: Answer["kind"]) => (k === "yes" ? icons.done : k === "no" ? icons.dropped : k === "reply" ? "↩" : "·");
-export const answerColour = (k: Answer["kind"]) => (k === "yes" ? stageColour.merge : k === "no" ? colour.blocked : k === "reply" ? stageColour.spec : colour.dim);
+import { LABEL_WIDTH, LEAD_LINES, foldLead, wrapAll, askKind, passes, askText, shortTokens, dockOf, heldReasons, withoutReasons, liveText, movedAt, type DockRow, type Tone, type Dock as DockView } from "./dock.ts";
 
 export { clock };
 
@@ -621,21 +612,6 @@ function ReviewLine(props: { review: ReviewShown; width: number }) {
       {clip(reviewFacts(props.review).map((x) => " · " + x).join(""), Math.max(0, room() - Bun.stringWidth(props.review.who)))}
     </text>
   );
-}
-
-/** Runs of one line cut to `width` with `…`, each piece keeping its colour. */
-export function clipRuns<T extends { text: string }>(runs: T[], width: number): T[] {
-  if (runs.reduce((n, r) => n + Bun.stringWidth(r.text), 0) <= width) return runs;
-  const out: T[] = [];
-  let room = width;
-  for (const r of runs) {
-    const size = Bun.stringWidth(r.text);
-    // The run that takes the last column is cut, since more follows it.
-    if (size >= room) return [...out, { ...r, text: clip(r.text + " ", room) }];
-    out.push(r);
-    room -= size;
-  }
-  return out;
 }
 
 /** The path's line, `spec → build → review ✗ → build → review ✓ → merge`, as coloured runs. It never wraps. */

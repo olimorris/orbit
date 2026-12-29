@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { fitText, foldSpans, pathCut, shellTarget, shortenPaths, splitTool, toolLine, toolText } from "../src/tui/tools.ts";
-import { holdToolTick, toolTickRunning, ActivityLine } from "../src/tui/app.tsx";
+import { holdToolTick, toolTickRunning, ActivityLine } from "../src/tui/lines.tsx";
 import { markLinks } from "../src/tui/tools.ts";
 import { createSignal } from "solid-js";
 import { closeRenders, darkTerminal, testRender, setup, toTasks, settle, chat } from "./fixtures/tui.tsx";
@@ -12,7 +12,7 @@ closeRenders();
 darkTerminal();
 
 test("a wide-character tool title is cut with … inside the row", async () => {
-  const { clip } = await import("../src/tui/app.tsx");
+  const { clip } = await import("../src/tui/tools.ts");
   const c = clip("日本語のとても長いタイトル", 9);
   expect(c.endsWith("…")).toBe(true);
   expect(Bun.stringWidth(c)).toBeLessThanOrEqual(9);

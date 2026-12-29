@@ -643,3 +643,4 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
+| How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |

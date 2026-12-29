@@ -7,7 +7,7 @@ import type { Task } from "../tasks/store.ts";
 import { colour, mix, stageColour } from "./theme.ts";
 import { currentKind, defaultLifecycleName, repoLifecycle, stageAt, type LifecycleChoice } from "./stages.ts";
 import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
-import { ago } from "./thread.tsx";
+import { ago } from "./lines.tsx";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import { clip } from "./tools.ts";
 import { CELL_ASPECT, angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringStages, ringsFor } from "./orbit.ts";
