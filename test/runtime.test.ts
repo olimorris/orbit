@@ -87,7 +87,7 @@ for (const how of ["reload", "restart"] as const) {
       expect(await asked.done).toBe(true);
       expect(first.prompts).toHaveLength(1);
     }
-    a.stop();
+    a.stop({ restarts: how === "restart" });
     running.splice(0);
 
     const got: (string | undefined)[][] = [];
@@ -619,7 +619,7 @@ test("a dismissed plan question stays closed after a reload or a restart, and th
       const asked = first.restart();
       expect("done" in asked && (await asked.done)).toBe(true);
     }
-    first.stop();
+    first.stop({ restarts: how === "restart" });
 
     const next = supervisor([orchestratorSession]);
     const r = await start(dir, next);
@@ -681,7 +681,7 @@ test("an open plan question is last after a reload mid-reply and after a full re
       const asked = first.restart();
       expect("done" in asked && (await asked.done)).toBe(true);
     }
-    first.stop();
+    first.stop({ restarts: how === "restart" });
     expect(chatFile(dir).items.map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator", ...(how === "restart" ? ["notice"] : []), "question"]);
 
     const seen: ClientEvent[] = [{ kind: "text", text: "Some background. More of it. ", seen: true }, { kind: "text", text: "The end." }];
@@ -852,7 +852,7 @@ for (const ends of ["restart", "cancel"] as const) {
         sup.end();
         expect(await asked.done).toBe(true);
         expect(sup.prompts).toHaveLength(1);
-        r.stop();
+        r.stop({ restarts: true });
         running.splice(0);
         sup = supervisor([], [], { id: "acp-1" });
         r = await start(dir, sup);
@@ -893,7 +893,7 @@ test("a thread reply sent while a restart waits shows in its thread at once, and
   expect(a.model.state.queued).toEqual([]);
   sup.end();
   expect(await asked.done).toBe(true);
-  a.stop();
+  a.stop({ restarts: true });
   running.splice(0);
 
   const next = supervisor([], [], { id: "acp-1" });
@@ -905,6 +905,32 @@ test("a thread reply sent while a restart waits shows in its thread at once, and
   await until(() => said(b).length === 2);
   expect(said(b)).toEqual(["you: why?", "orchestrator: Because."]);
   expect(chat(b)).toEqual([]);
+});
+
+test("a quit after a restart has committed, while it still parks tasks, drops the queued message", async () => {
+  const dir = await repo();
+  const sup = supervisor([], [], { id: "acp-1" });
+  const r = await start(dir, sup);
+  void r.say("one");
+  await until(() => sup.prompts.length === 1);
+  const asked = r.restart();
+  if (!("done" in asked)) throw new Error("expected a wait");
+  void r.say("two");
+  expect(saved(dir).turns).toHaveLength(1);
+  // Hold the parking, so the restart has committed but Orbit hasn't exited for it.
+  const hold = Promise.withResolvers<void>();
+  const park = r.engine.park.bind(r.engine);
+  r.engine.park = async () => { await hold.promise; return park(); };
+  sup.end();
+  await until(() => r.restartCommitted);
+  r.stop();
+  running.splice(0);
+  hold.resolve();
+  await asked.done;
+  expect(existsSync(file(dir))).toBe(false);
+
+  const next = await start(dir, supervisor([], [], { id: "acp-1" }));
+  expect(next.model.state.queued).toEqual([]);
 });
 
 test("a restart with no running turns is ready at once", async () => {
@@ -1664,7 +1690,7 @@ test("a task that ends while Orbit drains for a restart is told by the next Orbi
   await settle(r);
   if ("done" in wait) await wait.done;
   expect(a.prompts).toEqual([]);
-  r.stop();
+  r.stop({ restarts: true });
   running.splice(0);
   const next = agent();
   await start(dir, undefined, async () => next.session);

@@ -529,13 +529,15 @@ export function App(props: AppProps) {
     return kept.slice(0, kept.findLastIndex((paste, i) => paste !== pastePlaceholder(i + 1)) + 1);
   };
   /**
-   * Run on each edit. When it adds a real paste's placeholder a second time, you typed that one, so it must stay words.
-   * The real one takes a new number.
+   * Run on each edit. A paste whose placeholder is gone was deleted, so the same placeholder typed later is only words.
+   * When an edit adds a real paste's placeholder a second time, you typed that one, so it must stay words. The real one
+   * takes a new number.
    */
   const keepTypedWords = () => {
     if (!input || !longPastes.length) return;
     const before = line();
     const now = input.plainText;
+    for (let i = 0; i < longPastes.length; i++) if (!now.includes(pastePlaceholder(i + 1))) longPastes[i] = pastePlaceholder(i + 1);
     const cells = (index: number) => input!.editBuffer.stringIndexToCellOffset(index);
     const real = longPastes.flatMap((held, i) => {
       const name = pastePlaceholder(i + 1);

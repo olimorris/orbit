@@ -8,8 +8,10 @@ import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
 import { flushLog } from "../src/log.ts";
 import * as runtime from "../src/runtime.ts";
+import type { SupervisorClient } from "../src/supervisor/client.ts";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
+import { supervisor } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
 
@@ -494,6 +496,26 @@ test("orbit reload while a restart waits refuses, and orbit restart --cancel aft
   hold.resolve();
   await s.stopped;
   expect(s.restarted()).toBe(true);
+});
+
+test("orbit restart keeps a message queued while it waited for the next Orbit", async () => {
+  const dir = await tempRepo();
+  const sup = supervisor([], [], { id: "acp-1" });
+  const s = await serve(dir, { supervisor: sup.client as SupervisorClient });
+  running.push(s);
+  void s.runtime.say("one");
+  await until(() => sup.prompts.length === 1);
+  await remote(dir, "restart", []);
+  expect(await remote(dir, "say", ["two"])).toEqual(HELD_SAY);
+  sup.end();
+  await s.stopped;
+  expect(s.restarted()).toBe(true);
+
+  const next = supervisor([], [], { id: "acp-1" });
+  running.push(await serve(dir, { supervisor: next.client as SupervisorClient }));
+  await until(() => next.prompts.length === 1);
+  expect(next.prompts[0]).toEndWith("two");
+  next.end();
 });
 
 /** Serves with an orchestrator whose turns end only when told to, answering "answer N". */

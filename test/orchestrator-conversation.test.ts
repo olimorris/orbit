@@ -97,7 +97,7 @@ async function reload(r: Run) {
 /** Stops it, and checks it knows how Orbit is ending. */
 function stop(r: Run, ending: Ending) {
   open.delete(r.c);
-  expect(r.c.stop()).toBe(ending);
+  expect(r.c.stop({ restarts: ending === "restart" })).toBe(ending);
 }
 
 /** Starts a new session with the chat kept, as /mcp add does. */
@@ -439,8 +439,8 @@ test("after a restart a queued message shows as queued until the orchestrator is
   sup.end();
 });
 
-test("quitting drops a queued message, even while a restart waits", async () => {
-  for (const restart of [false, true]) {
+test("quitting drops a queued message, even while a restart waits or once it has committed", async () => {
+  for (const restart of ["none", "waits", "committed"] as const) {
     const dir = repo();
     const sup = supervisor();
     const r = await start(dir, sup);
@@ -448,7 +448,8 @@ test("quitting drops a queued message, even while a restart waits", async () => 
     await until(() => sup.prompts.length === 1);
     void r.c.say("two");
     expect(saved(dir).turns).toHaveLength(1);
-    if (restart) r.c.restartBegins();
+    if (restart !== "none") restarts(r);
+    if (restart === "committed") expect(r.c.restartCommits(r.c.restarting!)).toBe(true);
     stop(r, "quit");
     expect(existsSync(file(dir))).toBe(false);
     expect(sup.isClosed()).toBe(true);

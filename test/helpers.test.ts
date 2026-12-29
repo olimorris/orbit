@@ -67,7 +67,7 @@ async function orbit(dir: string, start?: (o: SessionOptions) => Promise<any>) {
   const helper = async (n = 0) => { await until(() => help.sessions[n]?.prompts.length); return help.sessions[n]!; };
   return { dir, r, orchestrator, ask, helper, sessions: help.sessions, lines: () => r.model.state.helpers.map((h) => h.title) };
 }
-const stop = (r: Runtime) => { running.splice(running.indexOf(r), 1); r.stop(); };
+const stop = (r: Runtime, how?: Parameters<Runtime["stop"]>[0]) => { running.splice(running.indexOf(r), 1); r.stop(how); };
 
 const folder = (dir: string) => join(dir, ".orbit/state/helpers");
 const files = (dir: string, type: string) => readdirSync(folder(dir)).filter((f) => f.endsWith(type));
@@ -355,7 +355,7 @@ test("a restart waits for the helper's turn, and its result reaches the next Orb
   h.end();
   expect(await asked.done).toBe(true);
   expect(o.orchestrator.prompts).toEqual([]);
-  stop(o.r);
+  stop(o.r, { restarts: true });
   const next = await orbit(dir);
   await until(() => next.orchestrator.prompts.length);
   expect(next.orchestrator.prompts[0]).toContain("Two modules overlap.");

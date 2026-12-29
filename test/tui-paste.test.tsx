@@ -439,3 +439,42 @@ test("a long paste deleted before sending isn't saved", async () => {
   await c.enter();
   expect(c.last()).toBe(`hi ${longText("kept")}`);
 });
+
+test("a deleted long paste stays deleted when you type its placeholder yourself, when first sent and when recalled", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const [a, b] = [longText("a"), longText("b")];
+  const words = "[Pasted Text #1]";
+  const c = await recalling(filePrompts(repo));
+  const sends = async (text: string) => {
+    await c.enter();
+    expect(c.last()).toBe(text);
+    for (const chat of [c, await recalling(filePrompts(repo))]) {
+      await chat.press("up");
+      await chat.enter();
+      expect(chat.last()).toBe(text);
+    }
+  };
+  await c.type("see ");
+  await c.paste(a);
+  await c.erase(words);
+  await c.type(words);
+  expect(c.text()).toBe(`see ${words}`);
+  await sends(`see ${words}`);
+  // Only its last character deleted, beside a paste that stays.
+  await c.paste(a);
+  await c.erase("]");
+  await c.type("] ");
+  await c.paste(b);
+  await sends(`${words} ${b}`);
+});
+
+test("a draft's long paste comes back after a look at past prompts, though its placeholder was out of the input", async () => {
+  const c = await recalling(memoryPrompts(["older"]));
+  await c.type("see ");
+  await c.paste(longText("draft"));
+  await c.press("up");
+  expect(c.text()).toBe("older");
+  await c.press("down");
+  await c.enter();
+  expect(c.last()).toBe(`see ${longText("draft")}`);
+});

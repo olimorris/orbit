@@ -133,7 +133,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
     stopping = true;
     process.off("exit", cleanup);
     server.stop(true);
-    rt.stop();
+    rt.stop({ restarts: rt.restartCommitted });
     cleanup();
     done();
     return stopped;
