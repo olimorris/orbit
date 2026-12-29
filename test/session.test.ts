@@ -834,6 +834,19 @@ test("a saved session ID is resumed with the current options, and the session sa
   expect(JSON.stringify(lines.filter((l) => l.task === "T-resume" && l.event === "session_resumed"))).toContain('"sessionId":"s7"');
 });
 
+test("the log says whether each session is read-only, and false for a Claude session that isn't", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const file = join(dir, "log.jsonl");
+  initLog(dir, {}, file);
+  onTestFinished(stopLog);
+  await start({ agent: "claude", access: "read-only", task: "T-claude" });
+  await start({ agent: "codex", access: "read-only", task: "T-codex", env: { FAKE_MODES: "read-only,workspace-write" } });
+  flushLog();
+  const starts = async () => (await events_of(file)).filter((l) => l.event === "session_start");
+  await pollUntil(async () => (await starts()).length === 2);
+  expect((await starts()).map((l) => [l.task, l.readOnly])).toEqual([["T-claude", false], ["T-codex", true]]);
+});
+
 test("a session with no resume ID reports the agent's session ID and isn't resumed", async () => {
   const { session } = await start();
   expect(session.sessionId).toBe("s1");

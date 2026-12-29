@@ -539,7 +539,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
   // Behind its own lock, an agent that must not edit is also denied every permission request that would.
-  const readOnly = opts.readOnly || guard.covers === "reviewer" || (guard.setsModeToAccess && opts.access === "read-only");
+  const readOnly = opts.readOnly || guard.covers === "reviewer" || (!!guard.setsModeToAccess && opts.access === "read-only");
   // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
   const adapter = opts.command ?? await agentCommand(kind, { cwd: opts.cwd });
   const lock = guard.lock?.({ owned: opts.owned ?? [], role: opts.guardRole ?? "agent" }) ?? {};
