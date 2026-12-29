@@ -3,9 +3,13 @@ date: 2026-12-11
 topics: ["checks"]
 paths: ["src/tasks/checks.ts", "src/tasks/git.ts", "src/tasks/engine.ts", "src/mcp/server.ts", "prompts/worker.md"]
 amends: [13]
-amended_by: [36, 60, 61]
+amended_by: [36, 60, 61, 75]
 ---
 # Orbit owns every check run
+
+## Status
+
+Changed in part by [0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md): on macOS a check on a task's code runs inside the sandbox, where it ran as the user. The slots, priority, timer and reuse stand.
 
 ## Context
 

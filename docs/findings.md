@@ -646,6 +646,43 @@ This is from `srt` 0.0.84's README. Nothing here was run.
 
 **Also untested on macOS:** a worker with plugins or its own MCP servers, several sandboxed workers at once, a long build, and clean-up when a worker is stopped. T362 covers clean-up for a reviewer.
 
+### Workers and checks in the sandbox, through Orbit (T381, 29 Dec 2026)
+
+A Claude worker built, resumed and handed in inside `srt`, and its checks ran inside too (ADR 0075). Live through `orbit serve` on macOS, in linked worktrees of scaffolded repos. Claude had every role, with Antigravity as the second reviewer.
+
+| Check | Result |
+| --- | --- |
+| A normal task | Built, checked, handed in and approved by both reviewers, up to opening the PR. The worker ran `bun add is-odd`, wrote a file with a heredoc and called `run_checks`. Each `session_start` and check has `sandbox: { on: true }` |
+| A test that opens a local port | Passed, as that task's check |
+| `orbit stop` in the middle of the worker's `run_checks`, then a new `orbit serve` | The same session resumed inside, and it handed in. No process or temp folder was left 4 seconds after the stop. After a second restart it was asked what it had built and answered from memory |
+| A check that writes outside the owned paths | Refused, in the worktree and on the base commit. The thread named the path and `reposWithoutWorkerSandbox`. No task was made to fix the base |
+| The same repo in `reposWithoutWorkerSandbox` | The worker and its check ran outside, and the log says why. Both reviewers were still inside |
+
+For the last row, `orbit serve` ran from a copy of the code whose one change was where it reads the personal config, so the user's own file wasn't touched.
+
+**What the live run changed**
+
+- **Claude tries a lot by itself.** In one session it was refused 47 writes, nearly all under `~/.claude` and `~/Library/Caches/claude-cli-nodejs`. It was also refused `~/.claude.json`, macOS's certificate check, `downloads.claude.ai`, a Datadog site and `github.com`, where it looks for plugins. It works without them all. They hid what the work was refused, so `worksWithout` in its guard leaves them out of the message.
+- **Long output was lost.** Claude Code saves a command's long output in `<session>/tool-results/` beside the transcript, and only the start came back. With that folder open, it read all 60,000 lines. This was live for a resumed session. A new one has a pattern in place of its ID, and that was run in `srt` with no model.
+
+**Run directly, through Orbit's own `runCheck` and the real `srt`**
+
+- `bun add`, `bun install` and `npm install` work when the task owns the manifest and lockfile. Heredocs work in `sh` and zsh.
+- Refused: `github.com`, `mkdir dist`, a write through a link that leads out, a write to `.orbit/state`, Docker's socket and a nested `sandbox-exec`.
+- A Unix socket can be made in the task's temp folder and nowhere else. `srt` refuses them all unless it's told a folder.
+- `srt` exits 0 when SIGTERM ends its command. A shell inside gives the real result.
+- With `SRT_DEBUG` on, `srt` repeats the command on stderr, line breaks included.
+- **Ordinary failures get refusals too.** `mise` records each config file it reads, Go counts its use, pytest saves its last run, and npm looks up a site to check for updates. None matters to the test. 16 failing commands were run to find these.
+- pnpm through Corepack fails until Corepack has downloaded it. Corepack doesn't use `srt`'s proxy, and can't write its own cache.
+- `log show` has none of the sandbox's refusals. `log stream` does, and is ready in about 11 ms.
+- macOS doesn't tag every refusal. `ps` and a nested sandbox leave nothing with the session's ID, so Orbit also looks for `Operation not permitted` in the output.
+
+**Git in the temp folder works inside `srt`.** `git init`, `git config`, `git add` and a write to `.git/hooks` all landed. `srt` always refuses `.git/hooks` and `.git/config`, but only under the folder it starts in.
+
+**Orbit's own tests don't all pass inside it.** Of `test/git.test.ts`, 51 passed and 12 failed. They make `/tmp/orbit-*` folders or run a check, and `nice` is refused there. Its live tests can't run inside either, because one sandbox can't start in another.
+
+**Not tested:** Linux, Codex as a worker, a rebase conflict in the sandbox, a worker's own MCP servers, Cargo, Go and pip installs through Orbit, a private registry, and opening a PR.
+
 ## The sandbox runtime around spec, research, design and helper agents (T380, 29 Dec 2026)
 
 ### The web and GitHub issues: mostly lost

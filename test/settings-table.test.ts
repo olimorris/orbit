@@ -65,16 +65,16 @@ for (const { name, bad, says, used, load, row } of newlyReported) {
   });
 }
 
-test("a bad reposWithoutSandbox entry is skipped with a warning, and the good ones still count", async () => {
-  const mine = { reposWithoutSandbox: ["~/a", "b", 3] };
-  const why = (n: number, v: string) => `${FILES.mine}: reposWithoutSandbox[${n}] is ${v}. It must be a folder that is absolute or starts with ~/, so it's skipped.`;
+test.each(["reposWithoutSandbox", "reposWithoutWorkerSandbox"] as const)("a bad %s entry is skipped with a warning, and the good ones still count", async (name) => {
+  const mine = { [name]: ["~/a", "b", 3] };
+  const why = (n: number, v: string) => `${FILES.mine}: ${name}[${n}] is ${v}. It must be a folder that is absolute or starts with ~/, so it's skipped.`;
   expect(await skipped({ mine })).toEqual([why(1, '"b"'), why(2, "3")]);
-  expect(await on({ mine }, settings((s) => s.reposWithoutSandbox))).toEqual(["~/a"]);
-  const wrong = { mine: { reposWithoutSandbox: "~/a" } };
-  expect(await skipped(wrong)).toEqual([`${FILES.mine}: reposWithoutSandbox isn't a list, so the sandbox stays on.`]);
-  expect(await on(wrong, settings((s) => s.reposWithoutSandbox))).toEqual([]);
+  expect(await on({ mine }, settings((s) => s[name]))).toEqual(["~/a"]);
+  const wrong = { mine: { [name]: "~/a" } };
+  expect(await skipped(wrong)).toEqual([`${FILES.mine}: ${name} isn't a list, so the sandbox stays on.`]);
+  expect(await on(wrong, settings((s) => s[name]))).toEqual([]);
   // The repo's own files never set it.
-  expect(await on({ team: mine, workflow: mine }, settings((s) => s.reposWithoutSandbox))).toEqual([]);
+  expect(await on({ team: mine, workflow: mine }, settings((s) => s[name]))).toEqual([]);
 });
 
 test("a bad allowedSitesForSpecReportAndHelperAgents never opens more than it names, and the repo's files can't set it", async () => {
@@ -146,6 +146,7 @@ const good: Record<SettingName, [value: unknown, shown: string]> = {
   holdNewWorkWhenMachineBusy: [true, "on"],
   reposWithoutSandbox: [["~/Code/legacy-app"], "~/Code/legacy-app"],
   allowedSitesForSpecReportAndHelperAgents: [["docs.example.com", "*.github.com"], "docs.example.com, *.github.com"],
+  reposWithoutWorkerSandbox: [["~/Code/ios-app"], "~/Code/ios-app"],
   "checks.timeoutMinutes": [2.5, "2.5"],
   "checks.concurrency": [2, "2"],
   keepAwake: [false, "off"],

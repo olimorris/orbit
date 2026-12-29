@@ -9,6 +9,9 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadSkillRules, loadSpecTemplate, modelSkills, modelSkillsLine, pluginSkillRefusal, pluginsFor, serversFor, skillsFor, skillsLine, taskLifecycle, taskSkills, type AgentRef, type ModelRule, type PluginRule, type SkillRole, type SkillRule, type TaskSkill, type TaskSkillRole, type McpRole, type RoleServer, type Settings, type Workflow, neverClash } from "../config/workflow.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
+import { cantOpen } from "../guard/owned-policy.ts";
+import { TAKE_OUT } from "../guard/refusals.ts";
+import { checkSandbox } from "../guard/sandbox.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
@@ -174,10 +177,12 @@ const nudgeText = (r: Repeat, tool: string) => `You have made the same tool call
 const short = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
 
 /** Whether a check passed, and what it printed. */
-type CheckRun = { ok: boolean; output: string };
+type CheckRun = git.CheckRun;
 
 /** How a worker reads a check's result, from run_checks or after a hand-in. */
-const checkText = (r: CheckResult) => `\`${r.cmd}\` ${r.ok ? "passed" : "failed"}:\n${r.output}`;
+const checkText = (r: CheckResult) => `\`${r.cmd}\` ${r.ok ? "passed" : "failed"}:\n${r.output}${r.refused ? `\n${r.refused}` : ""}`;
+/** Why an agent stopped, with what the sandbox refused it in front, because a long reason is cut short. */
+const blockedReason = (reason: string, refused?: string) => (refused ? `${refused} Its reason: ${reason}` : reason);
 
 /** A file name safe to paste into a shell. */
 const shellWord = (f: string) => (/^[\w@%+=:,./-]+$/.test(f) ? f : `'${f.replace(/'/g, `'\\''`)}'`);
@@ -381,7 +386,7 @@ export class Engine {
     private on: Listener,
     /** adr: the folder the repo keeps its ADRs in, if the config names one. */
     private prompts: { worker: string; reviewer: string; spec?: string; adr?: string },
-    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.startOverlappingTasks). Unset is false. */ startOverlappingTasks?: boolean; checkMinutes?: number; checkSlots?: number; /** The places shared with every other open Orbit (workers.maxAcrossRepos or maxAcrossReposWhenQuiet). Unset, this Orbit goes by its own limits. */ places?: Places; /** What says the machine is short of memory or CPU (settings.holdNewWorkWhenMachineBusy). Unset, nothing waits for it. */ machine?: Machine; /** What says the machine is quiet (settings.workers.maxAcrossReposWhenQuiet, which places holds). Unset, no extra task starts. */ quiet?: Machine; budget?: Settings["budget"]; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
+    private limits: { workers: number; /** Whether a worker that would sit idle takes a task that shares owned paths with a running one (settings.workers.startOverlappingTasks). Unset is false. */ startOverlappingTasks?: boolean; checkMinutes?: number; checkSlots?: number; /** Whether the user turned the sandbox off for this repo's workers and checks (settings.reposWithoutWorkerSandbox). */ withoutWorkerSandbox?: boolean; /** The places shared with every other open Orbit (workers.maxAcrossRepos or maxAcrossReposWhenQuiet). Unset, this Orbit goes by its own limits. */ places?: Places; /** What says the machine is short of memory or CPU (settings.holdNewWorkWhenMachineBusy). Unset, nothing waits for it. */ machine?: Machine; /** What says the machine is quiet (settings.workers.maxAcrossReposWhenQuiet, which places holds). Unset, no extra task starts. */ quiet?: Machine; budget?: Settings["budget"]; checkWait?: { total: number; every: number }; /** How often held PRs' bases are checked. Only tests set it. */ heldEvery?: number; /** How often waiting PRs' states are checked. Only tests set it. */ stateEvery?: number; /** How long one run_checks call waits. Only tests set it. */ runChecksWait?: number; /** Each agent kind's tool-call limit. Only tests set it. */ toolCallWait?: (agent: AgentKind) => number; retryWaits?: number[]; /** The waits between checks that a merged branch left origin. Only tests set it. */ goneWaits?: number[]; /** The shortest wait before a limited agent is tried again. Only tests set it. */ limitGap?: number; /** The user's MCP servers by role (settings.allServers). Every stage session gets those for its role. */ mcpServers?: RoleServer[] } = { workers: 3 },
     /** How Orbit opens, readies and merges PRs. Tests pass a fake. */
     private forge: Forge = ghForge,
     /** The running Orbit's src/ folder. A merge that changes it reloads Orbit. Tests point it into their repo. */
@@ -422,7 +427,7 @@ export class Engine {
       return () => { bases(); states?.(); };
     };
     this.unwatch = this.watchHeld();
-    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal, (id, what) => this.showCheckWait(id, what));
+    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal, (id, what) => this.showCheckWait(id, what), (id) => this.checkBuild(id));
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
@@ -2077,6 +2082,7 @@ export class Engine {
       const w = worker ? this.workers.get(taskId) : undefined;
       this.count(taskId, stage, e);
       if (e.kind === "text") { if (w) w.text += e.text; this.on.feed(taskId, { kind: "text", text: e.text }); }
+      else if (e.kind === "refused") { if (w) w.refused = e.note; }
       else if (e.kind === "tool") { this.on.feed(taskId, { kind: "tool", id: e.id, title: e.title, status: e.status, toolKind: e.toolKind, locations: e.locations }); if (!(e as LiveEvent).seen) void this.store.event(taskId, { type: "tool", title: e.title, status: e.status }); }
     };
   }
@@ -2491,7 +2497,7 @@ export class Engine {
       if (got === undefined) return undefined;
       if (got.kind === "blocked") {
         log("engine", "stage_agent_blocked", { who: "worker", reason: got.reason }, task.id);
-        throw new StageBlocked(`The worker can't go on: ${trim(got.reason, 1000)}`);
+        throw new StageBlocked(`The worker can't go on: ${trim(blockedReason(got.reason, w.refused), 1000)}`);
       }
       reply = String(got.value.summary);
       const left = before && (await git.unmoved(task.worktree!, task.branch!, before, task.id));
@@ -2932,7 +2938,21 @@ export class Engine {
   /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
   private ownLine(task: Task): string {
     const wide = this.workflow.owned.alsoEditable;
-    return `You own: ${this.ownedNow(task).join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Orbit adds the files you change there to your owned paths.` : "");
+    const shut = this.shut.get(task.id);
+    return `You own: ${this.ownedNow(task).join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Orbit adds the files you change there to your owned paths.` : "")
+      + (shut ? `\nYou run inside a sandbox that never opens ${shut.join(", ")}, so you can't write there, though you own it. If the task needs that, call report_blocked: the user can take this repo out of the sandbox with \`reposWithoutWorkerSandbox\`.` : "");
+  }
+
+  /** The owned paths each task's worker can't write, because its sandbox never opens them. */
+  private shut = new Map<string, string[]>();
+
+  /** Finds the owned paths this worker's sandbox won't open, and says them in the thread before it starts. A resumed one has been told. */
+  private async findShut(task: Task, agent: AgentKind) {
+    this.shut.delete(task.id);
+    const paths = cantOpen(this.ownedNow(task));
+    if (!paths.length || this.limits.withoutWorkerSandbox || !spec(agent).guard.sandbox || !(await checkSandbox()).works) return;
+    this.shut.set(task.id, paths);
+    if (!this.resumable.get(task.id)?.has("worker")) this.threadLine(task, `The sandbox never opens ${paths.join(", ")}, so the worker can't write there, though the task owns it. ${TAKE_OUT}`);
   }
 
   /** What a build stage's next worker runs: your pick for it, else its escalate agent once the stage has escalated. */
@@ -2945,6 +2965,7 @@ export class Engine {
     const ref = this.workerRef(task, stage, escalateTo);
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
+    await this.findShut(task, ref.agent);
     const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
       cwd: task.worktree!,
       ...this.role(ref, "workspace-write", [...this.ownedNow(task), ...also, ...this.workflow.owned.alsoEditable]),
@@ -2979,6 +3000,8 @@ export class Engine {
       return "Orbit is reloading, so the checks were stopped and didn't finish. Call run_checks again.";
     }
     log("check", "run_checks", { commands, result: !ran ? "running" : ran.every((r) => r.ok) ? "passed" : "failed" }, id);
+    const task = this.store.current(id);
+    if (task) for (const r of ran ?? []) this.sayRefused(task, r.cmd, r);
     if (!ran) {
       const minutes = Math.max(1, Math.round(wait / 60_000));
       return `The checks are still running. Call run_checks again now: it waits on the same run, for up to ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
@@ -2987,8 +3010,30 @@ export class Engine {
   }
 
   /** Every check the engine runs. A handover stops it with Paused. */
-  private runCheck(task: Task, cwd: string, cmd: string) {
-    return git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal, (what) => this.showCheckWait(task.id, what, task));
+  private async runCheck(task: Task, cwd: string, cmd: string): Promise<CheckRun> {
+    const run = await git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal, (what) => this.showCheckWait(task.id, what, task), await this.checkBuild(task.id));
+    this.sayRefused(task, cmd, run);
+    return run;
+  }
+
+  /** What a task's checks may write inside the sandbox: all that its worker may. */
+  private async checkBuild(id: string): Promise<git.CheckBuild | undefined> {
+    const task = this.store.current(id) ?? (await this.store.load(id));
+    if (!task) return undefined;
+    const owned = [...this.ownedNow(task), ...(this.workers.get(id)?.extra ?? []), ...(await this.rebases.resolvedOutside(task)), ...this.workflow.owned.alsoEditable];
+    return { owned: [...new Set(owned)], tmp: git.taskTmp(this.repo, id), off: !!this.limits.withoutWorkerSandbox };
+  }
+
+  /** The failed checks whose refusals each task's thread has heard. */
+  private toldRefused = new Set<string>();
+
+  /** Says in the thread that the sandbox may be why a check failed: once, until the check passes. */
+  private sayRefused(task: Task, cmd: string, run: CheckRun) {
+    const key = `${task.id} ${cmd}`;
+    if (run.ok) this.toldRefused.delete(key);
+    if (!run.refused || this.toldRefused.has(key)) return;
+    this.toldRefused.add(key);
+    this.threadLine(task, `\`${cmd}\` failed. ${run.refused}`);
   }
 
   /** The tasks whose check waits for the machine. Each ends the work a handover waits for, so the note is gone before the next Orbit reads the task. */
@@ -3029,7 +3074,7 @@ export class Engine {
 
   /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
   private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
-    const ran: { cmd: string; ok: boolean; output: string }[] = [];
+    const ran: CheckResult[] = [];
     for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) });
     await this.saveFailure(task, ran);
     return ran.filter((r) => !r.ok).map(checkText);
@@ -3541,7 +3586,7 @@ export class Engine {
   }
 
   /** Saves the check that failed, with its first error lines, on the task. A run that passes clears it. */
-  private async saveFailure(task: Task, ran: { cmd: string; ok: boolean; output: string }[], cause?: string) {
+  private async saveFailure(task: Task, ran: CheckResult[], cause?: string) {
     const failure = failureOf(ran, cause);
     if (!failure && !task.failure) return;
     await this.change(task, { failure });
@@ -3561,7 +3606,7 @@ export class Engine {
       const run = await this.runCheck(task, task.worktree!, cmd);
       if (this.reload.closing) return last;
       if (run.ok) {
-        this.sayCheck(task, cmd, last.output, "It passed on a rerun, so it counts as passed. No fix round.");
+        this.sayCheck(task, cmd, last, "It passed on a rerun, so it counts as passed. No fix round.");
         return run;
       }
       last = run;
@@ -3569,25 +3614,31 @@ export class Engine {
     const next = (task.rounds ?? 0) >= MAX_ROUNDS ? "No fix rounds are left, so it comes to the user." : "Fix round.";
     // A main-fix task's checks fail on the base by definition.
     if (task.mainFix) {
-      this.sayCheck(task, cmd, last.output, `It fails on the task's branch, and this task is the one fixing the base. ${next}`);
+      this.sayCheck(task, cmd, last, `It fails on the task's branch, and this task is the one fixing the base. ${next}`);
       return last;
     }
     const base = this.base.get(task.id)!;
     const there = await this.checkOnBase(task, cmd, base);
     if (this.reload.closing) return last;
     if (!there || there.ok) {
-      this.sayCheck(task, cmd, last.output, there ? `It fails only on the task's branch: it passes on the base commit. ${next}`
+      this.sayCheck(task, cmd, last, there ? `It fails only on the task's branch: it passes on the base commit. ${next}`
         : `Orbit couldn't run it on the base commit, so it's taken as the task's. ${next}`);
+      return last;
+    }
+    // The base's code may be fine: outside the sandbox, the same check could pass there.
+    if (there.refused) {
+      log("engine", "check_fails_on_base", { cmd, base, sandbox: there.refused }, task.id);
+      this.sayCheck(task, cmd, last, `It fails on the base commit too, but the sandbox may be why, so Orbit created no task to fix the base. ${next}`, there.refused);
       return last;
     }
     const branch = await git.defaultBranch(this.repo).catch(() => "main");
     const fix = await this.mergeStage.fixMain(task, branch, base, [cmd], true);
     if (!fix) {
-      this.sayCheck(task, cmd, last.output, `It fails on the base commit too, but Orbit couldn't create a task to fix it. ${next}`);
+      this.sayCheck(task, cmd, last, `It fails on the base commit too, but Orbit couldn't create a task to fix it. ${next}`);
       return last;
     }
     log("engine", "check_fails_on_base", { cmd, base, fix: fix.id }, task.id);
-    this.sayCheck(task, cmd, last.output, `It fails on the base commit too, so it isn't this task's. ${fix.id} fixes it. No fix round for it.`);
+    this.sayCheck(task, cmd, last, `It fails on the base commit too, so it isn't this task's. ${fix.id} fixes it. No fix round for it.`);
     return { ...last, ok: true, onBase: true };
   }
 
@@ -3615,10 +3666,11 @@ export class Engine {
   }
 
   /** One update to the orchestrator and one thread line about a check that failed after a build. */
-  private sayCheck(task: Task, cmd: string, output: string, outcome: string) {
-    const text = [`\`${cmd}\` failed. ${outcome}`, ...errorLines(output)].join("\n");
+  private sayCheck(task: Task, cmd: string, run: CheckRun, outcome: string, refused = run.refused) {
+    const text = [`\`${cmd}\` failed. ${outcome}`, ...errorLines(run.output)].join("\n");
     this.threadLine(task, text);
-    this.on.update?.(`${task.id}: ${text}`, false, task.id);
+    // The thread has been told what the sandbox refused.
+    this.on.update?.(`${task.id}: ${text}${refused ? `\n${refused}` : ""}`, false, task.id);
   }
 
   /**
@@ -3761,7 +3813,10 @@ export class Engine {
       result = await prove({
         config, commits: this.workflow.commits, task, worktree: task.worktree, head, base,
         onBase: (f) => this.onBase(task, base, f),
-        run: (cwd, cmd) => this.runCheck(task, cwd, cmd),
+        run: async (cwd, cmd) => {
+          const { ok, output, refused } = await this.runCheck(task, cwd, cmd);
+          return { ok, output: refused ? `${output}\n${refused}` : output };
+        },
       });
     } catch (e) {
       // The round is committed already, so running it again commits nothing. Its first record is kept.
@@ -3904,8 +3959,7 @@ export class Engine {
       ask: async (task, who, prompt, attempt) => {
         seat.flow = { attempt };
         const got = await this.handoff(task, who, seat, prompt);
-        // What the sandbox refused goes first, because a long reason is cut short.
-        return got.kind === "blocked" && seat.refused ? { ...got, reason: `${seat.refused} Its reason: ${got.reason}` } : got;
+        return got.kind === "blocked" ? { ...got, reason: blockedReason(got.reason, seat.refused) } : got;
       },
       close: () => seat.session.close(),
     };
@@ -4472,7 +4526,7 @@ export class Engine {
     const got = await this.handoff(task, who, w, prompt, images, opts);
     if (got.kind === "blocked") {
       log("engine", "stage_agent_blocked", { who, reason: got.reason }, task.id);
-      throw new StageBlocked(`The ${who} can't go on: ${trim(got.reason, 1000)}`);
+      throw new StageBlocked(`The ${who} can't go on: ${trim(blockedReason(got.reason, w.refused), 1000)}`);
     }
     return got.value;
   }

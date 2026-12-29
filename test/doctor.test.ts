@@ -785,15 +785,17 @@ test("doctor says whether the sandbox is on when any role can use it, and a miss
     return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Sandbox");
   };
   onMachine("darwin", "installed");
-  expect(await line("claude")).toMatchObject([{ ok: true, group: "Agents", detail: "on · Claude's spec, helper and reviewer sessions run inside it" }]);
-  // Claude is still the spec agent and the helper.
-  expect(await line("codex")).toMatchObject([{ ok: true, detail: "on · Claude's spec and helper sessions run inside it" }]);
+  expect(await line("claude")).toMatchObject([{ ok: true, group: "Agents", detail: "on · Claude's spec, helper and reviewer sessions, Claude workers and checks run inside it" }]);
+  // Claude is still the spec agent, the helper and the worker.
+  expect(await line("codex")).toMatchObject([{ ok: true, detail: "on · Claude's spec and helper sessions, Claude workers and checks run inside it" }]);
   onMachine("darwin");
   expect(await line("claude")).toMatchObject([{ ok: "warn", detail: expect.stringMatching(/^off · srt's files are missing/) }]);
   onMachine("linux");
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · this machine isn't ready for it: .*Run `orbit sandbox setup`.* Claude's spec, helper and reviewer sessions stay outside it on Linux/), fix: undefined }]);
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · this machine isn't ready for it: .*Run `orbit sandbox setup`.* Claude's spec, helper and reviewer sessions, Claude workers and checks stay outside it on Linux/), fix: undefined }]);
   // A repo the user listed is off by choice, so it isn't a warning.
   onMachine("darwin", "installed");
   await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: [dir] }));
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: "off · this repo is in reposWithoutSandbox in ~/.config/orbit/config.json, so Claude's spec, helper and reviewer sessions are held only by their own locks" }]);
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: "on · Claude workers and checks run inside it. This repo is in reposWithoutSandbox in ~/.config/orbit/config.json, so Claude's spec, helper and reviewer sessions are held only by their own locks" }]);
+  await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: [dir], reposWithoutWorkerSandbox: [dir] }));
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · this repo is in reposWithoutSandbox .*reposWithoutWorkerSandbox .*so Claude workers and checks run outside it/) }]);
 });

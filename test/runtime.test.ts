@@ -1840,7 +1840,7 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   const dir = await repo();
   onMachine("darwin");
   const first = await start(dir, undefined, orchestrator);
-  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
+  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
   await first.reload();
   first.stop();
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
@@ -1848,17 +1848,17 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   // It's about the roles the agent has. Here Claude reviews nothing.
   mkdirSync(join(dir, ".orbit"), { recursive: true });
   writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n");
-  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([expect.stringContaining("Claude's spec and helper sessions still run")]);
-  // One it could cover isn't in use.
-  writeFileSync(join(dir, ".orbit/config.json"), JSON.stringify({ helper: { agent: "codex" } }));
-  writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n  review:\n    reviewers:\n      - agent: codex\n");
-  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
-  rmSync(join(dir, ".orbit/config.json"));
-  rmSync(join(dir, ".orbit/workflow.yaml"));
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([expect.stringContaining("Claude's spec and helper sessions, Claude workers and checks still run")]);
+  // Checks run inside it whichever agents are in use, so it's missed even where no agent could use it.
+  const codex = await repo();
+  mkdirSync(join(codex, ".orbit"), { recursive: true });
+  writeFileSync(join(codex, ".orbit/config.json"), JSON.stringify({ helper: { agent: "codex" } }));
+  writeFileSync(join(codex, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: codex\n");
+  expect(await warned(await start(codex, undefined, orchestrator))).toEqual([expect.stringMatching(/^Sandbox off · srt's files are missing\. Checks still run/)]);
   onMachine("linux");
-  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+  expect(await warned(await start(await repo(), undefined, orchestrator))).toEqual([]);
   onMachine("darwin", "installed");
-  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+  expect(await warned(await start(await repo(), undefined, orchestrator))).toEqual([]);
 });
 
 test("the list of allowed sites reaches the roles that look things up, from the personal config alone", async () => {
@@ -1882,10 +1882,10 @@ test("the list of allowed sites reaches the roles that look things up, from the 
   expect(await given()).toEqual([only, only, only, only, undefined, undefined]);
 });
 
-test("reposWithoutSandbox reaches every role that can be sandboxed, and no worker, from the personal config alone, and a change counts after a reload", async () => {
+test.each([["reposWithoutSandbox", false], ["reposWithoutWorkerSandbox", true]] as const)("%s reaches only its own sessions, from the personal config alone, and a change counts after a reload", async (key, builds) => {
   const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   onMachine("darwin");
-  const ROLES = ["review", "spec", "research", "design", "helper", "implement"], CAN = ROLES.slice(0, -1);
+  const ROLES = ["review", "spec", "research", "design", "helper", "implement"];
   const passed: SessionOptions[] = [];
   const launch = async () => {
     const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
@@ -1896,12 +1896,12 @@ test("reposWithoutSandbox reaches every role that can be sandboxed, and no worke
     for (const role of ROLES) await start({ cwd: dir, role, onEvent: () => {} });
     return { r, given: passed.splice(0).map((o) => o.withoutSandbox) };
   };
-  const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ reposWithoutSandbox: [dir] })); };
+  const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ [key]: [dir] })); };
   // The repo's own files can't turn it off.
   list(join(dir, ".orbit/config.json"));
-  writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ reposWithoutSandbox: [dir] }));
+  writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ [key]: [dir] }));
   const { r, given } = await launch();
-  expect(given).toEqual([...CAN.map(() => false), undefined]);
+  expect(given).toEqual(ROLES.map(() => false));
   list(join(home, ".config/orbit/config.json"));
   const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
   await start({ cwd: dir, role: "review", onEvent: () => {} });
@@ -1909,7 +1909,9 @@ test("reposWithoutSandbox reaches every role that can be sandboxed, and no worke
   await r.reload();
   r.stop();
   const next = await launch();
-  expect(next.given).toEqual([...CAN.map(() => true), undefined]);
+  expect(next.given).toEqual(ROLES.map((role) => (role === "implement") === builds));
+  // The checks go by the same list as the workers.
+  expect(!!(next.r.engine as unknown as { limits: { withoutWorkerSandbox?: boolean } }).limits.withoutWorkerSandbox).toBe(builds);
   // Off by choice, so there's nothing to warn about.
   await Bun.sleep(200);
   expect(next.r.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Sandbox "))).toBe(false);

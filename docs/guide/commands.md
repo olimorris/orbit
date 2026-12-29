@@ -87,7 +87,7 @@ Orbit also prunes each time it starts, without asking. Set `pruneTasksAfterDays`
 
 ## Sandbox
 
-`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox). It hasn't been run on a real Linux machine yet. Agents on Linux stay outside the sandbox for now, even once it's done.
+`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox). It hasn't been run on a real Linux machine yet. On Linux everything stays outside the sandbox for now, even once it's done.
 
 It shows every command it will run and why it needs `sudo`, then asks you to type `yes`. `sudo` asks for your password itself, and Orbit never sees it.
 

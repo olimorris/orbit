@@ -20,7 +20,7 @@ Install Orbit from npm:
 bun install -g @olimorris/orbit
 ```
 
-On a Mac, this also brings the [sandbox](agents.md#sandbox) for agents that only read. There's nothing else to install.
+On a Mac, this also brings the [sandbox](agents.md#sandbox) that agents and checks run in. There's nothing else to install.
 
 Bun puts the `orbit` command in its global bin folder, `~/.bun/bin` by default. That folder has to be on your PATH. `bun pm bin -g` prints it. To get a newer version later, see [Upgrade](updating.md#upgrade).
 
@@ -43,7 +43,7 @@ Doctor prints one line when all is well. Otherwise it lists each problem with it
 - **`.orbit/workflow.yaml`** holds the stages, checks and reviewers. Commit it. If you have a `~/.config/orbit/workflow.yaml`, it's a copy of that. Otherwise Claude Sonnet builds, and Claude Opus and Claude Sonnet review. The checks are the `test`, `typecheck` and `lint` scripts in your `package.json`. If you have none of those, add your own under `done.checks`.
 - **`.orbit/config.json`** holds your own settings, such as 3 workers at once and a budget of 2,000,000 tokens a task. Orbit keeps it out of git.
 
-Agents run on your machine as you. Orbit guards what they do, but [the guard isn't a sandbox](how-it-works.md#what-agents-can-do-on-your-machine).
+Agents run on your machine as you. Orbit guards what they do, but [the guard isn't a sandbox](how-it-works.md#what-agents-can-do-on-your-machine). On a Mac, Claude workers, most reviewers and checks have [one as well](how-it-works.md#the-sandbox).
 
 ## Your first task
 

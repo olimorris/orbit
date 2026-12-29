@@ -3,7 +3,7 @@ import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/dem
 import { killAgents, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
 import { withDefinition, type AgentKind } from "./acp/agents.ts";
 import { sandboxLine } from "./acp/capability.ts";
-import { rolesOf, sandboxedRoles } from "./commands/doctor.ts";
+import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { checkConfig, loadAddedAgents, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
@@ -290,8 +290,10 @@ export async function startRuntime(opts: {
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
   // Read once, so a change counts after a reload. The session can be in the supervisor, which reads no settings.
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
+  const withoutWorkerSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutWorkerSandbox, home);
   const allowedSites = settings.allowedSitesForSpecReportAndHelperAgents ?? "any";
-  const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...(isSandboxed(o.role) ? { withoutSandbox, ...(o.role === "review" ? {} : { allowedSites }) } : {}), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
+  const sandboxOptions = (role?: string) => role === "implement" ? { withoutSandbox: withoutWorkerSandbox } : isSandboxed(role) ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) } : {};
+  const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...sandboxOptions(o.role), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
   let reloadWanted = false;
@@ -316,7 +318,7 @@ export async function startRuntime(opts: {
     delegated: (id, on) => model.delegate(id, on),
     update: (text, wake, taskId, hold, stopped) => conversation.news({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }, !!wake),
     idle: () => conversation.runMayBeIdle(),
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, startOverlappingTasks: settings.workers.startOverlappingTasks, checkMinutes: settings.checks.timeoutMinutes, checkSlots: settings.checks.concurrency, places, machine: settings.holdNewWorkWhenMachineBusy ? machine : undefined, quiet: maxAcrossReposWhenQuiet ? machine : undefined, mcpServers: settings.allServers }, undefined, undefined, inFlight);
+  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, startOverlappingTasks: settings.workers.startOverlappingTasks, checkMinutes: settings.checks.timeoutMinutes, checkSlots: settings.checks.concurrency, withoutWorkerSandbox, places, machine: settings.holdNewWorkWhenMachineBusy ? machine : undefined, quiet: maxAcrossReposWhenQuiet ? machine : undefined, mcpServers: settings.allServers }, undefined, undefined, inFlight);
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   const autonomyNow = (): Autonomy => {
     const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
@@ -361,7 +363,7 @@ export async function startRuntime(opts: {
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
   if (reloaded) log("engine", "reloaded");
   // Once for each start. In the background, because the check runs srt. Where the user can do nothing about it, only doctor says so.
-  else if (!opts.demo) void sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any")
+  else if (!opts.demo) void sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any", undefined, { workers: workerAgents(rolesOf(workflow, settings)), off: withoutWorkerSandbox })
     .then((s) => { if (s?.ok === "warn") note(`Sandbox ${s.detail}. ${s.fix}`, "bad"); })
     .catch((e) => logError("engine", "check_sandbox", e));
   if (!opts.demo && !host) void engine.resume();

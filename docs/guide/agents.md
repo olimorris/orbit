@@ -56,21 +56,23 @@ stages:
 
 On a Mac, these run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime):
 
-- Claude as a spec, research or design agent, a helper or a reviewer
+- Claude in every role but the orchestrator
 - Antigravity as a reviewer
 - [an agent you added](#add-another-agent)
+- every check Orbit runs for a task, whichever agent wrote the code
 
-macOS itself then stops the agent, and any script in the repo it sets off, from changing your files. [How it works](how-it-works.md#the-sandbox) says what it stops.
+macOS itself then stops them, and any script they set off, from writing where they shouldn't. [How it works](how-it-works.md#the-sandbox) says what it stops and what gets past.
 
 It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
-- **Workers and the orchestrator** aren't in it.
-- **Codex** isn't in it. It has its own sandbox mode.
-- **On Linux** nothing is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put agents in it.
+- **The orchestrator** isn't in it.
+- **Codex** isn't in it. It has its own sandbox mode. The checks on a Codex worker's code are in it.
+- **Your hooks** aren't in it, `worktreeSetup` included. Nor are the checks in [`orbit run`](named-workflows.md).
+- **On Linux** nothing is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put anything in it.
 
 To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why, and names the roles it covers. On Linux it says whether the machine is ready.
 
-If it can't run, Claude and Antigravity carry on with their own guard, and an agent you added doesn't start. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
+If it can't run, Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#add-another-agent) doesn't start. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
 
 ### Limit the sites agents can reach
 
@@ -86,28 +88,78 @@ Spec, research, design and helper agents can open any web page and read GitHub i
 - **Some pages may fail to load** once there's a list, even from a site on it. The sandbox can cut off the end of a page.
 - "Report" covers research, design and any other stage of [kind `report`](lifecycles.md#your-own-lifecycle).
 
-The list doesn't change reviewers. They reach only the sites their agent needs, because they read code that nobody has checked yet.
+The list doesn't change reviewers or workers. Reviewers reach only the sites their agent needs, because they read code that nobody has checked yet. Workers reach [a few more](#what-workers-and-checks-can-use).
+
+### What workers and checks can use
+
+They can write:
+
+- the task's owned paths, and [`owned.alsoEditable`](configuration.md#settings)
+- files outside those that a rebase left in conflict
+- the worktree's `node_modules`
+- the task's temp folder. `TMPDIR` points there, and so do the caches for Bun, npm, pip, Cargo and Go
+
+A Claude worker can also write where its session and its long command output are saved, so it can resume and read them.
+
+They can reach:
+
+- the package registries for npm, Python, Rust and Go
+- every port on your machine, so a test can start a server
+- Unix sockets in the task's temp folder
+- in a worker's case, its model's site
+
+They can't reach GitHub or any other site. You can't change the list yet.
+
+Some logins are taken out of their environment:
+
+| Taken from | Variables |
+| --- | --- |
+| Workers and checks | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `HOMEBREW_GITHUB_API_TOKEN`, `SSH_AUTH_SOCK` |
+| Checks only | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+
+Every other variable is passed on, so a check that needs your own keys still gets them.
 
 ### Turn it off for a repo
 
 If it breaks something in one repo, list that repo in your personal `config.json`, then run `/reload`:
 
 ```json
-{ "reposWithoutSandbox": ["~/Code/legacy-app"] }
+{ "reposWithoutWorkerSandbox": ["~/Code/legacy-app"] }
 ```
 
-This covers every role that's sandboxed: spec, research and design agents, helpers and reviewers. Each then has only its agent's own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none. A repo's own files can't turn it off.
+There are two lists, and neither changes what the other covers:
+
+| Setting | What runs outside the sandbox there |
+| --- | --- |
+| `reposWithoutWorkerSandbox` | Workers and checks. Workers have only their own guard. Checks can do anything you can |
+| `reposWithoutSandbox` | Every other role that's sandboxed: spec, research and design agents, helpers and reviewers. Claude and Antigravity have only their own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none |
+
+A repo's own files can't turn it off.
 
 ### What may not work inside it
 
-- **Your own MCP servers.** One you gave to a sandboxed role runs under the same rules, so it can't write files. A reviewer's can't reach its own sites either.
-- **Other ways to log in.** A reviewer reaches only the sites a normal login uses. One that goes through a company gateway or a cloud provider may fail. The same goes for the other roles once you limit their sites.
+For workers and checks:
+
+- **A check that writes to a folder the task doesn't own,** such as a build into `dist/`, or Cargo's `target/`. It's refused. Add the folder to `owned.alsoEditable`, have the check write to `$TMPDIR`, or turn the sandbox off for the repo.
+- **Headless browsers,** so Playwright and Puppeteer tests fail.
+- **Docker,** and anything that starts a container.
+- **SwiftPM builds,** and any other program that starts a sandbox of its own.
+- **Tests that fetch from a site** that isn't a package registry.
+- **Packages that download from another site** as they install, such as GitHub. A dependency that is itself a git repo fails too. So does pnpm or Yarn through Corepack, until Corepack has downloaded it.
+- **Some owned paths.** The sandbox never opens `.vscode/`, `.idea/`, `.mcp.json`, `.gitmodules`, `.gitconfig`, `.ripgreprc`, shell files such as `.zshrc`, `.claude/commands/` or `.claude/agents/`. When a task owns one, its thread says so before the worker starts.
+
+When a check or a worker fails and the sandbox refused it something, the [message says so](troubleshooting.md#the-sandbox-may-be-why-this-failed).
+
+For agents:
+
+- **Your own MCP servers.** One you gave to a sandboxed role runs under the same rules as it does, so it can write only what that role can. A worker's or a reviewer's can't reach its own sites either.
+- **Other ways to log in.** Workers and reviewers reach only the sites a normal login uses. One that goes through a company gateway or a cloud provider may fail. The same goes for the other roles once you limit their sites.
 - **Files in `.orbit/`.** A spec agent or helper can't open anything there, such as Orbit's log or another task's files. The other roles can open only their task's worktree. So a reviewer can't see the screenshots a worker handed in.
-- **Commands that write to the repo,** such as a build or a test that saves files beside the code.
-- **Servers on your own machine,** such as a dev server on `localhost`.
+- **Commands that write to the repo,** such as a build or a test that saves files beside the code, in any role but a worker.
+- **Servers on your own machine,** such as a dev server on `localhost`, in any role but a worker.
 - **Resuming a spec session in a repo with about 1,000 saved Claude chats.** The sandbox can't protect that many, so Orbit doesn't let it save its own. If Orbit restarts before you approve the spec, a new session takes over without the earlier conversation.
 
-A session that fails inside the sandbox isn't tried again outside it, and the error says it was in the sandbox. For a reviewer it counts as a [failed review](#review-fallback).
+Nothing that fails inside the sandbox is tried again outside it, and an agent's error says it was in the sandbox. A reviewer that fails counts as a [failed review](#review-fallback).
 
 ## Add another agent
 

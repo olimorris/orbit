@@ -250,7 +250,7 @@ test("it never starts in a repo listed in reposWithoutSandbox, where the sandbox
   for (const start of [() => review(a, { withoutSandbox: true }), () => review(a, { cwd }), () => probeAgent("my-agent", cwd)]) {
     const e = await failure(start());
     expect(e).toBeInstanceOf(GuardError);
-    expect(e.message).toBe(`my-agent can't start, because only the sandbox holds it and ${off.WITHOUT_SANDBOX}. Take the repo off that list, or use another agent here.`);
+    expect(e.message).toBe(`my-agent can't start, because only the sandbox holds it and ${off.offBy("reposWithoutSandbox")}. Take the repo off that list, or use another agent here.`);
   }
   expect(existsSync(mark)).toBe(false);
 });
@@ -263,7 +263,7 @@ test("doctor says an added agent won't start in a repo listed in reposWithoutSan
   write(join(home, ".config/orbit/config.json"), { addedAgents: [added(fake(1))], reposWithoutSandbox: [repo] });
   const probed: string[] = [];
   const all = await doctor(repo, undefined, async (k) => { probed.push(k); return []; }, offline, home);
-  expect(all.find((c) => c.label === "my-agent")).toMatchObject({ ok: false, detail: `it won't start, because only the sandbox holds it · ${off.WITHOUT_SANDBOX}`, fix: "Take the repo off that list, or use another agent here." });
+  expect(all.find((c) => c.label === "my-agent")).toMatchObject({ ok: false, detail: `it won't start, because only the sandbox holds it · ${off.offBy("reposWithoutSandbox")}`, fix: "Take the repo off that list, or use another agent here." });
   expect(probed).not.toContain("my-agent");
 });
 
