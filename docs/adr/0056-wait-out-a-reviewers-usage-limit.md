@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["orchestrator"]
-paths: ["src/acp/limits.ts", "src/tasks/engine.ts", "src/tasks/moves.ts", "src/tasks/store.ts"]
+paths: ["src/acp/limits.ts", "src/tasks/engine.ts", "src/tasks/reviewer-seat.ts", "src/tasks/moves.ts", "src/tasks/store.ts"]
 amends: [24]
 amended_by: [58]
 ---

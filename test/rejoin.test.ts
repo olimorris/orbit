@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Engine, type Card, type LiveEvent, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
+import { GuardError } from "../src/acp/session.ts";
 import { push } from "../src/tasks/git.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import type { Forge } from "../src/merge/forge.ts";
@@ -287,6 +288,61 @@ test("a fallback's turn that outlives a reload is still the fallback's: its fail
   expect(sup.held.filter((h) => h.meta.role === "review")).toHaveLength(4);
   // The block took the review off the fallback, on disk too.
   expect(await next.store.read("T1", "fallback.json")).toBe("{}");
+});
+
+for (const form of ["today's fallback.json", "an older Orbit's list"]) test(`a review restores from saved files, with ${form}: one verdict in, one turn running and one reviewer on the fallback`, async () => {
+  const repo = await tempRepo();
+  const workflow: Partial<Workflow> = { reviewers: ["one", "two", "three"].map((model) => ({ agent: "claude" as const, model })), reviewFallback: { agent: "codex" } };
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (h.meta.role === "implement") { await build(h); return true; }
+    if (h.meta.label === "claude/one") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
+    return false;
+  });
+  const start: StartAgent = async (o) => { if (o.role === "review" && o.model === "three") throw new GuardError("no proof"); return sup.start(o); };
+  const old = engineOn(repo, start, workflow);
+  await old.engine.createTask(task);
+  await until(() => !!sup.of("claude/two")?.running && !!sup.of("claude/three")?.running && !!old.store.state("T1").review?.done["claude/one"]);
+  await old.engine.handOver();
+  await old.engine.park();
+  const head = old.store.state("T1").review!.head;
+  const tree = { before: { dirty: [], head } };
+  const verdict = { reviewer: "claude/one", verdict: "approve", risk: "low", summary: "ok", findings: [] };
+  // Written out by hand, so a change to a saved format fails here.
+  const files = {
+    "step.json": { review: { head, done: { "claude/one": verdict } }, seats: {
+      worker: { agent: "claude", stage: "build" },
+      "claude/one": { agent: "claude", stage: "review", head },
+      "claude/two": { agent: "claude", stage: "review", turn: { attempt: 0, flow: { attempt: 1 }, ...tree } },
+      "claude/three": { agent: "codex", stage: "review", turn: { attempt: 0, flow: { attempt: 0 }, ...tree } },
+    } },
+    "fallback.json": form === "today's fallback.json" ? { "claude/three": { cause: "guard", error: "no proof" } } : ["claude/three"],
+    "models.json": { running: { worker: { stage: "build", agent: "claude", model: "opus" }, "claude/one": { stage: "review", agent: "claude", model: "one" }, "claude/two": { stage: "review", agent: "claude", model: "two" }, "claude/three": { stage: "review", agent: "codex" } } },
+  };
+  // What the old engine saved has the same shape. Only the try claude/two is on differs, and an older list.
+  const saved = async (name: string) => JSON.parse((await old.store.read("T1", name))!);
+  const state = await saved("step.json");
+  expect(state.review).toEqual(files["step.json"].review);
+  expect(state.seats["claude/three"]).toEqual(files["step.json"].seats["claude/three"]);
+  expect(await saved("fallback.json")).toEqual({ "claude/three": { cause: "guard", error: "no proof" } });
+  expect((await saved("models.json")).running).toMatchObject({ "claude/two": { stage: "review", agent: "claude", model: "two" }, "claude/three": { stage: "review", agent: "codex" } });
+  for (const [name, value] of Object.entries(files)) await old.store.write("T1", name, JSON.stringify(value));
+
+  const next = engineOn(repo, start, workflow);
+  await next.engine.resume(sup.live(next.engine));
+  const [one, two, three] = [sup.of("claude/one"), sup.of("claude/two"), sup.of("claude/three")];
+  // It was the second try, so claude/two is handed over. The fallback has its own two.
+  sup.end(two, "boom");
+  sup.end(three, "bang");
+  const again = (label: string, not: Held) => sup.held.find((h) => h.meta.label === label && h !== not && h.running);
+  await until(() => !!again("claude/two", two) && !!again("claude/three", three));
+  const last = [again("claude/two", two)!, again("claude/three", three)!];
+  expect(last.map((h) => h.o.agent)).toEqual(["codex", "codex"]);
+  expect(await next.store.read("T1", "fallback.json").then((f) => JSON.parse(f!))).toEqual({ "claude/two": { cause: "failed", error: "boom" }, "claude/three": form === "today's fallback.json" ? { cause: "guard", error: "no proof" } : { cause: "limit", error: "" } });
+  for (const h of last) { await callTool(h.o, "submit_verdict", verdictArgs()); sup.end(h); }
+  await until(() => next.tasks.get("T1")?.reviews === 1 && next.status("T1") !== "working");
+  expect(JSON.parse((await next.store.read("T1", "review.json"))!).map((v: { reviewer: string; verdict: string }) => [v.reviewer, v.verdict])).toEqual([["claude/one", "approve"], ["claude/two", "approve"], ["claude/three", "approve"]]);
+  expect([one.prompts.length, two.prompts.length, three.prompts.length]).toEqual([1, 1, 1]);
 });
 
 test("a read-only turn is checked against the snapshot taken before it", async () => {

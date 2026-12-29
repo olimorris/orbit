@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["agents", "permissions"]
-paths: ["src/tasks/engine.ts", "src/acp/session.ts", "src/supervisor/wire.ts", "src/supervisor/client.ts"]
+paths: ["src/tasks/engine.ts", "src/tasks/reviewer-seat.ts", "src/acp/session.ts", "src/supervisor/wire.ts", "src/supervisor/client.ts"]
 amends: [40]
 ---
 
