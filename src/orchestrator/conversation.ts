@@ -3,8 +3,9 @@ import type { AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import type { AgentRef, Settings } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "../memory.ts";
+import type { OrchestratorLink } from "../mcp/server.ts";
 import type { ClientEvent, ClientSession, SupervisorClient } from "../supervisor/client.ts";
-import type { SessionInfo } from "../supervisor/wire.ts";
+import type { SessionInfo, SessionMeta } from "../supervisor/wire.ts";
 import type { Engine, StartAgent } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
 import type { Reload } from "../tasks/reload.ts";
@@ -32,8 +33,10 @@ type Options = {
   start: StartAgent;
   /** The session's instructions, less the memory. */
   instructions: string;
-  /** What else a session starts with. Read at each start: /mcp changes it. */
-  access: () => Pick<SessionOptions, "mcp" | "agentMcp" | "skills">;
+  /** The session's link to its tools. The demo has none. */
+  link?: Pick<OrchestratorLink, "open" | "close">;
+  /** What else a session starts with. url: its link. Read at each start: /mcp changes it. */
+  access: (url?: string) => Pick<SessionOptions, "mcp" | "agentMcp" | "skills">;
   /** A hash of the prompt and tools a session started now would get. Only a session the supervisor keeps can fall behind it. */
   fingerprint: () => Promise<string> | undefined;
   /** The engine's side of a turn. Called only once open() has been. */
@@ -78,6 +81,8 @@ export type OnHeld = () => void;
 type Sent = { said: Promise<string>; failed?: string; onHeld: OnHeld[] };
 
 const COMPACT = "/compact";
+/** Sent to a session that was resumed on a new link in the middle of a turn. */
+const CARRY_ON = "Orbit updated itself and restarted your session during your last turn. Carry on from where you were. A tool call you had running may or may not have happened, so check before you make it again.";
 const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
 /**
@@ -242,6 +247,7 @@ export class Conversation {
     this.starting = this.starting.then(async () => {
       this.live?.close();
       this.live = undefined;
+      this.o.link?.close();
       this.saved.closed();
       if (!this.stopped) await this.startSession(resume);
     });
@@ -647,7 +653,10 @@ export class Conversation {
     this.saved.starting();
     // Read as each session starts, so a preference saved since Orbit launched is in it.
     const memory = readMemory(repo, home);
-    return this.o.start({
+    // A link of its own, so the last session's stops working.
+    const link = this.o.link?.open();
+    const options: SessionOptions & { meta: SessionMeta } = {
+      meta: { role: "orchestrator", label: "orchestrator", ...(link ? { orchestrator: { token: link.token } } : {}) },
       resume,
       cwd: repo,
       agent: settings.agent,
@@ -661,31 +670,37 @@ export class Conversation {
       guardRole: "orchestrator",
       // Your hooks still load, but without the terminal's identity, so none can rename or act on Orbit's tab.
       headless: true,
-      ...this.o.access(),
+      ...this.o.access(link?.url),
       onEvent: this.onEvent,
-    }).then(async (s) => {
+    };
+    return this.o.start(options).then(async (s) => {
       if (this.stopped) return s.close();
       this.live = s;
       // A resumed session holds whatever it was given before, so it gets the memory again.
       this.memoryGiven = s.resumed ? undefined : memory;
       this.o.sessionChanged();
       await this.saved.started(s as Partial<ClientSession>, resume, this.o.fingerprint());
-    }).catch((e) => { logError("acp", "start_orchestrator", e); this.startError = String(e); this.note("Couldn't start the orchestrator: " + String(e), "bad"); });
+    }).catch((e) => { if (!this.live) this.o.link?.close(); logError("acp", "start_orchestrator", e); this.startError = String(e); this.note("Couldn't start the orchestrator: " + String(e), "bad"); });
   }
 
   /** Takes over the session the supervisor kept, so it keeps its context. */
   private async adopt({ session, meta, turn, commands, sessionId }: SessionInfo): Promise<void> {
     const supervisor = this.o.supervisor!;
+    // None on a session from before ADR 0066, whose link is refused now.
+    const token = meta.orchestrator?.token;
+    if (token) this.o.link?.open(token);
+    let running = turn !== undefined;
     if (commands) this.onEvent({ kind: "commands", commands });
     this.saved.rejoins(sessionId);
     // What the supervisor kept arrives through onEvent, some of it before attach returns.
-    this.live = supervisor.attach(session, this.onEvent, (ended, error) => { if (ended === turn) { this.warnLimit(error); this.rejoined.resolve(); } });
+    this.live = supervisor.attach(session, this.onEvent, (ended, error) => { if (ended === turn) { running = false; this.warnLimit(error); this.rejoined.resolve(); } });
     this.o.sessionChanged();
     log("engine", "orchestrator_rejoined", { session, turn });
     try {
       // The answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has all arrived.
       await supervisor.setMeta(session, meta);
       this.saved.rejoined(session);
+      if (!token) return await this.relink(sessionId, running);
       if (turn === undefined) this.rejoined.resolve();
       if (await this.saved.outdated(this.o.fingerprint())) this.note(CHANGED);
     } catch (e) {
@@ -696,5 +711,21 @@ export class Conversation {
       this.rejoined.resolve();
       await this.startSession();
     }
+  }
+
+  /**
+   * Swaps the session just taken over for one with a link that works, resuming the same conversation. A session can't be
+   * given a new URL while it runs. Waiting for its turn would leave it with no tools until then, so a turn is cut off
+   * and the resumed session is asked to carry on.
+   */
+  private async relink(sessionId: string | undefined, running: boolean): Promise<void> {
+    log("engine", "orchestrator_relinked", { sessionId, running });
+    this.live?.close();
+    this.live = undefined;
+    // Queued before the cut turn ends, so the orchestrator never looks idle between them. A cut compact is just run again when it's next due.
+    if (running && !this.running?.compact) void this.turn({ text: CARRY_ON, ...(this.running?.thread ? { thread: this.running.thread } : {}) });
+    this.rejoined.resolve();
+    if (!sessionId) this.note("Orbit updated how the orchestrator reaches its tools. Its session couldn't be resumed, so it started a fresh one.", "bad");
+    await this.startSession(sessionId);
   }
 }

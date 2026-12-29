@@ -96,7 +96,7 @@ export function engineOn(repo: string, w: World, review: { reviewers: AgentRef[]
   /** With no origin, a task that passes review ends as done. */
   const done = (id = "T1") => engine.moves.next(id, (t) => t.status === "done");
   const verdicts = async (id = "T1") => JSON.parse((await store.read(id, "review.json")) ?? "[]").map((v: { reviewer: string; verdict: string }) => `${v.reviewer} ${v.verdict}`);
-  return { engine, store, url: server.url, tasks, thread, cards, answered, woke, idle: () => idle, make, waits, done, verdicts };
+  return { engine, store, url: server.link.open().url, tasks, thread, cards, answered, woke, idle: () => idle, make, waits, done, verdicts };
 }
 export const ran = (w: World) => w.reviews.map((r) => r.ran);
 

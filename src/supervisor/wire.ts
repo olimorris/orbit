@@ -15,6 +15,8 @@ export type SessionMeta = {
   grant?: { token: string; task: string; role: StageRole; context: GrantContext; waiting: boolean };
   /** A helper's record, and the token of its link to hand in on. */
   helper?: { id: string; token: string };
+  /** The orchestrator's link to its tools. None on a session an Orbit from before ADR 0066 started. */
+  orchestrator?: { token: string };
 };
 
 /** A request carries req, and its ok or failed repeats it. */

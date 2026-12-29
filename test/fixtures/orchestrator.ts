@@ -3,7 +3,7 @@ import { memoryUpdate } from "../../src/memory.ts";
 import type { ClientEvent, SupervisorClient } from "../../src/supervisor/client.ts";
 import type { SessionInfo } from "../../src/supervisor/wire.ts";
 
-export const orchestratorSession: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator" }, images: true };
+export const orchestratorSession: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator", orchestrator: { token: "kept" } }, images: true };
 
 /** An agent session that records its prompts. end finishes the oldest one still running, and fail ends it with an error. */
 export function agent() {

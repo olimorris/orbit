@@ -625,17 +625,53 @@ function closedLink(message: any) {
 }
 
 /**
- * Answers a JSON-RPC message by its path, with no HTTP. /knowledge has only the knowledge tools. /stage/<token> has
- * that grant's or that helper's tools, and a token that isn't open (wrong, or its session is over) gets a 404. Any other path has every
- * tool. No body means the message takes no answer, which is a 202.
+ * The orchestrator's own way to its tools, /mcp/<token> (ADR 0066). One link is open at a time: the live session's. The
+ * token is kept in the session's meta, in the supervisor's memory, so the next runtime opens the same link again.
  */
-export function createRouter(engine: Engine, store: TaskStore, roadmap?: string, home?: string, say?: Say, helpers?: Helpers) {
+export class OrchestratorLink {
+  /** Where the MCP server listens. Set when it starts. */
+  base?: string;
+  /** Takes the path that opens, so the supervisor can serve it. */
+  onOpen?: (path: string) => void;
+  onClose?: (path: string) => void;
+  private token?: string;
+
+  /** Opens a session's link and closes the last one. token: a kept session's own. Without it the link is new, and nobody can guess it. */
+  open(token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("")): { token: string; url: string } {
+    if (!this.base) throw new Error("Orbit's MCP server isn't running, so the orchestrator can't reach its tools.");
+    if (token !== this.token) this.close();
+    this.token = token;
+    this.onOpen?.(this.pathFor(token));
+    return { token, url: this.base + this.pathFor(token) };
+  }
+
+  /** The session is over. Its link stops working. */
+  close() {
+    if (this.token === undefined) return;
+    const path = this.pathFor(this.token);
+    this.token = undefined;
+    this.onClose?.(path);
+  }
+
+  isOpen(path: string): boolean { return this.token !== undefined && path === this.pathFor(this.token); }
+
+  private pathFor(token: string): string { return `/mcp/${token}`; }
+}
+
+/**
+ * Answers a JSON-RPC message by its path, with no HTTP. /knowledge has only the knowledge tools. The orchestrator's link
+ * has every tool. /stage/<token> has that grant's or that helper's tools. Any other path gets a 404, and so does a token
+ * that isn't open (wrong, or its session is over). No body means the message takes no answer, which is a 202.
+ */
+export function createRouter(engine: Engine, store: TaskStore, link: OrchestratorLink, roadmap?: string, home?: string, say?: Say, helpers?: Helpers) {
   const server = createServer(engine, store, "all", roadmap, home, say, helpers);
   const agents = createServer(engine, store, "knowledge");
   const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
   async function handle(path: string, message: any): Promise<{ status: number; body?: object }> {
-    let target = path === "/knowledge" ? agents : server;
-    if (path.startsWith("/stage/")) {
+    let target: ReturnType<typeof rpcServer>;
+    if (path === "/knowledge") target = agents;
+    else if (link.isOpen(path)) target = server;
+    else if (path.startsWith("/stage/")) {
       const token = path.slice("/stage/".length);
       const grant = engine.stages.find(token);
       const helper = grant ? undefined : helpers?.find(token);
@@ -645,7 +681,7 @@ export function createRouter(engine: Engine, store: TaskStore, roadmap?: string,
         target = s;
       } else if (helper) target = rpcServer([...helperTools(helper), ...knowledgeTools(store.repo)]);
       else return closedLink(message);
-    }
+    } else return closedLink(message);
     const body = await target.respond(message);
     return body ? { status: 200, body } : { status: 202 };
   }
@@ -671,14 +707,15 @@ function listen(handle: (path: string, message: any) => Promise<{ status: number
 }
 
 /**
- * Serves Orbit's tools over HTTP on localhost. `url` has every tool, for the orchestrator. `agentUrl` has only the
+ * Serves Orbit's tools over HTTP on localhost. `link` opens the orchestrator's URL, which has every tool. `agentUrl` has only the
  * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
  * session's tools and ties each call to its task and role.
  */
-export function serveMcp(engine: Engine, store: TaskStore, roadmap?: string, home?: string, say?: Say, helpers?: Helpers): { url: string; agentUrl: string; stop(): void } {
-  const { base, stop } = listen(createRouter(engine, store, roadmap, home, say, helpers).handle);
+export function serveMcp(engine: Engine, store: TaskStore, link = new OrchestratorLink(), roadmap?: string, home?: string, say?: Say, helpers?: Helpers): { link: OrchestratorLink; agentUrl: string; stop(): void } {
+  const { base, stop } = listen(createRouter(engine, store, link, roadmap, home, say, helpers).handle);
   engine.stages.base = base;
-  return { url: `${base}/mcp`, agentUrl: `${base}/knowledge`, stop };
+  link.base = base;
+  return { link, agentUrl: `${base}/knowledge`, stop };
 }
 
 /**

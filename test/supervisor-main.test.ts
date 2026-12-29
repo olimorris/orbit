@@ -24,7 +24,7 @@ setDefaultTimeout(60_000);
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 /** The child is a process of its own, so the preload's block on npm doesn't reach it. */
 const noNpm = fileURLToPath(new URL("no-npm.ts", import.meta.url));
-const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(!!f()).toBe(true); };
+const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!(await f()) && Date.now() < end) await Bun.sleep(25); expect(!!(await f())).toBe(true); };
 
 async function tempRepo() {
   const dir = await mkdtemp(join(tmpdir(), "orbit-"));
@@ -47,6 +47,9 @@ function agents() {
     };
     sessions.push(fake);
     return {
+      // As a real agent does: it names its session, and can resume one.
+      sessionId: options.resume ?? `acp-${sessions.length}`,
+      resumed: !!options.resume,
       prompt: (text: string) => { fake.prompts.push(text); return new Promise<void>((r) => (finish = r)); },
       async cancel() {},
       close() { fake.closed = true; },
@@ -68,9 +71,9 @@ afterEach(async () => {
   }
 });
 
-/** `orbit serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. before: runs on the repo first. */
-async function serve(source?: string, before?: (dir: string) => Promise<unknown>) {
-  const dir = await tempRepo();
+/** `orbit serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. before: runs on the repo first. on: a repo to use again. */
+async function serve(source?: string, before?: (dir: string) => Promise<unknown>, on?: string) {
+  const dir = on ?? (await tempRepo());
   await before?.(dir);
   const a = agents();
   const done = supervise({
@@ -80,6 +83,25 @@ async function serve(source?: string, before?: (dir: string) => Promise<unknown>
   repos.push({ dir, done });
   await until(() => runningServe(dir) !== undefined && a.sessions.length);
   return { dir, done, ...a };
+}
+
+const orbitUrl = (s: Fake) => s.options.mcp!.find((m) => m.name === "orbit")!.url!;
+const tools = async (url: string): Promise<string[]> => (await rpc(url, "tools/list")).result?.tools.map((t: { name: string }) => t.name) ?? [];
+/** That url reaches the orchestrator's tools, and neither /mcp alone nor any of the old ones do. */
+async function onlyOpens(url: string, old: string[] = []) {
+  expect(await tools(url)).toContain("create_task");
+  for (const shut of [new URL("/mcp", url).href, new URL("/mcp/wrong", url).href, ...old]) {
+    expect(await tools(shut)).toEqual([]);
+    expect((await rpc(shut, "tools/call", { name: "list_tasks", arguments: {} })).result).toBeUndefined();
+  }
+}
+/** No file under .orbit holds the token, log.jsonl included, and no agent was told it. */
+async function nowhere(dir: string, sessions: Fake[], url: string) {
+  const token = url.split("/").at(-1)!;
+  expect(token).toMatch(/^[0-9a-f]{48}$/);
+  expect(readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8")).toContain("supervisor_child");
+  expect((await $`grep -rl ${token} ${join(dir, ".orbit")}`.nothrow().quiet()).stdout.toString()).toBe("");
+  expect(JSON.stringify(sessions.map((s) => [s.options.instructions, s.prompts]))).not.toContain(token);
 }
 
 const pid = (dir: string) => readFileSync(join(dir, ".orbit/state/orbit.pid"), "utf8");
@@ -108,6 +130,63 @@ test("a reload mid-turn keeps the agent's session, and the new part finishes the
   expect(orchestrator.closed).toBe(false);
   // The MCP URL it was given still works.
   expect((await rpc(url, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toContain("create_task");
+});
+
+test("the orchestrator's link outlives a reload, and a full restart resumes its session on a new one", async () => {
+  const { dir, sessions, done } = await serve();
+  const first = orbitUrl(sessions[0]!);
+  await onlyOpens(first);
+  await reload(dir);
+  expect(sessions).toHaveLength(1);
+  await onlyOpens(first);
+
+  await remote(dir, "restart", []);
+  expect(await done).toBe(76);
+  const again = await serve(undefined, undefined, dir);
+  const second = orbitUrl(again.sessions[0]!);
+  expect(again.sessions[0]!.options.resume).toBe("acp-1");
+  expect(second.split("/").at(-1)).not.toBe(first.split("/").at(-1));
+  // The old token on the new port.
+  await onlyOpens(second, [new URL(new URL(first).pathname, second).href]);
+  for (const url of [first, second]) await nowhere(dir, [...sessions, ...again.sessions], url);
+});
+
+test("the first reload from an Orbit with no token shuts /mcp and resumes the orchestrator, cut turn included, on a link of its own", async () => {
+  const dir = await tempRepo();
+  // Stands in for the old reloadable part: it opens /mcp, starts a session on it with no token in its meta, prompts it and reloads.
+  const old = join(dir, "old.ts");
+  writeFileSync(old, `import { connect } from ${JSON.stringify(fileURLToPath(new URL("../src/supervisor/client.ts", import.meta.url)))};
+const c = await connect(process.env.ORBIT_SUPERVISOR!);
+await c.openPath("/mcp");
+const s = await c.start({ cwd: process.cwd(), agent: "claude", role: "orchestrator", mcp: [{ name: "orbit", url: c.welcome.mcp + "/mcp" }], onEvent() {} } as never);
+c.ready();
+void s.prompt("Old question").catch(() => {});
+await c.openPath("/mcp");
+process.exit(75);
+`);
+  const a = agents();
+  const done = supervise({
+    repo: dir, args: ["serve"], start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
+    command: ["sh", "-c", 'if [ ! -e upgraded ]; then touch upgraded; exec "$0" old.ts; fi; exec "$0" "$@"', process.execPath, "--preload", noNpm, cli, "serve"],
+  });
+  repos.push({ dir, done });
+  await until(() => runningServe(dir) !== undefined && a.sessions.length === 2);
+  const [before, after] = a.sessions as [Fake, Fake];
+  expect(new URL(orbitUrl(before)).pathname).toBe("/mcp");
+  expect(before.prompts).toEqual(["Old question"]);
+  expect(before.closed).toBe(true);
+  expect(after.options.resume).toBe("acp-1");
+  await until(() => after.prompts.length === 1);
+  expect(after.prompts[0]).toContain("Carry on from where you were.");
+  const url = orbitUrl(after);
+  await onlyOpens(url);
+  await nowhere(dir, a.sessions, url);
+  after.end("Done.");
+
+  // From here on it's an ordinary reload.
+  await reload(dir);
+  expect(a.sessions).toHaveLength(2);
+  await onlyOpens(url);
 });
 
 test("a stage agent hands in after a reload, to the same link", async () => {

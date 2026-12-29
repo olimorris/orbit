@@ -9,7 +9,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 [ADR 0024](adr/0024-set-how-involved-you-are-with-one-autonomy-level.md) adds two routes. At **Hands-on**, your reply reaches a **Worker** (see "Your message to a worker"). At **Hands-off**, or with `advance: delegate`, the orchestrator approves and revises specs (see "Delegated decisions").
 
 ```text
- User ──Chat──▶ Orchestrator ──MCP /mcp───────────────▶ Orbit (engine)
+ User ──Chat──▶ Orchestrator ──MCP /mcp/<token>───────▶ Orbit (engine)
                     ▲          create_task, send_back,         │
                     │          ask_user, drop_task…            │ starts each stage agent as its own
                     │                                          │ session and sends it a prompt
@@ -86,6 +86,7 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | What | Where it's kept |
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
+| The tokens of the orchestrator's, stage agents' and helpers' links | Each session's `meta`, in the supervisor's memory. No file has the orchestrator's |
 | The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the turns with your words in them and a dismissed plan question's update (see "Your messages to the orchestrator") |
 | What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
@@ -152,7 +153,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 
 On start with no live supervisor sessions, `Engine.resume` keeps each task's seat IDs (the rest of `step.json` is cleared as before) and the engine starts its stage sessions again as it always did. `openSession` finds the saved seat by its name, and passes the ID as `SessionOptions.resume` only when the agent and stage are the same. `SavedConversation.restoreChat` picks the orchestrator's session to resume the same way, when the saved agent is the configured one. A rejoin after a reload starts no session, so `Conversation.adopt` calls `SavedConversation.rejoins`, which saves the held session's agent ID (from the supervisor's `welcome`) to `orchestrator-session.json` and as the chat's `acp`. Without that, the chat is saved with no agent session and a full restart can't show it.
 
-`launch()` then sends `session/resume` instead of `session/new`, with the options a new session gets: cwd, MCP servers (the new `/stage/<token>` link and port), system prompt, model, effort and mode. Resume is a baseline method of ACP v2, so an agent that advertises session capabilities has it. A v1 agent has it when it advertises `sessionCapabilities.resume`. `session.ts` is the only code that reads capabilities. The SDK has no helper, so it sends the request and attaches the session with `ClientContext.attachSession`. History isn't replayed.
+`launch()` then sends `session/resume` instead of `session/new`, with the options a new session gets: cwd, MCP servers (the new link and port, `/stage/<token>` or the orchestrator's `/mcp/<token>`), system prompt, model, effort and mode. Resume is a baseline method of ACP v2, so an agent that advertises session capabilities has it. A v1 agent has it when it advertises `sessionCapabilities.resume`. `session.ts` is the only code that reads capabilities. The SDK has no helper, so it sends the request and attaches the session with `ClientContext.attachSession`. History isn't replayed.
 
 If the agent can't resume, or `session/resume` fails, a fresh session starts, with `AgentSession.resumeFailed` saying why. The engine puts one line in the task's thread ("Couldn't resume the worker's session: <reason>. Started a fresh one.") and `SavedConversation.started` one in the chat for the orchestrator. The orchestrator's old chat stays on screen above that line. Both are logged too (`engine` `session_resume_failed`, `orchestrator_resume_failed`). A resume that worked logs `acp` `session_resumed` with the ID.
 
@@ -338,10 +339,19 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp` | The orchestrator | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/stage/<token>` | One helper's session | `submit_findings`, `report_blocked` and the knowledge tools |
-| `/knowledge` | An agent session started without a stage link | The knowledge tools |
+| `/knowledge` | An agent session started without a stage link. It has no token, so any local process can call it | The knowledge tools |
+
+Any other path gets a 404 and reaches no tool, `/mcp` with no token included. The supervisor refuses a path that isn't open, and the router refuses it again.
+
+**The orchestrator's link** (`OrchestratorLink`, ADR 0066) is open for one session at a time. `Conversation.startSession` makes a new 24-byte random token for each session it starts, and closes the last one's link.
+
+- **A reload** keeps it. The token is in the session's `meta`, in the supervisor's memory, and `Conversation.adopt` opens the same link again before held calls are delivered.
+- **A restart, `/new` or any other new session** gets a new token. A resumed session is given the new link in `session/resume`.
+- **No file holds it.** It isn't in the log, a prompt or a process's arguments.
+- **A session from before the token** has none in its `meta`. `Conversation.relink` closes it and resumes the same conversation on a new link. A turn it was on is cut off, and the resumed session is asked to carry on. The runtime also closes `/mcp`, which the old version had opened in the supervisor.
 
 The knowledge tools also serve one skill that ships with Orbit, `prompts/skills/saving-knowledge/SKILL.md` (ADR 0044). It says where to save something: the repo's knowledge, project memory, global memory or nowhere. `knowledge_read` with the name `saving-knowledge` returns its body on all three paths, read from Orbit's install and never from the user's repo. It isn't a note, so the list of notes and `knowledge_search` leave it out. The `knowledge_add` and `update_memory` descriptions and the prompts tell an agent to read it before it first saves in a session. Code doesn't check that it did. `orbit run` sessions have no knowledge tools, so they don't get it.
 
@@ -481,7 +491,7 @@ A **Helper** (ADR 0045) is an agent session for longer reading, such as an audit
 
 ### Delegated decisions
 
-On a spec stage with `advance: delegate`, a spec that passes its checks is held: the task is `working` with the note "The orchestrator is reading the spec", and the engine sends the draft as an update that wakes the orchestrator (`engine.ts`, `spec_held`). The orchestrator answers through MCP tools on `/mcp`. `approve_spec` moves the spec on as your approval does. `revise_spec` sends its note to the spec agent, as your reply would. Both call `heldSpec` first, and it throws, changing nothing, when the user asked to review the spec, the task isn't held, `advance` isn't `delegate` in the current config, or you've written in the task's thread. `approve_spec` also refuses when an owned path matches `merge.protect`. When the orchestrator's turn ends with neither call, the **Orchestrator conversation** calls `specTurnEnded`. Orbit approves the spec itself (`spec_auto_approved`, and the thread line `Approved for you: the orchestrator didn't decide`), through the same `approveHeld` step as `approve_spec`. A spec with a review requested is never held. If `review_spec` lands on a held draft, the hold clears and the draft goes to you at once, so the turn's end approves nothing. When the turn failed or never started (the conversation passes `read: false`), when an owned path matches `merge.protect`, or you've written in the thread, the spec goes to you as an ordinary approval card instead (ADR 0029).
+On a spec stage with `advance: delegate`, a spec that passes its checks is held: the task is `working` with the note "The orchestrator is reading the spec", and the engine sends the draft as an update that wakes the orchestrator (`engine.ts`, `spec_held`). The orchestrator answers through its MCP tools. `approve_spec` moves the spec on as your approval does. `revise_spec` sends its note to the spec agent, as your reply would. Both call `heldSpec` first, and it throws, changing nothing, when the user asked to review the spec, the task isn't held, `advance` isn't `delegate` in the current config, or you've written in the task's thread. `approve_spec` also refuses when an owned path matches `merge.protect`. When the orchestrator's turn ends with neither call, the **Orchestrator conversation** calls `specTurnEnded`. Orbit approves the spec itself (`spec_auto_approved`, and the thread line `Approved for you: the orchestrator didn't decide`), through the same `approveHeld` step as `approve_spec`. A spec with a review requested is never held. If `review_spec` lands on a held draft, the hold clears and the draft goes to you at once, so the turn's end approves nothing. When the turn failed or never started (the conversation passes `read: false`), when an owned path matches `merge.protect`, or you've written in the thread, the spec goes to you as an ordinary approval card instead (ADR 0029).
 
 Moves on a stopped task (`send_back`, `waive` and the rest) are the tools the orchestrator already had. At `hands-off` they're delegated decisions too. The engine writes each one with `recordDecided`, from the tool call's arguments: a `decided` event in the task's file and a `Decided for you` line in the thread, both in full. The chat gets one short notice with no note or reason. It's the move's own notice when it has one, as `send_back`, `drop_task` and `approve_spec` do. Otherwise `recordDecided` sends it, and the `answered` hook adds no second line. `orbit summary` reads the events back. A merge is never one.
 

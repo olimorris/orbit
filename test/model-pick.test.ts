@@ -248,7 +248,7 @@ test("the pick survives a reload, and a fresh start goes back to workflow.yaml",
   first.rt.stop();
 
   // A reload: the supervisor still holds the orchestrator's session.
-  const held: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator" }, images: true };
+  const held: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator", orchestrator: { token: "kept" } }, images: true };
   const reloaded = await setup({ dir: first.dir, supervisor: supervisor([held], fake()) });
   expect(reloaded.rt.model.state.agent).toBe("codex (gpt-5, high)");
   expect(reloaded.rt.agentFor({ stage: "plan" } as never)).toBe("codex (gpt-5, high)");

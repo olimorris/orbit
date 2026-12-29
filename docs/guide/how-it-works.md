@@ -41,6 +41,13 @@ What holds an agent depends on which one it is:
 
 **After a worker's turn,** Orbit puts back files that changed outside the owned paths, and tells the worker. If it happens again on the next try, the task blocks. This covers files git can see in the task's worktree. It doesn't cover ignored files or the rest of your disk.
 
+**Orbit's own tools** are on a local port. The orchestrator's are behind a random link that only its session is given, so another program can't call them by finding the port. That doesn't stop an agent that sets out to get round it. A worker runs as you, so its scripts can:
+
+- read and change the files in `.orbit/`, where Orbit keeps your tasks and settings
+- run `orbit decide` or `orbit say` while `orbit serve` is running in the repo, and so answer for you
+- read and add to the repo's knowledge notes, which have no link of their own and which other agents read later
+- try to get the link itself, from the memory of a program that has it
+
 **MCP servers you add** aren't held to owned paths or to read-only access. Read [MCP servers](skills-and-tools.md#mcp-servers) before you add one.
 
 ## What no lifecycle can turn off

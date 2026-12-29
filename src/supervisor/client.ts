@@ -206,9 +206,10 @@ export async function connect(path: string): Promise<SupervisorClient> {
 
   return {
     welcome,
-    async start({ onEvent, ...options }: SessionOptions) {
+    async start({ onEvent, meta: given, ...options }: SessionOptions & { meta?: SessionMeta }) {
       const id = crypto.randomUUID();
-      const meta: SessionMeta = { task: options.task, role: (options.role ?? "orchestrator") as SessionMeta["role"], label: options.role ?? "orchestrator" };
+      // Sent with the start, so a session never exists without the token its link needs.
+      const meta: SessionMeta = given ?? { task: options.task, role: (options.role ?? "orchestrator") as SessionMeta["role"], label: options.role ?? "orchestrator" };
       // Registered first: events can arrive before the ok.
       sessions.set(id, { onEvent });
       try {

@@ -3,7 +3,7 @@ date: 2026-12-08
 topics: ["supervisor"]
 paths: ["src/supervisor/**", "src/reload.ts", "src/cli.ts", "src/acp/session.ts", "src/tasks/live.ts", "src/tasks/reload.ts", "src/runtime.ts", "src/orchestrator/**"]
 amends: [2, 12, 13, 15, 18]
-amended_by: [36]
+amended_by: [36, 66]
 ---
 # Keep agents in a supervisor across a reload
 
@@ -95,7 +95,7 @@ This is a step short of "the supervisor buffers permission requests": it buffers
 
 ### MCP URLs
 
-The listener lives as long as the supervisor, so its port never changes. `/mcp`, `/knowledge` and every `/stage/<token>` an agent was given stay good.
+The listener lives as long as the supervisor, so its port never changes. `/mcp`, `/knowledge` and every `/stage/<token>` an agent was given stay good. (Since [0066](0066-give-the-orchestrators-tools-a-link-only-its-session-has.md), `/mcp` is `/mcp/<token>`. It stays good for as long as the orchestrator's session does.)
 
 The reloadable part still mints each token and holds its grant (task, role, context, whether it's waiting for a hand-in). It saves the grant in the session's `meta` and opens the path with `mcp.open`. After a reload it rebuilds `Stages` from `welcome`, then sends `ready`. So a held `submit_*` meets its grant. A path that was never opened, or was revoked, gets 404 as now.
 

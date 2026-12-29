@@ -17,7 +17,7 @@ Still proposed. Putting it in force is the user's call.
 
 Before it can replace a reviewer's own guard:
 
-- **`/mcp` needs a token.** `srt` opens Orbit's whole port, and `/mcp` there has every orchestrator tool. A reviewer with a shell could call it.
+- **Done: `/mcp` has a token.** `srt` opens Orbit's whole port, and every orchestrator tool was there for a reviewer with a shell to call. Since [0066](0066-give-the-orchestrators-tools-a-link-only-its-session-has.md) they need a link only the orchestrator's session has. `/knowledge` still takes calls with no token.
 - **A linked worktree, resume and a review through Orbit need a live run.** The spike used an ordinary repo and a harness.
 
 **Not tested:** Linux, Codex, and workers or any role but a reviewer. The yes doesn't cover them. The rest of the design still rests on `srt`'s docs. "What's verified" says which claims have been run.
@@ -135,7 +135,7 @@ The results are in [the findings](../findings.md#the-sandbox-runtime-around-a-re
    - **Still unverified:** Linux, and Codex.
 2. **The `submit_*` port.** The listener is on localhost. On macOS `allowLocalBinding` or an IP-literal entry should allow it. On Linux the sandbox's loopback isn't the host's, so the agent may not reach the host's port at all. Check whether the proxy route with an IP-literal allow reaches it. If not, the listener needs a unix socket, which Linux can't allow by path. This could change the design.
    - **Settled on macOS, for all four agents:** `allowLocalPorts` with the listener's port lets `submit_verdict` through, in at least one run each. Without it, Claude couldn't connect. The listener was the one `orbit run` uses, not the supervisor's.
-   - **Found:** the grant covers every path on the port, `/mcp` included. Antigravity and OpenCode also need `allowLocalBinding`, which opens every localhost port.
+   - **Found:** the grant covers every path on the port, `/mcp` included, which had no token then. Antigravity and OpenCode also need `allowLocalBinding`, which opens every localhost port.
    - **Still unverified:** Linux, where the design could still change. `allowLocalPorts` is macOS only.
 3. **Agents' own sandboxes inside `srt`.** That Codex runs with its sandbox off, and that Claude's own sandbox is off by default and stays off. That macOS Seatbelt inside Seatbelt fails in the way expected for any agent that doesn't turn it off.
    - **Settled on macOS, for Claude:** its sandbox isn't always off by default, because the user's settings can turn it on. Inside `srt` it then fails to start. `sandbox.enabled: false` in the session's settings turns it off.
