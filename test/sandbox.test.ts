@@ -307,9 +307,9 @@ test("doctor's line comes from the same check, for the reviewers that can be san
   process.env.FAKE_SRT = "leaky";
   expect(await sandboxLine(["claude"])).toMatchObject({ ok: "warn", detail: "off · srt let through a write it should refuse. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes", fix: expect.stringContaining("#the-sandbox-is-off") });
   onMachine("darwin");
-  expect(await sandboxLine(["claude"])).toMatchObject({ ok: "warn", detail: "off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes", fix: "Run `bun install` in Orbit's folder." });
+  expect(await sandboxLine(["claude"])).toMatchObject({ ok: "warn", detail: "off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes", fix: "Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again." });
   onMachine("darwin", undefined, { layout: "npm" });
-  expect((await sandboxLine(["claude"]))?.fix).toBe("Reinstall Orbit: `bun install -g --force @olimorris/orbit`.");
+  expect((await sandboxLine(["claude"]))?.fix).toBe("Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.");
   onMachine("linux", "installed");
   expect(await sandboxLine(["antigravity"])).toEqual({ ok: true, label: "Sandbox", detail: "off · it hasn't been tested on Linux yet, so Antigravity reviewers are held only by their own locks" });
   // Not a warning, and nothing to install.

@@ -56,6 +56,8 @@ On a Mac, Claude and Antigravity reviewers have [a sandbox](#the-sandbox-around-
 
 On a Mac, Claude and Antigravity reviewers run inside a [sandbox that comes with Orbit](agents.md#sandbox-for-reviewers). It's on top of the guard, and it covers everything the reviewer starts, such as a hook or a script in the repo. No other role has it, and nothing has it on Linux.
 
+On Linux, [`orbit sandbox setup`](commands.md#sandbox) installs what the sandbox needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on. Reviewers there have their guard alone until a real agent has been tested in it.
+
 If it can't run, or you've turned it off for the repo, a reviewer has its guard alone.
 
 **It stops a reviewer:**

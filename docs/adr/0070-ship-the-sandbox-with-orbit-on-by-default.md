@@ -3,11 +3,14 @@ date: 2026-12-29
 topics: ["agents", "permissions", "config"]
 paths: ["package.json", "src/guard/sandbox.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69]
+amended_by: [71]
 ---
 
 # Ship the sandbox with Orbit, on by default
 
 ## Status
+
+Changed in part by [0071](0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md): `orbit sandbox setup` gets a Linux machine ready, and doctor says whether it is. Where the text below says there's nothing to fix on Linux, 0071 replaces it. Nothing is sandboxed there still.
 
 Changes part of [0069](0069-run-reviewers-inside-the-sandbox-where-its-installed.md): the sandbox comes with Orbit, instead of being the user's to install, and a setting can turn it off in one repo. The check, the policy and the rest of 0069 stand.
 

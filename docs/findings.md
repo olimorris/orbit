@@ -354,6 +354,43 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, Bun 1.4.5, claude-agent-acp 
 
 **Not checked:** Linux, Codex, an old Node.js, a global `npm install`, a pnpm install, and opening a PR.
 
+### Setting up the sandbox on Ubuntu (T379, 29 Dec 2026)
+
+**Nothing here has been run on Linux.** `orbit sandbox setup` rests on reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
+
+**`srt`'s helper needs no profile of its own.** This is read, not run.
+
+- `srt` starts `bwrap`, which starts a shell, which starts `vendor/seccomp/<x64|arm64>/apply-seccomp`. Both `bwrap` and the helper make a user namespace and need admin rights inside it.
+- Orbit's profile has `flags=(unconfined)`. In Linux 6.8, a program started from such a profile keeps that profile unless it has one of its own (`profile_transition` in `security/apparmor/domain.c`). So the helper runs in `bwrap`'s profile and has its `userns` permission.
+- `bwrap` sets `no_new_privs`, which can stop a change of profile. That check is skipped for an unconfined profile, in the same file.
+- AppArmor's own profile for Chrome has the same shape: `flags=(unconfined)` and `userns,`.
+
+**Ubuntu's own `bwrap-userns-restrict` should stop the helper.** AppArmor's copy was read, on its main branch.
+
+- It has a profile for `/usr/bin/bwrap`, and puts everything `bwrap` starts in a second one, `unpriv_bwrap`.
+- That second one allows `userns` and has `audit deny capability`. So the helper could make its namespace, but not mount anything in it.
+
+**Which Ubuntu releases load it isn't settled.** It matters, because setup leaves it alone and the sandbox then probably fails.
+
+| Source | What it says |
+| --- | --- |
+| Launchpad bug 2072811 | It broke Flatpak in 2024 and was taken out of `/etc/apparmor.d`, into the `apparmor-profiles` package |
+| A VS Code issue (316046) | On 24.04 it isn't loaded by default. On 25.04 it is |
+| The `apparmor` changelog for 26.04 | A patch moves it "out of extras", which suggests it's loaded |
+
+To see on a real machine: `ls /etc/apparmor.d/bwrap-userns-restrict`.
+
+**Other things read from `srt`:**
+
+- It needs `rg` on Linux, as well as `bwrap` and `socat`.
+- A path in `denyWrite` that doesn't exist, and that `bwrap` can't make, is skipped. So the macOS paths in Orbit's policy, such as `/private/tmp/claude`, shouldn't stop it.
+- `allowLocalPorts` is accepted and does nothing.
+- Its README and a `bwrap` error both suggest changing a kernel setting. Orbit replaces a line like that with "the system refused it a user namespace".
+
+**Run on macOS 27.3:** `orbit sandbox setup` in a terminal said the sandbox works and exited 0. With no terminal it refused and exited 1.
+
+**Not checked:** every system change, the apt output Orbit reads, the check on Linux, and any agent in the sandbox there.
+
 ## The sandbox runtime around a worker (T377, 29 Dec 2026)
 
 Can Claude build a task inside `srt` on macOS? **Yes, except** for work the sandbox can't host: a headless browser, a SwiftPM build, and Docker. Orbit would also have to run its own checks inside the sandbox, because today they undo it.

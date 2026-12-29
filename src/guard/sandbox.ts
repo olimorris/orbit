@@ -88,6 +88,12 @@ function shippedSrt(root = machine.root ?? ORBIT_ROOT): { cli: string; needsNode
   return { cli, needsNode: minimumOf(pkg.engines?.node), folders: [...new Set([realpathSync(modules), store < 0 ? real : real.slice(0, store + "/node_modules".length)])] };
 }
 
+/** srt's own program that makes the second user namespace on Linux. Undefined when it isn't there. */
+export function srtHelper(root = machine.root ?? ORBIT_ROOT): string | undefined {
+  const path = join(modulesDir(SRT, root), SRT, "vendor/seccomp", process.arch, "apply-seccomp");
+  try { return realpathSync(path); } catch { return undefined; }
+}
+
 /**
  * The node on PATH, as the program itself. A version manager's shim picks one by the folder it runs in, and a repo can
  * change that. So it's asked once, in the home folder, and what it names is what runs.
@@ -117,15 +123,28 @@ const boxEnv = (box: { dir: string; tmp: string }) => ({ CLAUDE_CODE_TMPDIR: box
 
 const wrap = (srt: Srt, policy: string, command: string[]) => [...srt.command, "--settings", policy, "--", ...command];
 
+/** bwrap and srt can answer a refused namespace with "turn this kernel setting off". Orbit never passes that on (ADR 0071). */
+const KERNEL_ADVICE = /sysctl|userns|user namespace|new namespace|\/proc\/sys|\bkernel\.\w/i;
 /** What says why a command failed. Node prints where it stopped first, and the error some lines after. */
-const errorLine = (said: string) => { const lines = said.trim().split("\n"); return (lines.find((l) => /^\w*Error\b/.test(l)) ?? lines[0]!).slice(0, 300); };
+const errorLine = (said: string) => {
+  const lines = said.trim().split("\n"), line = lines.find((l) => /^\w*Error\b/.test(l)) ?? lines[0]!;
+  return KERNEL_ADVICE.test(line) ? "the system refused it a user namespace" : line.slice(0, 300);
+};
 
 /**
- * Checks that srt really holds a command here: a write to a worktree is refused, and one to the temp folder lands. Each
- * session and doctor runs it, so doctor never says the sandbox is on when a session would start without it.
+ * Whether a session's sandbox can be on. Each session and doctor runs it, so doctor never says the sandbox is on when a
+ * session would start without it. Off macOS the answer is always no, even where `orbit sandbox setup` has worked (ADR 0071).
  */
 export async function checkSandbox(env: Record<string, string | undefined> = process.env): Promise<SandboxCheck> {
   if (machine.platform !== "darwin") return { works: false, reason: "platform", why: `it hasn't been tested on ${machine.platform === "linux" ? "Linux" : "this system"} yet` };
+  return tryShippedSrt(env);
+}
+
+/**
+ * Checks that srt really holds a command on this machine: a write to a worktree is refused, and one to the temp folder
+ * lands. It says nothing about whether a session may use it, so a session asks checkSandbox.
+ */
+export async function tryShippedSrt(env: Record<string, string | undefined> = process.env): Promise<SandboxCheck> {
   const failed = (why: string): SandboxCheck => ({ works: false, reason: "failed", why });
   let box: ReturnType<typeof makeBox> | undefined;
   try {

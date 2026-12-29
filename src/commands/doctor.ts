@@ -9,6 +9,7 @@ import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
 import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
 import { checkAgent, sandboxLine, type Capability, type Exec } from "../acp/capability.ts";
+import { linuxReady } from "./sandbox.ts";
 import { checkPlugins } from "../acp/plugins.ts";
 import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
 import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, modelSkills, pluginSkillRefusal, pluginsFor, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
@@ -129,7 +130,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   // Each role's agent, model and effort, and whether the agent offers what the role needs: what its guard needs, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
-  const sandbox = await sandboxLine(reviewerAgents(roles), isListed(repo, reposWithoutSandbox, home));
+  const sandbox = await sandboxLine(reviewerAgents(roles), isListed(repo, reposWithoutSandbox, home), linuxReady);
   if (sandbox) add(sandbox.ok, sandbox.label, sandbox.detail, sandbox.fix);
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();
