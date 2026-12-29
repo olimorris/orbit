@@ -1,9 +1,11 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { autonomyOf } from "../config/autonomy.ts";
-import { isKind, type Stage } from "../config/lifecycle.ts";
-import { checkConfig, isAgent, loadSettings, loadWorkflow, mergeModels, type ProofConfig } from "../config/workflow.ts";
+import { DEFAULT_AGENT } from "../acp/agents.ts";
+import { autonomyOf, autonomyTable } from "../config/autonomy.ts";
+import { isKind, isMap, type Stage } from "../config/lifecycle.ts";
+import { FILES, resolve, SETTINGS, settingNames, type Setting, type SettingName, type Source } from "../config/settings.ts";
+import { checkConfig, isAgent, loadSettings, loadWorkflow, mergeModels, mergePlugins, mergeRoleServers, mergeServers, mergeSkills, type ProofConfig } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
 import { rolesOf, withoutReviewBlocks, type Role } from "./doctor.ts";
@@ -64,21 +66,25 @@ function readingOf(stages: Stage[], merge: MergeConfig, done: string[], named?: 
   return out;
 }
 
-const DEFAULT = "the default", REPO_WORKFLOW = ".orbit/workflow.yaml", REPO_CONFIG = ".orbit/config.json", MY_CONFIG = "~/.config/orbit/config.json";
+const DEFAULT = "the default", { workflow: REPO_WORKFLOW, team: REPO_CONFIG, mine: MY_CONFIG } = FILES;
+/** Simple settings whose row has a name of its own. */
+const LABELS: Partial<Record<SettingName, string>> = { keepAwake: "keep awake" };
 
 const readJson = async (path: string, shown: string): Promise<any> => {
   const text = await Bun.file(path).text().catch(() => "");
   try { return text ? (JSON.parse(text) ?? {}) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
 };
 const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
+const isSet = (v: unknown) => v !== undefined && v !== null;
 const show = (value: unknown): string =>
-  Array.isArray(value) ? (value.length ? value.join(", ") : "none") : value === undefined ? "no limit" : typeof value === "boolean" ? (value ? "on" : "off") : String(value);
+  Array.isArray(value) ? (value.length ? value.join(", ") : "none") : value === undefined || value === null ? "no limit" : typeof value === "boolean" ? (value ? "on" : "off") : String(value);
 
 /**
  * The settings Orbit will use once the defaults, the autonomy level and both config files are merged, each with where it
  * came from. It also draws the lifecycles and reads the config in plain sentences. It reads files and writes nothing.
+ * editor is the shell's $EDITOR.
  */
-export async function configReport(repo: string, home = homedir()): Promise<ConfigReport> {
+export async function configReport(repo: string, home = homedir(), editor = process.env.EDITOR): Promise<ConfigReport> {
   try {
     const team = await readJson(join(repo, REPO_CONFIG), REPO_CONFIG);
     const mine = await readJson(join(home, ".config/orbit/config.json"), MY_CONFIG);
@@ -94,10 +100,19 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
 
     /** The personal file, else the repo's, whichever holds the value Orbit uses. Else the fallback. */
     const fromFiles = (get: (c: any) => unknown, value: unknown, fallback = DEFAULT) => {
-      const same = (v: unknown) => v !== undefined && v !== null && JSON.stringify(v) === JSON.stringify(value);
+      const same = (v: unknown) => isSet(v) && JSON.stringify(v) === JSON.stringify(value);
       return same(get(mine)) ? MY_CONFIG : same(get(team)) ? REPO_CONFIG : fallback;
     };
-    const row = (label: string, value: unknown, source: string): Row => ({ label, value: show(value), source });
+    // A value over several lines, such as a hook's script, still takes one row.
+    const row = (label: string, value: unknown, source: string): Row => ({ label, value: show(value).trim().replace(/\s*\n\s*/g, "; "), source });
+    const sources: Record<Source, string> = { ...FILES, level: byLevel, $EDITOR: "$EDITOR", default: DEFAULT, bad: "used for a bad value" };
+    /** The rows of the simple settings, each as Orbit resolves it. */
+    const simple = (names: SettingName[]) => names.map((name) => {
+      const { value, from } = resolve(name, { workflow: y, team, mine }, { level: autonomyTable[level], editor });
+      const { show: own }: Setting<any> = SETTINGS[name];
+      return row(LABELS[name] ?? name, own ? own(value) : value, sources[from]);
+    });
+    const setByLevel = (name: SettingName) => (SETTINGS[name] as Setting<any>).defaultFrom === "level";
 
     // Roles. The agent comes from the role's own entry, else defaultAgent, else claude.
     const roles = rolesOf(w, settings).filter((r) => isAgent(r.ref.agent));
@@ -117,7 +132,7 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     };
     const roleRows: Row[] = [];
     for (const r of roles) {
-      const written = (field: "agent" | "model" | "effort") => node(r)?.[field] !== undefined && !configKey(r);
+      const written = (field: "agent" | "model" | "effort") => !configKey(r) && isSet(r.ref[field]) && node(r)?.[field] === r.ref[field];
       const source = (field: "agent" | "model" | "effort") => {
         const value = r.ref[field];
         if (written(field)) return REPO_WORKFLOW;
@@ -138,12 +153,10 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     const written: any[] | undefined = wroteList ?? (Array.isArray(named) ? named.filter((s: any) => isKind(s?.kind)) : undefined);
     w.lifecycle.forEach((s, i) => {
       if (s.kind === "merge") return;
-      const own = written ? written[i]?.advance !== undefined : s.kind === "spec" && y.stages?.spec?.advance !== undefined;
+      const own = isSet(written ? written[i]?.advance : s.kind === "spec" ? y.stages?.spec?.advance : undefined);
       autonomy.push(row(`${s.name} advance`, s.advance ?? "approve", own ? REPO_WORKFLOW : byLevel));
     });
-    for (const key of ["foundIssues", "reviewNits"] as const)
-      autonomy.push(row(`orchestrator.${key}`, settings.orchestrator[key], fromFiles((c) => obj(c.orchestrator)[key], settings.orchestrator[key], byLevel)));
-    autonomy.push(row("owned.alsoEditable", w.owned.alsoEditable, y.owned?.alsoEditable !== undefined ? REPO_WORKFLOW : byLevel));
+    autonomy.push(...simple(settingNames.filter(setByLevel)));
 
     // Lifecycles, each stage by name in order.
     const lifecycles: Row[] = [];
@@ -155,6 +168,19 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
       const own = y.lifecycle !== undefined || y.stages?.build?.research !== undefined || y.stages?.build?.design !== undefined;
       lifecycles.push(row("lifecycle", stagesOf(w.lifecycle), own ? REPO_WORKFLOW : DEFAULT));
     }
+    /** What each stage runs, with the entries it was read from. An entry is missing for what `stages:` can't set. */
+    const stageRows = (stages: Stage[], entryOf: (s: Stage, i: number) => any, prefix = "") => stages.forEach((s, i) => {
+      if (s.kind === "merge") return;
+      const entry = obj(entryOf(s, i)), from = (set: boolean) => (set ? REPO_WORKFLOW : DEFAULT), label = `${prefix}${s.name}`;
+      if (s.kind === "spec") lifecycles.push(row(`${label} useBriefForSmallTasks`, s.smallTasks ?? true, from(isSet(entry.useBriefForSmallTasks))));
+      lifecycles.push(row(`${label} checks`, s.checks, from(isSet(entry.checks))), row(`${label} instructions`, s.instructions ? "set" : "none", from(!!s.instructions)));
+    });
+    const kindsOf = (list: unknown) => (Array.isArray(list) ? list.filter((s: any) => isKind(s?.kind)) : []);
+    if (w.lifecycles) for (const [name, l] of Object.entries(w.lifecycles)) {
+      const list = kindsOf(obj(y.lifecycles)[name]?.stages);
+      stageRows(l.stages, (_, i) => list[i], `${name}: `);
+    } else if (wroteList) stageRows(w.lifecycle, (_, i) => wroteList[i]);
+    else stageRows(w.lifecycle, (s) => (s.kind === "spec" ? y.stages?.spec : s.kind === "report" ? y.stages?.build?.[s.name] : undefined));
 
     // Merge policy, key by key. The level sets some keys. The rest are the defaults.
     const merge: Row[] = [];
@@ -173,57 +199,55 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
     }
 
     const fmt = w.commits;
-    const from = y.commits !== undefined ? REPO_WORKFLOW : DEFAULT;
+    const from = isSet(y.commits) ? REPO_WORKFLOW : DEFAULT;
+    /** A block may set some of its keys. */
+    const fromKey = (key: string) => (isMap(y.commits) && !isSet(y.commits[key]) ? DEFAULT : from);
     const sample = taskMessage({ id: "T7", title: "Series 2: add a --json flag", ...(fmt.scopes[0] ? { scope: fmt.scopes[0] } : {}) }, fmt);
-    const commits: Row[] = [row("format", fmt.format, from), row("types", fmt.types, from), row("scopes", fmt.scopes.length ? fmt.scopes : "any", from), row("example", sample, from)];
+    const commits: Row[] = [row("format", fmt.format, fromKey("format")), row("types", fmt.types, fromKey("types")), row("scopes", fmt.scopes.length ? fmt.scopes : "any", fromKey("scopes")), row("example", sample, from)];
 
+    const defaultAgent = mine.defaultAgent ?? team.defaultAgent ?? DEFAULT_AGENT;
+    const told = settings.orchestrator.instructions;
     const other: Row[] = [
-      row("keep awake", settings.keepAwake, fromFiles((c) => c.keepAwake, settings.keepAwake)),
-      row("orchestrator.useAgentsOwnMcpServers", settings.orchestrator.useAgentsOwnMcpServers === true, fromFiles((c) => obj(c.orchestrator).useAgentsOwnMcpServers, settings.orchestrator.useAgentsOwnMcpServers === true)),
-      row("orchestrator.pickSkillsForTasks", settings.orchestrator.pickSkillsForTasks === true, fromFiles((c) => obj(c.orchestrator).pickSkillsForTasks, settings.orchestrator.pickSkillsForTasks === true)),
+      row("defaultAgent", defaultAgent, fromFiles((c) => c.defaultAgent, defaultAgent)),
+      row("orchestrator.instructions", told ? "set" : "none", !told ? DEFAULT : obj(mine.orchestrator).instructions !== undefined ? MY_CONFIG : REPO_CONFIG),
+      ...simple(settingNames.filter((name) => !setByLevel(name))),
     ];
     const jsonOf = (s: unknown) => JSON.stringify(s);
     for (const s of settings.orchestrator.mcpServers ?? []) {
       // A name in both lists shows once, as the one the orchestrator gets.
       const top = settings.mcpServers?.find((t) => t.name === s.name);
       if (top && jsonOf(settings.allServers?.find((a) => a.name === s.name)) === jsonOf(top)) continue;
-      const inMine = (Array.isArray(mine.orchestrator?.mcpServers) ? mine.orchestrator.mcpServers : []).some((m: any) => m?.name === s.name);
+      const inMine = mergeServers(mine).some((m) => m.name === s.name);
       other.push(row(`MCP server ${s.name}`, "url" in s && s.url ? "url" : "command", inMine ? MY_CONFIG : REPO_CONFIG));
     }
     for (const s of settings.mcpServers ?? []) {
       const legacy = (settings.orchestrator.mcpServers ?? []).some((o) => o.name === s.name);
       if (legacy && jsonOf(settings.allServers?.find((a) => a.name === s.name)) !== jsonOf(s)) continue;
-      const inMine = (Array.isArray(mine.mcpServers) ? mine.mcpServers : []).some((m: any) => m?.name === s.name);
+      const inMine = mergeRoleServers([mine], false).some((m) => m.name === s.name);
       other.push(row(`MCP server ${s.name}`, `${"url" in s && s.url ? "url" : "command"}, ${s.roles ? s.roles.join("/") : "every role"}`, inMine ? MY_CONFIG : REPO_CONFIG));
     }
     for (const r of settings.skills ?? []) {
-      const inMine = (Array.isArray(mine.skills) ? mine.skills : []).some((m: any) => m?.name === r.name);
+      const inMine = mergeSkills(mine).some((m) => m.name === r.name);
       other.push(row(`skill ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
     }
     for (const r of settings.plugins ?? []) {
-      const inMine = (Array.isArray(mine.plugins) ? mine.plugins : []).some((m: any) => m?.name === r.name);
+      const inMine = mergePlugins(mine).some((m) => m.name === r.name);
       other.push(row(`plugin ${r.name}`, r.roles ? (r.roles.length ? r.roles.join(", ") : "no role") : "every stage role", inMine ? MY_CONFIG : REPO_CONFIG));
     }
     const myModels = mergeModels(mine);
     for (const m of settings.modelSkills ?? []) other.push(row(`skills for ${who(m)}`, m.skills, myModels.some((x) => x.agent === m.agent && x.model === m.model) ? MY_CONFIG : REPO_CONFIG));
-    const proofFrom = y.proof !== undefined ? REPO_WORKFLOW : DEFAULT;
-    if (w.proof) other.push(row("proof.command", w.proof.command, proofFrom), row("proof.testFiles", w.proof.testFiles, proofFrom), row("proof.exemptCommitTypes", w.proof.exemptCommitTypes.length ? w.proof.exemptCommitTypes : "none", proofFrom));
+    const proofFrom = isSet(y.proof) ? REPO_WORKFLOW : DEFAULT;
+    if (w.proof) other.push(row("proof.command", w.proof.command, proofFrom), row("proof.testFiles", w.proof.testFiles, proofFrom), row("proof.exemptCommitTypes", w.proof.exemptCommitTypes.length ? w.proof.exemptCommitTypes : "none", isSet(y.proof?.exemptCommitTypes) ? REPO_WORKFLOW : DEFAULT));
     else other.push(row("proof", "off", proofFrom));
+    // A written lifecycle has it on its review stage.
+    const reviewStage = written ? written.find((s: any) => s.kind === "review") : y.stages?.review;
+    const names = Object.keys(w.workflows);
     other.push(
-      row("workers.max", settings.workers.max, fromFiles((c) => obj(c.workers).max, settings.workers.max)),
-      row("workers.startOverlappingTasks", settings.workers.startOverlappingTasks, fromFiles((c) => obj(c.workers).startOverlappingTasks, settings.workers.startOverlappingTasks)),
-      row("workers.maxAcrossRepos", settings.workers.maxAcrossRepos, settings.workers.maxAcrossRepos === undefined ? DEFAULT : MY_CONFIG),
-      row("workers.maxAcrossReposWhenQuiet", settings.workers.maxAcrossReposWhenQuiet ?? "off", settings.workers.maxAcrossReposWhenQuiet === undefined ? DEFAULT : MY_CONFIG),
-      row("holdNewWorkWhenMachineBusy", settings.holdNewWorkWhenMachineBusy, typeof mine.holdNewWorkWhenMachineBusy === "boolean" ? MY_CONFIG : DEFAULT),
       row("budget.tokensPerTask", settings.budget.tokensPerTask, fromFiles((c) => obj(c.budget).tokensPerTask, settings.budget.tokensPerTask)),
       row("budget.totalTokens", settings.budget.totalTokens, fromFiles((c) => obj(c.budget).totalTokens, settings.budget.totalTokens)),
-      row("checks.timeoutMinutes", settings.checks.timeoutMinutes, fromFiles((c) => obj(c.checks).timeoutMinutes, settings.checks.timeoutMinutes)),
-      row("checks.concurrency", settings.checks.concurrency, fromFiles((c) => obj(c.checks).concurrency, settings.checks.concurrency)),
-      row("roadmap", settings.roadmap, fromFiles((c) => c.roadmap, settings.roadmap)),
-      row("adr", settings.adr, fromFiles((c) => c.adr, settings.adr)),
-      row("review.maxReviews", w.maxReviews, y.stages?.review?.maxReviews !== undefined ? REPO_WORKFLOW : DEFAULT),
-      row("done.checkRetries", w.done.checkRetries, y.done?.checkRetries !== undefined ? REPO_WORKFLOW : DEFAULT),
-      row("sharedDocs", w.sharedDocs, y.sharedDocs !== undefined ? REPO_WORKFLOW : DEFAULT),
+      row("review.maxReviews", w.maxReviews, reviewStage?.maxReviews === w.maxReviews ? REPO_WORKFLOW : DEFAULT),
+      row("done.checks", w.done.checks, isSet(y.done?.checks) ? REPO_WORKFLOW : DEFAULT),
+      row("workflows", names, names.length ? REPO_WORKFLOW : DEFAULT),
     );
 
     const drawing: Drawn[] = w.lifecycles
@@ -248,6 +272,8 @@ export async function configReport(repo: string, home = homedir()): Promise<Conf
   }
 }
 
+/** The widest a value can be and still push the sources of its group out. A longer one pushes out only its own. */
+const VALUE_WIDTH = 60;
 const KIND_COLOUR: Record<string, number> = { spec: 4, report: 12, build: 6, review: 13, merge: 2 };
 
 /** One lifecycle as boxes joined by arrows, or stacked with down arrows when the row is wider than `width`. */
@@ -315,11 +341,11 @@ export function formatConfig(groups: Group[], opts: { colour: boolean; repo: str
   for (const g of opts.verbose ? groups : []) {
     lines.push("", c("1", g.title));
     const pad = Math.max(...g.rows.map((r) => r.label.length + (r.indent ? 2 : 0))) + 2;
-    const width = Math.max(...g.rows.map((r) => (r.value ?? "").length)) + 2;
+    const width = Math.min(VALUE_WIDTH, Math.max(...g.rows.map((r) => (r.value ?? "").length)));
     for (const r of g.rows) {
       if (r.value === undefined) { lines.push(`  ${r.label}`); continue; }
       const label = `${r.indent ? "    " : "  "}${r.label}`.padEnd(pad + 2);
-      lines.push(`${label}${r.value.padEnd(width)}${c("2", r.source ?? "")}`.trimEnd());
+      lines.push(`${label}${r.value.padEnd(width)}  ${c("2", r.source ?? "")}`.trimEnd());
     }
   }
   return lines.join("\n");

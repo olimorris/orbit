@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { isMap } from "./lifecycle.ts";
 import { oldNames } from "./renamed.ts";
+import { FILES, liveIn } from "./settings.ts";
 import { checkConfig } from "./workflow.ts";
 
 /**
@@ -15,7 +16,7 @@ import { checkConfig } from "./workflow.ts";
  */
 
 /** The only files the orchestrator can change. */
-export const CONFIG_FILES = [".orbit/workflow.yaml", ".orbit/config.json", "~/.config/orbit/config.json"] as const;
+export const CONFIG_FILES = [FILES.workflow, FILES.team, FILES.mine] as const;
 export type ConfigFile = (typeof CONFIG_FILES)[number];
 
 /** A proposed change waiting for the user's answer. question is the id of the plan question that asks about it. */
@@ -220,19 +221,23 @@ export async function proposeChange(repo: string, file: unknown, sent: { content
   return { file: target, content, text: lines.join("\n"), options: [YES, NO] };
 }
 
-const EDITABLE = "orchestrator.editableFolders";
-
-/** A personal config with orchestrator.editableFolders as a key of its own, since it's live and the rest of orchestrator isn't. */
-function splitFolders(config: Record<string, unknown>): Record<string, unknown> {
-  const { orchestrator, ...others } = config;
-  if (!isMap(orchestrator)) return config;
-  const { editableFolders, ...rest } = orchestrator as Record<string, unknown>;
-  return { ...others, ...(Object.keys(rest).length ? { orchestrator: rest } : {}), [EDITABLE]: editableFolders };
+/** A config with each live setting inside a block as a key of its own, by its full name, since the rest of its block isn't live. */
+function splitLive(file: ConfigFile, config: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...config };
+  for (const name of liveIn(file)) {
+    const [block, key] = name.split(".");
+    if (!key || !isMap(out[block!])) continue;
+    const { [key]: value, ...rest } = out[block!] as Record<string, unknown>;
+    delete out[block!];
+    if (Object.keys(rest).length) out[block!] = rest;
+    out[name] = value;
+  }
+  return out;
 }
 
-/** Settings Orbit reads again as it runs. orchestrator.editableFolders and editor count only in the personal file, the one place they're read from. */
+/** Settings Orbit reads again as it runs: the simple ones the table says so of, and two that aren't in it. */
 const isLive = (file: ConfigFile, key: string) =>
-  (file !== ".orbit/workflow.yaml" && (key === "autonomy" || key === "budget")) || (file === "~/.config/orbit/config.json" && (key === EDITABLE || key === "editor"));
+  (file !== FILES.workflow && (key === "autonomy" || key === "budget")) || (liveIn(file) as string[]).includes(key);
 
 /** Settings Orbit reads each time it starts a stage agent's session, from either config.json. */
 const isPerSession = (file: ConfigFile, key: string) => file !== ".orbit/workflow.yaml" && (key === "skills" || key === "modelSkills" || key === "plugins");
@@ -241,13 +246,12 @@ const isPerSession = (file: ConfigFile, key: string) => file !== ".orbit/workflo
 const orchestratorSkills = (skills: unknown) =>
   JSON.stringify(Array.isArray(skills) ? skills.filter((e) => Array.isArray(e?.roles) && e.roles.includes("orchestrator")) : []);
 
-/** When a change takes effect, from the keys that differ. The timings follow docs/guide/configuration.md. */
+/** When a change takes effect, from the keys that differ. A simple setting's timing is in settings.ts. The timings follow docs/guide/configuration.md. */
 export function takesEffect(file: ConfigFile, before: string | undefined, after: string): string {
   const load = (t: string | undefined): Record<string, unknown> => {
     try { const v = file.endsWith(".yaml") ? parse(t ?? "") : JSON.parse(t ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
   };
-  const mine = file === "~/.config/orbit/config.json";
-  const [a, b] = [load(before), load(after)].map((c) => (mine ? splitFolders(c) : c)) as [Record<string, unknown>, Record<string, unknown>];
+  const [a, b] = [load(before), load(after)].map((c) => splitLive(file, c)) as [Record<string, unknown>, Record<string, unknown>];
   // An old name does nothing, so taking it out while moving its value needs no reload.
   const old = oldNames(file, "", a).map((r) => r.old);
   const dead = (k: string) => old.includes(k) && !(k in b);

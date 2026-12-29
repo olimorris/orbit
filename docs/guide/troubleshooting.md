@@ -110,9 +110,13 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 | Bad entry | What Orbit uses |
 | --- | --- |
-| `hooks.taskDone`, `hooks.taskBlocked` | No hook |
+| `hooks.taskDone`, `hooks.taskBlocked`, `hooks.worktreeSetup` | No hook |
 | `hooks.postMerge` | The built-in one |
-| `maxReviews` on a review stage, `done.checkRetries`, `orchestrator.compactAtTokens` | The default |
+| `maxReviews` on a review stage, `done.checkRetries` | The default |
+| `orchestrator.compactAtTokens`, `checks.timeoutMinutes`, `checks.concurrency`, `keepAwake`, `workers.startOverlappingTasks`, `roadmap`, `adr` | The value in your other `config.json`, else the default |
+| `orchestrator.foundIssues`, `orchestrator.reviewNits` | `"roadmap"`, at every autonomy level. A bad value in the repo's file doesn't count when your personal one sets it |
+| `pruneTasksAfterDays`, `tui.threads`, `tui.notify`, `tui.downloadParsers` | The default |
+| `done.criteria` | No criteria for something that isn't a list. In a list, only the bad entries are skipped |
 | `sharedDocs`, `done.docsToKeepCurrent` | The default for something that isn't a list. In a list, only the bad entries are skipped |
 | `owned.alsoEditable` | An empty list. In a list, only the bad entries are skipped |
 | An entry in `mcpServers`, `orchestrator.mcpServers`, `skills`, `plugins` or `modelSkills` | The rest of the list. An unknown role is ignored, and the entry stays |
@@ -126,8 +130,6 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxAcrossReposWhenQuiet` | No extra tasks |
 | `holdNewWorkWhenMachineBusy` | Off |
-
-A bad `hooks.worktreeSetup` is skipped with no warning. If new worktrees aren't set up, check that it's a command or a list of commands.
 
 ## A setting has a new name
 
