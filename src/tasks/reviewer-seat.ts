@@ -126,6 +126,8 @@ type Held = { session?: SeatSession; head?: string; handover?: Handover };
 /** Every task's reviewer seats, and what they hold. */
 export class ReviewerSeats {
   private tasks = new Map<string, Map<string, Held>>();
+  /** Each task's last save, for the next to wait on. */
+  private saving = new Map<string, Promise<void>>();
 
   constructor(private deps: Deps) {}
 
@@ -177,9 +179,14 @@ export class ReviewerSeats {
     return held;
   }
 
+  /** One save of a task at a time, each with the handovers as they are then, so an older one never lands last. */
   private save(taskId: string) {
-    const handed = [...(this.tasks.get(taskId) ?? [])].flatMap(([name, { handover }]) => (handover ? [[name, handover]] : []));
-    return this.deps.store.write(taskId, FALLBACKS, JSON.stringify(Object.fromEntries(handed)));
+    const saved = (this.saving.get(taskId) ?? Promise.resolve()).then(() => {
+      const handed = [...(this.tasks.get(taskId) ?? [])].flatMap(([name, { handover }]) => (handover ? [[name, handover]] : []));
+      return this.deps.store.write(taskId, FALLBACKS, JSON.stringify(Object.fromEntries(handed)));
+    });
+    this.saving.set(taskId, saved.catch(() => {}));
+    return saved;
   }
 }
 

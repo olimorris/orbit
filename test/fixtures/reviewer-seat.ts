@@ -34,6 +34,8 @@ export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Recor
     started: [] as string[], asked: [] as { ran: string; who: string; attempt: number; prompt: string }[],
     /** How many sessions are open. */
     open: 0, feed: [] as string[], thread: [] as string[],
+    /** Called as each line is said in the thread. */
+    said: () => {},
   };
   const stage = { kind: "review" as const, name: "review", reviewers: [OPUS], ...(fallback ? { fallback } : {}), maxReviews: 3, checks: [], advance: "auto" as const };
   const name = refName(OPUS), key = reviewerKey("review", name);
@@ -45,7 +47,7 @@ export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Recor
     overBudget: (e: unknown) => e instanceof Spent,
     retriesLeft: () => world.retriesLeft,
     feed: (_: string, item: { kind: string; title?: string }) => void world.feed.push(item.title!),
-    say: (_: Task, text: string) => void world.thread.push(text),
+    say: (_: Task, text: string) => { world.thread.push(text); world.said(); },
   };
   const handIn = async (step: Does): Promise<Handoff> => {
     if (typeof step === "function") return handIn(await step());
@@ -68,13 +70,13 @@ export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Recor
     };
   };
   /** As Engine.openSession saves it, once the session has started. */
-  const runs = (ref: AgentRef) => store.patchModels("T1", (m) => { (m.running ??= {})[name] = { stage: "review", ...ref }; });
+  const runs = (ref: AgentRef, as = name) => store.patchModels("T1", (m) => { (m.running ??= {})[as] = { stage: "review", ...ref }; });
   let seats = new ReviewerSeats(deps);
-  const seat = () => seats.of("T1", stage, { name, ref: OPUS });
+  const seat = (reviewer = OPUS) => seats.of("T1", stage, { name: refName(reviewer), ref: reviewer });
   /** A round of the review, as the engine starts one. going: it was part way through at a reload. */
-  const verdict = (more: Partial<Round> = {}, going = false) => {
+  const verdict = (more: Partial<Round> = {}, going = false, reviewer = OPUS) => {
     if (!going) store.patchState("T1", (s) => { s.review = { head: more.head ?? "c1", done: {} }; });
-    return seat().verdict({
+    return seat(reviewer).verdict({
       task, head: "c1", forced: false, prompt: "THE DIFF", promptSince: async (head) => `SINCE ${head}`,
       async start(ref) {
         world.started.push(refName(ref));
@@ -84,7 +86,7 @@ export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Recor
           if (next.start instanceof Error) throw next.start;
           await next.start();
         }
-        runs(ref);
+        runs(ref, refName(reviewer));
         return session(ref);
       },
       ...more,
