@@ -436,7 +436,7 @@ The script tried to create, append to, delete and move files in the worktree, th
 - **`srt` names a refused site only with `SRT_DEBUG=1`,** on stderr. It never names a refused write. macOS's log does, tagged with the start of the command in base64, so Orbit puts an ID there.
 - **The SDK's v2 client refuses requests until its own `initialize` is done.** Orbit has already sent one to learn the version, so `session.ts` answers the client's from that reply.
 
-**Again on the copy of `srt` that Orbit ships,** with no `srt` on PATH: doctor passed the same config with the certificate warning, and named the left-out folder. In a repo in `reposWithoutSandbox` it said the agent won't start. A session inside it ran `git status`. The full reviews above weren't run again.
+**Again on the copy of `srt` that Orbit ships,** with no `srt` on PATH: doctor passed the same config with the certificate warning, and named the left-out folder. In a repo in `reposWithoutSandbox` it said the agent won't start. A normal review through `orbit serve` handed in its verdict from inside the sandbox, and `orbit stop` left no folder or process. The hostile repo wasn't run again.
 
 **Copilot** was only probed and asked to run one command. Doctor's probe named its missing sites, folder and certificate check. It also tries two telemetry sites and works without them.
 
