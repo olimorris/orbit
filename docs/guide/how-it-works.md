@@ -37,7 +37,7 @@ What holds an agent depends on which one it is:
 | Codex | Codex's own sandbox mode, set by Orbit: `workspace-write` for a worker, `read-only` for any other role. There's no hook | Nothing holds a worker to its owned paths while it works. Parts of this [haven't been checked live](../findings.md#codex-acp) |
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
 
-On a Mac, reviewers can have [a sandbox](#the-sandbox-around-reviewers) as well.
+On a Mac, Claude and Antigravity reviewers have [a sandbox](#the-sandbox-around-reviewers) as well. On Linux, the table is all there is.
 
 **The forbidden list** blocks git and GitHub commands that commit, push or merge. It also blocks obvious writes outside the worktree, such as an `rm` or a redirect. It's a best effort: Orbit reads the command line, not the scripts it runs.
 
@@ -54,7 +54,9 @@ On a Mac, reviewers can have [a sandbox](#the-sandbox-around-reviewers) as well.
 
 ## The sandbox around reviewers
 
-On a Mac, Claude and Antigravity reviewers run inside a sandbox when you've [installed it](agents.md#sandbox-for-reviewers). It's on top of the guard, and it covers everything the reviewer starts, such as a hook or a script in the repo. No other role has it.
+On a Mac, Claude and Antigravity reviewers run inside a [sandbox that comes with Orbit](agents.md#sandbox-for-reviewers). It's on top of the guard, and it covers everything the reviewer starts, such as a hook or a script in the repo. No other role has it, and nothing has it on Linux.
+
+If it can't run, or you've turned it off for the repo, a reviewer has its guard alone.
 
 **It stops a reviewer:**
 

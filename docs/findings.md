@@ -332,6 +332,28 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13, claude-agent-acp 0.120.1, `agy
 
 **Not checked:** Linux, a login other than this machine's, one of the user's own MCP servers inside the sandbox, a plugin on for a reviewer, and opening a PR. The restarts were `orbit stop` and a new `orbit serve`, not `orbit restart`.
 
+### The sandbox shipped with Orbit (T378, 29 Dec 2026)
+
+Orbit now depends on `srt` and runs only that copy (ADR 0070). The packed package, installed in a temp folder, reviewed inside it with nothing else to install.
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, Bun 1.4.5, claude-agent-acp 0.120.1, `agy` 1.6.5. Claude had every other role. PATH held only `node`, `git`, `gh`, `claude`, `agy`, `bun`, `python3` and the system folders.
+
+| Check | Result |
+| --- | --- |
+| No other `srt` and no `rg` on PATH | A Claude and an Antigravity review through `orbit serve` each logged `sandbox: { on: true }` and handed in a verdict. Doctor said `on` |
+| **`ripgrep`** | **Not needed on macOS.** `srt`'s code looks for `rg` only on Linux. ADR 0028 says otherwise, from an older README |
+| `srt`'s package deleted from the install | Both reviews ran and logged `on: false` with "srt's files are missing". The chat had the warning once, and still once after the reviews and an `orbit reload`. Doctor warned |
+| No `node` on PATH, and `commander` deleted from the install | Doctor warned each time, and named the cause |
+| The repo in `reposWithoutSandbox`, with another home folder | Doctor said off and named the setting. No review ran there |
+| Held paths | With the agent's write paths covering the whole install and the temp folder, `srt` refused a new file, an overwrite, a delete and a move in its `node_modules`, a move of the folder above it, and an overwrite, a delete and a move of the policy. A write beside them landed |
+
+- `srt` needs Node.js 22.12 or newer, from `engines` in its `package.json`. Orbit reads the minimum from there. No older one was tried live.
+- A version manager's `node` shim picks a version by the folder it runs in. Orbit asks for the real path from the home folder, so what it checked is what runs.
+- `{ "path": ..., "literal": true }` in `denyWrite` keeps a `[` or a `*` in a folder's name from being read as a pattern.
+- When one of its dependencies is missing, Node prints where it stopped first and the error some lines later. Orbit shows the error line.
+
+**Not checked:** Linux, Codex, an old Node.js, a global `npm install`, a pnpm install, and opening a PR.
+
 ## The sandbox runtime around a worker (T377, 29 Dec 2026)
 
 Can Claude build a task inside `srt` on macOS? **Yes, except** for work the sandbox can't host: a headless browser, a SwiftPM build, and Docker. Orbit would also have to run its own checks inside the sandbox, because today they undo it.

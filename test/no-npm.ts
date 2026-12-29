@@ -1,4 +1,11 @@
-/** Fails every request to npm, so no test looks up a real adapter version or installs one. Everything else goes through. */
+import { machine } from "../src/guard/sandbox.ts";
+
+/** What no test may reach by accident. A test that starts Orbit as a separate process preloads this file into it too. */
+
+// The machine's own sandbox: on a Mac, srt would run for each fake reviewer. A test that wants one uses test/fixtures/srt.ts.
+Object.assign(machine, { platform: "linux", path: "", root: "/nowhere" });
+
+// Every request to npm fails, so no test looks up a real adapter version or installs one. Everything else goes through.
 const real = globalThis.fetch;
 globalThis.fetch = Object.assign(
   (...args: Parameters<typeof fetch>) => {

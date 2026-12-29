@@ -3,11 +3,14 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
 amends: [67]
+amended_by: [70]
 ---
 
 # Run reviewers inside the sandbox where it's installed
 
 ## Status
+
+Changed in part by [0070](0070-ship-the-sandbox-with-orbit-on-by-default.md): `srt` now ships with Orbit at one exact version and is on by default, only that copy runs, and `reposWithoutSandbox` turns it off for a repo. Where the text below says the user installs it, that it's found on PATH or that there's no setting, 0070 replaces it. The check, the policy and the rest stand.
 
 Changes part of [0067](0067-describe-every-agents-guard-in-one-shape.md): a guard can also say what its agent needs inside a sandbox. Each agent's own lock and its proof stand. It takes up one part of [0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md), which stays declined: reviewers, on macOS, when the user has installed the sandbox.
 

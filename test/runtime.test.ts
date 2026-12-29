@@ -18,6 +18,7 @@ import { Machine } from "../src/machine.ts";
 import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { onMachine } from "./fixtures/srt.ts";
 
 setDefaultTimeout(30_000);
 skipOriginCheck();
@@ -1800,4 +1801,63 @@ test("Orbit starts while the npm lookup for a newer adapter hangs, and stopping 
   rt.stop();
   expect(looked[0]!.signal.aborted).toBe(true);
   expect(existsSync(join(home, ".config/orbit/adapters"))).toBe(false);
+});
+
+test("the chat warns once at launch when the sandbox can't run, and not after a reload or where there's nothing to fix", async () => {
+  const warned = async (r: Runtime) => {
+    // The check runs in the background, so a wait for nothing has to be a real one.
+    const found = () => r.model.state.items.flatMap((i) => (i.kind === "notice" && i.text.startsWith("Sandbox ") ? [i.text] : []));
+    for (let n = 0; n < 40 && !found().length; n++) await Bun.sleep(25);
+    return found();
+  };
+  const orchestrator: StartAgent = async () => agent().session;
+  const dir = await repo();
+  onMachine("darwin");
+  const first = await start(dir, undefined, orchestrator);
+  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder."]);
+  await first.reload();
+  first.stop();
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+
+  // One it could cover isn't in use.
+  mkdirSync(join(dir, ".orbit"), { recursive: true });
+  writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n");
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+  rmSync(join(dir, ".orbit/workflow.yaml"));
+  onMachine("linux");
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+  onMachine("darwin", "installed");
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
+});
+
+test("reposWithoutSandbox reaches each reviewer's session from the personal config alone, and a change counts after a reload", async () => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  onMachine("darwin");
+  const passed: SessionOptions[] = [];
+  const launch = async () => {
+    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
+    running.push(r);
+    await r.ready;
+    // What the engine starts its agents with.
+    const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
+    for (const role of ["review", "implement"]) await start({ cwd: dir, role, onEvent: () => {} });
+    return { r, given: passed.splice(0).map((o) => o.withoutSandbox) };
+  };
+  const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ reposWithoutSandbox: [dir] })); };
+  // The repo's own files can't turn it off.
+  list(join(dir, ".orbit/config.json"));
+  writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ reposWithoutSandbox: [dir] }));
+  const { r, given } = await launch();
+  expect(given).toEqual([false, undefined]);
+  list(join(home, ".config/orbit/config.json"));
+  const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
+  await start({ cwd: dir, role: "review", onEvent: () => {} });
+  expect(passed.splice(0).map((o) => o.withoutSandbox)).toEqual([false]);
+  await r.reload();
+  r.stop();
+  const next = await launch();
+  expect(next.given).toEqual([true, undefined]);
+  // Off by choice, so there's nothing to warn about.
+  await Bun.sleep(200);
+  expect(next.r.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Sandbox "))).toBe(false);
 });

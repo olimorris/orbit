@@ -4,12 +4,12 @@ Install Orbit, open it in a repo and take one small change from a request to a m
 
 ## Install
 
-Orbit runs on macOS and Linux. Windows isn't supported. Two things work only on macOS: keeping the machine awake while tasks run, and pasting an image from the clipboard.
+Orbit runs on macOS and Linux. Windows isn't supported. Three things work only on macOS: the sandbox around reviewers, keeping the machine awake while tasks run, and pasting an image from the clipboard.
 
 You need:
 
 - [Bun](https://bun.sh) 1.4.5 or newer. Orbit is tested with 1.4.5
-- [Node.js](https://nodejs.org), with `node` on your PATH. The Claude and Codex adapters run on it
+- [Node.js](https://nodejs.org) 22.12 or newer, with `node` on your PATH. The Claude and Codex adapters run on it, and so does the sandbox
 - git
 - The [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`
 - Claude Code or Codex, signed in. The setup below uses Claude. See [Agents and logins](agents.md#agents-and-logins)
@@ -19,6 +19,8 @@ Install Orbit from npm:
 ```sh
 bun install -g @olimorris/orbit
 ```
+
+On a Mac, this also brings the [sandbox that reviewers run in](agents.md#sandbox-for-reviewers). There's nothing else to install.
 
 Bun puts the `orbit` command in its global bin folder, `~/.bun/bin` by default. That folder has to be on your PATH. `bun pm bin -g` prints it. To get a newer version later, see [Upgrade](updating.md#upgrade).
 

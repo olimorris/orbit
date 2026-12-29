@@ -33,6 +33,7 @@
     "@agentclientprotocol/claude-agent-acp": ">=0.120.1",
     "@agentclientprotocol/codex-acp": ">=2.18.0",
     "@agentclientprotocol/sdk": "2.16.1",
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentui/core": "^0.9.13",
     "@opentui/keymap": "^0.9.13",

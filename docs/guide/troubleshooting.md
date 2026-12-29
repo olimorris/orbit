@@ -80,6 +80,28 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 **What to do.** See [Usage limits](agents.md#usage-limits).
 
+## The sandbox is off
+
+> Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`.
+
+**Why.** The [sandbox around reviewers](agents.md#sandbox-for-reviewers) can't run on this Mac. `srt` is the program that makes it. Reviews carry on with each agent's own guard, so a script in the repo that a reviewer sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
+
+**What to do.** It depends on what the message names:
+
+| Message | Fix |
+| --- | --- |
+| `srt's files are missing` | Reinstall Orbit: `bun install -g --force @olimorris/orbit`. In a clone, run `bun install` in Orbit's folder |
+| `srt ... is installed, and this Orbit runs only ...` | The same |
+| `Node.js isn't on PATH` | Install [Node.js](https://nodejs.org) 22.12 or newer |
+| `Node.js ... is too old` | Update Node.js to 22.12 or newer |
+| `the Node.js on PATH (...) doesn't run` | Run `node --version` in your home folder and fix what it says. With a version manager, set a default version |
+| `srt didn't run a write it should allow` | If Orbit is itself inside a sandbox, start it outside: one can't run inside another. Otherwise reinstall Orbit |
+| `srt let through a write it should refuse`, or `srt couldn't be checked` | Reinstall Orbit. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) |
+
+`orbit doctor --all` says `on` once it's fixed. The next review is then in the sandbox, with no restart, unless the fix changed your PATH.
+
+To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo).
+
 ## Config that stops Orbit launching
 
 > .orbit/config.json: budget.totalTokens is "20m". It must be a number of 0 or more.
@@ -130,6 +152,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxAcrossReposWhenQuiet` | No extra tasks |
 | `holdNewWorkWhenMachineBusy` | Off |
+| `reposWithoutSandbox` | The folders that are written in full. The sandbox stays on everywhere else |
 
 ## A setting has a new name
 

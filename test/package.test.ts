@@ -29,6 +29,16 @@ test("a new install takes any adapter from the minimum up, and one exact ACP SDK
   expect(isVersion(dependencies["@agentclientprotocol/sdk"])).toBe(true);
 });
 
+test("the sandbox comes with Orbit, at one exact version that the lock file has too", async () => {
+  const name = "@anthropic-ai/sandbox-runtime";
+  const { dependencies } = await Bun.file(join(root, "package.json")).json();
+  // A range would run a version nobody has tested live (ADR 0070).
+  expect(isVersion(dependencies[name])).toBe(true);
+  const lock = Bun.JSONC.parse(await Bun.file(join(root, "bun.lock")).text()) as any;
+  expect(lock.workspaces[""].dependencies[name]).toBe(dependencies[name]);
+  expect(lock.packages[name][0]).toBe(`${name}@${dependencies[name]}`);
+});
+
 test("the packed file holds only what an install needs", async () => {
   const out = await $`bun pm pack --dry-run`.cwd(root).text();
   const files = [...out.matchAll(/^packed \S+ (.+)$/gm)].map((m) => m[1]!);

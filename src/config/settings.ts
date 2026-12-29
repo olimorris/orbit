@@ -2,6 +2,7 @@ import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.t
 import { readKeys, type Keys } from "../tui/keys.ts";
 import { autonomyTable, type Level } from "./autonomy.ts";
 import { isMap } from "./lifecycle.ts";
+import { isFullFolder } from "./without-sandbox.ts";
 
 /**
  * Every simple setting, in one table: the files that may set it, its check, its default and when a change counts. The
@@ -88,17 +89,16 @@ function commandWords(raw: unknown): string[] | undefined {
   return words[0] ? words : undefined;
 }
 
-/** Whether an orchestrator.editableFolders entry names a folder in full: absolute, or from the home folder. */
-const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
-function readFolders(raw: unknown, { name }: At): Read<string[]> {
-  if (!Array.isArray(raw)) return { problems: [`${name} isn't a list, so Orbit can write in no folder outside the repo.`] };
+/** A list of folders, each written in full. so: what follows from a value that isn't a list. */
+const folders = (so: string) => (raw: unknown, { name }: At): Read<string[]> => {
+  if (!Array.isArray(raw)) return { problems: [`${name} isn't a list, so ${so}.`] };
   const value = raw.filter(isFullFolder);
   return {
     // With no good entry, the file gives nothing.
     ...(value.length || !raw.length ? { value } : {}),
     problems: raw.flatMap((v, i) => (isFullFolder(v) ? [] : [`${name}[${i}] is ${JSON.stringify(v)}. It must be a folder that is absolute or starts with ~/, so it's skipped.`])),
   };
-}
+};
 
 const isIconName = (name: string): name is IconName => Object.hasOwn(DEFAULT_ICONS, name);
 function readIcons(raw: unknown, at: At): Read<Partial<Icons>> {
@@ -132,12 +132,13 @@ export const SETTINGS = {
   }),
   "orchestrator.pickSkillsForTasks": setting({ files: EITHER, read: orElse(onOff, "true or false", off), default: () => false, ifBad: "default", nullIsBad: true, changeCounts: "reload" }),
   "orchestrator.useAgentsOwnMcpServers": setting({ files: EITHER, read: orElse(onOff, "true or false", off), default: () => false, ifBad: "default", nullIsBad: true, changeCounts: "reload" }),
-  "orchestrator.editableFolders": setting<string[]>({ files: PERSONAL, read: readFolders, default: () => [], changeCounts: "now" }),
+  "orchestrator.editableFolders": setting<string[]>({ files: PERSONAL, read: folders("Orbit can write in no folder outside the repo"), default: () => [], changeCounts: "now" }),
   "workers.max": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number of 1 or more", defaultApplies), default: () => 3, ifBad: "default", changeCounts: "reload" }),
   "workers.startOverlappingTasks": setting({ files: EITHER, read: mustBe(onOff, "true or false", skipped), default: () => true, changeCounts: "reload" }),
   "workers.maxAcrossRepos": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, changeCounts: "reload", show: (v) => String(v ?? "no limit") }),
   "workers.maxAcrossReposWhenQuiet": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, changeCounts: "reload", show: (v) => String(v ?? "off") }),
   "holdNewWorkWhenMachineBusy": setting({ files: PERSONAL, read: mustBe(onOff, "true or false", off), default: () => false, changeCounts: "reload" }),
+  "reposWithoutSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
   "checks.timeoutMinutes": setting({ files: EITHER, read: mustBe(aboveZero, "a number above 0", skipped), default: () => 15, changeCounts: "reload" }),
   "checks.concurrency": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => 1, changeCounts: "reload" }),
   "keepAwake": setting({ files: EITHER, read: mustBe(onOff, "true or false", skipped), default: () => true, changeCounts: "reload" }),
