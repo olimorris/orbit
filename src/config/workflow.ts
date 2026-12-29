@@ -7,11 +7,12 @@ import { checkPlugins, isPluginSkill, pluginIdOf, pluginProblems, pluginSkillPro
 import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
-import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.ts";
-import { readKeys, type Keys } from "../tui/keys.ts";
+import type { Icons } from "../tui/icons.ts";
+import type { Keys } from "../tui/keys.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
 import { oldNames, renamedLine, type Block } from "./renamed.ts";
-import { autonomyLevels, autonomyOf, autonomyTable, testGlobs, isAutonomy, type Advance, type Level } from "./autonomy.ts";
+import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, type Level } from "./autonomy.ts";
+import { defaultOf, FILES, resolve, settingNames, settingProblems, type Layer, type SettingName } from "./settings.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
 
@@ -71,10 +72,8 @@ export type Workflow = {
 };
 /** What the orchestrator does with an issue an agent finds outside its task. */
 export type FoundIssues = "ask" | "roadmap" | "task";
-export const foundIssuesOf = (v: unknown): FoundIssues => (v === "ask" || v === "task" ? v : "roadmap");
 /** What the orchestrator does with a reviewer's findings that don't block the merge. */
 export type ReviewNits = "ignore" | "roadmap" | "task";
-export const reviewNitsOf = (v: unknown): ReviewNits => (v === "ignore" || v === "task" ? v : "roadmap");
 /** The roles an MCP server can be limited to. report is research and design, worker is build and fixing review findings. */
 export const MCP_ROLES = ["orchestrator", "helper", "spec", "report", "worker", "reviewer"] as const;
 export type McpRole = (typeof MCP_ROLES)[number];
@@ -172,8 +171,8 @@ const readPlugins = (layer: any) => readRoleEntries(layer, "plugins", TASK_SKILL
 function mergeByName<T extends { name: string }>(lists: T[][]): T[] {
   return [...new Map(lists.flat().map((r) => [r.name, r])).values()];
 }
-const mergeSkills = (...layers: any[]): SkillRule[] => mergeByName(layers.map((l) => readSkills(l).rules));
-const mergePlugins = (...layers: any[]): PluginRule[] => mergeByName(layers.map((l) => readPlugins(l).rules));
+export const mergeSkills = (...layers: any[]): SkillRule[] => mergeByName(layers.map((l) => readSkills(l).rules));
+export const mergePlugins = (...layers: any[]): PluginRule[] => mergeByName(layers.map((l) => readPlugins(l).rules));
 
 /**
  * The skills a role's session gets. A stage role gets the entries that name it or name no role, and the skills its stage's
@@ -266,20 +265,29 @@ export function loadModelRules(repo: string, home = homedir()): ModelRule[] {
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
-  done: { checks: [], criteria: [], docsToKeepCurrent: [], checkRetries: 1 },
+  done: { checks: [], criteria: defaultOf("done.criteria"), docsToKeepCurrent: defaultOf("done.docsToKeepCurrent"), checkRetries: defaultOf("done.checkRetries") },
   spec: { agent: DEFAULT_AGENT, advance: "approve", checks: [] },
   implement: { agent: DEFAULT_AGENT },
   reviewers: [{ agent: DEFAULT_AGENT }, { agent: DEFAULT_AGENT }],
   maxReviews: 3,
   merge: defaultMerge,
-  sharedDocs: ["GLOSSARY.md"],
-  owned: { alsoEditable: testGlobs },
+  sharedDocs: defaultOf("sharedDocs"),
+  owned: { alsoEditable: defaultOf("owned.alsoEditable") },
   hooks: {},
   commits: conventional,
   workflows: {},
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
-export const defaultSettings: Settings = { orchestrator: { agent: DEFAULT_AGENT, compactAtTokens: 120_000, foundIssues: "roadmap", reviewNits: "roadmap" }, helper: { agent: DEFAULT_AGENT }, workers: { max: 3, startOverlappingTasks: true }, budget: {}, roadmap: "docs/ROADMAP.md", checks: { timeoutMinutes: 15, concurrency: 1 }, keepAwake: true, holdNewWorkWhenMachineBusy: false };
+export const defaultSettings: Settings = {
+  orchestrator: { agent: DEFAULT_AGENT, compactAtTokens: defaultOf("orchestrator.compactAtTokens"), foundIssues: defaultOf("orchestrator.foundIssues"), reviewNits: defaultOf("orchestrator.reviewNits") },
+  helper: { agent: DEFAULT_AGENT },
+  workers: { max: defaultOf("workers.max"), startOverlappingTasks: defaultOf("workers.startOverlappingTasks") },
+  budget: {},
+  roadmap: defaultOf("roadmap"),
+  checks: { timeoutMinutes: defaultOf("checks.timeoutMinutes"), concurrency: defaultOf("checks.concurrency") },
+  keepAwake: defaultOf("keepAwake"),
+  holdNewWorkWhenMachineBusy: defaultOf("holdNewWorkWhenMachineBusy"),
+};
 
 async function readIf(path: string): Promise<string | undefined> {
   const f = Bun.file(path);
@@ -462,10 +470,6 @@ function workflowProblems(raw: unknown): string[] {
   return problems;
 }
 
-/** A hook is one command or a list of them. Any other shape counts as unset. */
-const commandsOf = (raw: unknown): string[] | undefined =>
-  typeof raw === "string" ? [raw] : Array.isArray(raw) && raw.every((c) => typeof c === "string") ? raw : undefined;
-
 /** The shape every spec follows, when neither the project nor the user has their own. */
 export const defaultSpecTemplate = `# <Task title>
 
@@ -491,10 +495,7 @@ export async function loadSpecTemplate(repo: string, home = homedir()): Promise<
 /** The paths that never make two tasks wait on each other: the shared docs, and the docs every task keeps in step. */
 export const neverClash = (w: Workflow): string[] => [...w.sharedDocs, ...w.done.docsToKeepCurrent];
 
-const textsOf = (raw: unknown[]): string[] => raw.filter((p): p is string => typeof p === "string");
-
 const positive = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
-const count = (v: unknown): v is number => v === 0 || positive(v);
 
 export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
   const text = await readIf(join(repo, ".orbit/workflow.yaml"));
@@ -503,10 +504,12 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   const fallback = defaultAgentOf(team, mine);
   // Fills every switch the files leave unset.
   const level = autonomyTable[autonomyOf(team, mine)];
+  /** A simple setting's value, by its full name. */
+  const get = <N extends SettingName>(name: N) => resolve(name, { workflow: y }, { level }).value;
   const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
   const workflow: Omit<Workflow, "lifecycle"> = {
-    done: { checks: y.done?.checks ?? [], criteria: y.done?.criteria ?? [], docsToKeepCurrent: Array.isArray(y.done?.docsToKeepCurrent) ? textsOf(y.done.docsToKeepCurrent) : defaultWorkflow.done.docsToKeepCurrent, checkRetries: count(y.done?.checkRetries) ? y.done.checkRetries : defaultWorkflow.done.checkRetries },
+    done: { checks: y.done?.checks ?? [], criteria: get("done.criteria"), docsToKeepCurrent: get("done.docsToKeepCurrent"), checkRetries: get("done.checkRetries") },
     spec: {
       ...ref(y.stages?.spec),
       advance: y.stages?.spec?.advance ?? level.advance.spec,
@@ -525,10 +528,9 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     maxReviews: maxReviewsOf(y.stages?.review?.maxReviews),
     // merge: belongs under stages. A top-level merge: block is read too.
     merge: parseMerge(y.stages?.merge ?? y.merge, level.merge),
-    sharedDocs: Array.isArray(y.sharedDocs) ? textsOf(y.sharedDocs) : defaultWorkflow.sharedDocs,
-    // A written list replaces the level's, [] included. One that isn't a list is empty.
-    owned: { alsoEditable: textsOf([y.owned?.alsoEditable ?? level.alsoEditable].find(Array.isArray) ?? []) },
-    hooks: { postMerge: commandsOf(y.hooks?.postMerge), taskDone: commandsOf(y.hooks?.taskDone), taskBlocked: commandsOf(y.hooks?.taskBlocked), worktreeSetup: commandsOf(y.hooks?.worktreeSetup) },
+    sharedDocs: get("sharedDocs"),
+    owned: { alsoEditable: get("owned.alsoEditable") },
+    hooks: { postMerge: get("hooks.postMerge"), taskDone: get("hooks.taskDone"), taskBlocked: get("hooks.taskBlocked"), worktreeSetup: get("hooks.worktreeSetup") },
     commits: commitsOf(y.commits),
     ...(proofOf(y.proof) ? { proof: proofOf(y.proof)! } : {}),
     workflows: namedWorkflows(y.workflows, fallback),
@@ -551,129 +553,51 @@ function readConfig(path: string, shown: string): any {
   const t = existsSync(path) ? readFileSync(path, "utf8") : "";
   try { return t ? (JSON.parse(t) ?? {}) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
 }
-const teamSettings = (repo: string) => readConfig(join(repo, ".orbit/config.json"), ".orbit/config.json");
-const mySettings = (home: string) => readConfig(personalConfig(home), "~/.config/orbit/config.json");
+const teamSettings = (repo: string) => readConfig(join(repo, FILES.team), FILES.team);
+const mySettings = (home: string) => readConfig(personalConfig(home), FILES.mine);
+/** A simple setting from the personal config alone. One that doesn't parse throws. */
+const personal = <N extends SettingName>(name: N, home: string, editor?: string) => resolve(name, { mine: mySettings(home) }, { editor }).value;
+/** As personal, and a config that doesn't parse gives the default. */
+const personalOrDefault = <N extends SettingName>(name: N, home: string, editor?: string) => {
+  try { return personal(name, home, editor); } catch { return defaultOf(name, { editor }); }
+};
 
 /** defaultAgent from the config files, the personal one winning. Unset, claude. */
 const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, DEFAULT_AGENT);
 
-/** tui.threads from the personal config only: "full" opens threads full, anything else quiet. */
-export async function tuiThreads(home = homedir()): Promise<"quiet" | "full"> {
-  return mySettings(home).tui?.threads === "full" ? "full" : "quiet";
-}
+// Each reads the personal config only, now. The values and defaults are in settings.ts.
 
-/** tui.notify from the personal config only: false turns terminal notifications off. Anything else leaves them on. */
-export function tuiNotify(home = homedir()): boolean {
-  try { return mySettings(home).tui?.notify !== false; } catch { return true; }
-}
+/** Whether threads open quiet or full. */
+export const tuiThreads = async (home = homedir()): Promise<"quiet" | "full"> => personal("tui.threads", home);
 
-/** tui.downloadParsers from the personal config only: true lets Orbit download parsers for a walkthrough's diffs. Anything else doesn't. */
-export function tuiDownloadParsers(home = homedir()): boolean {
-  try { return mySettings(home).tui?.downloadParsers === true; } catch { return false; }
-}
+/** Whether Orbit sends terminal notifications. */
+export const tuiNotify = (home = homedir()): boolean => personalOrDefault("tui.notify", home);
 
-const isIconName = (name: string): name is IconName => Object.hasOwn(DEFAULT_ICONS, name);
+/** Whether Orbit may download parsers for a walkthrough's diffs. */
+export const tuiDownloadParsers = (home = homedir()): boolean => personalOrDefault("tui.downloadParsers", home);
 
-/** tui.icons from the personal config only: the entries that name an icon and can be drawn. checkConfig reports the rest. */
-export function tuiIcons(home = homedir()): Partial<Icons> {
-  try {
-    const raw = mySettings(home).tui?.icons;
-    if (!isMap(raw)) return {};
-    return Object.fromEntries(Object.entries(raw).filter(([name, v]) => isIconName(name) && isIcon(v)));
-  } catch { return {}; }
-}
+/** The changed icons that can be drawn. checkConfig reports the rest. */
+export const tuiIcons = (home = homedir()): Partial<Icons> => personalOrDefault("tui.icons", home);
 
-/** tui.keys from the personal config only: the changes that can be used. checkConfig reports the rest. */
-export function tuiKeys(home = homedir()): Partial<Keys> {
-  try { return readKeys(mySettings(home).tui?.keys).own; } catch { return {}; }
-}
+/** The changed keys that can be used. checkConfig reports the rest. */
+export const tuiKeys = (home = homedir()): Partial<Keys> => personalOrDefault("tui.keys", home);
 
-/** A command as its words: a list as it is, or text split at its spaces. Undefined for anything else, or nothing. */
-function commandWords(raw: unknown): string[] | undefined {
-  const words = typeof raw === "string" ? raw.split(/\s+/).filter(Boolean) : Array.isArray(raw) && raw.every((w) => typeof w === "string") ? (raw as string[]) : [];
-  return words[0] ? words : undefined;
-}
-
-/** The command that opens a task's files: editor from the personal config only, else $EDITOR. Read on each press, so a change counts at once. */
-export function editorCommand(home = homedir(), fallback = process.env.EDITOR): string[] | undefined {
-  let mine: string[] | undefined;
-  try { mine = commandWords(mySettings(home).editor); } catch {}
-  return mine ?? commandWords(fallback);
-}
-
-/** What's wrong with editor, as one plain line. */
-const editorProblems = (raw: unknown): string[] =>
-  raw === undefined || raw === null || commandWords(raw) ? [] : [`editor is ${JSON.stringify(raw)}. It must be a command, as text or a list of text, so $EDITOR is used.`];
-
-/** Whether an orchestrator.editableFolders entry names a folder in full: absolute, or from the home folder. */
-const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
+/** The command that opens a task's files, else $EDITOR. Read on each press, so a change counts at once. */
+export const editorCommand = (home = homedir(), fallback = process.env.EDITOR): string[] | undefined => personalOrDefault("editor", home, fallback);
 
 /**
- * orchestrator.editableFolders from the personal config only: the folders outside the repo where the orchestrator may
- * propose file changes, which Orbit writes after a yes (ADR 0041). They're as the user wrote them. Read each time it's
- * needed, so a change counts at once. A file that doesn't parse grants nothing.
+ * The folders outside the repo where the orchestrator may propose file changes, which Orbit writes after a yes
+ * (ADR 0041). They're as the user wrote them. Read each time it's needed, so a change counts at once. A file that
+ * doesn't parse grants nothing.
  */
-export function editableFolders(home = homedir()): string[] {
-  try {
-    const raw = mySettings(home).orchestrator?.editableFolders;
-    return Array.isArray(raw) ? raw.filter(isFullFolder) : [];
-  } catch { return []; }
-}
+export const editableFolders = (home = homedir()): string[] => personalOrDefault("orchestrator.editableFolders", home);
 
-/** What's wrong with orchestrator.editableFolders, each as one plain line. */
-function editableFolderProblems(raw: unknown): string[] {
-  if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) return ["orchestrator.editableFolders isn't a list, so Orbit can write in no folder outside the repo."];
-  return raw.flatMap((v, i) => (isFullFolder(v) ? [] : [`orchestrator.editableFolders[${i}] is ${JSON.stringify(v)}. It must be a folder that is absolute or starts with ~/, so it's skipped.`]));
-}
+/** How many days a done or dropped task is kept. 0 is off. */
+export const pruneTasksAfterDays = (home = homedir()): number => personal("pruneTasksAfterDays", home);
 
-/** What's wrong with tui.icons, each as one plain line. */
-function iconProblems(raw: unknown): string[] {
-  if (raw === undefined || raw === null) return [];
-  const names = Object.keys(DEFAULT_ICONS).join(", ");
-  if (!isMap(raw)) return [`tui.icons is ${JSON.stringify(raw)}. It must be an object with any of ${names}, so the default icons are used.`];
-  return Object.entries(raw).flatMap(([name, v]) => {
-    if (!isIconName(name)) return [`tui.icons.${name} isn't an icon name, so it's skipped. The names are ${names}.`];
-    return isIcon(v) ? [] : [`tui.icons.${name} is ${JSON.stringify(v)}. It must be text one or two cells wide, so the default ${DEFAULT_ICONS[name]} is used.`];
-  });
-}
-
-/** What's wrong with tui.keys, each as one plain line. */
-const keyProblems = (raw: unknown): string[] => readKeys(raw).problems;
-
-/** pruneTasksAfterDays from the personal config only. Default 30, 0 is off. Anything but a whole number of 0 or more counts as unset. */
-export function pruneTasksAfterDays(home = homedir()): number {
-  const v = mySettings(home).pruneTasksAfterDays;
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 30;
-}
-
-/**
- * workers.maxAcrossRepos (ADR 0060) and workers.maxAcrossReposWhenQuiet (ADR 0062), from the personal config only. Anything but a
- * whole number above 0 counts as unset.
- */
-export function sharedLimits(home = homedir()): { maxAcrossRepos?: number; maxAcrossReposWhenQuiet?: number } {
-  const { maxAcrossRepos, maxAcrossReposWhenQuiet } = mySettings(home).workers ?? {};
-  return { maxAcrossRepos: isLimit(maxAcrossRepos) ? maxAcrossRepos : undefined, maxAcrossReposWhenQuiet: isLimit(maxAcrossReposWhenQuiet) ? maxAcrossReposWhenQuiet : undefined };
-}
-const isLimit = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
-const sharedLimitProblems = (workers: any): string[] => ["maxAcrossRepos", "maxAcrossReposWhenQuiet"].flatMap((key) => {
-  const v: unknown = workers?.[key];
-  return v === undefined || v === null || isLimit(v) ? [] : [`workers.${key} is ${JSON.stringify(v)}. It must be a whole number above 0, so it's skipped.`];
-});
-
-/** workers.max from your own file, else the repo's. Anything but a whole number above 0 is the default. */
-const workersMax = (team: any, mine: any): number => {
-  const v: unknown = mine.workers?.max ?? team.workers?.max;
-  return isLimit(v) ? v : defaultSettings.workers.max;
-};
-const maxProblems = (workers: any): string[] => {
-  const v: unknown = workers?.max;
-  return v === undefined || v === null || isLimit(v) ? [] : [`workers.max is ${JSON.stringify(v)}. It must be a whole number of 1 or more, so the default ${defaultSettings.workers.max} applies.`];
-};
-
-/** holdNewWorkWhenMachineBusy from the personal config only (ADR 0061). Anything but true is off. */
-const holdNewWorkWhenMachineBusy = (home: string): boolean => mySettings(home).holdNewWorkWhenMachineBusy === true;
-const holdProblems = (v: unknown): string[] => (v === undefined || v === null || typeof v === "boolean" ? [] : [`holdNewWorkWhenMachineBusy is ${JSON.stringify(v)}. It must be true or false, so it's off.`]);
+/** workers.maxAcrossRepos (ADR 0060) and workers.maxAcrossReposWhenQuiet (ADR 0062). */
+export const sharedLimits = (home = homedir()): { maxAcrossRepos?: number; maxAcrossReposWhenQuiet?: number } =>
+  ({ maxAcrossRepos: personal("workers.maxAcrossRepos", home), maxAcrossReposWhenQuiet: personal("workers.maxAcrossReposWhenQuiet", home) });
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
@@ -685,7 +609,7 @@ const rolesOf = (s: any): McpRole[] | undefined => Array.isArray(s?.roles) ? s.r
 const toServer = (s: any): RoleServer => { const { roles: _r, ...rest } = s; const roles = rolesOf(s); return roles ? { ...rest, roles } : rest; };
 
 /** The config files' orchestrator.mcpServers, merged by name. A later layer wins. */
-function mergeServers(...layers: any[]): McpServer[] {
+export function mergeServers(...layers: any[]): McpServer[] {
   const byName = new Map<string, McpServer>();
   for (const l of layers) {
     const list = l?.orchestrator?.mcpServers;
@@ -695,7 +619,7 @@ function mergeServers(...layers: any[]): McpServer[] {
 }
 
 /** The top-level mcpServers, merged by name. A later layer wins. With orchestrator, each file's orchestrator.mcpServers join, orchestrator-only, and a file's top-level entry wins over its own. */
-function mergeRoleServers(layers: any[], orchestrator: boolean): RoleServer[] {
+export function mergeRoleServers(layers: any[], orchestrator: boolean): RoleServer[] {
   const byName = new Map<string, RoleServer>();
   for (const l of layers) {
     if (orchestrator) for (const s of Array.isArray(l?.orchestrator?.mcpServers) ? l.orchestrator.mcpServers : []) if (isMcpServer(s)) byName.set(s.name, { ...toServer(s), roles: ["orchestrator"] });
@@ -737,9 +661,6 @@ function writeMine(home: string, mine: object) {
   writeFileSync(personalConfig(home), JSON.stringify(mine, null, 2) + "\n");
 }
 
-/** A whole number of 0 or more. Anything else is the default. */
-const validCompactAt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
-
 export async function loadSettings(repo: string, home = homedir()): Promise<Settings> {
   const team = teamSettings(repo);
   const mine = mySettings(home);
@@ -749,35 +670,36 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   const skills = mergeSkills(team, mine);
   const modelRules = mergeModels(team, mine);
   const plugins = mergePlugins(team, mine);
-  const { foundIssues, reviewNits } = autonomyTable[autonomyOf(team, mine)];
+  const level = autonomyTable[autonomyOf(team, mine)];
+  /** A simple setting's value, by its full name. */
+  const get = <N extends SettingName>(name: N) => resolve(name, { team, mine }, { level }).value;
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
   const merged = (layers: any[], start: Record<string, any>) => layers.reduce((acc, layer) => {
     if (!layer || typeof layer !== "object") return acc;
     const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
     return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
   }, start);
-  const orchestrator = merged([team.orchestrator, mine.orchestrator], { ...defaultSettings.orchestrator, foundIssues, reviewNits, agent: defaultAgentOf(team, mine) });
+  const orchestrator = merged([team.orchestrator, mine.orchestrator], { agent: defaultAgentOf(team, mine) });
   return {
-    orchestrator: { ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort), foundIssues: foundIssuesOf(orchestrator.foundIssues), reviewNits: reviewNitsOf(orchestrator.reviewNits), instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined, useAgentsOwnMcpServers: orchestrator.useAgentsOwnMcpServers === true ? true : undefined, pickSkillsForTasks: orchestrator.pickSkillsForTasks === true ? true : undefined, compactAtTokens: [mine.orchestrator?.compactAtTokens, team.orchestrator?.compactAtTokens].find(validCompactAt) ?? defaultSettings.orchestrator.compactAtTokens },
+    orchestrator: {
+      ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort),
+      instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined,
+      compactAtTokens: get("orchestrator.compactAtTokens"), foundIssues: get("orchestrator.foundIssues"), reviewNits: get("orchestrator.reviewNits"),
+      useAgentsOwnMcpServers: get("orchestrator.useAgentsOwnMcpServers") || undefined, pickSkillsForTasks: get("orchestrator.pickSkillsForTasks") || undefined,
+    },
     helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
     workers: {
-      ...defaultSettings.workers, ...team.workers, ...mine.workers,
-      max: workersMax(team, mine),
-      startOverlappingTasks: [mine.workers?.startOverlappingTasks, team.workers?.startOverlappingTasks].find((v) => typeof v === "boolean") ?? defaultSettings.workers.startOverlappingTasks,
-      // Always set, so the team's file can't give either.
-      ...sharedLimits(home),
+      max: get("workers.max"), startOverlappingTasks: get("workers.startOverlappingTasks"),
+      maxAcrossRepos: get("workers.maxAcrossRepos"), maxAcrossReposWhenQuiet: get("workers.maxAcrossReposWhenQuiet"),
     },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
     budget: { ...team.budget, ...mine.budget },
-    roadmap: [mine.roadmap, team.roadmap].find(filled) ?? defaultSettings.roadmap,
-    adr: [mine.adr, team.adr].find(filled),
-    checks: {
-      timeoutMinutes: [mine.checks?.timeoutMinutes, team.checks?.timeoutMinutes].find((m) => typeof m === "number" && m > 0) ?? defaultSettings.checks.timeoutMinutes,
-      concurrency: [mine.checks?.concurrency, team.checks?.concurrency].find((n) => Number.isInteger(n) && n > 0) ?? defaultSettings.checks.concurrency,
-    },
-    keepAwake: [mine.keepAwake, team.keepAwake].find((v) => typeof v === "boolean") ?? defaultSettings.keepAwake,
-    holdNewWorkWhenMachineBusy: holdNewWorkWhenMachineBusy(home),
+    roadmap: get("roadmap"),
+    adr: get("adr"),
+    checks: { timeoutMinutes: get("checks.timeoutMinutes"), concurrency: get("checks.concurrency") },
+    keepAwake: get("keepAwake"),
+    holdNewWorkWhenMachineBusy: get("holdNewWorkWhenMachineBusy"),
     ...(skills.length ? { skills } : {}),
     ...(modelRules.length ? { modelSkills: modelRules } : {}),
     ...(plugins.length ? { plugins } : {}),
@@ -867,7 +789,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     }
   };
 
-  const file = ".orbit/workflow.yaml";
+  const file = FILES.workflow;
   let y: any = {};
   try { y = parse((await readIf(join(repo, file))) ?? "") ?? {}; } catch {}
   const broken: string[] = [];
@@ -926,35 +848,22 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     const steps = (w as any)?.steps;
     if (Array.isArray(steps)) steps.forEach((s: any, i: number) => namedStage(`workflows.${name}.${stepName(s) ?? i + 1}`, s));
   }
-  for (const event of ["postMerge", "taskDone", "taskBlocked"]) {
-    const raw = y.hooks?.[event];
-    if (raw !== undefined && raw !== null && commandsOf(raw) === undefined)
-      skip(file, `hooks.${event} isn't a command or a list of commands, so it's skipped${event === "postMerge" ? " and postMerge falls back to its default" : ""}.`);
-  }
+  const saved = (read: () => any) => { try { return read(); } catch { return {}; } };
+  const layers = { workflow: y, team: saved(() => teamSettings(repo)), mine: saved(() => mySettings(home)) };
+  const level = autonomyTable[autonomyOf(layers.team, layers.mine)];
+  /** Reports the simple settings one file has wrong. */
+  const simple = (layer: Layer, names: SettingName[]) => {
+    for (const name of names) for (const why of settingProblems(name, layer, layers, { level })) skip(FILES[layer], why);
+  };
+  const isHook = (name: SettingName) => name.startsWith("hooks.");
+  simple("workflow", settingNames.filter(isHook));
   const maxReviews = y.stages?.review?.maxReviews;
   if (maxReviews !== undefined && maxReviews !== null && !positive(maxReviews))
     skip(file, `stages.review.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
-  const retries = y.done?.checkRetries;
-  if (retries !== undefined && retries !== null && !count(retries))
-    skip(file, `done.checkRetries isn't a whole number, 0 or above, so it's ${defaultWorkflow.done.checkRetries}.`);
-  for (const [key, list] of [["sharedDocs", y.sharedDocs], ["done.docsToKeepCurrent", y.done?.docsToKeepCurrent]] as const) {
-    if (list === undefined || list === null) continue;
-    if (!Array.isArray(list)) skip(file, `${key} isn't a list, so the default is used.`);
-    else if (textsOf(list).length < list.length) skip(file, `${key} holds entries that aren't text, so they're skipped.`);
-  }
-  const wide = y.owned?.alsoEditable;
-  if (wide !== undefined && wide !== null) {
-    if (!Array.isArray(wide)) skip(file, "owned.alsoEditable isn't a list, so it's empty.");
-    else if (!wide.every((p: unknown) => typeof p === "string")) skip(file, "owned.alsoEditable holds entries that aren't text, so they're skipped.");
-  }
+  simple("workflow", settingNames.filter((name) => !isHook(name)));
 
-  const configs = [
-    [".orbit/config.json", () => teamSettings(repo)],
-    ["~/.config/orbit/config.json", () => mySettings(home)],
-  ] as const;
-  for (const [shown, read] of configs) {
-    let c: any = {};
-    try { c = read(); } catch {}
+  for (const layer of ["team", "mine"] as const) {
+    const shown = FILES[layer], c = layers[layer];
     renamed(shown, "", c);
     for (const block of ["budget", "checks", "workers", "orchestrator"] as const) renamed(shown, block, c[block]);
     if (c.autonomy !== undefined && c.autonomy !== null && !isAutonomy(c.autonomy))
@@ -973,12 +882,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     named(shown, "orchestrator", c.orchestrator?.agent);
     named(shown, "helper", c.helper?.agent);
     ruleKeys(shown, "orchestrator.instructions", c.orchestrator?.instructions);
-    const own = c.orchestrator?.useAgentsOwnMcpServers;
-    if (own !== undefined && own !== null && typeof own !== "boolean") skip(shown, "orchestrator.useAgentsOwnMcpServers isn't true or false, so it's off.");
-    const picks = c.orchestrator?.pickSkillsForTasks;
-    if (picks !== undefined && picks !== null && typeof picks !== "boolean") skip(shown, "orchestrator.pickSkillsForTasks isn't true or false, so it's off.");
-    const at = c.orchestrator?.compactAtTokens;
-    if (at !== undefined && at !== null && !validCompactAt(at)) skip(shown, `orchestrator.compactAtTokens is ${JSON.stringify(at)}. It must be a whole number of 0 or more, so the default ${defaultSettings.orchestrator.compactAtTokens} applies.`);
+    simple(layer, settingNames);
     for (const key of ["orchestrator.mcpServers", "mcpServers"]) {
       const list = key === "mcpServers" ? c.mcpServers : c.orchestrator?.mcpServers;
       if (list === undefined || list === null) continue;
@@ -996,9 +900,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
       });
     }
-    for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems, ...maxProblems(c.workers)]) skip(shown, why);
-    // Personal only, so the team's file is never read for it.
-    if (shown.startsWith("~")) for (const why of [...iconProblems(c.tui?.icons), ...keyProblems(c.tui?.keys), ...editorProblems(c.editor), ...editableFolderProblems(c.orchestrator?.editableFolders), ...sharedLimitProblems(c.workers), ...holdProblems(c.holdNewWorkWhenMachineBusy)]) skip(shown, why);
+    for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
   }
   return found;
 }

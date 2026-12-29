@@ -620,10 +620,19 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 
 A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll`), not here.
 
+## Simple settings
+
+`SETTINGS` in `src/config/settings.ts` holds every simple setting, such as `workers.max` or `tui.icons`: the files that may set it, its check, its default and when a change counts. A new one is one more entry.
+
+- `loadSettings`, `loadWorkflow` and the personal-only readers (`src/config/workflow.ts`) take each value from `resolve`, which also says where it came from.
+- `checkConfig` reports what `settingProblems` finds. `orbit config --verbose` (`src/commands/config.ts`) has a row for each entry. `takesEffect` (`src/config/change.ts`) reads the timing.
+- Roles, lifecycles, the merge policy, lists merged by name and settings whose bad value stops launch aren't in it. Old names are in `src/config/renamed.ts`.
+
 ## Where to look
 
 | To change | Start in |
 |---|---|
+| A simple setting: its default, check or timing | `src/config/settings.ts` |
 | A stage's prompt or what happens after it | `src/tasks/engine.ts` |
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |

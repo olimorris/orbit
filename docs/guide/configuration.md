@@ -1,6 +1,6 @@
 # Configuration
 
-Look up a setting here: what it takes, its default and the page that explains it. `orbit config --verbose` shows most values in use and the file each came from. To change one, edit the file, or ask the orchestrator in the chat. It shows you a diff, and nothing is written until you say yes.
+Look up a setting here: what it takes, its default and the page that explains it. `orbit config --verbose` shows every setting, the value in use and where it came from. To change one, edit the file, or ask the orchestrator in the chat. It shows you a diff, and nothing is written until you say yes.
 
 ## Where settings live
 
