@@ -40,15 +40,19 @@ _Avoid_: checker, judge
 One **Reviewer**'s place in one **Task**'s **Review** stage. It keeps its name whoever judges for it: the reviewer's own **Agent**, your **Model pick**, or the stage's `fallback`.
 _Avoid_: slot, reviewer session
 
+**Added agent**:
+An ACP **Agent** the **User** adds in their personal config, under `addedAgents`. Orbit has no lock for it, so only the **Sandbox** holds it and it can only be a **Reviewer** (ADR 0072).
+_Avoid_: custom agent, third-party agent, unknown agent
+
 **Adapter**:
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
 
 **Guard**:
-What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/guard/`, and all have the same shape (ADR 0067). It isn't the **Sandbox**, which goes around it.
+What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/guard/`, and all have the same shape (ADR 0067). An **Added agent**'s is made from its config entry. It isn't the **Sandbox**, which goes around it.
 _Avoid_: guard kind, sandbox, permissions
 
 **Sandbox**:
-The operating system's hold on a **Reviewer**'s whole process, through Anthropic's `srt`, on top of its **Guard** (ADRs 0069 and 0070). It ships with Orbit, and works on macOS only. The **Guard** says what its **Agent** needs inside it.
+The operating system's hold on a **Reviewer**'s whole process, through Anthropic's `srt`, on top of its **Guard** (ADRs 0069 and 0070). It ships with Orbit, and works on macOS only. A **Reviewer** with a lock of its own can go without it, and an **Added agent** never does. The **Guard** says what its **Agent** needs inside it.
 _Avoid_: guard, container. Codex's sandbox mode is Codex's **Guard**
 
 ## Autonomy

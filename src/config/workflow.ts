@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
-import { agentList, DEFAULT_AGENT, isAgent, type AgentKind } from "../acp/agents.ts";
+import { addedAgentsRead, agentList, agentNames, DEFAULT_AGENT, isAgent, useAddedAgents, type AgentKind } from "../acp/agents.ts";
+import { ADDED_AGENTS, readAddedAgents } from "./added-agents.ts";
 import { checkPlugins, isPluginSkill, pluginIdOf, pluginProblems, pluginSkillProblem, type PluginExec } from "../acp/plugins.ts";
 import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
@@ -229,7 +230,7 @@ export async function pluginSkillRefusal(names: string[], role: TaskSkillRole, r
 export type ModelRule = { agent: AgentKind; model: string; skills: string[] };
 
 /** The modelSkills entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
-function readModels(layer: any): { rules: ModelRule[]; problems: string[] } {
+function readModels(layer: any, known: (agent: string) => boolean = isAgent): { rules: ModelRule[]; problems: string[] } {
   const list = layer?.modelSkills;
   if (list === undefined || list === null) return { rules: [], problems: [] };
   if (!Array.isArray(list)) return { rules: [], problems: ["modelSkills isn't a list, so it's skipped."] };
@@ -237,7 +238,7 @@ function readModels(layer: any): { rules: ModelRule[]; problems: string[] } {
   const problems: string[] = [];
   list.forEach((e, i) => {
     if (!filled(e?.agent)) return void problems.push(`modelSkills[${i}] is skipped: it has no agent.`);
-    if (!isAgent(e.agent)) return void problems.push(`modelSkills[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`);
+    if (!known(e.agent)) return void problems.push(`modelSkills[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`);
     if (!filled(e.model)) return void problems.push(`modelSkills[${i}] (${e.agent}) is skipped: it has no model.`);
     const shown = `modelSkills[${i}] (${e.agent}/${e.model})`;
     if (!Array.isArray(e.skills)) return void problems.push(`${shown} is skipped: skills isn't a list.`);
@@ -501,6 +502,7 @@ export const neverClash = (w: Workflow): string[] => [...w.sharedDocs, ...w.done
 const positive = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
 
 export async function loadWorkflow(repo: string, home = homedir()): Promise<Workflow> {
+  needAddedAgents(home);
   const text = await readIf(join(repo, ".orbit/workflow.yaml"));
   const y = (text ? parse(text) : undefined) ?? {};
   const team = teamSettings(repo), mine = mySettings(home);
@@ -564,6 +566,18 @@ const personal = <N extends SettingName>(name: N, home: string, editor?: string)
 const personalOrDefault = <N extends SettingName>(name: N, home: string, editor?: string) => {
   try { return personal(name, home, editor); } catch { return defaultOf(name, { editor }); }
 };
+
+/**
+ * Makes the personal config's added agents the ones this process runs, in place of any before. Orbit calls it once as it
+ * starts, so a change counts after a reload. A file that doesn't parse adds none, and its loader reports it.
+ */
+export function loadAddedAgents(home = homedir()) {
+  let mine: unknown;
+  try { mine = mySettings(home); } catch {}
+  useAddedAgents(readAddedAgents(mine).agents);
+}
+/** For a command that starts agents and calls only the loaders below. */
+const needAddedAgents = (home: string) => { if (!addedAgentsRead()) loadAddedAgents(home); };
 
 /** defaultAgent from the config files, the personal one winning. Unset, claude. */
 const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, DEFAULT_AGENT);
@@ -665,6 +679,7 @@ function writeMine(home: string, mine: object) {
 }
 
 export async function loadSettings(repo: string, home = homedir()): Promise<Settings> {
+  needAddedAgents(home);
   const team = teamSettings(repo);
   const mine = mySettings(home);
   const servers = mergeServers(team, mine);
@@ -775,10 +790,17 @@ export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string }
 /** What's wrong in the config files, for doctor and for launch. A file that doesn't parse is left to the loaders to report. */
 export async function checkConfig(repo: string, home = homedir()): Promise<ConfigProblems> {
   const found: ConfigProblems = { unknownAgents: [], lifecycle: [], skipped: [] };
+  const saved = (read: () => any) => { try { return read(); } catch { return {}; } };
+  const mine = saved(() => mySettings(home));
+  // From this home's file, not from what this process runs: the check also reads a change that's only proposed.
+  const added = readAddedAgents(mine);
+  const known = [...agentNames, ...added.agents.map((a) => a.name)];
+  const isKnown = (agent: string) => known.includes(agent);
   const named = (file: string, role: string, raw: unknown) => {
-    if (raw === undefined || raw === null || isAgent(raw)) return;
+    if (raw === undefined || raw === null || (typeof raw === "string" && isKnown(raw))) return;
     const agent = typeof raw === "string" ? raw : JSON.stringify(raw);
-    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Orbit runs ${agentList()}.` });
+    const why = added.skipped.find((s) => s.name === agent)?.message;
+    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Orbit runs ${agentList(known)}.${why ? ` ${FILES.mine}: ${why}` : ""}` });
   };
   const skip = (file: string, message: string) => found.skipped.push({ file, message: `${file}: ${message}` });
   const ruleKeys = (file: string, at: string, raw: unknown) => {
@@ -852,8 +874,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     const steps = (w as any)?.steps;
     if (Array.isArray(steps)) steps.forEach((s: any, i: number) => namedStage(`workflows.${name}.${stepName(s) ?? i + 1}`, s));
   }
-  const saved = (read: () => any) => { try { return read(); } catch { return {}; } };
-  const layers = { workflow: y, team: saved(() => teamSettings(repo)), mine: saved(() => mySettings(home)) };
+  const layers = { workflow: y, team: saved(() => teamSettings(repo)), mine };
   const level = autonomyTable[autonomyOf(layers.team, layers.mine)];
   /** Reports the simple settings one file has wrong. */
   const simple = (layer: Layer, names: SettingName[]) => {
@@ -865,6 +886,11 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   if (maxReviews !== undefined && maxReviews !== null && !positive(maxReviews))
     skip(file, `stages.review.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
   simple("workflow", settingNames.filter((name) => !isHook(name)));
+
+  for (const layer of ["workflow", "team"] as const) {
+    if (!unwritten(layers[layer]?.[ADDED_AGENTS])) skip(FILES[layer], `${ADDED_AGENTS} is skipped. Orbit reads it only from ${FILES.mine}.`);
+  }
+  for (const s of added.skipped) skip(FILES.mine, s.message);
 
   for (const layer of ["team", "mine"] as const) {
     const shown = FILES[layer], c = layers[layer];
@@ -904,7 +930,7 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
         }
       });
     }
-    for (const why of [...readSkills(c).problems, ...readModels(c).problems, ...readPlugins(c).problems]) skip(shown, why);
+    for (const why of [...readSkills(c).problems, ...readModels(c, isKnown).problems, ...readPlugins(c).problems]) skip(shown, why);
   }
   return found;
 }

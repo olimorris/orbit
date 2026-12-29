@@ -199,14 +199,24 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 
 When the check fails, the session starts with its lock alone. When the check passes and the agent then fails, nothing starts it again outside.
 
+**An added agent** is one the user adds in their personal config ([ADR 0072](adr/0072-let-any-acp-agent-review-inside-the-sandbox.md)). It has no lock, and the sandbox is required:
+
+1. **The entry.** `readAddedAgents` in `src/config/added-agents.ts` checks each entry of `addedAgents`, from the personal file only. `loadAddedAgents` in `workflow.ts` gives the good ones to `agents.ts`, whose `spec` turns each into a registry entry. Its guard comes from `addedGuard` in `src/guard/added.ts`: `covers: "reviewer"` and `onlySandbox`.
+2. **To the supervisor.** It reads no config, so the runtime puts the entry in each session's options as `added` (`withDefinition`). That's why a change to one needs only `/reload`.
+3. **The sandbox.** `launch()` runs the same check as above, and a repo in `reposWithoutSandbox` fails it. `onlySandbox` then makes that a `GuardError` and no process starts. `probeAgent` does the same, so doctor and the picker hold it too. `offLimits` in `sandbox.ts` denies the repo, its worktrees and git folder, `.orbit/` and `~/.config/orbit`, whatever folders the entry opens.
+4. **The version.** With no `protocol`, `session.ts` sends `initialize` for v2 and runs the client for the version in the reply.
+5. **Permission requests.** Each is allowed, except a command the command guard refuses. The command is looked for in the input, the title and what the call said earlier.
+6. **What was refused.** `src/guard/refusals.ts` reads the sites from `srt`'s debug lines and the writes from macOS's log. Each session's command holds an ID, so one session's refusals never show in another's. They go in the error, and reach the engine as a `refused` event. The log has `sandbox_refused`.
+
 | Agent | What holds it | Covers |
 | --- | --- | --- |
 | Claude | A PreToolUse hook built from the owned paths | Every role |
 | Codex | Its `mode` option, set from the access | Every role |
 | Antigravity | A hook that allows only file reads and Orbit's own tools. It's in a temp folder outside the worktree, and must refuse one write before the session starts (ADR 0040) | Reviewer |
+| An added agent | The sandbox alone | Reviewer |
 | Gemini | Nothing yet, because no guard has been verified live (docs/findings.md, Gemini T205) | None |
 
-An agent whose entry says `protocol: 1` speaks ACP v1 and `session.ts` runs it through the SDK's v1 client (ADR 0039). `v1Session` there gives it the shape of a v2 session: a v1 prompt's reply ends its turn, so it becomes the idle update, and Orbit adds the `running` and `requires_action` states itself. Nothing past `session.ts` can tell the two apart. Antigravity and Gemini are the v1 agents. `session.ts` runs in the supervisor, so `agents.ts`, `plugins.ts` and everything in `src/guard/` are loaded once: a change to any of them needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`.
+An agent whose entry says `protocol: 1` speaks ACP v1 and `session.ts` runs it through the SDK's v1 client (ADR 0039). `v1Session` there gives it the shape of a v2 session: a v1 prompt's reply ends its turn, so it becomes the idle update, and Orbit adds the `running` and `requires_action` states itself. Nothing past `session.ts` can tell the two apart. In the registry, Antigravity and Gemini are the v1 agents. `session.ts` runs in the supervisor, so `agents.ts`, `plugins.ts` and everything in `src/guard/` are loaded once: a change to any of them needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`.
 
 A packaged adapter has up to three copies: the one on PATH (Orbit's own `node_modules/.bin` counts as bundled), Orbit's own under `~/.config/orbit/adapters/<adapter>/<version>/`, and the bundled one. `package.json` gives each adapter a minimum version with no upper limit, so a new install gets npm's newest one, while a clone gets the one in `bun.lock` (ADR 0065). The ACP SDK is exact, because `session.ts` is written against it. At each session start `agentCommand` runs the highest version (`pickAdapter`, ADR 0064). A PATH copy whose version can't be read never runs, and doctor warns about it. Doctor names the copy that runs, and fails when that's the bundled one and it's older than the minimum.
 
@@ -666,6 +676,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
 | The sandbox around a reviewer | `src/guard/sandbox.ts` |
 | `orbit sandbox setup` and `undo` | `src/commands/sandbox.ts` |
+| Agents the user adds | `src/config/added-agents.ts`, then `src/guard/added.ts` |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |
 | The words around your message or the news in its prompt | `src/orchestrator/prompts.ts` |
 | The orchestrator's saved chat and state files | `src/orchestrator/saved.ts`, `src/orchestrator/files.ts` |

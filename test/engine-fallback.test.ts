@@ -259,3 +259,14 @@ test("a reviewer whose second try fails while Orbit waits to restart is handed o
   expect(h.started).toEqual(["claude", "claude"]);
   expect(h.handed()).toEqual([]);
 });
+
+for (const [when, turn, why] of [
+  ["ends with no verdict", () => {}, "The reviewer claude/opus ended its turn without calling submit_verdict, even after a reminder. The sandbox refused a.com."],
+  ["reports it can't review", block, `It reported it can't review: "The sandbox refused a.com. Its reason: I can't read the diff"`],
+] as const) {
+  test(`a reviewer that ${when} says what the sandbox refused it, before anything that could be cut short`, async () => {
+    const h = await handing({ claude: { turn: (o) => { o.onEvent({ kind: "refused", note: "The sandbox refused a.com." }); return turn(o as never); } } });
+    await h.reach("T1", "done");
+    expect(h.handed()).toEqual([`T1: Review by claude/opus: failed twice, handed to codex: ${why}`]);
+  });
+}

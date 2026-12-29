@@ -38,6 +38,22 @@ If the thread doesn't explain it, run `orbit doctor` to check your setup. `.orbi
 
 **What to do.** Nothing at first: Orbit [tries again](#restarts-and-outside-errors) by itself. If the task then blocks, the printed error is the place to start.
 
+## An added agent and the sandbox
+
+These are about [an agent you added](agents.md#add-another-agent) to `addedAgents`.
+
+> opencode can't start, because only the sandbox holds it and Node.js isn't on PATH, and srt runs on it. Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it.
+
+**Why.** The agent never runs without a working sandbox. It can't run on Linux, in a repo you listed in [`reposWithoutSandbox`](agents.md#turn-it-off-for-a-repo), or when [the sandbox is off](#the-sandbox-is-off) for another reason. The review goes to its `fallback`, or the task blocks when there's none.
+
+**What to do.** Do what the message says, run `orbit doctor --all`, then retry. On Linux, or in a listed repo, use another reviewer.
+
+> The sandbox refused api.example.com (`allowedSites`), and a write to ~/.local/share/my-agent (`writableFolders`). If my-agent needs that, set the key in brackets in its `addedAgents` entry in ~/.config/orbit/config.json, then /reload.
+
+**Why.** The agent failed, and the sandbox had stopped it doing something. That may not be the cause: an agent can try a site it doesn't need.
+
+**What to do.** Add the site or folder if the agent needs it, run `/reload`, then retry. See [Find its sites and folders](agents.md#find-its-sites-and-folders).
+
 ## Restarts and outside errors
 
 ### An error Orbit tries again
@@ -84,7 +100,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 > Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
-**Why.** The [sandbox around reviewers](agents.md#sandbox-for-reviewers) can't run on this Mac. `srt` is the program that makes it. Reviews carry on with each agent's own guard, so a script in the repo that a reviewer sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
+**Why.** The [sandbox around reviewers](agents.md#sandbox-for-reviewers) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that a reviewer sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
 **What to do.** It depends on what the message names:
 
@@ -131,7 +147,7 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 
 **Why.** Orbit won't guess at a setting that decides who runs, what merges or what you spend. It prints every problem of this kind and exits. These stop it:
 
-- an agent name Orbit doesn't know, in any role
+- an agent name Orbit doesn't know, in any role. That includes [one you added](agents.md#add-another-agent) whose entry was [skipped](#config-entries-orbit-skips)
 - a `lifecycle:`, `lifecycles:` or `workflows:` block that breaks a rule, or `lifecycle:` or `lifecycles:` next to `stages:` or `merge:`
 - a `useBriefForSmallTasks` under `stages.spec` that isn't `true` or `false`
 - a bad `commits`, `proof`, `autonomy` or `budget`
@@ -155,6 +171,7 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 
 | Bad entry | What Orbit uses |
 | --- | --- |
+| An entry in `addedAgents` | The rest of the list. If a role names the skipped agent, Orbit won't launch |
 | `hooks.taskDone`, `hooks.taskBlocked`, `hooks.worktreeSetup` | No hook |
 | `hooks.postMerge` | The built-in one |
 | `maxReviews` on a review stage, `done.checkRetries` | The default |

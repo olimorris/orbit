@@ -137,6 +137,8 @@ test("the policy and the temp folder go once the process has exited, and closing
   const pidFile = join(temp("orbit-pid-"), "pid");
   const r = await review("claude", { command: ["sh", "-c", 'echo "$$ $TMPDIR" > "$0"; exec bun "$1"', pidFile, fakes.claude[1]!] });
   const session = await r.start();
+  // First, so that a check that failed says why. Without the sandbox there's no policy to look at.
+  expect((await r.started()).sandbox).toEqual({ on: true });
   const [pid, tmp] = readFileSync(pidFile, "utf8").trim().split(" ");
   // The agent's TMPDIR is the session's own, and the policy is beside it, where the agent can't write.
   expect(r.policy().filesystem.allowWrite[0]).toBe(tmp);

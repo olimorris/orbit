@@ -11,6 +11,7 @@ Orbit never signs you in. It uses the login each agent already has:
 | Claude Code | `claude` | Any role | Run `claude` and log in, or set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` |
 | Codex | `codex` | Any role | Run `codex login`, or set `CODEX_API_KEY` |
 | Antigravity | `antigravity` | [Reviewer only](#antigravity) | Run `agy` and log in |
+| Another ACP agent | The name you give it | [Reviewer only](#add-another-agent), on a Mac | Its own |
 
 Run `orbit doctor` to check that each agent you use is installed and logged in, and can run the roles you gave it. For Codex it accepts `CODEX_API_KEY`, `OPENAI_API_KEY` or an `auth.json`, which it looks for in `CODEX_HOME` when that's set, else in `~/.codex`.
 
@@ -28,7 +29,7 @@ Orbit runs the newest copy it has: the one on your PATH, its own, or the one it 
 
 To give one role its own agent, set `agent` on its [stage](lifecycles.md#stages), or on `orchestrator` or `helper` in [`config.json`](configuration.md#settings). `model` and `effort` go beside it. Without a `model`, the agent uses its own default. Two reviewers on the same agent and model show as `claude` and `claude#2`.
 
-Orbit won't launch when a role names an agent it doesn't know. It says which file, role and name.
+Orbit won't launch when a role names an agent it doesn't know. It says which file, role and name, and lists the agents it does know, with the ones you added.
 
 ## Antigravity
 
@@ -62,7 +63,7 @@ It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orb
 
 To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why. On Linux it says whether the machine is ready.
 
-If it can't run, reviews carry on with each agent's own guard. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
+If it can't run, Claude and Antigravity carry on with their own guard, and [an agent you added](#add-another-agent) doesn't start. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
 
 ### Turn it off for a repo
 
@@ -72,7 +73,7 @@ If it breaks something in one repo, list that repo in your personal `config.json
 { "reposWithoutSandbox": ["~/Code/legacy-app"] }
 ```
 
-Reviewers there have only their own guard. A repo's own files can't turn it off.
+Claude and Antigravity reviewers there have only their own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none. A repo's own files can't turn it off.
 
 ### What may not work inside it
 
@@ -81,6 +82,76 @@ Reviewers there have only their own guard. A repo's own files can't turn it off.
 - **Screenshots.** A reviewer can't open the ones a worker handed in, because they're kept in `.orbit/`.
 
 A reviewer that fails inside the sandbox isn't tried again outside it. It counts as a [failed review](#review-fallback), and the error says it was in the sandbox.
+
+## Add another agent
+
+Any agent that speaks [ACP](https://agentclientprotocol.com) can review, once you add it to your personal config. It can't have any other role. Orbit doesn't know how to hold it, so it runs only [inside the sandbox](#sandbox-for-reviewers). That comes with Orbit, and works on a Mac.
+
+This adds [OpenCode](https://opencode.ai), using a Claude model from Anthropic:
+
+1. Install the agent and log in to it. Run it once by itself to check that it works.
+2. Add the agent to `~/.config/orbit/config.json`:
+
+   ```json
+   {
+     "addedAgents": [
+       {
+         "name": "opencode",
+         "command": ["env", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "opencode", "acp"],
+         "allowedSites": ["api.anthropic.com", "models.opencode.ai"],
+         "writableFolders": ["~/.local/share/opencode", "~/.local/state/opencode", "~/.cache/opencode"],
+         "allowLocalPorts": true
+       }
+     ]
+   }
+   ```
+
+3. Run `orbit doctor --all`. It starts the agent in the sandbox, and names a site or folder it was refused.
+4. If Orbit is open, run `/reload`. Then name the agent on a review stage in `.orbit/workflow.yaml`, with a `fallback`:
+
+   ```yaml
+   stages:
+     review:
+       reviewers:
+         - agent: opencode
+           model: anthropic/claude-haiku-5-5
+       fallback:
+         agent: claude
+   ```
+
+You can also pick it for a task's reviewer with [`/model`](tasks-and-threads.md#changing-the-model-for-a-task), when it offers a choice of models.
+
+It can't be limited to a list of skills. As with Antigravity, a [`skills`](skills-and-tools.md#skills) entry that reaches reviewers stops it starting.
+
+**Everyone who shares a `workflow.yaml` that names the agent must add it too.** Without it, Orbit won't launch for them. The same key in the repo's own config does nothing, so that a repo you clone can't run a command of its own.
+
+### What an entry takes
+
+| Key | What it does |
+| --- | --- |
+| `name` | What `agent:` calls it. It can't be the name of an agent Orbit already runs |
+| `command` | The program that starts its ACP server, then its arguments. The program is a name on your PATH, or a path that starts with `/` or `~/` |
+| `allowedSites` | The sites it can reach, such as `api.example.com`, or `*.example.com` for every site under one. It can reach no others |
+| `writableFolders` | Folders it can write, each starting with `/` or `~/`. Without any, it can write only a temp folder that goes when it stops |
+| `allowLocalPorts` | `true` lets it run a server of its own on your machine. It opens every local port, so the agent can also reach a database or dev server you have running |
+| `allowSystemCertificateCheck` | `true` lets it ask macOS whether a site's certificate is good. The sandbox's makers warn that this opens a way to send data past `allowedSites` |
+
+Only `name` and `command` are required. Leave both switches off until the agent fails without them.
+
+To set an environment variable, start `command` with `env`, as above. Orbit finds the ACP version and the effort setting by itself.
+
+### Find its sites and folders
+
+Start with the site its model is on, and no folders. Run `orbit doctor --all`, add what it names, and run it again until the agent passes. Then run a review. If that fails, the reason in the task's thread names what was refused in the same way.
+
+- **Add only what it needs.** An agent can work without everything it tries. Leave out a site that's only for telemetry. OpenCode asks for the certificate check, so doctor can warn about `allowSystemCertificateCheck`, but it reviews without it.
+- **Open the narrowest folder.** One that holds the agent's settings, plugins or hooks lets a hostile repo change what the agent runs later, outside the sandbox. Never open `~`.
+- **Some folders stay shut,** even when you open one that holds them: the repo, its worktrees, `.orbit/` and `~/.config/orbit`.
+- **Doctor names nothing** when neither macOS nor the sandbox reported a refusal. Run the agent's command by hand to see what it says.
+
+### What it can read
+
+It can read most of your disk, as Claude and Antigravity can in the sandbox. That includes your keys and other projects. The one place it can't read is the repo's `.orbit/`, apart from the task's worktree. It could send what it reads to a site you allowed, so add only an agent and sites you trust. [How it works](how-it-works.md#the-sandbox-around-reviewers) says what else gets past.
 
 ## Review fallback
 
@@ -91,12 +162,13 @@ The fallback takes over when a reviewer:
 - hits its [usage limit](#usage-limits)
 - fails twice: it ends with no verdict or an error, says it can't review, or can't start
 - fails its guard check, which only Antigravity has
+- is [an agent you added](#add-another-agent) and the sandbox doesn't work
 
 A network or agent error at the start is [tried again](troubleshooting.md#restarts-and-outside-errors) first.
 
 The fallback does the full review in a new session, and its verdict counts as that reviewer's. The thread says so, such as `Review by claude/opus: failed twice, handed to codex: <reason>`. It gets two tries. If it fails too, the task blocks and says what went wrong with each agent.
 
-After two failed tries or a failed guard check, the task's later reviews stay on the fallback. The reviewer comes back when Orbit restarts, the task blocks, or you pick it a new model with [`/model`](tasks-and-threads.md#changing-the-model-for-a-task).
+After two failed tries, a failed guard check or a sandbox that doesn't work, the task's later reviews stay on the fallback. The reviewer comes back when Orbit restarts, the task blocks, or you pick it a new model with [`/model`](tasks-and-threads.md#changing-the-model-for-a-task).
 
 The fallback can be one of the stage's own reviewers. It then judges twice, in separate sessions, and you lose the second opinion.
 

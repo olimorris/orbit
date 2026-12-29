@@ -7,12 +7,13 @@ import { parse } from "yaml";
 import { MAX_SOCKET, serveFiles } from "../reload.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
-import { agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
-import { checkAgent, sandboxLine, type Capability, type Exec } from "../acp/capability.ts";
+import { agentKinds, agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
+import { checkAgent, heldLine, sandboxLine, type Capability, type Exec } from "../acp/capability.ts";
 import { linuxReady } from "./sandbox.ts";
 import { checkPlugins } from "../acp/plugins.ts";
+import { checkSandbox } from "../guard/sandbox.ts";
 import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
-import { checkConfig, isAgent, instructionSkills, loadSettings, loadWorkflow, modelSkills, pluginSkillRefusal, pluginsFor, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
+import { checkConfig, isAgent, instructionSkills, loadAddedAgents, loadSettings, loadWorkflow, modelSkills, pluginSkillRefusal, pluginsFor, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
 import { isListed } from "../config/without-sandbox.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
@@ -91,6 +92,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   add(gh.ok, "gh", gh.ok ? "Logged in, so Orbit can open PRs." : "Not logged in or not installed. Run `gh auth login` so Orbit can open PRs.");
 
   group = "Agents";
+  loadAddedAgents(home);
   // A config that doesn't read is reported under Config below.
   let roles: Role[] = [];
   let orchestrator: Settings["orchestrator"] | undefined;
@@ -120,17 +122,37 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   try { parse(yaml, (key, value) => { if (key === "agent") written.add(value); return value; }); } catch {}
   const used = (kind: AgentKind) => (roles.length ? roles.some((r) => r.ref.agent === kind) : kind === DEFAULT_AGENT) || written.has(kind);
   const capabilities = new Map<AgentKind, Capability>();
-  // An adapter bundled with Orbit is always checked. An agent started from PATH only when a role uses it.
-  for (const kind of agentNames.filter((k) => used(k) || spec(k).package)) {
+  // Each agent is started once, however many lines need what it offers.
+  const probes = new Map<AgentKind, Promise<Probed | OfferedOption[] | Error>>();
+  const started = (kind: AgentKind) => {
+    if (!probe) return undefined;
+    if (!probes.has(kind)) probes.set(kind, probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e)))));
+    return probes.get(kind);
+  };
+  const onlySandbox = (k: AgentKind) => !!spec(k).guard.onlySandbox;
+  // An adapter bundled with Orbit is always checked, and so is an agent the user added. Another started from PATH only when a role uses it.
+  const withoutSandbox = isListed(repo, reposWithoutSandbox, home);
+  const sandboxed = agentKinds().some(onlySandbox) ? await checkSandbox(process.env, withoutSandbox) : undefined;
+  /** Agents already reported as unable to start, so their roles don't say it again. */
+  const down = new Set<AgentKind>();
+  for (const kind of agentKinds().filter((k) => used(k) || spec(k).package || onlySandbox(k))) {
     const cap = await checkAgent(kind, { exec, repo, used: used(kind), root, home });
     capabilities.set(kind, cap);
     for (const l of cap.lines) add(l.ok, l.label, l.detail, l.fix);
+    if (!onlySandbox(kind) || !sandboxed) continue;
+    // With no program there's nothing to start.
+    const found = cap.lines.every((l) => l.ok === true);
+    if (!found) { down.add(kind); continue; }
+    const got = sandboxed.works ? await started(kind) : undefined;
+    const line = heldLine(kind, used(kind), sandboxed, got);
+    if (!sandboxed.works || got instanceof Error) down.add(kind);
+    add(line.ok, line.label, line.detail, line.fix);
   }
 
   // Each role's agent, model and effort, and whether the agent offers what the role needs: what its guard needs, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
-  const sandbox = await sandboxLine(reviewerAgents(roles), isListed(repo, reposWithoutSandbox, home), linuxReady);
+  const sandbox = await sandboxLine(reviewerAgents(roles), withoutSandbox, linuxReady, sandboxed);
   if (sandbox) add(sandbox.ok, sandbox.label, sandbox.detail, sandbox.fix);
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();
@@ -141,7 +163,8 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     // The slash commands each agent advertised, when the probe says.
     const commands = new Map<AgentKind, string[]>();
     if (probe) for (const kind of new Set(roles.map((r) => r.ref.agent))) {
-      const got = await probe(kind).catch((e) => (e instanceof Error ? e : new Error(String(e))));
+      if (down.has(kind)) continue;
+      const got = (await started(kind))!;
       if (got instanceof Error || Array.isArray(got)) found.set(kind, got);
       else { found.set(kind, got.options); images.set(kind, got.images); if (got.mcp) mcp.set(kind, got.mcp); if (got.commands) commands.set(kind, got.commands); }
     }
@@ -154,7 +177,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
       // An agent whose guard rules the role out can't run it, whatever a probe finds.
       const { refused } = cap.role({ access, reviewer });
       if (refused) { add(false, label, shown, refused); continue; }
-      if (!probe) continue;
+      if (!probe || down.has(ref.agent)) continue;
       if (offered instanceof Error) { add("warn", label, `${shown} · couldn't start ${ref.agent} to check it`, offered.message.split("\n")[0]); continue; }
       const { problems, kept } = cap.role({ access, reviewer, model: ref.model, effort: ref.effort }, offered);
       add(!problems.length, label, problems.length ? shown : `${ref.agent} starts and offers what the role needs · ${access === "read-only" ? "read-only" : "edits its worktree"}, kept by ${kept}`, problems.join(" ") || undefined);
@@ -261,7 +284,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
   else if (!problems.lifecycle.length && !problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow")) add(true, "Workflow", ".orbit/workflow.yaml");
   for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Orbit won't launch until this is fixed.");
-  for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `${agentList()} can do any job. Not ${p.agent}.`);
+  for (const p of problems.unknownAgents) add(false, labelOf(p.file), p.message, `${agentList(agentNames)} can do any job. Not ${p.agent}. Another ACP agent can review once it's in \`addedAgents\` in ~/.config/orbit/config.json.`);
   for (const p of problems.skipped) add("warn", labelOf(p.file), p.message);
   const cfg = Bun.file(join(repo, ".orbit/config.json"));
   if (await cfg.exists()) {

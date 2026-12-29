@@ -24,8 +24,14 @@ export type Guard = {
   lock?(session?: { owned: string[]; role: Role }): Lock;
   /** What it needs to work inside the sandbox (src/guard/sandbox.ts). An agent without this is never sandboxed. */
   sandbox?: SandboxNeeds;
-  /** Doctor's login check. It never signs in or sends a prompt. */
-  login(on: { exec: Exec; repo: string }): Promise<Login>;
+  /**
+   * The sandbox is all that holds it. It never starts outside one, for a session or a probe. Inside it, Orbit allows what it
+   * asks permission for, apart from the forbidden commands: the sandbox stops the writes, and Orbit can't know how the
+   * agent words a request.
+   */
+  onlySandbox?: true;
+  /** Doctor's login check. It never signs in or sends a prompt. None: Orbit doesn't know how the agent logs in. */
+  login?(on: { exec: Exec; repo: string }): Promise<Login>;
 };
 
 /** What locks one process. */
@@ -63,6 +69,13 @@ export type SandboxNeeds = {
    * first, when the agent may write only the files in it.
    */
   writes?(session: { cwd: string; /** The session it resumes. */ resume?: string }): { allow: string[]; deny?: string[]; make?: string };
+  /**
+   * Folders it may write in every session and probe, in full, that the user picked. They can hold the repo or Orbit's own
+   * files, so the policy shuts those again.
+   */
+  folders?: string[];
+  /** Where the user opens more, for the message that names what was refused. None: what it needs is fixed. */
+  widenIn?: string;
   /** It can't check a site's certificate without macOS's trust service. This opens a way to leak data. */
   weakerNetwork?: boolean;
   /** It runs a server of its own on localhost. This opens every port there. */

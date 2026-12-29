@@ -24,12 +24,12 @@ function script(path: string, text: string) {
 /**
  * Puts Orbit on a machine of this kind for one test: its own folder, with the fake srt or none, and a node of this version
  * on PATH, or none. Every other test is on Linux, with none of it (test/no-npm.ts). layout: where Orbit is, a clone or an
- * npm install.
+ * npm install. reported: what macOS's log says the sandbox refused, whichever session asks.
  */
-export function onMachine(platform: "darwin" | "linux", srt?: "installed", { node = "26.13.1", layout = "clone" }: { node?: string | null; layout?: "clone" | "npm" } = {}) {
+export function onMachine(platform: "darwin" | "linux", srt?: "installed", { node = "26.13.1", layout = "clone", reported = [] }: { node?: string | null; layout?: "clone" | "npm"; reported?: string[] } = {}) {
   const before = { ...machine };
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-srt-")));
-  onTestFinished(() => { delete machine.path; delete machine.root; Object.assign(machine, before); rmSync(dir, { recursive: true, force: true }); });
+  onTestFinished(() => { delete machine.path; delete machine.root; delete machine.log; Object.assign(machine, before); rmSync(dir, { recursive: true, force: true }); });
   const bin = join(dir, "bin"), root = layout === "npm" ? join(dir, "g/node_modules/@olimorris/orbit") : join(dir, "orbit");
   const modules = layout === "npm" ? join(dir, "g/node_modules") : join(root, "node_modules");
   mkdirSync(root, { recursive: true });
@@ -39,6 +39,9 @@ export function onMachine(platform: "darwin" | "linux", srt?: "installed", { nod
   script(join(bin, "srt"), `touch '${join(dir, "wrong-srt-ran")}'`);
   if (node) script(join(bin, "node"), `[ "$1" = -p ] && { echo '["${node}","${join(bin, "node")}"]'; exit; }\nexec '${process.execPath}' "$@"`);
   if (srt) fakeSrt(modules);
-  Object.assign(machine, { platform, path: bin, root });
+  writeFileSync(join(dir, "reported"), ["Filtering the log data", ...reported.map((eventMessage) => JSON.stringify({ eventMessage }))].map((l) => l + "\n").join(""));
+  const log = join(dir, "log");
+  script(log, `cat '${join(dir, "reported")}'\nexec sleep 60`);
+  Object.assign(machine, { platform, path: bin, root, log });
   return { dir, bin, root, modules };
 }

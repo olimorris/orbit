@@ -352,3 +352,22 @@ test("the demo opens a task's picker with sample agents, and refuses to apply a 
   await demo.changeModelCommand(demo.model.state.tasks.find((x) => x.status === "done")!.id);
   expect(demo.model.state.modelPicker).toBeUndefined();
 });
+
+test("an agent the user added is in a task's picker, for its reviewer and not its worker", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-pick-"));
+  await $`git init -q -b main`.cwd(dir);
+  await Bun.write(join(dir, ".config/orbit/config.json"), JSON.stringify({ addedAgents: [{ name: "my-agent", command: ["my-agent"] }] }));
+  const offered: Probed = { images: false, options: [{ id: "model", category: "model", current: "m1", values: ["m1"] }, { id: "think", category: "thought_level", current: "low", values: ["low", "high"] }] };
+  const t = await setup({ dir, probe: async (k) => { if (k === "my-agent") return offered; throw new Error("not logged in"); } });
+  await new TaskStore(dir).save(task());
+  await t.rt.changeModelCommand("T1");
+  const { seats } = t.plain(t.picker()).task!;
+  expect(seats[0]!.own["my-agent"]).toMatchObject({ state: "unavailable", reason: expect.stringContaining("my-agent can only review.") });
+  expect(seats[1]!.own["my-agent"]).toBeUndefined();
+  await t.until(() => t.group("my-agent").state === "ready");
+  expect(t.group("my-agent")).toMatchObject({ label: "my-agent", models: [{ value: "m1" }], efforts: [{ value: "low" }, { value: "high" }], effort: "low" });
+  await t.rt.pickModel({ agent: "my-agent", model: "m1", effort: "high", seat: { task: "T1", key: seats[1]!.key } } as Parameters<typeof t.rt.pickModel>[0]);
+  expect(new TaskStore(dir).models("T1").picks?.[seats[1]!.key]).toEqual({ agent: "my-agent", model: "m1", effort: "high" });
+  // Nothing about it is in the options of an agent Orbit knows.
+  expect(t.orchestrator.started.every((o) => !("added" in o))).toBe(true);
+});

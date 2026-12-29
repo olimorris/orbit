@@ -9,7 +9,7 @@ import { BOT_FILE, parseBotRecord } from "../merge/bot.ts";
 import { parseWaivers } from "./spec.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
-import { AGENTS } from "../acp/agents.ts";
+import { agentLabel } from "../acp/agents.ts";
 import { addTokens, type GateEvidence, type Limited, type StageTokens, type Task, type TaskStore, type Tokens } from "./store.ts";
 
 /** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
@@ -86,7 +86,7 @@ export const DECIDES = `This one comes to you first, and you decide it for the u
 export function limitedNote({ agent, until }: Limited, now = Date.now()): string {
   const at = new Date(until);
   const day = at.toDateString() === new Date(now).toDateString() ? "" : at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + " ";
-  return `${AGENTS[agent].label} is out of quota until ${day}${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  return `${agentLabel(agent)} is out of quota until ${day}${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /** Whether a queued task needs no worker slot: it waits only for a usage limit, not for the tasks it builds on or for paths. */

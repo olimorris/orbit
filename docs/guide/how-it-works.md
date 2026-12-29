@@ -36,6 +36,7 @@ What holds an agent depends on which one it is:
 | Claude | A hook refuses an edit outside the owned paths when Claude uses its edit tools. In a read-only role it refuses every edit. Shell commands are checked against a forbidden list | A script can write elsewhere on your machine, or push, without Orbit seeing it |
 | Codex | Codex's own sandbox mode, set by Orbit: `workspace-write` for a worker, `read-only` for any other role. There's no hook | Nothing holds a worker to its owned paths while it works. Parts of this [haven't been checked live](../findings.md#codex-acp) |
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
+| [One you added](agents.md#add-another-agent) | It can only review. The sandbox holds it and nothing else does, so it never starts without one. Commands it asks to run are checked against the forbidden list | Everything the sandbox [doesn't stop](#the-sandbox-around-reviewers) |
 
 On a Mac, Claude and Antigravity reviewers have [a sandbox](#the-sandbox-around-reviewers) as well. On Linux, the table is all there is.
 
@@ -56,22 +57,25 @@ On a Mac, Claude and Antigravity reviewers have [a sandbox](#the-sandbox-around-
 
 On a Mac, Claude and Antigravity reviewers run inside a [sandbox that comes with Orbit](agents.md#sandbox-for-reviewers). It's on top of the guard, and it covers everything the reviewer starts, such as a hook or a script in the repo. No other role has it, and nothing has it on Linux.
 
-On Linux, [`orbit sandbox setup`](commands.md#sandbox) installs what the sandbox needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on. Reviewers there have their guard alone until a real agent has been tested in it.
+On Linux, [`orbit sandbox setup`](commands.md#sandbox) installs what the sandbox needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on. Claude and Antigravity have their guard alone there, and an agent you added doesn't start, until a real agent has been tested in it.
 
-If it can't run, or you've turned it off for the repo, a reviewer has its guard alone.
+If it can't run, or you've turned it off for the repo, Claude and Antigravity have their guard alone. An agent you added doesn't start.
+
+An agent you added always runs inside it, with the sites and folders you opened.
 
 **It stops a reviewer:**
 
 - changing anything in the repo or its worktree
-- writing anywhere else, except a temp folder of its own and where its session is saved
+- writing anywhere else, except a temp folder of its own and where its session is saved. An agent you added can write in its `writableFolders` instead, but never in the repo, `.orbit/` or `~/.config/orbit`
 - reading `.orbit/`, apart from the task's worktree
-- reaching any site but its model's and its login's
+- reaching any site but its model's and its login's, or an added agent's `allowedSites`
 
 **It doesn't stop a reviewer:**
 
 - reading the rest of your disk, and sending what it finds to a site it's allowed
 - reading and adding to the repo's knowledge notes, through Orbit's port
 - in Antigravity's case, reaching every port on your machine, such as a local database, and changing its other saved conversations
+- in an added agent's case, reaching those ports with `allowLocalPorts`, and changing settings or code in a folder you opened, which can run later with no sandbox
 
 ## What no lifecycle can turn off
 

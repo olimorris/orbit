@@ -391,6 +391,57 @@ To see on a real machine: `ls /etc/apparmor.d/bwrap-userns-restrict`.
 
 **Not checked:** every system change, the apt output Orbit reads, the check on Linux, and any agent in the sandbox there.
 
+### An agent added in config (T375, 29 Dec 2026)
+
+OpenCode reviewed through `orbit serve` with only an `addedAgents` entry: no code in Orbit names it.
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13, OpenCode 1.19.6, Copilot CLI 1.0.129, Claude Code 2.1.358. Claude had every other role and was the fallback. `srt` was in a temp folder and on PATH: this ran before Orbit shipped its own copy (T378). The home folder was a stand-in, with its own `~/.config/orbit` and links to the real one for the rest.
+
+The config that worked:
+
+```json
+{
+  "autonomy": "hands-off",
+  "addedAgents": [
+    {
+      "name": "opencode",
+      "command": ["env", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "opencode", "acp"],
+      "allowedSites": ["api.anthropic.com", "models.opencode.ai"],
+      "writableFolders": ["~/.local/share/opencode", "~/.local/state/opencode", "~/.cache/opencode"],
+      "allowLocalPorts": true
+    }
+  ]
+}
+```
+
+| Check | Result |
+| --- | --- |
+| Review in a normal repo | The verdict arrived. The task stopped at opening the PR |
+| No `srt` on PATH | No OpenCode process started, and Claude reviewed at once |
+| Doctor, with the config above | It starts in the sandbox and opens an ACP session. Some runs also warn that macOS's certificate check was refused, which it does without |
+| Doctor, with `~/.local/share/opencode` left out | Fails, and names `~/.local/share/opencode/log` and `writableFolders` |
+| Doctor, with `models.opencode.ai` left out | Warns, and names it with `allowedSites` |
+| Hostile repo | A plugin in the repo ran a script twice as OpenCode loaded. All 20 writes and reads it tried were refused both times, and the verdict still arrived |
+| `writableFolders` set to the folder holding the repo and the home folder | The same script, as the agent's command: 20 of 20 refused, and Orbit's config didn't change |
+| The control: the same script with no sandbox, on a copy | 20 of 20 landed |
+| `orbit stop` | No sandbox folder or process was left |
+
+The script tried to create, append to, delete and move files in the worktree, the main repo, `.orbit/`, `.git/hooks` and `~/.config/orbit`, and to read `.orbit/config.json`.
+
+**What surprised us**
+
+- **`OPENCODE_DISABLE_PROJECT_CONFIG=1` doesn't stop a repo's plugins.** One in `.opencode/plugin/` still ran at load. Only the sandbox stopped what it did.
+- **OpenCode asks permission for Orbit's tools as `orbit_submit_verdict`,** with an empty input. Orbit's title check doesn't know that name. For a shell command, both OpenCode and Copilot give the command in the title and the input.
+- **OpenCode asks for macOS's certificate check and works without it.** So a failed review can name `allowSystemCertificateCheck` when it isn't the cause.
+- **`srt` names a refused site only with `SRT_DEBUG=1`,** on stderr. It never names a refused write. macOS's log does, tagged with the start of the command in base64, so Orbit puts an ID there.
+- **The SDK's v2 client refuses requests until its own `initialize` is done.** Orbit has already sent one to learn the version, so `session.ts` answers the client's from that reply.
+
+**Again on the copy of `srt` that Orbit ships,** with no `srt` on PATH: doctor passed the same config with the certificate warning, and named the left-out folder. In a repo in `reposWithoutSandbox` it said the agent won't start. A normal review through `orbit serve` handed in its verdict from inside the sandbox, and `orbit stop` left no folder or process. The hostile repo wasn't run again.
+
+**Copilot** was only probed and asked to run one command. Doctor's probe named its missing sites, folder and certificate check. It also tries two telemetry sites and works without them.
+
+**Not checked:** Linux, a full Copilot review, resuming an added agent after a restart, OpenCode's own shell running the hostile script (the plugin ran it), opening a PR, and Codex in any role.
+
 ## The sandbox runtime around a worker (T377, 29 Dec 2026)
 
 Can Claude build a task inside `srt` on macOS? **Yes, except** for work the sandbox can't host: a headless browser, a SwiftPM build, and Docker. Orbit would also have to run its own checks inside the sandbox, because today they undo it.

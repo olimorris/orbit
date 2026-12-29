@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AGENTS, isAgent, roleRefusal, spec } from "../acp/agents.ts";
+import { agentKinds, agentLabel, effortOption, isAgent, roleRefusal, spec } from "../acp/agents.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
 import { filtersSkills, isChecksCall, liveModelName, loadsPlugins, skillFolders, skillProblem, toolCallWaitMs, type AgentEvent, type AgentKind, type AgentSession, type Image, type OfferedOption, type SessionOptions } from "../acp/session.ts";
 import { RepeatWatch, type Repeat } from "./repeats.ts";
@@ -149,7 +149,7 @@ const adrRule = (role: keyof typeof ADR_RULES, dir?: string) =>
   dir ? `This repo keeps its ADRs in \`${dir}\`. Read the ADRs that bear on the task before you go against one. ${ADR_RULES[role](dir)}` : undefined;
 
 /** A session Orbit prompts for a stage. watch is set for a read-only one: Orbit checks afterwards that it left cwd alone. checkout marks the user's own, where nothing is put back. */
-type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Orbit refused this turn, such as a command in a read-only session. */ denied?: string[] };
+type Seat = { session: AgentSession; grant: Grant; text: string; /** Where this turn sits in its step, saved with it. */ flow?: TurnRecord["flow"]; /** A turn from before a reload, taken in place of the next prompt. */ join?: Join; watch?: { cwd: string; checkout?: boolean }; /** What Orbit refused this turn, such as a command in a read-only session. */ denied?: string[]; /** What the sandbox refused its session so far, and how to allow it. */ refused?: string };
 /** deliver: a message the user sends the worker during the turn goes in a prompt after it, and the turn's hand-in is set aside. unchanged: says whether the turn changed no files, which then owes no hand-in. carries: the prompt holds the task's owed job, so the saved one is cleared as it goes out. */
 type HandoffOptions = { deliver?: boolean; unchanged?: () => Promise<boolean>; carries?: boolean };
 /** A turn from before a reload. unsent: its prompt never went out, so it goes now. Otherwise run waits for its end. */
@@ -206,7 +206,6 @@ export type OpenAgent = { key: string; name: string; who: string; now: AgentRef;
 /** Of what several reviewers wait for, the one that comes last: the review needs every reviewer. */
 const lastDue = (waits: Limited[]): Limited | undefined => waits.toSorted((a, b) => b.until - a.until)[0];
 const modelOption = (options?: OfferedOption[]) => options?.find((o) => o.id === "model") ?? options?.find((o) => o.category === "model");
-const effortOption = (agent: AgentKind, options?: OfferedOption[]) => options?.find((o) => o.id === AGENTS[agent].effortId);
 
 /** Why this agent's guard rules out a role, or undefined when it covers it. */
 export function guardRefusal(kind: AgentKind, role: "implement" | "review" | "orchestrator" | "helper"): string | undefined {
@@ -674,7 +673,7 @@ export class Engine {
       if (isPluginSkill(name)) {
         for (const role of roles) {
           const cant = this.agentsFor(role, stages).find((kind) => !loadsPlugins(kind));
-          const why = (await pluginSkillRefusal([name], role, this.pluginRules(), this.repo, this.pluginExec))?.why ?? (cant && `it comes from a plugin, and ${AGENTS[cant].label} can't load Claude Code plugins`);
+          const why = (await pluginSkillRefusal([name], role, this.pluginRules(), this.repo, this.pluginExec))?.why ?? (cant && `it comes from a plugin, and ${agentLabel(cant)} can't load Claude Code plugins`);
           if (why) throw new Error(`The skill "${name}" can't be given to the ${role}: ${why}. No task was created. Ask the user to change that, or create the task without it.`);
         }
         continue;
@@ -2063,7 +2062,7 @@ export class Engine {
   }
 
   private reviewEvents(id: string, stage: string, seat: Seat): (e: AgentEvent) => void {
-    return (e) => { if (e.kind === "text") seat.text += e.text; if (e.kind === "denied") (seat.denied ??= []).push(e.title); this.count(id, stage, e); };
+    return (e) => { if (e.kind === "text") seat.text += e.text; if (e.kind === "denied") (seat.denied ??= []).push(e.title); if (e.kind === "refused") seat.refused = e.note; this.count(id, stage, e); };
   }
 
   private stepEvents(task: Task, name: string, w: Seat): (e: AgentEvent) => void {
@@ -2297,7 +2296,7 @@ export class Engine {
     const ref = this.reviewerOf(id, seat)?.runs() ?? (last?.stage === seat.stage.name ? last : picks?.[seat.key] ?? seat.ref);
     const options = this.sessionOf(id, seat)?.options;
     const model = modelOption(options)?.current ?? ref.model;
-    const effort = effortOption(ref.agent, options)?.current ?? ref.effort;
+    const effort = (isAgent(ref.agent) ? effortOption(spec(ref.agent), options)?.current : undefined) ?? ref.effort;
     return { agent: ref.agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
   }
 
@@ -2310,14 +2309,14 @@ export class Engine {
     const models = this.modelRules();
     const plugins = pluginsFor(this.pluginRules(), SKILL_ROLE[seat.role]);
     const out: Partial<Record<AgentKind, string>> = {};
-    for (const kind of Object.keys(AGENTS) as AgentKind[]) {
+    for (const kind of agentKinds()) {
       let why = guardRefusal(kind, seat.role);
       if (!why && !filtersSkills(kind)) {
         const bundled = modelSkills(models, { agent: kind, model });
-        if (skills.length) why = `${AGENTS[kind].label} can't be kept to the skills this role is given: ${skills.join(", ")}.`;
-        else if (bundled.length) why = `${AGENTS[kind].label} can't be kept to the skills \`modelSkills\` in config.json gives ${model}: ${bundled.join(", ")}.`;
+        if (skills.length) why = `${agentLabel(kind)} can't be kept to the skills this role is given: ${skills.join(", ")}.`;
+        else if (bundled.length) why = `${agentLabel(kind)} can't be kept to the skills \`modelSkills\` in config.json gives ${model}: ${bundled.join(", ")}.`;
       }
-      if (!why && plugins.length && !loadsPlugins(kind)) why = `${AGENTS[kind].label} can't load the Claude Code plugins this role has on: ${plugins.join(", ")}.`;
+      if (!why && plugins.length && !loadsPlugins(kind)) why = `${agentLabel(kind)} can't load the Claude Code plugins this role has on: ${plugins.join(", ")}.`;
       if (why) out[kind] = why;
     }
     return out;
@@ -2383,7 +2382,7 @@ export class Engine {
     const reviewer = this.reviewerOf(id, seat);
     if (reviewer) await reviewer.take(ref, { now: runsNow, retrying: this.retries.has(id) });
     else this.store.patchModels(id, (m) => putPick(m, seat, ref, runsNow));
-    const text = `${MODEL_CHANGED}${seat.who} runs ${AGENTS[ref.agent].label} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
+    const text = `${MODEL_CHANGED}${seat.who} runs ${agentLabel(ref.agent)} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
     log("engine", "model_changed", { seat: seat.label, stage: seat.stage.name, ...ref, live }, id);
     await this.store.event(id, { type: "model", seat: seat.label, stage: seat.stage.name, ...ref, live });
     // Read again at once: the task's own flow may have saved it since.
@@ -2460,7 +2459,7 @@ export class Engine {
     let changed = false;
     try {
       if (ref.model !== now.model) { await set("model", ref.model!); changed = true; }
-      const option = effortOption(ref.agent, session.options);
+      const option = effortOption(spec(ref.agent), session.options);
       if (changed && session.options?.length && !option) return { ok: true, ref: { agent: ref.agent, model: ref.model } };
       if (ref.effort && ref.effort !== (option?.current ?? now.effort)) await set("effort", ref.effort);
       return { ok: true, ref };
@@ -3902,7 +3901,12 @@ export class Engine {
     return {
       get agent() { return seat.session; },
       get pending() { return seat.join && { attempt: (seat.flow as ReviewFlow).attempt, unsent: !!seat.join.unsent && seat.join.attempt === 0 }; },
-      ask: (task, who, prompt, attempt) => { seat.flow = { attempt }; return this.handoff(task, who, seat, prompt); },
+      ask: async (task, who, prompt, attempt) => {
+        seat.flow = { attempt };
+        const got = await this.handoff(task, who, seat, prompt);
+        // What the sandbox refused goes first, because a long reason is cut short.
+        return got.kind === "blocked" && seat.refused ? { ...got, reason: `${seat.refused} Its reason: ${got.reason}` } : got;
+      },
       close: () => seat.session.close(),
     };
   }
@@ -4460,7 +4464,7 @@ export class Engine {
       log("engine", attempt === 0 ? "stage_reminder" : "stage_missing", { role: w.grant.role, tool: w.grant.tool, said: w.text }, task.id);
     }
     const said = w.text.trim();
-    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${said ? ` It said: "${trim(said, 500)}"` : ""}${w.grant.role === "implement" || w.grant.role === "review" ? RETRY_OR_CHANGE : " Retry it. If its agent or model is wrong, fix .orbit/workflow.yaml and recreate the task: a task keeps the settings it started with."}`);
+    throw new NoSubmission(`The ${who} ended its turn without calling ${w.grant.tool}, even after a reminder.${w.refused ? ` ${w.refused}` : ""}${said ? ` It said: "${trim(said, 500)}"` : ""}${w.grant.role === "implement" || w.grant.role === "review" ? RETRY_OR_CHANGE : " Retry it. If its agent or model is wrong, fix .orbit/workflow.yaml and recreate the task: a task keeps the settings it started with."}`);
   }
 
   /** Like handoff, for a stage whose agent has nothing else to do: report_blocked stops the task with the agent's reason. Returns the submitted values. */

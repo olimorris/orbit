@@ -3,12 +3,15 @@ date: 2026-12-23
 topics: ["agents"]
 paths: ["src/acp/agents.ts", "src/acp/session.ts"]
 amends: [12, 15]
+amended_by: [72]
 ---
 # Run sessions on ACP v2 or v1
 
 ## Status
 
 Supersedes "Every session runs on ACP v2" in [ADR 0015](0015-run-every-session-on-acp-v2.md). The rest of it stands: config options set the model, mode and effort, and anything agent-specific stays in `src/acp/session.ts`.
+
+Partly changed by [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md): an agent the user adds has no `protocol`, so Orbit asks it which version it speaks.
 
 ## Context
 

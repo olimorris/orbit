@@ -100,12 +100,12 @@ async function prompt(text: string) {
     update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "does compact" }] });
     return end();
   }
-  // "perm:<json tool call>" reports the call, then asks permission naming only its ID. "perm-full:" puts it all in the request.
+  // "perm:<json tool call>" reports the call, then asks permission naming only its ID. "perm-full:" puts it all in the request. "perm-empty:" adds an empty input, as OpenCode does.
   if (text.startsWith("perm")) {
     const call = JSON.parse(text.slice(text.indexOf(":") + 1));
     const full = text.startsWith("perm-full:");
     if (!full) update({ sessionUpdate: "tool_call", toolCallId: "p1", status: "pending", ...call });
-    return send({ id: 1000, method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "p1", ...(full ? call : {}) }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
+    return send({ id: 1000, method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: "p1", ...(full ? call : text.startsWith("perm-empty:") ? { rawInput: {} } : {}) }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
   }
   // "call:<tool>:<json arguments>" calls a tool on the session's first MCP server, over HTTP, and says the result.
   if (text.startsWith("call:")) {

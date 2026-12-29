@@ -18,7 +18,7 @@ Principles:
   - Only Orbit's code commits, pushes and merges, through the merge gate.
   - Nothing merges by itself without a reviewer's verdict, unless the project sets `merge.withoutReview` for a lifecycle with no `review` stage (ADR 0032).
   - Rounds, budgets and halt stop any stage.
-  - Every role runs on any supported agent whose guard covers it. Antigravity can only review (ADR 0040).
+  - Every role runs on any supported agent whose guard covers it. Antigravity can only review (ADR 0040). An agent the user adds can only review, and only inside the sandbox (ADR 0072).
   - All state is in plain files.
 - **Any agent, one view.** Every agent is driven over ACP and shown in the same TUI.
 - **Orbit never runs a model loop itself.** All model work goes through an existing agent.
@@ -80,12 +80,13 @@ The user wants a clean, quiet UI. Most of their corrections take something away.
 
 ## Agent-agnostic
 
-Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 (ADRs 0012 to 0015, 0039, 0040 and 0067). Claude and Codex cover every role. Keep it that way:
+Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 (ADRs 0012 to 0015, 0039, 0040, 0067 and 0072). Claude and Codex cover every role. Keep it that way:
 
 - Nothing outside `src/acp/session.ts` may depend on which agent runs a session, or which ACP version it speaks.
-- Each agent's guard is one description in `src/guard/`, all in the same shape. Shared code reads the shape. It never tests which agent it has, or how that agent is held.
-- An agent with no verified guard can run no role. Gemini is the one such agent.
-- An agent whose guard holds only read-only can only review. Antigravity is the one such agent, and it proves its hook runs before each session starts.
+- Each agent's guard is one description in `src/guard/`, all in the same shape. Shared code reads the shape. It never tests which agent it has, how that agent is held, or whether the user added it.
+- An agent in the registry with no verified guard can run no role. Gemini is the one such agent.
+- An agent whose guard holds only read-only can only review. In the registry that's Antigravity, and it proves its hook runs before each session starts.
+- An agent the user adds (`addedAgents`) has no lock of its own, so it can only review, and it never starts without a working sandbox. Only the personal config can add one.
 - Stage agents hand in through their `submit_*` tool. Never read a result out of an agent's text.
 - Orbit wakes the orchestrator with a prompt. Don't rely on an agent's own background or wake-up features.
 - A feature one agent lacks fails closed, with a clear error and a `orbit doctor` line.

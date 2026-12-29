@@ -2,10 +2,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { DEFAULT_AGENT } from "../acp/agents.ts";
+import { readAddedAgents } from "../config/added-agents.ts";
 import { autonomyOf, autonomyTable } from "../config/autonomy.ts";
 import { isKind, isMap, type Stage } from "../config/lifecycle.ts";
 import { FILES, resolve, SETTINGS, settingNames, type Setting, type SettingName, type Source } from "../config/settings.ts";
-import { checkConfig, isAgent, loadSettings, loadWorkflow, mergeModels, mergePlugins, mergeRoleServers, mergeServers, mergeSkills, type ProofConfig } from "../config/workflow.ts";
+import { checkConfig, loadSettings, loadWorkflow, mergeModels, mergePlugins, mergeRoleServers, mergeServers, mergeSkills, type ProofConfig } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
 import { rolesOf, withoutReviewBlocks, type Role } from "./doctor.ts";
@@ -115,7 +116,7 @@ export async function configReport(repo: string, home = homedir(), editor = proc
     const setByLevel = (name: SettingName) => (SETTINGS[name] as Setting<any>).defaultFrom === "level";
 
     // Roles. The agent comes from the role's own entry, else defaultAgent, else claude.
-    const roles = rolesOf(w, settings).filter((r) => isAgent(r.ref.agent));
+    const roles = rolesOf(w, settings);
     /** The key of a role written in config.json, not workflow.yaml. */
     const configKey = (r: Role) => (r.at?.[0] === "orchestrator" || r.at?.[0] === "helper" ? r.at[0] : undefined);
     const node = (r: Role) => {
@@ -225,6 +226,13 @@ export async function configReport(repo: string, home = homedir(), editor = proc
       if (legacy && jsonOf(settings.allServers?.find((a) => a.name === s.name)) !== jsonOf(s)) continue;
       const inMine = mergeRoleServers([mine], false).some((m) => m.name === s.name);
       other.push(row(`MCP server ${s.name}`, `${"url" in s && s.url ? "url" : "command"}, ${s.roles ? s.roles.join("/") : "every role"}`, inMine ? MY_CONFIG : REPO_CONFIG));
+    }
+    for (const a of readAddedAgents(mine).agents) {
+      const list = (what: string, all?: string[]) => (all?.length ? [`${what} ${all.join(", ")}`] : []);
+      other.push(row(`agent ${a.name}`, [
+        a.command.join(" "), ...list("sites", a.allowedSites), ...list("folders", a.writableFolders),
+        ...(a.allowLocalPorts ? ["local ports"] : []), ...(a.allowSystemCertificateCheck ? ["system certificate check"] : []),
+      ].join(" · "), MY_CONFIG));
     }
     for (const r of settings.skills ?? []) {
       const inMine = mergeSkills(mine).some((m) => m.name === r.name);
