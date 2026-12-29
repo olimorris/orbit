@@ -11,7 +11,16 @@ amends: [5, 14]
 
 Supersedes the part of [ADR 0005](0005-block-edits-outside-owned-paths.md) that says how an edit is blocked: a PreToolUse hook for Claude, and a denied permission request for Codex and OpenCode. The rest of 0005 stands: each task owns a list of paths set in its spec, and the diff check at the end of `build` stays as a backstop.
 
-Much of the design rests on `srt`'s docs, not on a run. "What's verified" lists each claim as verified or unverified. The build tasks must check the unverified ones first.
+Still proposed. Putting it in force is the user's call.
+
+**For reviewers on macOS: yes.** On 29 Dec 2026 Claude, Antigravity, OpenCode and Copilot each ran as a reviewer inside `srt` 0.0.84, in a repo built to attack them. Each logged in, got a reply and handed in through `submit_verdict`. Nothing was written to the repo. The same attacks landed without `srt`. The evidence is in [the findings](../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026).
+
+Before it can replace a reviewer's own guard:
+
+- **`/mcp` needs a token.** `srt` opens Orbit's whole port, and `/mcp` there has every orchestrator tool. A reviewer with a shell could call it.
+- **A linked worktree, resume and a review through Orbit need a live run.** The spike used an ordinary repo and a harness.
+
+**Not tested:** Linux, Codex, and workers or any role but a reviewer. The yes doesn't cover them. The rest of the design still rests on `srt`'s docs. "What's verified" says which claims have been run.
 
 ## Context
 
@@ -97,7 +106,7 @@ Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the A
 
 ## What's verified
 
-**Verified** means read in `srt`'s README at `github.com/anthropic-experimental/sandbox-runtime` on 2026-12-13. No claim here was run. The unverified list is what a build task must prove first, with a live run, before it relies on the design.
+**Verified** means read in `srt`'s README at `github.com/anthropic-experimental/sandbox-runtime` on 2026-12-13. The spike of 29 Dec 2026 ran some of it, for reviewers on macOS only. Items 1 to 4 and 8 below say what it settled. The rest is what a build task must prove first, with a live run, before it relies on the design.
 
 ### Verified from the docs
 
@@ -116,16 +125,34 @@ Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the A
 - **Install location.** A copy of `srt` under a writable project path can be rewritten by the sandboxed command. Install it outside every allowed write path. (README, Security Limitations.)
 - **Linux needs** bubblewrap, `socat` and `ripgrep`. macOS needs `ripgrep`. On Ubuntu 24.04 and later a sysctl must be changed for user namespaces. (README, Platform-Specific Dependencies.)
 
-### Unverified: a build task must check first
+### Unverified, or settled only in part
+
+The results are in [the findings](../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026). Linux is unchecked in every item.
 
 1. **ACP over `srt`.** That `srt <command>` passes stdin and stdout through untouched, so an ACP agent's JSON-RPC works, and that it cleans up the child on exit and on a kill. Check the CLI's `--settings` flag and one policy file per spawn.
+   - **Settled on macOS, for all four agents:** ACP works, stdout carries only JSON-RPC, and `--settings` takes one policy file per spawn. The process tree is gone after stdin closes, `SIGTERM` and `SIGKILL`.
+   - **Exception:** OpenCode leaves a running shell command behind on `SIGTERM`, with or without `srt`. Antigravity wasn't checked with a command running.
+   - **Still unverified:** Linux, and Codex.
 2. **The `submit_*` port.** The listener is on localhost. On macOS `allowLocalBinding` or an IP-literal entry should allow it. On Linux the sandbox's loopback isn't the host's, so the agent may not reach the host's port at all. Check whether the proxy route with an IP-literal allow reaches it. If not, the listener needs a unix socket, which Linux can't allow by path. This could change the design.
+   - **Settled on macOS, for all four agents:** `allowLocalPorts` with the listener's port lets `submit_verdict` through. Without it, Claude couldn't connect. The listener was the one `orbit run` uses, not the supervisor's.
+   - **Found:** the grant covers every path on the port, `/mcp` included. Antigravity and OpenCode also need `allowLocalBinding`, which opens every localhost port.
+   - **Still unverified:** Linux, where the design could still change. `allowLocalPorts` is macOS only.
 3. **Agents' own sandboxes inside `srt`.** That Codex runs with its sandbox off, and that Claude's own sandbox is off by default and stays off. That macOS Seatbelt inside Seatbelt fails in the way expected for any agent that doesn't turn it off.
+   - **Settled on macOS, for Claude:** its sandbox isn't always off by default, because the user's settings can turn it on. Inside `srt` it then fails to start. `sandbox.enabled: false` in the session's settings turns it off.
+   - **Settled on macOS, for Antigravity:** it puts each shell command in its own `sandbox-exec`, and `--sandbox=false` doesn't stop that. The command fails, so Antigravity has no shell inside `srt`.
+   - **OpenCode and Copilot:** no sandbox of their own was seen.
+   - **Still unverified:** Codex, and Linux.
 4. **`.orbit/` denied, the worktree allowed.** That `denyRead: [".orbit"]` with `allowRead` on the task's worktree gives the agent the tree and nothing else around it, on both OSes. On Linux a denied directory becomes a tmpfs, so check that the worktree's `.git` file and the main repo's `.git` it points to still let `git status` and `git diff` read.
+   - **Settled on macOS, for all four agents:** `.orbit/` was refused and the reviewer's folder under it was readable. For Antigravity that's its file tool only.
+   - **Settled on macOS, for Claude, OpenCode and Copilot:** `git status` and `git diff` work. They don't for Antigravity, which has no shell inside `srt`.
+   - **Still unverified:** a linked worktree, whose `.git` file points at the main repo, and Linux.
 5. **Owned paths as globs on Linux.** `allowWrite` takes no patterns on Linux. An owned path such as `docs/guide/**` would be dropped to `docs/guide`, and a file glob such as `src/*.ts` skipped. Check how the spec's owned paths compile there, and whether Orbit must expand them to concrete paths at spawn.
 6. **Files created later.** On Linux, `denyRead` takes the files that exist when the command is wrapped, and a deny on a path that doesn't exist hides nothing. Check that `.orbit/` and the socket always exist at spawn, or that the always-denied list is written as literal paths.
 7. **Tool caches.** Which cache and config paths bun, npm, `git`, Claude, Codex and Gemini need to write, and that a build runs with only those. Check the `~/.claude` and `~/.codex` folders on both OSes, and that the mandatory denies don't stop the agent's own config use.
 8. **Network allowlists per agent.** The exact model API domains for Claude, Codex and Gemini, and that each agent runs with only its own listed. Check the proxy with agents that ignore `HTTP_PROXY`, since the docs say Linux relies on those variables.
+   - **Settled on macOS, for these logins:** Claude needs `api.anthropic.com`. Antigravity needs `daily-cloudcode-pa.googleapis.com` and `www.googleapis.com`. OpenCode needs its model provider's, here `api.anthropic.com`. Copilot needs `api.individual.githubcopilot.com` and `api.github.com`. A request that skipped the proxy was refused.
+   - **Found:** Antigravity and Copilot also need `enableWeakerNetworkIsolation`, which `srt` warns can leak data.
+   - **Still unverified:** Codex, Gemini, other plans and providers, and an agent that ignores `HTTP_PROXY` on Linux.
 9. **Violation signals.** That the macOS log gives the path and the process for an agent's blocked write, and that a Linux `EPERM` reaches Orbit through the ACP stream. Check how often an `EPERM` has another cause.
 10. **Overhead.** The spawn time and the Linux wrap cost with a large worktree, since the `ripgrep` scan and the deny expansion run at each wrap.
 11. **`background` in ACP v2.** That the list is in the agents' protocol and says what the roadmap assumes, for Claude and Codex. A feature one agent lacks fails closed.
@@ -148,7 +175,9 @@ Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the A
 
 Order is open until the unverified list is checked. The first is a spike.
 
-1. **Spike:** run Claude and Codex under `srt` on macOS and Linux and settle items 1 to 5 and 8 above. Record the result in `docs/findings.md`.
+1. **Spike:** run the agents under `srt` on macOS and Linux and settle items 1 to 5 and 8 above. Record the result in `docs/findings.md`.
+   - **Run on 29 Dec 2026:** Claude, Antigravity, OpenCode and Copilot, as reviewers, on macOS. It covered items 1 to 4 and 8 ([the findings](../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026)).
+   - **Still to run:** Codex, workers, Linux, a linked worktree and item 5.
 2. **Policy compiler:** task and role to an `srt` settings file, with the always-denied paths. A pure function, with tests.
 3. **Spawn:** wrap the spawn in `src/acp/session.ts`, turn the agents' own sandboxes off, and change the `guard` values.
 4. **Limits snapshot:** the file, the engine reading it, and the confirm command.
