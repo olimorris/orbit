@@ -206,8 +206,10 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
   for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
   process.exit(await supervise({ repo: process.cwd(), args: Bun.argv.slice(2) }));
 }
-// The supervisor reads this and deletes it itself. Nothing else here gets it.
+// The supervisor reads these and deletes them itself. It passes on only ORBIT_RELAUNCHED, to its child.
+const relaunched = !!process.env.ORBIT_RELAUNCHED;
 delete process.env.ORBIT_RESTARTS;
+delete process.env.ORBIT_RELAUNCHED;
 
 /** Connects to the supervisor. Exits when the two can't talk, so Orbit starts again in full. */
 async function joinSupervisor(path: string) {
@@ -263,7 +265,7 @@ if (cmd === undefined || cmd === "--demo") {
     const state = demoStates.find((s) => words.includes(s));
     const unknown = words.find((w) => w !== "heavy" && !(demoStates as readonly string[]).includes(w));
     if (unknown) { console.error(`Unknown demo: ${unknown}. Use heavy, ${demoStates.join(", ")}.`); process.exit(1); }
-    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: words.includes("heavy"), state, supervisor });
+    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: words.includes("heavy"), state, supervisor, relaunched });
   } catch (e) {
     failed(e);
   }

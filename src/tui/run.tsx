@@ -80,7 +80,7 @@ export function restarter(d: {
   };
 }
 
-export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; state?: DemoState; supervisor?: SupervisorClient }) {
+export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; state?: DemoState; supervisor?: SupervisorClient; /** bin/orbit started this one after a restart, in the same terminal. */ relaunched?: boolean }) {
   const rt = await startRuntime(opts).catch((e) => {
     if (!(e instanceof UnknownAgentError)) throw e;
     console.error(e.message);
@@ -193,7 +193,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       onResume={(acp) => rt.resumeSession(acp)}
       // The demo writes nothing, so its prompts last only while it runs.
       prompts={opts.demo ? undefined : filePrompts(opts.cwd)}
-      colours={opts.demo ? undefined : fileColours(opts.cwd, rt.reloaded)}
+      colours={opts.demo ? undefined : fileColours(opts.cwd, rt.reloaded || !!opts.relaunched)}
       rail={opts.demo ? undefined : fileRail(opts.cwd)}
       // The host clipboard when Orbit runs on your machine, the terminal's (OSC 52) over SSH.
       onCopy={(text) => void clipboard.writeText(text, { destination: "best-available" }).catch(() => {})}

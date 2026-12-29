@@ -16,9 +16,12 @@ if ! [ "$named" -ef "$bun" ] && ! [ "$named" -nt "$bun" ]; then
 fi
 # Orbit exits with 76 when it has to start again in full. A /reload never gets here.
 export ORBIT_RESTARTS=1
+unset ORBIT_RELAUNCHED
 set +e
 while :; do
   "$named" "$root/src/cli.ts" "$@"
   code=$?
   [ "$code" -eq 76 ] || exit "$code"
+  # The next one is in the same terminal, so it can use the colours this one saved.
+  export ORBIT_RELAUNCHED=1
 done

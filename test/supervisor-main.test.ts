@@ -1,7 +1,7 @@
 // The supervisor running the real `orbit serve` as its child, with fake agents (ADR 0019).
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
-import { appendFileSync, cpSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import type { SessionOptions } from "../src/acp/session.ts";
 import { remote } from "../src/commands/remote.ts";
 import { runningOrbit } from "../src/commands/reset.ts";
 import { halt } from "../src/halt/state.ts";
-import { runningServe } from "../src/reload.ts";
+import { markReloaded, runningServe, takeReloaded } from "../src/reload.ts";
 import { supervise } from "../src/supervisor/main.ts";
 import { receiver, sender, type ClientMessage, type SupervisorMessage } from "../src/supervisor/wire.ts";
 import { removeTaskTmp } from "../src/tasks/git.ts";
@@ -281,6 +281,44 @@ test("only an orbit that nothing will restart says to start it again, and its ch
     expect(await new Response(orbit.stderr).text()).toBe(said);
     expect(readFileSync(join(dir, "given"), "utf8")).toBe("unset");
     rmSync(join(dir, "given"));
+  }
+});
+
+test("bin/orbit tells only the Orbit it starts again that it was relaunched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-bin-"));
+  mkdirSync(join(dir, "bin"));
+  mkdirSync(join(dir, "src"));
+  cpSync(fileURLToPath(new URL("../bin/orbit", import.meta.url)), join(dir, "bin/orbit"));
+  // Notes what it was given, and asks for one restart.
+  writeFileSync(join(dir, "src/cli.ts"), `import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync("given", (process.env.ORBIT_RELAUNCHED ?? "unset") + "\\n");
+process.exit(readFileSync("given", "utf8").split("\\n").length === 2 ? 76 : 0);
+`);
+  const start = async () => {
+    // Set around it, as by a shell that got it from somewhere, it means nothing.
+    expect(await Bun.spawn(["sh", join(dir, "bin/orbit")], { cwd: dir, env: { ...process.env, HOME: dir, ORBIT_RELAUNCHED: "1" } }).exited).toBe(0);
+    return readFileSync(join(dir, "given"), "utf8");
+  };
+  expect(await start()).toBe("unset\n1\n");
+  // Quit, then started by hand.
+  expect(await start()).toBe("unset\n1\nunset\n");
+});
+
+test("the supervisor tells its child about a relaunch, keeps it from agents, and drops a stale reload note on a fresh start", async () => {
+  const child = ["sh", "-c", 'echo "${ORBIT_RELAUNCHED-unset}" > given; exit 76'];
+  for (const [relaunched, given] of [["1", "1"], [undefined, "unset"]] as const) {
+    const dir = await tempRepo();
+    // Left by a reload that ended with no new child.
+    markReloaded(dir);
+    if (relaunched) process.env.ORBIT_RELAUNCHED = relaunched;
+    try {
+      const done = supervise({ repo: dir, args: [], command: child });
+      // Agents are started with this process's environment.
+      expect(process.env.ORBIT_RELAUNCHED).toBeUndefined();
+      expect(await done).toBe(76);
+    } finally { delete process.env.ORBIT_RELAUNCHED; }
+    expect(readFileSync(join(dir, "given"), "utf8").trim()).toBe(given);
+    expect(takeReloaded(dir)).toBe(!!relaunched);
   }
 });
 
