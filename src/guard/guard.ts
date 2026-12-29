@@ -22,6 +22,8 @@ export type Guard = {
   callsOrbit?(tool: unknown, input: unknown): boolean;
   /** What one process starts with. Called for each session, and with nothing for a probe, which gets no work. */
   lock?(session?: { owned: string[]; role: Role }): Lock;
+  /** What it needs to work inside the sandbox (src/guard/sandbox.ts). An agent without this is never sandboxed. */
+  sandbox?: SandboxNeeds;
   /** Doctor's login check. It never signs in or sends a prompt. */
   login(on: { exec: Exec; repo: string }): Promise<Login>;
 };
@@ -42,8 +44,33 @@ export type Lock = {
     /** What shows the lock held. Throws, saying why, when nothing does. */
     evidence(calledTool: boolean): object;
   };
+  /** What changes in the sandbox's policy for this lock: the files its proof writes, and what the agent mustn't read. `reads` wins over `hides`. All take globs. */
+  sandbox?: { writes?: string[]; hides?: string[]; reads?: string[] };
   /** Cleans up. Runs once the process has exited. */
   remove?(): void;
+};
+
+/**
+ * What an agent needs inside the sandbox, found by a live run. Everything else is refused, so list only what a review or a
+ * resume fails without.
+ */
+export type SandboxNeeds = {
+  /** The sites it reaches: its model and its login. */
+  sites: string[];
+  /**
+   * The paths it writes outside its temp folder, such as where it saves the session. Never one that holds config or code:
+   * that could run later, outside the sandbox. A `deny` wins over an `allow`. Both take globs. `make` is a folder Orbit makes
+   * first, when the agent may write only the files in it.
+   */
+  writes?(session: { cwd: string; /** The session it resumes. */ resume?: string }): { allow: string[]; deny?: string[]; make?: string };
+  /** It can't check a site's certificate without macOS's trust service. This opens a way to leak data. */
+  weakerNetwork?: boolean;
+  /** It runs a server of its own on localhost. This opens every port there. */
+  localBinding?: boolean;
+  /** It needs a terminal. */
+  pty?: boolean;
+  /** Settings for the session's `_meta`, such as turning its own sandbox off. */
+  settings?: Record<string, unknown>;
 };
 
 export type Login = { ok: boolean; detail: string; fix: string };

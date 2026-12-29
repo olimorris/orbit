@@ -8,6 +8,7 @@ import { checkAgent } from "../src/acp/capability.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
+import { onMachine } from "./fixtures/srt.ts";
 import { initRepo, offline } from "./repo.ts";
 
 async function tempRepo(sub = "") {
@@ -774,4 +775,21 @@ lifecycles:
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("doctor says whether the sandbox is on when a reviewer can use it, and a missing one never fails it", async () => {
+  const dir = await tempRepo();
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const line = async (reviewer: string) => {
+    await Bun.write(join(dir, ".orbit/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: ${reviewer}\n`);
+    return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Sandbox");
+  };
+  onMachine("darwin", "installed");
+  expect(await line("claude")).toMatchObject([{ ok: true, group: "Agents", detail: expect.stringMatching(/^on · Claude/) }]);
+  // Claude has every other role here, and none of those is sandboxed.
+  expect(await line("codex")).toEqual([]);
+  onMachine("darwin");
+  expect(await line("claude")).toMatchObject([{ ok: "warn", detail: expect.stringMatching(/^off · srt isn't on PATH/) }]);
+  onMachine("linux");
+  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · .*macOS only/) }]);
 });

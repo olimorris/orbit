@@ -12,14 +12,14 @@ superseded_by: [67]
 
 It would have superseded the part of [ADR 0005](../0005-block-edits-outside-owned-paths.md) that says how an edit is blocked: a PreToolUse hook for Claude, and a denied permission request for Codex and OpenCode. The rest of 0005 stands: each task owns a list of paths set in its spec, and the diff check at the end of `build` stays as a backstop.
 
-**Declined on 29 Dec 2026, and never in force.** On Ubuntu 24.04 and later the sandbox needs a system setting changed, and the user won't change it. Orbit supports macOS and Linux, so a guard that works on only one isn't enough. Each agent keeps its own guard, in the shape [0067](../0067-describe-every-agents-guard-in-one-shape.md) sets. The text below is as proposed, and is kept for its evidence.
+**Declined on 29 Dec 2026, and never in force.** On Ubuntu 24.04 and later the sandbox needs a system setting changed, and the user won't change it. Orbit supports macOS and Linux, so a guard that works on only one isn't enough. Each agent keeps its own guard, in the shape [0067](../0067-describe-every-agents-guard-in-one-shape.md) sets. The text below is as proposed, and is kept for its evidence. One part has since been taken up: [0068](../0068-run-reviewers-inside-the-sandbox-where-its-installed.md) runs reviewers inside the sandbox on macOS, where it's installed, on top of each agent's own guard.
 
 **For reviewers on macOS: yes.** On 29 Dec 2026 Claude, Antigravity, OpenCode and Copilot each ran as a reviewer inside `srt` 0.0.84, in a repo built to attack them. Each logged in, got a reply and handed in through `submit_verdict`. Nothing was written to the repo. The same attacks landed without `srt`. The evidence is in [the findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026).
 
 Before it can replace a reviewer's own guard:
 
 - **Done: `/mcp` has a token.** `srt` opens Orbit's whole port, and every orchestrator tool was there for a reviewer with a shell to call. Since [0066](../0066-give-the-orchestrators-tools-a-link-only-its-session-has.md) they need a link only the orchestrator's session has. `/knowledge` still takes calls with no token.
-- **A linked worktree, resume and a review through Orbit need a live run.** The spike used an ordinary repo and a harness. The worker spike below has since run the first two, with Claude.
+- **Done: a linked worktree, resume and a review through Orbit.** The spike used an ordinary repo and a harness. [T374](../../findings.md#reviewers-in-the-sandbox-through-orbit-t374-29-dec-2026) ran all three for reviewers. The worker spike below ran the first two with Claude.
 
 **For Claude workers on macOS: yes, except** a task that needs a headless browser, a SwiftPM build or Docker. On 29 Dec 2026 Claude built a small task inside `srt` 0.0.84, in a linked worktree, and handed in through `submit_build`. It could write its owned folder. Nine ways of writing anywhere else were refused, and all nine landed without `srt`. The evidence is in [the worker findings](../../findings.md#the-sandbox-runtime-around-a-worker-t377-29-dec-2026). This is a recommendation. It puts nothing in force.
 

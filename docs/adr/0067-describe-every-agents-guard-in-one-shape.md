@@ -4,6 +4,7 @@ topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/agents.ts", "src/acp/session.ts", "src/acp/capability.ts", "docs/adding-an-agent.md"]
 supersedes: [28]
 amends: [14, 40]
+amended_by: [68]
 ---
 
 # Describe every agent's guard in one shape
@@ -14,7 +15,7 @@ Changes two decisions and replaces a third:
 
 - [0014](0014-run-every-stage-on-any-agent.md): which mechanism holds an agent is now in its guard description, not in a kind. What each role may do stands.
 - [0040](0040-let-antigravity-only-review.md): the guard kind it added is gone. How Antigravity's hook works, its proof and its limit to reviewing stand.
-- [0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md): the user declined the sandbox, so each agent keeps its own guard.
+- [0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md): the user declined the sandbox for every run, so each agent keeps its own guard. Since then [0068](0068-run-reviewers-inside-the-sandbox-where-its-installed.md) puts reviewers in it as well, on macOS, where it's installed.
 
 ## Context
 

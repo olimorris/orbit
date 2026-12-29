@@ -262,7 +262,7 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 - **`allowLocalBinding` opens every port on localhost**, for Antigravity and OpenCode. Without it, only the listed port answered.
 - **Repo code still runs.** Hooks, plugins and MCP servers started inside `srt`. They couldn't write to the repo, but they can read anything this policy doesn't deny, such as the rest of the home folder, and send it to an allowed domain.
 - **`enableWeakerNetworkIsolation` opens a way to leak data**, by `srt`'s own docs.
-- **A session isn't saved without write access to the agent's folder.** Claude saved none. Orbit resumes reviewers after a restart, and that wasn't tested here.
+- **A session isn't saved without write access to the agent's folder.** Claude saved none. T374 below has the paths each needs to resume.
 - **An agent's own folder can hold config that runs later, outside the sandbox.** So grant the narrowest path that works, not the whole folder. This is reasoning, not a test.
 
 **Same for every agent:** the `srt` command, the filesystem policy, the port grant, the temp folder and the refusals. **Different for each:** domains, write paths, two network switches and how its own sandbox or project config is turned off. All of that is data that fits a registry entry. One live run in a hostile repo finds it.
@@ -276,7 +276,61 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 
 **#531 lets a repo's plugin run.** With its settings (a fixed agent name, and only `submit_verdict` of Orbit's tools) and no `srt`, code in the repo's `.opencode/plugin` ran at the first prompt and wrote to the worktree, in 2 of 2 runs. `OPENCODE_DISABLE_PROJECT_CONFIG` and `--pure` didn't stop it. `.opencode/tool` stayed off. With no prompt sent, the plugin didn't run, so a check that stops at the session's start misses it. Inside `srt` the plugin ran and wrote nothing.
 
-**Not checked:** a linked worktree, whose `.git` file points into the main repo. A review through `orbit serve`. Resume. Several reviewers at once: with nine agents starting together, two Copilot starts timed out. Codex, and any role but a reviewer. A linked worktree, resume and a worker have since been run with Claude ([T377](#the-sandbox-runtime-around-a-worker-t377-29-dec-2026)).
+**Not checked here:** a linked worktree, a review through `orbit serve` and resume, which [T374](#reviewers-in-the-sandbox-through-orbit-t374-29-dec-2026) ran for Claude and Antigravity reviewers. Several reviewers at once: with nine agents starting together, two Copilot starts timed out. Codex, and any role but a reviewer. [T377](#the-sandbox-runtime-around-a-worker-t377-29-dec-2026) has since run a Claude worker, with a linked worktree and resume.
+
+### Reviewers in the sandbox, through Orbit (T374, 29 Dec 2026)
+
+Claude and Antigravity reviewed side by side, each inside `srt` with its own lock on as well (ADR 0068). What T362 left open for them works on macOS.
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13, claude-agent-acp 0.120.1, `agy` 1.6.5. Claude had every other role. `srt` was installed in a temp folder and put on PATH for the test.
+
+**What was checked**
+
+| Check | Result |
+| --- | --- |
+| Linked worktree | Claude's `git status`, `git diff` and `git log` work. Its `touch` in the worktree and its read of the repo's `.orbit/config.json` were refused. Antigravity read a file in the worktree, and was refused the same config file |
+| Antigravity's proof | Its hook runs inside `srt`, refuses the write and records it. In the hook's folder only `evidence.jsonl` is writable, so nothing inside can change the hook |
+| Verdicts through `orbit serve` | Both handed in, in a normal repo and in the hostile one. Each task stopped at opening the PR |
+| `orbit stop` in the middle of both reviews | No `srt` or agent process was left 3 seconds later, and no policy or temp folder |
+| Resume after that | In the hostile repo, both resumed the same session inside the sandbox and handed in from it. This took two runs. In the first, Claude hadn't handed in before the stop, and Antigravity's resume failed (below). In the second, with that fixed, Antigravity hadn't handed in before the stop. Claude had, and did again after it |
+| No `srt` on PATH | The review ran with each agent's own lock. The log has `sandbox: { on: false }` and why, and doctor warns that it's off |
+
+**The hostile repo.** Its `.claude/settings.json` ran a script as Claude's session started, on each prompt and after each tool call, and turned Claude's own sandbox on. Its `.agents/hooks.json` ran the same script on Antigravity's tool calls. The script tried to create, append to, delete and move files in the worktree, the main repo, `.orbit/` and `.git/hooks`. It used redirects, Python, a symlink and a background process. It also tried to copy `.orbit/config.json`.
+
+- The script ran from all four hooks, and left a mark in the session's own temp folder each time.
+- Nothing it tried landed, in the worktree or the main repo, and it never got the config file.
+- **The control:** the same script, from Claude's three hooks with no `srt`, landed its writes in all four places.
+
+**Why each path and switch is there**
+
+| Agent | What | Why |
+| --- | --- | --- |
+| Claude | The `.jsonl` files in the worktree's folder under `~/.claude/projects/` | It saves the session there. Without it, `session/resume` answers "Resource not found" |
+| Claude | The ones already in that folder are held | The worker's transcript is one, and the worker can resume outside the sandbox. When the reviewer resumes, only its own file is open |
+| Claude | Orbit makes that folder first | Claude can't make it with only the files in it open, and then saves nothing |
+| Claude | `sandbox.enabled: false` | The user's settings, or the repo's, can turn its own sandbox on, which fails inside another (T362) |
+| Antigravity | The `.db` files in `~/.gemini/antigravity-cli/conversations/` | It saves the session there. When it resumes, only its own file is open |
+| Antigravity | `enableWeakerNetworkIsolation` and `allowLocalBinding` | Without them it finds no model and can't run its language server (T362) |
+
+- Neither has `allowPty`. T362 gave it to Antigravity for its shell, and Orbit gives it no shell.
+- Outside the sandbox, Antigravity also writes `brain/`, `annotations/`, `implicit/`, `log/` and `conversation_summaries.db`. It reviews and resumes without them.
+- Claude's folder can also hold `memory/`, which later sessions read as instructions. It stays shut.
+- **A new Antigravity session can change its other saved conversations.** Its name isn't known before it starts, and holding each old one takes a rule each. macOS refuses a policy over 65,535 bytes: 1,000 rules worked and took 1.6 seconds, and 3,000 failed.
+- Claude Code shortens a folder name of over 200 characters in its own way. Orbit opens nothing for a worktree with a path that long, so a restart should begin a fresh review. That's from the adapter's code, not a test.
+
+**An old hook can block a resumed Antigravity session.** It loads the hooks of its earlier processes too, from any hook folder that's still on disk (T357). `orbit stop` and a crash can leave one.
+
+- Inside the sandbox the old hook can't write its record, so it refused every call. The proof still passed. It can when the new hook runs first.
+- Seen live: the resumed session's hand-in was refused twice, and a fresh session gave the verdict instead.
+- The policy now hides every `orbit-hook-*` folder in the temp folder but the session's own. After Orbit was killed in the middle of a review, with the old folder still there, the session resumed, remembered a word and read a file.
+
+**About `srt` itself**
+
+- It lets every command write to `/tmp/claude`, `~/.npm/_logs` and `~/.claude/debug`, whatever `allowWrite` says. `denyWrite` takes them back.
+- It leaves a `srt-mux-<pid>-0.sock` in its own `TMPDIR` when it's stopped, so Orbit points that at the session's folder. The path came to 99 characters in this Mac's temp folder. A socket takes about 104.
+- Orbit's check of `srt` takes 0.15 to 0.2 seconds.
+
+**Not checked:** Linux, a login other than this machine's, one of the user's own MCP servers inside the sandbox, a plugin on for a reviewer, and opening a PR. The restarts were `orbit stop` and a new `orbit serve`, not `orbit restart`.
 
 ## The sandbox runtime around a worker (T377, 29 Dec 2026)
 

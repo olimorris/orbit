@@ -51,6 +51,29 @@ stages:
 - It can't be limited to a list of skills. A [`skills`](skills-and-tools.md#skills) entry that reaches reviewers stops it starting.
 - Each time its session starts, Orbit asks it to try a write, which its guard must block. This takes one short prompt. If the guard doesn't block it, the session doesn't start. The review goes to the `fallback`, or the task blocks when there's none.
 
+## Sandbox for reviewers
+
+On a Mac, Claude and Antigravity reviewers can run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime). macOS itself then stops a reviewer, and any script in the repo it sets off, from changing your files. It's optional, and [How it works](how-it-works.md#the-sandbox-around-reviewers) says what it stops.
+
+To turn it on, install it. There's no setting:
+
+```sh
+npm install -g @anthropic-ai/sandbox-runtime
+orbit doctor --all
+```
+
+It needs Node 22.12 or newer. Doctor's `Sandbox` line says `on`, or `off` and why. Orbit tries the sandbox out each time a reviewer starts, so there's nothing to restart.
+
+If it's missing or stops working, reviews carry on without it. To turn it off, uninstall it.
+
+Some things may not work inside it:
+
+- **Your own MCP servers.** One you gave to reviewers runs under the same rules, so it can't write files or reach its own sites.
+- **Other ways to log in.** Only the sites a normal login uses are open. One that goes through a company gateway or a cloud provider may fail.
+- **Screenshots.** A reviewer can't open the ones a worker handed in, because they're kept in `.orbit/`.
+
+A reviewer that fails inside the sandbox isn't tried again outside it. It counts as a [failed review](#review-fallback), and the error says it was in the sandbox.
+
 ## Review fallback
 
 `fallback` on a review stage names one agent to take over from a reviewer that can't give a verdict. It takes an `agent`, `model` and `effort`, as a reviewer does. It's unset by default, and then a reviewer that fails blocks the task.
