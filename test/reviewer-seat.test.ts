@@ -303,6 +303,41 @@ test("a block leaves the fallback and closes its session, and a finish or rebase
   expect(ran(s).at(-1)).toBe("claude/opus");
 });
 
+test("two seats that hand over at once are both saved, however slow the first write is", async () => {
+  const bothAsked = Promise.withResolvers<void>(), first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+  let asked = 0;
+  const hitsLimit = (turn: Promise<void>) => async () => {
+    if (++asked === 2) bothAsked.resolve();
+    await turn;
+    return limit();
+  };
+  const s = seatOn({ does: { "claude/opus": [hitsLimit(first.promise)], "claude/sonnet": [hitsLimit(second.promise)] } });
+  // Holds back the first write that has a handover in it, and keeps the writes made after it.
+  const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const write = s.store.write.bind(s.store), later: Promise<void>[] = [];
+  let holding = false;
+  s.store.write = (id, file, text) => {
+    if (holding) { const w = write(id, file, text); later.push(w); return w; }
+    if (text === "{}") return write(id, file, text);
+    holding = true;
+    held.resolve();
+    return release.promise.then(() => write(id, file, text));
+  };
+  const one = s.verdict(), two = s.verdict({}, true, SONNET);
+  await bothAsked.promise;
+  first.resolve();
+  await held.promise;
+  const said = Promise.withResolvers<void>();
+  s.world.said = said.resolve;
+  second.resolve();
+  await said.promise;
+  // A save that didn't wait its turn is on disk before the held one lands.
+  await Promise.all(later);
+  release.resolve();
+  await Promise.all([one, two]);
+  expect(Object.keys(await s.fallbackFile())).toEqual(["claude/opus", "claude/sonnet"]);
+});
+
 test("a limit's reset time is what its message says, at least the gap from now, and no time forgets the last one", () => {
   const s = seatOn(), store: Pick<TaskStore, "saveLimit"> = s.store;
   const hit = (says: string, gap?: number) => saveLimitHit(store, "T1", OPUS, says, { now: NOON, gap });
