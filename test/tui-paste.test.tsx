@@ -1,7 +1,11 @@
 // Pasting images and long text.
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
+import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { closeRenders, darkTerminal, testRender, settle, pasting, img } from "./fixtures/tui.tsx";
 
 closeRenders();
@@ -285,4 +289,153 @@ test("expanded text that mentions placeholders is sent as pasted, beside real on
   t.mockInput.pressEnter();
   await settle(t);
   expect(t.sent).toEqual([{ text: `${a} ${log}${c} ${b}`, images: undefined }]);
+});
+
+/** A chat over the given past prompts, and what you do in it. */
+async function recalling(prompts: Prompts = memoryPrompts(), queue: ReturnType<typeof img>[] = []) {
+  const sent: { text: string; images?: unknown[] }[] = [];
+  const t = await testRender(() => (
+    <App model={createModel({ planning: false })} onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })}
+      prompts={prompts} pasteImage={async () => queue.shift()} />
+  ), { width: 100, height: 24 });
+  await t.renderOnce();
+  const input = () => t.renderer.currentFocusedEditor!;
+  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
+  const paste = async (text: string) => { await t.mockInput.pasteBracketedText(text); await settle(t); };
+  const press = async (key: "up" | "down" | "left", times = 1) => { for (let i = 0; i < times; i++) { t.mockInput.pressArrow(key); await settle(t); } };
+  const erase = async (text: string) => { for (const _ of text) t.mockInput.pressBackspace(); await settle(t); };
+  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+  return { sent, text: () => input().plainText, last: () => sent.at(-1)?.text, type, paste, press, erase, enter };
+}
+
+test("a recalled prompt brings back each long paste in its own place, in the same session and from disk", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const [a, b] = [longText("a"), longText("b")];
+  const c = await recalling(filePrompts(repo));
+  await c.type("see ");
+  await c.paste(a);
+  await c.type(" and ");
+  await c.paste(b);
+  await c.type(" please");
+  await c.enter();
+  const full = `see ${a} and ${b} please`;
+  expect(c.last()).toBe(full);
+  for (const chat of [c, await recalling(filePrompts(repo))]) {
+    await chat.press("up");
+    expect(chat.text()).toBe("see [Pasted Text #1] and [Pasted Text #2] please");
+    await chat.enter();
+    expect(chat.last()).toBe(full);
+  }
+  // Sending the same prompt again recorded nothing.
+  expect(filePrompts(repo).all().length).toBe(1);
+});
+
+test("an old prompt whose paste was never saved sends its placeholder as words", async () => {
+  const c = await recalling(memoryPrompts(["see [Pasted Text #1]"]));
+  await c.press("up");
+  await c.enter();
+  expect(c.last()).toBe("see [Pasted Text #1]");
+});
+
+test("two different long pastes in a row are two past prompts", async () => {
+  const c = await recalling();
+  await c.paste(longText("a"));
+  await c.enter();
+  await c.paste(longText("b"));
+  await c.enter();
+  await c.press("up", 2);
+  await c.enter();
+  expect(c.last()).toBe(longText("a"));
+  await c.press("up", 2);
+  await c.enter();
+  expect(c.last()).toBe(longText("b"));
+});
+
+test("a placeholder you type yourself is sent as words, alone or beside a real paste, when first sent and when recalled", async () => {
+  const a = longText("a");
+  const words = "[Pasted Text #1]";
+  const c = await recalling();
+  const sends = async (text: string) => {
+    await c.enter();
+    expect(c.last()).toBe(text);
+    await c.press("up");
+    await c.enter();
+    expect(c.last()).toBe(text);
+  };
+  await c.type(words);
+  await sends(words);
+  // Typed before the paste.
+  await c.type(words + " ");
+  await c.paste(a);
+  await sends(`${words} ${a}`);
+  // Typed after it. Wide characters before it, as the input counts places in cells.
+  await c.type("日本 ");
+  await c.paste(a);
+  await c.type(` ${words} end`);
+  expect(c.text()).toBe("日本 [Pasted Text #2] [Pasted Text #1] end");
+  await sends(`日本 ${a} ${words} end`);
+  // Typed in front of it.
+  await c.paste(a);
+  await c.press("left", words.length);
+  await c.type(words + "!");
+  await sends(`${words}!${a}`);
+  // Typed into a recalled prompt.
+  await c.paste(a);
+  await c.enter();
+  await c.press("up");
+  await c.type(words);
+  await sends(a + words);
+});
+
+test("editing a recalled prompt or pasting into it leaves the saved one alone", async () => {
+  const [a, b] = [longText("a"), longText("b")];
+  // Expanding this one marks #1 as words in the list of pastes.
+  const mentions = `${longText("log")}\n[Pasted Text #1]`;
+  const prompts = memoryPrompts();
+  const c = await recalling(prompts);
+  await c.paste(a);
+  await c.type(" ");
+  await c.paste(mentions);
+  await c.enter();
+  const saved = structuredClone(prompts.all());
+  await c.press("up");
+  await c.paste(mentions);
+  await c.paste(b);
+  expect(prompts.all()).toEqual(saved);
+  await c.enter();
+  expect(c.last()).toBe(`${a} ${mentions}${b}`);
+  expect(prompts.all()[0]).toEqual(saved[0]!);
+});
+
+test("down past the newest prompt puts back the draft with its own long pastes and images", async () => {
+  const c = await recalling(memoryPrompts([{ text: "[Pasted Text #1]", longPastes: [longText("old")] }]), [img(1)]);
+  await c.paste(longText("draft"));
+  await c.type(" ");
+  await c.paste("");
+  await c.press("up");
+  expect(c.text()).toBe("[Pasted Text #1]");
+  await c.press("down");
+  expect(c.text()).toBe("[Pasted Text #1] [Image 1]");
+  await c.enter();
+  expect(c.sent).toEqual([{ text: `${longText("draft")} [Image 1]`, images: [img(1)] }]);
+});
+
+test("a long paste deleted before sending isn't saved", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const file = () => Bun.file(join(repo, ".orbit/state/prompts.jsonl")).text();
+  const c = await recalling(filePrompts(repo));
+  await c.type("hi");
+  await c.paste(longText("secret"));
+  await c.erase("[Pasted Text #1]");
+  await c.enter();
+  expect(await file()).toBe('"hi"\n');
+  await c.type("hi ");
+  await c.paste(longText("secret"));
+  await c.erase("[Pasted Text #1]");
+  await c.paste(longText("kept"));
+  await c.enter();
+  expect(await file()).not.toContain("secret");
+  await c.press("up");
+  await c.enter();
+  expect(c.last()).toBe(`hi ${longText("kept")}`);
 });

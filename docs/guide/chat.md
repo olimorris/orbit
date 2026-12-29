@@ -99,9 +99,9 @@ A block of more than 8 lines shows its first 6. `ctrl+o` opens the newest one in
 
 ## Past prompts
 
-`↑` on the input's first line brings back the last thing you sent, and again goes further back. `↓` on its last line comes forward, then puts back what you were typing.
+`↑` on the input's first line brings back the last thing you sent, and again goes further back. `↓` on its last line comes forward, then puts back what you were typing. A `[Pasted Text #N]` comes back with its full text, after a restart too. An `[Image N]` comes back only as those words, so paste the image again.
 
-Orbit keeps these in `.orbit/state/prompts.jsonl`, exactly as typed. That includes `!` lines and `/mcp add` with its arguments, so a secret you type there is saved. `orbit reset` leaves the file alone.
+Orbit keeps these in `.orbit/state/prompts.jsonl`, exactly as typed, with the full text of each long paste. That includes `!` lines and `/mcp add` with its arguments. So a secret you type or paste is saved. `orbit reset` leaves the file alone.
 
 ## Past conversations
 

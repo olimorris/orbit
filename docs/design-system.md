@@ -400,7 +400,7 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 - The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It never shows a running count. It drops the adapter and model first, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker, and `comment on T3` while you type a note about a line.
 - While the input starts with `!`, the rule and all its labels are the Needs you colour.
 - What you type grows to 6 lines, then scrolls inside itself.
-- `↑` on the first line and `↓` on the last go through past prompts. A recalled `/` command doesn't open the `/` list until it's edited, so the arrows carry on through the prompts. A recalled placeholder is only text.
+- `↑` on the first line and `↓` on the last go through past prompts. A recalled `/` command doesn't open the `/` list until it's edited, so the arrows carry on through the prompts. A recalled `[Pasted Text #N]` stands for its full text. A recalled `[Image N]` is only text, and so is the placeholder in an old prompt whose paste wasn't saved.
 - A pasted image is `[Image N]`. N counts every image pasted in the conversation, so it carries on after a reload. Pasted text over 10 lines is `[Pasted Text #N]`. The agent gets the whole text when you send. The same text pasted again, with the cursor right after its placeholder, replaces the placeholder with the full text. Ten lines or fewer go in as typed.
 
 ## Overflow

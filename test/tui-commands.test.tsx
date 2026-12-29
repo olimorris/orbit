@@ -8,7 +8,7 @@ import { RGBA } from "@opentui/core";
 import { expect, test } from "bun:test";
 import { renderUntil } from "./poll.ts";
 import { App, slashMatches } from "../src/tui/app.tsx";
-import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
+import { filePrompts, memoryPrompts, type Prompt, type Prompts } from "../src/tui/prompts.ts";
 import { createModel, recordDecision } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { colour } from "../src/tui/theme.ts";
@@ -446,7 +446,7 @@ test("a wrapped line counts as several: up moves the cursor first", async () => 
 });
 
 test("replies in a task's thread aren't recorded, and up there recalls nothing", async () => {
-  const added: string[] = [];
+  const added: Prompt[] = [];
   const t = await setupPrompts(memoryPrompts(["from the chat"], (x) => added.push(x)));
   await toTasks(t);
   await t.mockInput.typeText("i");
@@ -488,6 +488,23 @@ test("prompts are kept one JSON string per line under .orbit/state, and read bac
   await Bun.write(path, '"kept"\n"cut');
   filePrompts(repo).add("next");
   expect(filePrompts(repo).all()).toEqual(["kept", "next"]);
+});
+
+test("a prompt with a long paste follows the older lines, and a line of any other shape is skipped", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const path = join(repo, ".orbit/state/prompts.jsonl");
+  const old = '"one"\n"[Pasted Text #1]"\n';
+  await Bun.write(path, old);
+  const prompts = filePrompts(repo);
+  // The old prompt lost its paste, so the same words with one are a new prompt.
+  prompts.add("[Pasted Text #1]", ["long"]);
+  prompts.add("[Pasted Text #1]", ["long"]);
+  prompts.add("[Pasted Text #1]", ["other"]);
+  prompts.add("last");
+  const added = '{"text":"[Pasted Text #1]","longPastes":["long"]}\n{"text":"[Pasted Text #1]","longPastes":["other"]}\n"last"\n';
+  expect(await Bun.file(path).text()).toBe(old + added);
+  await Bun.write(path, `${old}null\n3\n{"text":"x"}\n{"text":"x","longPastes":[1]}\n${added}`);
+  expect(filePrompts(repo).all()).toEqual(["one", "[Pasted Text #1]", { text: "[Pasted Text #1]", longPastes: ["long"] }, { text: "[Pasted Text #1]", longPastes: ["other"] }, "last"]);
 });
 
 test("resumeLine pads the number so 10+ rows keep their columns", async () => {
