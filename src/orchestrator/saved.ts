@@ -205,8 +205,8 @@ export class SavedConversation {
     clearTimeout(this.timer);
     // A reload's queue was saved as it changed, and the next runtime takes all of it.
     if (!this.o.supervised || ending === "reload") return;
-    // A restart keeps the messages and commands still queued in the chat, and quiet news: the session it resumes still takes a dismissed question as open. A quit keeps nothing.
-    const turns = ending === "restart" ? waiting.turns.filter((q) => q.typed !== undefined) : [];
+    // A restart keeps every turn with your words in it, and quiet news: the session it resumes still takes a dismissed question as open. Wake-ups and Orbit's own /compact go. A quit keeps nothing.
+    const turns = ending === "restart" ? waiting.turns.filter((q) => q.text && (!q.command || q.typed !== undefined || q.yours)) : [];
     const news = ending === "restart" ? waiting.news.filter((n) => n.quiet) : [];
     if (turns.length || news.length) this.files.queue.write({ turns, news });
     else this.files.queue.remove();

@@ -196,7 +196,11 @@ test("changes to the chat are saved together, half a second after the first", as
 
 /** A queue with one of each kind the endings tell apart. */
 const QUEUE: Saved = {
-  turns: [{ text: "typed prompt", typed: "typed" }, { text: "/help", command: true, typed: "/help" }, { text: "a thread reply", thread: "T1" }, {}],
+  turns: [
+    { text: "typed prompt", typed: "typed" }, { text: "/help", command: true, typed: "/help" }, { text: "a thread reply", thread: "T1" },
+    { text: "a plan answer", typed: "yes", closed: true }, { text: "in the chat already" }, { text: "/review", command: true, yours: true },
+    { text: "/compact", command: true }, {},
+  ],
   news: [{ text: "T1 stopped", task: "T1" }, { text: "dismissed", quiet: true }],
   running: { thread: "T2" },
 };
@@ -215,10 +219,10 @@ test("a quit deletes the queue file", () => {
   expect(has(endsWith("quit"), "orchestrator-queue.json")).toBe(false);
 });
 
-test("a restart keeps only queued messages and quiet news", () => {
+test("a restart keeps every turn with your words and quiet news, and drops wake-ups, other news and its own /compact", () => {
   const dir = endsWith("restart");
-  expect(json(dir, "orchestrator-queue.json")).toEqual({ turns: QUEUE.turns.slice(0, 2), news: [QUEUE.news[1]] });
-  expect(has(endsWith("restart", { turns: [{ text: "a thread reply", thread: "T1" }], news: [] }), "orchestrator-queue.json")).toBe(false);
+  expect(json(dir, "orchestrator-queue.json")).toEqual({ turns: QUEUE.turns.slice(0, 6), news: [QUEUE.news[1]] });
+  expect(has(endsWith("restart", { turns: [{}, { text: "/compact", command: true }], news: [{ text: "T1 stopped" }] }), "orchestrator-queue.json")).toBe(false);
 });
 
 test("a reload keeps the whole queue, still saves its changes, and the next runtime reads it", () => {

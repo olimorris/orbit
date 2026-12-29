@@ -30,7 +30,7 @@ Each prints plain text. Every command but `serve` takes `--json` for JSON.
 
 | Exit code | When |
 | --- | --- |
-| 0 | The command worked. For `wait`, something needs you or the run settled |
+| 0 | The command worked. For `wait`, something needs you or the run settled. For `say` and `reply`, also when a [restart](#during-a-restart) holds the message |
 | 1 | The command failed, or no `orbit serve` is running in the repo |
 | 2 | `say`, `reply` or `wait` timed out. The work carries on |
 
@@ -59,6 +59,14 @@ Your reply goes to the same agent [as in the TUI](tasks-and-threads.md#replying-
 - **The orchestrator's** answer is printed.
 
 A reply answers a question. Any other message stays waiting until you `decide` it.
+
+## During a restart
+
+While `orbit restart` waits for running turns, the orchestrator starts on nothing new. `say`, and a `reply` that goes to the orchestrator, return at once and say so. The orchestrator gets the message once Orbit is back, or straight after `orbit restart --cancel`. Read its answer then with `orbit chat`, or `orbit thread <task>` for a reply.
+
+A command that was already waiting for its answer returns the same way, unless the orchestrator has started on it. Then it prints the answer as usual.
+
+With `--json`, a held message has `"reply": null, "held": true`.
 
 ## Wait
 

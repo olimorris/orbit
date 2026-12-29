@@ -86,7 +86,7 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | What | Where it's kept |
 |---|---|
 | Agent sessions, and what they said that isn't finished with | The supervisor, which replays it to the new child |
-| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the **Queued messages** and a dismissed plan question's update (see "Your messages to the orchestrator") |
+| The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the turns with your words in them and a dismissed plan question's update (see "Your messages to the orchestrator") |
 | What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
@@ -130,10 +130,10 @@ Each one clears the context count and removes the old session's ID, even if the 
 | The runtime calls | The conversation |
 |---|---|
 | `reloadBegins`, then `handingOver` | Starts no new turn, then saves the chat |
-| `restartBegins`, then `restartCommits` or `cancelRestart` | Holds new turns, then lets the restart go ahead or sends the held turn |
+| `restartBegins`, then `restartCommits` or `cancelRestart` | Holds every turn that hasn't started, then lets the restart go ahead or sends the held turns |
 | `stop` | Works out whether this is a reload, a restart or a quit, saves what that keeps, and says which it was. It closes the session, except on a reload under a supervisor |
 
-Messages, plan answers and dismissals that nothing would pass on are refused by `refusesMessage` and `refusesDismissal`.
+On a reload with no supervisor, nothing would pass on a message, a plan answer or a dismissal, so `refusesMessage` and `refusesDismissal` refuse them. A restart that waits refuses nothing: what you send is queued.
 
 ### What survives a restart
 
@@ -144,7 +144,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
 | The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
-| Your **Queued messages** and the agent's slash commands among them | `orchestrator-queue.json`. As a committed restart stops, `Conversation.stop` has `SavedConversation` leave only these and `quiet` news in it: thread replies, plan answers, `/setup` and other news go. A quit deletes the file |
+| What you sent the orchestrator that it hasn't started on: messages, slash commands, plan answers, `/setup` and thread replies | `orchestrator-queue.json`. As a committed restart stops, `Conversation.stop` has `SavedConversation` leave only these and `quiet` news in it: **Wake-ups**, other news and an automatic `/compact` go. A quit deletes the file |
 | Every past orchestrator chat | `.orbit/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new`, `/resume` and a `/model` pick that starts a fresh session save the chat they leave first |
 | Every line sent from the chat | `.orbit/state/prompts.jsonl`, one per line, as typed: a JSON string, or `{"text", "longPastes"}` when it holds a long paste. `longPastes` is by the N in `[Pasted Text #N]`, and an entry that is its own placeholder is only words. That includes `!` and `/` lines, and `/mcp`'s arguments. A line that repeats the newest, long pastes and all, isn't saved again. Only a pasted image is saved as just its placeholder. `orbit reset` leaves it. The demo saves none |
 
@@ -432,13 +432,17 @@ The TUI builds a thread from `thread.jsonl` and the task (`threadItems` in `src/
 
 ### Your messages to the orchestrator
 
-The **Orchestrator conversation** (`src/orchestrator/conversation.ts`) sends the orchestrator one turn at a time, in the order they were queued. `say` in `src/orchestrator/messages.ts` works out what a message is, and passes it on. A message sent while it's idle goes in the **Chat** at once. Sent while it's busy, it's a **Queued message** (`Conversation.say`):
+The **Orchestrator conversation** (`src/orchestrator/conversation.ts`) sends the orchestrator one turn at a time, in the order they were queued. `say` in `src/orchestrator/messages.ts` works out what a message is, and passes it on. A message sent while it's idle goes in the **Chat** at once. Sent while it's busy, or while a restart waits, it's a **Queued message** (`Conversation.say`):
 
 1. **Wait.** Its turn is saved with `typed`, the words you typed, beside `text`, the whole prompt. The TUI draws every waiting turn's `typed` above the input (`model.state.queued`), and the chat doesn't have it.
 2. **Join.** A later message is added to the last queued one, with its images. Shell output and the open plan question's note are saved apart (`shell`, `plan`), so the prompt is built again with each at most once. Every `say` resolves with the one turn's reply.
 3. **Start.** Just before the prompt goes, the turn leaves the queue and its `typed` goes in the chat, with no pause between them. So a reload finds the message in one place or the other. A turn that can't be sent moves its message too.
 
-An agent's slash command waits the same way but goes alone. A command, `/setup` or a plan answer marks the messages before it `closed`, so later ones queue behind it. Thread replies and **Wake-ups** don't. A saved turn with no `typed` is already in the chat, or was never shown there.
+An agent's slash command waits the same way but goes alone. A command, `/setup` or a plan answer marks the messages before it `closed`, so later ones queue behind it. Thread replies and **Wake-ups** don't. A saved turn with no `typed` is already in the chat, or was never shown there. A slash command like that is saved with `yours`, which tells it from Orbit's own `/compact`.
+
+`/setup` and a plan answer usually go in the chat at once. While a restart waits they're **Queued messages** too, with `typed` and `closed` set, so nothing joins them. The question still closes at once. A thread reply shows in its thread as always.
+
+`Conversation.run` holds each turn while a restart waits, and doesn't count it as running, so it never delays the restart. `say` and `reply` in `messages.ts` take `onHeld`, which is called when that happens. `orbit serve` uses it to answer `orbit say` and `orbit reply` at once with `held`. As the restart commits, serve gives its clients up to a second to collect the answers of turns that did run.
 
 ### News for the orchestrator
 

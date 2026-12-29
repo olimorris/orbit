@@ -318,7 +318,7 @@ A **Task** that can't start yet, with a note saying why.
 _Avoid_: pending, waiting (waiting means waiting on the **User**)
 
 **Queued message**:
-What the **User** sent in the **Chat** while the **Orchestrator** was busy. It shows in grey above the input, and moves to the **Chat** when its turn starts. Messages sent while it's there join it. It isn't a **Queued** **Task**, which hasn't started, or a **Message**, which needs the **User**.
+What the **User** sent in the **Chat** while the **Orchestrator** was busy or a **Restart** was waiting. It shows in grey above the input, and moves to the **Chat** when its turn starts. Messages sent while it's there join it, unless it's a command, `/setup` or a plan answer. It isn't a **Queued** **Task**, which hasn't started, or a **Message**, which needs the **User**.
 _Avoid_: held message, pending message, draft (a draft hasn't been sent)
 
 **Risk**:

@@ -108,10 +108,11 @@ for (const how of ["reload", "restart"] as const) {
     await until(() => second.prompts.length === 2);
     expect(second.prompts[1]).toBe("/review");
     second.end();
-    // A restart drops /setup's turn, as it did.
-    if (how === "reload") { await until(() => second.prompts.length === 3); second.end(); }
+    await until(() => second.prompts.length === 3);
+    expect(second.prompts[2]).toContain("Plan this repo's Orbit config");
+    second.end();
     await b.idle();
-    expect(second.prompts).toHaveLength(how === "reload" ? 3 : 2);
+    expect(second.prompts).toHaveLength(3);
     const shown = talk(b).filter((t) => t.startsWith("you"));
     expect(shown).toEqual(["you: one", "you: /setup", "you: two [Image 1]\n\nthree [Image 2]", "you: /review"]);
     expect(saved(dir)).toEqual({ turns: [], news: [] });
@@ -797,7 +798,7 @@ test("at hands-on, an open orchestrator question is still answered to the orches
   expect((await routed).to).toBe("orchestrator");
 });
 
-test("a restart waits for the orchestrator's turn, refuses messages, and asks again quietly", async () => {
+test("a restart waits for the orchestrator's turn, queues messages, and asks again quietly", async () => {
   const dir = await repo();
   const a = agent();
   const r = await start(dir, undefined, async () => a.session);
@@ -809,8 +810,11 @@ test("a restart waits for the orchestrator's turn, refuses messages, and asks ag
   const notices = () => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
   expect(notices()).toContain("Restarting once 1 agent finishes its turn. Nothing new starts.");
   expect(r.restart()).toEqual({ already: true });
-  await r.say("two");
-  expect(notices().some((t) => t.includes("Orbit is restarting, so the orchestrator didn't get that"))).toBe(true);
+  void r.say("two");
+  void r.say("three");
+  expect(notices().some((t) => t.includes("didn't get that"))).toBe(false);
+  expect(r.model.state.queued).toEqual(["two\n\nthree"]);
+  expect(talk(r)).toEqual(["you: one"]);
   expect(notices().filter((t) => t.startsWith("Restarting")).length).toBe(1);
   let done: boolean | undefined;
   void asked.done.then((d) => (done = d));
@@ -821,6 +825,85 @@ test("a restart waits for the orchestrator's turn, refuses messages, and asks ag
   expect(done).toBe(true);
   expect(notices()).toContain("Restarting.");
   expect(a.prompts).toEqual(["one"]);
+});
+
+for (const ends of ["restart", "cancel"] as const) {
+  for (const picked of [false, true]) {
+    test(`a plan answer ${picked ? "picked" : "typed"} while a restart waits closes the question, shows in grey and goes after a ${ends}`, async () => {
+      const dir = await repo();
+      let sup = supervisor([], [], { id: "acp-1" });
+      let r = await start(dir, sup);
+      void r.say("one");
+      await until(() => sup.prompts.length === 1);
+      r.engine.askPlan("Write .orbit/config.json?", ["Yes, write it", "No, leave it"]);
+      savePendingChange(dir, { file: ".orbit/config.json", content: "{}\n", question: r.model.state.plan!.id });
+      const asked = r.restart();
+      if (!("done" in asked)) throw new Error("expected a wait");
+      const answer = picked ? "Yes, write it" : "yes";
+      void r.say(answer, undefined, picked);
+      expect(r.model.state.plan).toBeUndefined();
+      expect(new TaskStore(dir).planQuestion()).toBeUndefined();
+      expect(existsSync(join(dir, ".orbit/config.json"))).toBe(true);
+      void r.say("and then?");
+      expect(r.model.state.queued).toEqual([answer, "and then?"]);
+      expect(talk(r)).toEqual(["you: one"]);
+      if (ends === "restart") {
+        sup.end();
+        expect(await asked.done).toBe(true);
+        expect(sup.prompts).toHaveLength(1);
+        r.stop();
+        running.splice(0);
+        sup = supervisor([], [], { id: "acp-1" });
+        r = await start(dir, sup);
+        await until(() => sup.prompts.length === 1);
+      } else {
+        r.cancelRestart();
+        sup.end();
+        await until(() => sup.prompts.length === 2);
+      }
+      const at = sup.prompts.length - 1;
+      expect(sup.prompts[at]).toContain(`[The user answered your plan question]\n${answer}\n\nThe question it answers:\nWrite .orbit/config.json?`);
+      expect(sup.prompts[at]).not.toContain("and then?");
+      expect(r.model.state.queued).toEqual(["and then?"]);
+      sup.end();
+      await until(() => sup.prompts.length === at + 2);
+      expect(sup.prompts[at + 1]).toEndWith("and then?");
+      sup.end();
+      await r.idle();
+      expect(talk(r)).toEqual(["you: one", "you: " + answer, "you: and then?"]);
+    });
+  }
+}
+
+test("a thread reply sent while a restart waits shows in its thread at once, and its answer lands there after the restart", async () => {
+  const dir = await repo();
+  await new TaskStore(dir).save({ id: "T1", title: "a", stage: "merge", status: "needs-you", owned: ["a.ts"] });
+  const sup = supervisor([], [], { id: "acp-1" });
+  const a = await start(dir, sup);
+  void a.say("one");
+  await until(() => sup.prompts.length === 1);
+  const asked = a.restart();
+  if (!("done" in asked)) throw new Error("expected a wait");
+  void a.userReply("T1", "why?");
+  const said = (r: Runtime) => (r.model.state.threads.T1 ?? []).flatMap((e) => (e.kind === "say" ? [`${e.from}: ${e.text}`] : []));
+  await until(() => said(a).length === 1);
+  expect(said(a)).toEqual(["you: why?"]);
+  await Bun.sleep(20);
+  expect(a.model.state.queued).toEqual([]);
+  sup.end();
+  expect(await asked.done).toBe(true);
+  a.stop();
+  running.splice(0);
+
+  const next = supervisor([], [], { id: "acp-1" });
+  const b = await start(dir, next);
+  const prompt = () => next.prompts.findIndex((p) => p.includes("[The user replied in T1's thread]\nwhy?"));
+  await until(() => prompt() !== -1);
+  next.event({ kind: "text", text: "Because." });
+  next.end();
+  await until(() => said(b).length === 2);
+  expect(said(b)).toEqual(["you: why?", "orchestrator: Because."]);
+  expect(chat(b)).toEqual([]);
 });
 
 test("a restart with no running turns is ready at once", async () => {

@@ -51,6 +51,20 @@ test("what you send in the chat answers the plan question, and shows under it", 
   }
 });
 
+test("an answer held by a restart settles the question, and shows once, in grey above the input", async () => {
+  const t = await withPlan();
+  const answer = "b, but keep the old flag";
+  t.model.closePlan();
+  t.model.setQueued([answer]);
+  await settle(t);
+  const frame = t.captureCharFrame();
+  expect(frame).not.toContain("◆ Plan question");
+  expect(frame).not.toContain("plan question open");
+  expect(frame.split(answer)).toHaveLength(2);
+  const span = t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(answer))!;
+  expect(span.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
+});
+
 // ---- A plan question's long blocks show as one line ----
 
 /** A write_files diff of a new file, its lines named `tag N`. */

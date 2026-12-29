@@ -321,9 +321,9 @@ test("a command waits alone, and messages after it, /setup or a plan answer queu
   void r.c.say("three");
   void r.c.say("four");
   expect(r.model.state.queued).toEqual(["two", "/review  src", "three\n\nfour"]);
-  void r.c.shown("the plan answer");
+  void r.c.answer("the plan answer");
   void r.c.say("five");
-  void r.c.shown("the setup guidance", { plan: "Which?" });
+  void r.c.answer("the setup guidance", { plan: "Which?" });
   void r.c.say("six");
   expect(r.model.state.queued).toEqual(["two", "/review  src", "three\n\nfour", "five", "six"]);
   for (let n = 2; n <= 8; n++) { sup.end(); await until(() => sup.prompts.length === n); }
@@ -478,6 +478,136 @@ test("only a restart that committed ends as one, keeping the queued message, and
   stop(r, "restart");
   expect(saved(dir)).toMatchObject({ turns: [{ typed: "two" }], news: [] });
   expect(sup.isClosed()).toBe(true);
+});
+
+/** Ends the restart as the runtime does once running turns are over, then opens the next conversation on the same files. */
+async function restarted(r: Run, dir: string) {
+  expect(r.c.restartCommits(r.c.restarting!)).toBe(true);
+  stop(r, "restart");
+  const sup = supervisor([], [], { id: "acp-1" });
+  return { sup, r: await start(dir, sup) };
+}
+const restarts = (r: Run) => { if (typeof r.c.restartBegins() === "string") throw new Error("expected a wait"); };
+
+for (const ends of ["restart", "cancel"] as const) {
+  test(`messages sent to an idle orchestrator while a restart waits are one queued message, sent once after a ${ends}`, async () => {
+    const dir = repo();
+    let sup = supervisor([], [], { id: "acp-1" });
+    let r = await start(dir, sup);
+    // A worker's turn, which the restart waits for.
+    const worker = r.inFlight.begin("turn");
+    restarts(r);
+    let drained = false;
+    const drain = r.inFlight.drain().then(() => { drained = true; });
+    let told = 0;
+    void r.c.say("one", { onHeld: () => { told++; } });
+    void r.c.say("two", { onHeld: () => { told++; } });
+    expect(told).toBe(2);
+    expect(r.model.state.queued).toEqual(["one\n\ntwo"]);
+    expect(texts(r)).toEqual([]);
+    expect(r.model.state.busy).toBe(false);
+    await Bun.sleep(20);
+    expect(drained).toBe(false);
+    // The held message isn't waited for.
+    worker();
+    await drain;
+    expect(sup.prompts).toEqual([]);
+    if (ends === "restart") ({ sup, r } = await restarted(r, dir));
+    else r.c.cancelRestart();
+    await until(() => sup.prompts.length === 1);
+    expect(sup.prompts[0]).toEndWith("one\n\ntwo");
+    expect(talk(r)).toEqual(["you: one\n\ntwo"]);
+    expect(r.model.state.queued).toEqual([]);
+    sup.end();
+    await r.c.idle();
+    expect(sup.prompts).toHaveLength(1);
+    expect(saved(dir)).toEqual({ turns: [], news: [] });
+  });
+
+  test(`everything you sent before a restart whose turn hadn't started goes after a ${ends}, in order and shown once`, async () => {
+    const dir = repo();
+    let sup = supervisor([], [], { id: "acp-1" });
+    let r = await start(dir, sup);
+    // Sent while idle, so the chat has it, and its turn hasn't begun when the restart does.
+    let told = 0;
+    const onHeld = () => { told++; };
+    void r.c.say("/review", { command: true, onHeld });
+    void r.c.answer("the plan answer", { onHeld });
+    void r.c.reply("T1", "why?", { onHeld });
+    void r.c.say("last", { onHeld });
+    expect(told).toBe(0);
+    restarts(r);
+    expect(told).toBe(4);
+    r.c.news({ text: "T2 stopped" }, true);
+    await Bun.sleep(20);
+    expect(sup.prompts).toEqual([]);
+    if (ends === "restart") ({ sup, r } = await restarted(r, dir));
+    else r.c.cancelRestart();
+    for (let n = 1; n <= 4; n++) {
+      await until(() => sup.prompts.length === n);
+      if (n === 3) sup.event({ kind: "text", text: "Because." });
+      sup.end();
+    }
+    await r.c.idle();
+    const order = ["/review", "the plan answer", "why?", "last"];
+    order.forEach((text, i) => expect(sup.prompts[i]).toEndWith(text));
+    // The news goes with the next turn after a cancel, and a restart drops it.
+    expect(sup.prompts.some((p) => p.includes("T2 stopped"))).toBe(ends === "cancel");
+    expect(talk(r)).toEqual(["you: /review", "you: last"]);
+    expect(r.model.state.threads.T1?.map((e) => e.kind === "say" && `${e.from}: ${e.text}`)).toEqual(["orchestrator: Because."]);
+  });
+}
+
+test("a turn that's running when a restart begins isn't held, and one behind it is", async () => {
+  const sup = supervisor();
+  const r = await start(repo(), sup);
+  const told: string[] = [];
+  const one = r.c.say("one", { onHeld: () => told.push("one") });
+  await until(() => sup.prompts.length === 1);
+  void r.c.say("two", { onHeld: () => told.push("two") });
+  restarts(r);
+  expect(told).toEqual(["two"]);
+  sup.event({ kind: "text", text: "Done." });
+  sup.end();
+  expect(await one).toBe("Done.");
+  await Bun.sleep(20);
+  expect(sup.prompts).toEqual(["one"]);
+});
+
+test("a restart that begins as a turn is about to go holds it, with its news, until it's cancelled", async () => {
+  const sup = supervisor();
+  const judging = Promise.withResolvers<void>();
+  let asked = 0;
+  const r = await start(repo(), sup, { idleNow: async () => { asked++; await judging.promise; return []; } });
+  r.c.news({ text: "T1 stopped" }, false);
+  void r.c.say("one");
+  await until(() => asked === 1);
+  restarts(r);
+  judging.resolve();
+  await Bun.sleep(20);
+  expect(sup.prompts).toEqual([]);
+  expect(r.inFlight.count("turn")).toBe(0);
+  r.c.cancelRestart();
+  await until(() => sup.prompts.length === 1);
+  expect(sup.prompts[0]).toBe("[Orbit updates]\n- T1 stopped\n\none");
+});
+
+test("a message held while the orchestrator starts doesn't hold the restart up, and one to an orchestrator that didn't start goes to the next", async () => {
+  const slow = opening(repo(), supervisor(), { start: () => new Promise(() => {}) });
+  restarts(slow);
+  void slow.c.say("one");
+  await Bun.sleep(20);
+  expect(slow.inFlight.count("turn")).toBe(0);
+
+  const dir = repo();
+  const down = await start(dir, supervisor(), { start: async () => { throw new Error("no login"); } });
+  restarts(down);
+  void down.c.say("one");
+  await Bun.sleep(20);
+  expect(down.model.state.queued).toEqual(["one"]);
+  const { sup, r } = await restarted(down, dir);
+  await until(() => sup.prompts.length === 1);
+  expect(talk(r)).toEqual(["you: one"]);
 });
 
 test("a reload begins once, and no restart begins after it", async () => {

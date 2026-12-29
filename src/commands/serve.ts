@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { OnHeld } from "../orchestrator/conversation.ts";
 import { startRuntime, type Runtime } from "../runtime.ts";
 import { MAX_SOCKET, runningServe, serveFiles } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
@@ -11,6 +12,11 @@ import type { ChatItem, Message, Task, ThreadEvent } from "../tui/model.ts";
 export { runningServe, serveFiles };
 /** Most seconds a call waits for a turn before it answers "not yet". */
 export const MAX_WAIT = 8;
+/** Most milliseconds a restart waits for its clients to collect their answers. */
+const COLLECT = 1000;
+
+/** How an orchestrator turn a command started stands. held: a waiting restart holds it, so its answer comes only after. */
+export type TurnState = { done: true; text: string } | { held: true } | { done: false };
 
 export type TaskView = { id: string; title: string; stage: string; status: string; step?: string; note?: string; pr?: string; lifecycleName?: string; waiting: boolean };
 export type WaitingView = { id: string; task: string; kind: string; stage: string; from: string; title: string; body: string; choices: string[]; at: number };
@@ -92,9 +98,26 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   const rt = await startRuntime({ cwd: repo, demo: false, agents: opts.agents, supervisor: opts.supervisor });
   const { model } = rt;
   // Each orchestrator turn a command started, by ID, so the client can come back for its answer.
-  const turns = new Map<string, Promise<string>>();
+  const turns = new Map<string, Promise<TurnState>>();
+  /** The turns whose clients haven't had an answer. */
+  const owed = new Set<string>();
   let next = 0;
-  const startTurn = (p: Promise<string>) => { const id = String(++next); turns.set(id, p); return id; };
+  /** Starts a turn and says how it stands, so a client whose turn a restart holds needs no second call. */
+  const startTurn = async (send: (onHeld: OnHeld) => Promise<string>): Promise<{ turn: string; held?: true }> => {
+    const id = String(++next);
+    const held = Promise.withResolvers<TurnState>();
+    turns.set(id, Promise.race([send(() => held.resolve({ held: true })).then((text) => ({ done: true as const, text })), held.promise]));
+    owed.add(id);
+    // A restart could end this serve before the client asks again. Every turn sent now is held, unless it's cancelled.
+    const state = rt.restarting ? await turnState(id, MAX_WAIT * 1000) : undefined;
+    return { turn: id, ...(state && "held" in state ? { held: true } : {}) };
+  };
+  /** How the turn stands, once it has ended, is held or the time is up. */
+  const turnState = async (id: string, ms: number): Promise<TurnState> => {
+    const state = await Promise.race([turns.get(id)!, Bun.sleep(ms).then(() => ({ done: false as const }))]);
+    if ("held" in state || state.done) owed.delete(id);
+    return state;
+  };
   const since = (url: URL) => { const s = url.searchParams.get("since"); return s ? Date.parse(s) : undefined; };
 
   let stopping = false;
@@ -116,6 +139,13 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
     return stopped;
   };
 
+  /** A restart waits, briefly, for each client to be told how its turn ended or that it's held. */
+  const answersCollected = async () => {
+    for (const end = Date.now() + COLLECT; owed.size && Date.now() < end;) await Bun.sleep(10);
+    // Lets the answers on their way out finish. A client that hangs on doesn't stop the restart.
+    await Promise.race([server.stop(), Bun.sleep(COLLECT)]);
+  };
+
   // This serve stops, and a new one starts on the code on disk.
   const reload = () => { if (!reloaded && !rt.restarting) { reloaded = true; void rt.reload().then(() => stop()); } };
 
@@ -130,15 +160,14 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
         if (route === "POST /say") {
           const text = String(body.text ?? "").trim();
           if (!text) return fail("Say something.");
-          return Response.json({ turn: startTurn(rt.say(text)) });
+          return Response.json(await startTurn((onHeld) => rt.say(text, undefined, undefined, onHeld)));
         }
         if (url.pathname.startsWith("/turn/")) {
-          const turn = turns.get(url.pathname.slice(6));
-          if (!turn) return fail("No such turn.", 404);
+          const id = url.pathname.slice(6);
+          if (!turns.has(id)) return fail("No such turn.", 404);
           // Bun closes a unix-socket request that's idle for 10 seconds (and its types won't take idleTimeout there), so answer sooner.
           const wait = Math.min(Number(url.searchParams.get("wait") ?? MAX_WAIT), MAX_WAIT) * 1000;
-          const text = await Promise.race([turn, Bun.sleep(wait).then(() => undefined)]);
-          return Response.json(text === undefined ? { done: false } : { done: true, text });
+          return Response.json(await turnState(id, wait));
         }
         if (url.pathname.startsWith("/thread/")) {
           const id = decodeURIComponent(url.pathname.slice(8));
@@ -173,10 +202,9 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           if (!task) return fail(`There's no task ${taskId}.`, 404);
           if (!text) return fail("Reply with something.");
           const worker = task.stage !== "spec" && (await rt.toWorker(taskId));
-          const routed = rt.userReply(taskId, text);
           // The spec agent and the worker take it at once, and the worker's answer lands in the thread later. The orchestrator answers when its turn ends.
-          if (task.stage === "spec" || worker) { const r = await routed; return Response.json({ to: r.to, sent: r.sent }); }
-          return Response.json({ to: "orchestrator", sent: true, turn: startTurn(routed.then((r) => r.text)) });
+          if (task.stage === "spec" || worker) { const r = await rt.userReply(taskId, text); return Response.json({ to: r.to, sent: r.sent }); }
+          return Response.json({ to: "orchestrator", sent: true, ...(await startTurn((onHeld) => rt.userReply(taskId, text, undefined, onHeld).then((r) => r.text))) });
         }
         if (route === "POST /lifecycle") {
           const taskId = String(body.task ?? "");
@@ -197,7 +225,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
           const asked = rt.restart();
           if ("already" in asked) return Response.json({ restarting: true, already: true });
           if ("refused" in asked) return fail(asked.refused);
-          void asked.done.then((go) => { if (go) { restarted = true; void stop(); } });
+          void asked.done.then(async (go) => { if (go) { restarted = true; await answersCollected(); void stop(); } });
           return Response.json({ restarting: true, waitingFor: asked.waitingFor });
         }
         if (route === "POST /reload") {

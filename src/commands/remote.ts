@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { MAX_WAIT, runningServe, serveFiles, type Status } from "./serve.ts";
+import { MAX_WAIT, runningServe, serveFiles, type Status, type TurnState } from "./serve.ts";
 import type { ChatItem, ThreadEvent } from "../tui/model.ts";
 import { orbitLine, mainLine } from "../behind.ts";
 
@@ -41,13 +41,19 @@ async function call<T>(repo: string, method: "GET" | "POST", path: string, body?
   return data;
 }
 
-/** Waits for an orchestrator turn to finish. It asks again every few seconds, so no single call idles long. */
-async function turnText(repo: string, turn: string, seconds: number): Promise<string | undefined> {
+/** A turn that a waiting restart holds: its answer comes only once Orbit is back. */
+const HELD = Symbol("held");
+const heldText = (read: string) => `Orbit is waiting to restart. The orchestrator gets your message once it's back. Read the answer then with: ${read}`;
+
+/** Waits for an orchestrator turn to finish, or for a restart to hold it. It asks again every few seconds, so no single call idles long. */
+async function turnText(repo: string, { turn, held }: { turn: string; held?: true }, seconds: number): Promise<string | typeof HELD | undefined> {
+  if (held) return HELD;
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
     const left = Math.max(1, Math.min(MAX_WAIT, Math.ceil((end - Date.now()) / 1000)));
-    const r = await call<{ done: boolean; text?: string }>(repo, "GET", `/turn/${turn}?wait=${left}`);
-    if (r.done) return r.text ?? "";
+    const r = await call<TurnState>(repo, "GET", `/turn/${turn}?wait=${left}`);
+    if ("held" in r) return HELD;
+    if (r.done) return r.text;
   }
   return undefined;
 }
@@ -116,8 +122,8 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       const text = words.join(" ");
       if (!text) throw new Failure('Usage: orbit say "<text>"');
       const limit = seconds(600);
-      const { turn } = await call<{ turn: string }>(repo, "POST", "/say", { text });
-      const reply = await turnText(repo, turn, limit);
+      const reply = await turnText(repo, await call<{ turn: string; held?: true }>(repo, "POST", "/say", { text }), limit);
+      if (reply === HELD) return { out: show({ reply: null, held: true }, heldText("orbit chat")), code: 0 };
       if (reply === undefined) return { out: show({ reply: null, timedOut: true }, `The orchestrator is still answering after ${limit} seconds. Read it later with: orbit chat`), code: 2 };
       return { out: show({ reply }, reply || "(The orchestrator said nothing.)"), code: 0 };
     }
@@ -143,14 +149,15 @@ export async function remote(repo: string, cmd: string, args: string[]): Promise
       const text = rest.join(" ");
       if (!task || !text) throw new Failure('Usage: orbit reply <task> "<text>"');
       const limit = seconds(600);
-      const r = await call<{ to: string; sent: boolean; turn?: string }>(repo, "POST", "/reply", { task, text });
+      const r = await call<{ to: string; sent: boolean; turn?: string; held?: true }>(repo, "POST", "/reply", { task, text });
       if (!r.turn) {
         const out = r.to === "worker"
           ? (r.sent ? `Sent to ${task}'s worker. Its answer lands in the thread: run orbit thread ${task}.` : `${task} isn't on a build stage any more, so the worker didn't get your reply.`)
           : r.sent ? `Sent to ${task}'s ${r.to}. It revises the spec and posts a new message: run orbit status.` : `${task}'s spec is no longer waiting, so the spec agent didn't get your reply.`;
         return { out: show(r, out), code: r.sent ? 0 : 1 };
       }
-      const answer = await turnText(repo, r.turn, limit);
+      const answer = await turnText(repo, { turn: r.turn, held: r.held }, limit);
+      if (answer === HELD) return { out: show({ ...r, reply: null, held: true }, heldText(`orbit thread ${task}`)), code: 0 };
       if (answer === undefined) return { out: show({ ...r, reply: null, timedOut: true }, `The orchestrator is still answering after ${limit} seconds. Read it with: orbit thread ${task}`), code: 2 };
       return { out: show({ ...r, reply: answer }, answer || "(The orchestrator said nothing.)"), code: 0 };
     }
