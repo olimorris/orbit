@@ -10,7 +10,7 @@
 import { batch, For, Index, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import { TextAttributes, fonts, type MouseEvent, type Renderable, type ScrollBoxRenderable } from "@opentui/core";
 import { timed } from "../log.ts";
-import { ActivityLine, AgentLine, Md, WarningLine, YouLine, holdToolTick, shellTail, spinnerFrames, toolTick } from "./app.tsx";
+import { ActivityLine, AgentLine, Md, WarningLine, YouLine, holdToolTick, shellTail, spinnerFrames, toolTick } from "./lines.tsx";
 import { onStep, shortTokens } from "./dock.ts";
 import { icons, iconWidth } from "./icons.ts";
 import { keyOf } from "./keys.ts";

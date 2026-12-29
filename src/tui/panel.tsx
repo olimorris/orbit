@@ -3,7 +3,7 @@ import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@open
 import { colour, stageColour } from "./theme.ts";
 import { currentKind, stageAt, stagesOf } from "./stages.ts";
 import type { Message, Task, TaskStatus } from "./model.ts";
-import { clip } from "./app.tsx";
+import { clip } from "./tools.ts";
 import { openInBrowser } from "./browser.ts";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import type { RailChoice, RailSize } from "./rail.ts";

@@ -194,7 +194,7 @@ test("a wide-character task title in the Tasks list stays inside its row", async
 });
 
 test("clip never splits a grapheme such as a flag or a family emoji", async () => {
-  const { clip } = await import("../src/tui/app.tsx");
+  const { clip } = await import("../src/tui/tools.ts");
   for (const n of [3, 4, 5, 6, 7]) {
     const c = clip("🇬🇧🇬🇧🇬🇧🇬🇧 👨‍👩‍👧‍👦👨‍👩‍👧‍👦 tail", n);
     expect(Bun.stringWidth(c)).toBeLessThanOrEqual(n);
