@@ -754,7 +754,10 @@ export class Engine {
       const name = waiting.stage;
       if (choice !== "approve") return this.moves.drop(task, `You rejected the ${name} stage.`, { notice: `Rejected ${task.id}'s ${name} stage.`, news: `The user rejected ${task.id}'s ${name} stage. Ask what they want changed, then create a new task.` });
       const next = this.stagesOf(task)[await this.onward(task, this.at(task))];
-      if (waiting.note) this.feedback.set(task.id, waiting.note);
+      if (waiting.note) {
+        this.feedback.set(task.id, waiting.note);
+        this.store.patchState(task.id, (s) => { s.note = waiting.note; });
+      }
       await this.change(task, { step: next?.name });
       await this.queue(task, `Approved ${task.id}'s ${name} stage.`, next?.kind === "build" ? "A worker is starting." : "It's carrying on.");
     } else if (kind === "spec") {
@@ -3282,15 +3285,17 @@ export class Engine {
     // Their agents are already running, so they take their slots whatever the limit.
     for (const { task } of rejoining.values()) if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
     if (this.active.size) this.limits.places?.put([...this.active]);
-    // Without a live session nothing saved is read, and what's left over would mislead a later reload.
-    // The session IDs are kept: the sessions started again can resume them.
+    // Without a live session most of what's saved isn't read, and what's left over would mislead a later reload.
+    // The session IDs are kept: the sessions started again can resume them. A note no worker's turn has had yet is kept too.
     if (!live.length) for (const t of await saved()) {
       const kept: Record<string, SeatRecord> = {};
       for (const [label, seat] of Object.entries(this.store.state(t.id).seats ?? {})) {
         if (seat.sessionId && seat.agent && seat.stage && t.status !== "done" && t.status !== "dropped") kept[label] = { agent: seat.agent, stage: seat.stage, sessionId: seat.sessionId, ...((seat.turn || seat.cutOff) && t.status === "working" ? { cutOff: true } : {}) };
       }
       if (Object.keys(kept).length) this.resumable.set(t.id, new Map(Object.entries(kept)));
-      this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; });
+      const note = t.status !== "done" && t.status !== "dropped" ? this.store.state(t.id).note : undefined;
+      if (note !== undefined) this.feedback.set(t.id, note);
+      this.store.patchState(t.id, (s) => { for (const k of Object.keys(s)) delete s[k as keyof typeof s]; if (Object.keys(kept).length) s.seats = kept; if (note !== undefined) s.note = note; });
       // A restart puts each reviewer back on its own agent.
       await this.reviewers.startAgain(t.id);
     }

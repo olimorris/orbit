@@ -962,3 +962,96 @@ test("the queue still starts when resume() fails", async () => {
   const { id } = await engine.createTask(task);
   await until(() => !!workerOf(sup, id)?.running);
 });
+
+/** One worker slot, so a task sent back while T2 holds it waits in the queue. */
+const oneWorker = { workers: 1 };
+const NOTE = "Use a tab, not a space";
+const promptsWith = (sup: ReturnType<typeof supervisor>, note: string) => sup.held.filter((h) => h.meta.role === "implement").flatMap((h) => h.prompts).filter((p) => p.includes(note));
+/** Orbit quits, taking every session with it, and a new one starts on the same repo. */
+async function restart(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}) {
+  old.engine.closeAll();
+  for (const h of sup.held) h.closed = true;
+  const next = engineOn(repo, sup.start, workflow, forge, oneWorker);
+  await next.engine.resume();
+  return next;
+}
+/** Restarts while T1's worker is mid-turn: its new session isn't given the note again. */
+async function restartMidTurn(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}) {
+  const next = await restart(repo, old, sup, workflow);
+  await until(() => !!workerOf(sup, "T1")?.running);
+  expect(promptsWith(sup, NOTE)).toHaveLength(1);
+  next.engine.closeAll();
+}
+
+for (const stop of ["build", "review"] as const) test(`a task sent back from ${stop} gets its note after a full restart in the queue, once`, async () => {
+  const repo = await tempRepo();
+  let stopping = true;
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    if (!stopping || h.meta.task !== "T1") return false;
+    if (h.meta.role === "implement" && stop === "review") await build(h);
+    else await callTool(h.o, "report_blocked", { reason: "stuck" });
+    return true;
+  });
+  const old = engineOn(repo, sup.start, {}, forge, oneWorker);
+  await old.engine.createTask(task);
+  await until(() => old.status("T1") === "blocked");
+  expect((await old.store.load("T1"))!.stage).toBe(stop);
+  stopping = false;
+  await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+  await until(() => !!workerOf(sup, "T2")?.running);
+  await old.engine.sendBack("T1", NOTE);
+  await queuedWith(old, "T1", "free worker");
+  const before = sup.held.length;
+
+  const next = await restart(repo, old, sup);
+  await until(() => !!workerOf(sup, "T2")?.running);
+  expect((await next.store.load("T1"))!.status).toBe("queued");
+  await next.engine.dropTask("T2", "Not needed");
+  const first = () => sup.held.slice(before).find((h) => h.meta.task === "T1" && h.running);
+  await until(() => !!first());
+  expect(first()!.meta.role).toBe("implement");
+  expect(first()!.prompts[0]).toContain(NOTE);
+  expect(promptsWith(sup, NOTE)).toHaveLength(1);
+  expect((await next.store.load("T1"))!.sentBack).toBe(1);
+  await restartMidTurn(repo, next, sup);
+});
+
+test("a note carried through a stage's approval reaches the worker after a reload in the queue, once", async () => {
+  const repo = await tempRepo();
+  const runs = { agent: "claude" as const, checks: [] };
+  const workflow: Partial<Workflow> = { lifecycle: [
+    { kind: "spec", name: "spec", ...runs, advance: "auto" },
+    { kind: "report", name: "research", ...runs, advance: "approve" },
+    { kind: "build", name: "build", ...runs, advance: "auto" },
+    { kind: "review", name: "review", reviewers: [{ agent: "claude" }], maxReviews: 3, checks: [], advance: "auto" },
+    { kind: "merge", name: "merge", policy: defaultWorkflow.merge },
+  ] };
+  const sup = supervisor(async (h, text) => {
+    if (await specsOnly(h, text)) return true;
+    // T2's report never ends, so it holds the slot.
+    if (h.meta.task !== "T1" || h.meta.role !== "research") return false;
+    await callTool(h.o, "submit_report", { report: "NOTES" });
+    return true;
+  });
+  const asked = (h: ReturnType<typeof engineOn>) => h.cards.filter((c) => c.taskId === "T1" && c.id.includes("-stage-"));
+  const old = engineOn(repo, sup.start, workflow, forge, oneWorker);
+  await old.engine.createTask(task);
+  await until(() => asked(old).length === 1);
+  await old.engine.sendBack("T1", NOTE);
+  await until(() => asked(old).length === 2);
+  await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+  await until(() => sup.held.some((h) => h.meta.task === "T2" && h.meta.role === "research" && !!h.running));
+  await old.engine.decide(asked(old)[1]!.id, "approve");
+  await queuedWith(old, "T1", "free worker");
+
+  const next = await reload(repo, old, sup, workflow, oneWorker);
+  await next.engine.pump();
+  expect((await next.store.load("T1"))!.status).toBe("queued");
+  expect(promptsWith(sup, NOTE)).toHaveLength(0);
+  await next.engine.dropTask("T2", "Not needed");
+  await until(() => !!workerOf(sup, "T1")?.running);
+  expect(workerOf(sup, "T1")!.prompts[0]).toContain(NOTE);
+  expect(promptsWith(sup, NOTE)).toHaveLength(1);
+  await restartMidTurn(repo, next, sup, workflow);
+});
