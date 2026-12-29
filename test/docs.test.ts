@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRouter } from "../src/mcp/server.ts";
+import { createRouter, OrchestratorLink } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { listDocs, readDoc, searchDocs } from "../src/docs.ts";
 
@@ -10,8 +10,10 @@ const guide = (f: string) => Bun.file(new URL(`../docs/guide/${f}`, import.meta.
 
 async function call(name: string, args: Record<string, unknown>) {
   const repo = await mkdtemp(join(tmpdir(), "orbit-docs-"));
-  const router = createRouter({ stages: {} } as any, new TaskStore(repo));
-  return (await router.handle("/mcp", { id: 1, method: "tools/call", params: { name, arguments: args } })).body as any;
+  const link = new OrchestratorLink();
+  link.base = "http://unused";
+  const router = createRouter({ stages: {} } as any, new TaskStore(repo), link);
+  return (await router.handle(new URL(link.open().url).pathname, { id: 1, method: "tools/call", params: { name, arguments: args } })).body as any;
 }
 const text = (r: any) => r.result.content[0].text as string;
 

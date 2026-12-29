@@ -43,8 +43,9 @@ async function setup(workflow: Workflow = named) {
   const engine = engineOn(workflow);
   const server = serveMcp(engine, store);
   servers.push(server);
+  const { url } = server.link.open();
   const call = async (name: string, args: object) => {
-    const res = await callTool({ mcp: [{ name: "orbit", url: server.url }] } as never, name, args as never);
+    const res = await callTool({ mcp: [{ name: "orbit", url }] } as never, name, args as never);
     return JSON.stringify(res);
   };
   const make = (lifecycle?: string) => engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });

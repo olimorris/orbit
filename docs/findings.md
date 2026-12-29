@@ -258,7 +258,7 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 
 **What the sandbox doesn't cover**
 
-- **The whole port is open, not one link.** A plain shell inside `srt`, with a stand-in server outside it, reached `/mcp` on the allowed port as easily as `/stage/<token>`. In Orbit, `/mcp` has every orchestrator tool and no token (`src/runtime.ts`). That was read in the code, not tried on a running Orbit. Today's guards give most reviewers no shell to call it with. `/mcp` needs a token before `srt` replaces them.
+- **The whole port is open, not one link.** A plain shell inside `srt`, with a stand-in server outside it, reached `/mcp` on the allowed port as easily as `/stage/<token>`. The orchestrator's tools had no token then, so that shell could have called them. They're now on `/mcp/<token>` (ADR 0066, [checked live](#the-orchestrators-link-t364-29-dec-2026)). `/knowledge` still has no token, so a sandboxed agent with a shell can read and add notes.
 - **`allowLocalBinding` opens every port on localhost**, for Antigravity and OpenCode. Without it, only the listed port answered.
 - **Repo code still runs.** Hooks, plugins and MCP servers started inside `srt`. They couldn't write to the repo, but they can read anything this policy doesn't deny, such as the rest of the home folder, and send it to an allowed domain.
 - **`enableWeakerNetworkIsolation` opens a way to leak data**, by `srt`'s own docs.
@@ -271,8 +271,8 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 
 | | The sandbox would replace | It wouldn't replace |
 | --- | --- | --- |
-| #531, `locked-agent` | The agent with its random name, the list of denied tools and the check of the session's `mode`, as what stops a write | `OPENCODE_DISABLE_PROJECT_CONFIG`, the login check, and keeping a shell away from `/mcp` |
-| #533, `tool-list` | `--available-tools` as what stops a write, and `minVersion`, which is there because an old version ignores that list | `--allow-tool` or an answer to its permission requests, `--disable-builtin-mcps`, the login check, and keeping a shell away from `/mcp` |
+| #531, `locked-agent` | The agent with its random name, the list of denied tools and the check of the session's `mode`, as what stops a write | `OPENCODE_DISABLE_PROJECT_CONFIG`, the login check, and keeping a shell away from `/knowledge`. `/mcp` has a token since T364 |
+| #533, `tool-list` | `--available-tools` as what stops a write, and `minVersion`, which is there because an old version ignores that list | `--allow-tool` or an answer to its permission requests, `--disable-builtin-mcps`, the login check, and keeping a shell away from `/knowledge`. `/mcp` has a token since T364 |
 
 **#531 lets a repo's plugin run.** With its settings (a fixed agent name, and only `submit_verdict` of Orbit's tools) and no `srt`, code in the repo's `.opencode/plugin` ran at the first prompt and wrote to the worktree, in 2 of 2 runs. `OPENCODE_DISABLE_PROJECT_CONFIG` and `--pure` didn't stop it. `.opencode/tool` stayed off. With no prompt sent, the plugin didn't run, so a check that stops at the session's start misses it. Inside `srt` the plugin ran and wrote nothing.
 
@@ -672,6 +672,18 @@ Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `du
 - `fetch(url, { unix: path })` needs a URL with a host (any name works, Orbit uses `http://orbit`). A dead socket throws a connection error, which the client reports as "no serve running".
 - `solid-js` loads its server build when Bun runs without the OpenTUI preload (as `orbit serve` does). The model's store works there, since nothing in the headless run needs a reactive effect.
 - **A Solid memo outside the TUI never updates.** Without the TUI, `orbit serve` and the supervisor's child load Solid's server build. There `createMemo` works out its value once and keeps it. Memoise in components, never in `src/tui/model.ts`, which runs headless too.
+
+### The orchestrator's link (T364, 29 Dec 2026)
+
+Run through `orbit serve` in a scaffolded repo, with Claude in every role and Antigravity as the reviewer.
+
+- **Before:** a plain POST to `/mcp` on the running Orbit ran `list_tasks`, with no token.
+- **The first reload onto the token,** in the middle of an orchestrator turn: Claude's session closed and resumed in about a second, with its context. It carried on, called `list_tasks` and gave back a word from before the reload.
+- **After it, after a second reload and after a restart:** the orchestrator called `list_tasks` each time. `/mcp`, `/mcp/wrong` and `/anything` answered 404 to `tools/list` and `tools/call`.
+- **The token** was in no line of `log.jsonl`, no file under `.orbit/`, no process's arguments and none of the files Claude Code kept for that repo in `~/.claude/projects` and its cache. The Claude adapter gives Claude its MCP servers over stdin.
+- **A task** went through its spec, build and an Antigravity review, then stopped at opening the PR, which needs GitHub.
+- **`/knowledge` takes calls from any local process.** A plain POST saved a note, which agents would later read.
+- **Not checked:** Codex. Whether it puts the link in its arguments, logs or files is unknown.
 
 ## Tests: speed, fake agents and git
 

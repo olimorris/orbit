@@ -1182,3 +1182,20 @@ test("the next ordinary turn after a reload or a resume gets the memory, and a m
   expect(await ask(c, third, "three")).toBe(given("- Use tabs", "three"));
   expect(await ask(c, third, "four")).toBe("four");
 });
+
+test("a session from before its link had a token is resumed on a new one, with nothing sent when it was idle", async () => {
+  const { orchestrator: _, ...meta } = orchestratorSession.meta;
+  const at = async (sessionId?: string) => {
+    const sup = supervisor([{ ...orchestratorSession, meta, ...(sessionId ? { sessionId } : {}) }], [], { id: "acp-new" });
+    const r = await start(repo(), sup);
+    expect(sup.isClosed()).toBe(true);
+    expect(sup.starts).toHaveLength(1);
+    expect(sup.starts[0]!.resume).toBe(sessionId);
+    expect(sup.prompts).toEqual([]);
+    expect(r.c.isIdle()).toBe(true);
+    return notices(r);
+  };
+  expect(await at("acp-1")).toEqual([]);
+  // An agent that never gave its session an ID can't resume it, so the chat says why its context is gone.
+  expect(await at()).toEqual(["Orbit updated how the orchestrator reaches its tools. Its session couldn't be resumed, so it started a fresh one."]);
+});

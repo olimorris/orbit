@@ -30,7 +30,7 @@ import { Machine } from "./machine.ts";
 import { Places } from "./tasks/places.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
-import { createRouter, createServer, serveMcp } from "./mcp/server.ts";
+import { createRouter, createServer, OrchestratorLink, serveMcp } from "./mcp/server.ts";
 import { coalesce } from "./tui/coalesce.ts";
 import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
@@ -199,13 +199,16 @@ export async function startRuntime(opts: {
     // With no real name and nothing replaced yet, the TUI already shows the config's label.
     if (force || name || model.state.agent !== undefined) model.setAgent(agentName(settings.orchestrator, name));
   };
+  // The demo has no tools.
+  const link = opts.demo ? undefined : new OrchestratorLink();
   // The engine, the helpers and the MCP server start later, so what it needs of them is looked up at each call. It makes none before conversation.open().
   const conversation: Conversation = new Conversation({
     repo: opts.cwd, home, demo: opts.demo, model, chunks, settings: settings.orchestrator, store, supervisor, inFlight,
     start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)(o),
     instructions: orchestratorInstructions,
-    access: () => ({
-      mcp: mcp ? [{ name: "orbit", url: mcp.url }, ...commands.servers()] : [],
+    link,
+    access: (url) => ({
+      mcp: url ? [{ name: "orbit", url }, ...commands.servers()] : [],
       agentMcp: commands.agentMcp(),
       // All the user's skills, unless a skills entry names the orchestrator (ADR 0033).
       skills: skillsFor(settings.skills, "orchestrator"),
@@ -327,22 +330,25 @@ export async function startRuntime(opts: {
   // MCP calls the supervisor delivered and Orbit hasn't answered yet.
   const calls = new Set<Promise<unknown>>();
   const openPath = (path: string) => host!.openPath(path).catch((e) => logError("mcp", "open_path", e));
+  const closePath = (path: string) => host!.closePath(path).catch((e) => logError("mcp", "close_path", e));
   const hosted = () => {
-    const router = createRouter(engine, store, settings.roadmap, home, note, helpers);
+    const router = createRouter(engine, store, link!, settings.roadmap, home, note, helpers);
     const base = host!.welcome.mcp;
     engine.stages.base = base;
-    engine.stages.onOpen = (path) => void openPath(path);
-    engine.stages.onRevoke = (path) => void host!.closePath(path).catch((e) => logError("mcp", "close_path", e));
+    link!.base = base;
+    engine.stages.onOpen = link!.onOpen = (path) => void openPath(path);
+    engine.stages.onRevoke = link!.onClose = (path) => void closePath(path);
     host!.onMcpCall(async (path, message) => {
       const call = router.handle(path, message);
       calls.add(call);
       try { return (await call).body; }
       finally { calls.delete(call); }
     });
-    return { url: base + "/mcp", agentUrl: base + "/knowledge", stop: () => {} };
+    return { agentUrl: base + "/knowledge", stop: () => {} };
   };
-  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, settings.roadmap, home, note, helpers);
-  const opened = host && Promise.all([openPath("/mcp"), openPath("/knowledge")]);
+  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, link, settings.roadmap, home, note, helpers);
+  // An Orbit from before ADR 0066 opened /mcp, and its supervisor would still serve it.
+  const opened = host && Promise.all([closePath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
   if (reloaded) log("engine", "reloaded");
@@ -509,9 +515,10 @@ export async function startRuntime(opts: {
       /** Resolves once every MCP call the supervisor delivered is answered, and it has the answers. */
       const answered = async () => {
         if (!host) return;
-        await openPath("/mcp");
+        // Open already. Only the supervisor's answer matters: it comes after everything sent before it.
+        await openPath("/knowledge");
         while (calls.size) await Promise.allSettled([...calls]);
-        await openPath("/mcp");
+        await openPath("/knowledge");
       };
       host?.reloading();
       await answered();

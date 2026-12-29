@@ -550,7 +550,7 @@ test("a read-only session may call every tool the orchestrator is served", async
   const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
   try {
-    const res = await fetch(mcp.url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const res = await fetch(mcp.link.open().url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     const names = ((await res.json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
     expect(names).toContain("update_config");
     const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];

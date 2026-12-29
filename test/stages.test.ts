@@ -132,7 +132,7 @@ test("a link works for one session only: wrong, closed or made-up tokens are ref
   const grant = open("implement");
   const ok = await rpc(grant.url, "tools/list");
   expect(names(ok)).toEqual(["submit_build", "report_blocked", "report_progress", "run_checks", "knowledge_search", "knowledge_read", "knowledge_add"]);
-  const wrong = await fetch(mcp.url.replace(/\/mcp$/, "/stage/not-a-token"), { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  const wrong = await fetch(new URL("/stage/not-a-token", mcp.agentUrl), { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
   expect(wrong.status).toBe(404);
   expect(((await wrong.json()) as any).error.message).toContain("isn't open");
   expect(grant.token).toMatch(/^[0-9a-f]{48}$/);
@@ -175,9 +175,10 @@ test("a stage sees only its own tools, and another stage's tool is refused with 
   // Something that isn't an Orbit tool at all is an unknown tool.
   expect((await callTool({ mcp: [{ name: "orbit", url: reviewer.url }] }, "create_task", {})).text).toBe("unknown tool: create_task");
   // The orchestrator's URL has none of the stage tools.
-  const orchestrator = names(await rpc(mcp.url, "tools/list"));
+  const { url } = mcp.link.open();
+  const orchestrator = names(await rpc(url, "tools/list"));
   expect(orchestrator.filter((n: string) => n.startsWith("submit_") || n === "report_blocked")).toEqual([]);
-  expect((await rpc(mcp.url, "tools/call", { name: "submit_spec", arguments: { markdown: "x" } })).error.message).toBe("unknown tool: submit_spec");
+  expect((await rpc(url, "tools/call", { name: "submit_spec", arguments: { markdown: "x" } })).error.message).toBe("unknown tool: submit_spec");
 });
 
 test("the spec check wants the template's headings and a backticked owned path", () => {

@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Knowledge } from "../src/knowledge.ts";
-import { createRouter, createServer } from "../src/mcp/server.ts";
+import { createRouter, createServer, OrchestratorLink } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { Engine } from "../src/tasks/engine.ts";
 import { Stages } from "../src/tasks/stages.ts";
@@ -67,12 +67,14 @@ test("knowledge_read returns the saving-knowledge skill on every route, in a rep
   const { repo, k } = await fresh();
   const stages = new Stages();
   stages.base = "http://unused";
-  const router = createRouter({ stages } as unknown as Engine, new TaskStore(repo));
+  const link = new OrchestratorLink();
+  link.base = "http://unused";
+  const router = createRouter({ stages } as unknown as Engine, new TaskStore(repo), link);
   const grant = stages.open("T1", "implement", "s1");
   const file = await Bun.file(new URL("../prompts/skills/saving-knowledge/SKILL.md", import.meta.url)).text();
   expect(file).toMatch(/^---\nname: saving-knowledge\ndescription: .+\n---\n/);
   await k.add({ kind: "finding", title: "Saving knowledge", body: "A real note." });
-  for (const path of ["/mcp", `/stage/${grant.token}`, "/knowledge"]) {
+  for (const path of [new URL(link.open().url).pathname, `/stage/${grant.token}`, "/knowledge"]) {
     const read = async (args: object) => ((await router.handle(path, { id: 1, method: "tools/call", params: { name: "knowledge_read", arguments: args } })).body as any).result.content[0].text as string;
     const body = await read({ name: "saving-knowledge" });
     expect(body).toStartWith("# Saving knowledge\n");
