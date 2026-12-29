@@ -9,7 +9,7 @@ import type { Image } from "../acp/session.ts";
 import type { Draft } from "./draft.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { overlayId, type OverlayId } from "./overlays.ts";
-import { applyColours, colour, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
+import { answered, answeredInFull, applyColours, COLOUR_GAP_MS, COLOUR_TRIES, colour, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
 import { ChatView, OPEN_QUESTION, type ChatActions } from "./chat-view.tsx";
 import { type ChatItem, type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, TASK_COMMANDS, agentCommand, noticeShape, questionOptions, NEVER_ANSWER, type SlashCommand, type TaskCommand } from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
@@ -1199,22 +1199,39 @@ export function App(props: AppProps) {
       measureInput();
     }
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
-    // The reply can be late or missing, so the last colours the terminal gave stand in.
+    // The reply can be late or missing, so the last colours the terminal gave stand in. A launch asks again until the
+    // terminal has answered in full or the tries run out.
     let last = props.colours?.load();
-    const read = (reason: string, mode?: "light" | "dark" | null) => {
+    let triesLeft = COLOUR_TRIES - 1;
+    /** The mode the terminal last switched to. */
+    let switched: "light" | "dark" | undefined;
+    /** The newest query. An older one's result is dropped. */
+    let query = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const read = (reason: "launch" | "retry" | "theme_mode") => {
+      clearTimeout(retry);
+      const id = ++query;
       const apply = (reply?: TerminalColours) => {
-        const m = mode ?? renderer.themeMode;
-        const { source, keep } = applyColours(reply, last, m);
-        if (keep && keep !== last) props.colours?.save((last = keep));
-        log("tui", "theme", { reason, mode: m, palette: source, background: colour.background, foreground: colour.text, band: colour.band });
+        if (id !== query) return;
+        // A retry with no answer leaves the screen as it is.
+        if (reason !== "retry" || answered(reply)) {
+          const m = switched ?? renderer.themeMode;
+          const { source, keep } = applyColours(reply, last, m);
+          if (keep && keep !== last) props.colours?.save((last = keep));
+          log("tui", "theme", { reason, mode: m, palette: source, background: colour.background, foreground: colour.text, band: colour.band });
+        }
+        if (answeredInFull(reply)) triesLeft = 0;
+        if (triesLeft > 0) retry = setTimeout(() => { triesLeft--; read("retry"); }, COLOUR_GAP_MS);
       };
       renderer.clearPaletteCache();
-      renderer.getPalette({ timeout: 300 })
+      // The first draw waits for the launch's reply. A retry can give a slow terminal longer.
+      renderer.getPalette({ timeout: reason === "retry" ? 1000 : 300 })
         .then((p) => apply({ palette: p.palette, foreground: p.defaultForeground, background: p.defaultBackground }), () => apply());
     };
     read("launch");
-    const onMode = (mode: "light" | "dark") => read("theme_mode", mode);
+    const onMode = (mode: "light" | "dark") => { switched = mode; read("theme_mode"); };
     renderer.on(CliRenderEvents.THEME_MODE, onMode);
+    onCleanup(() => { query++; clearTimeout(retry); });
     onCleanup(() => renderer.off(CliRenderEvents.THEME_MODE, onMode));
   });
 

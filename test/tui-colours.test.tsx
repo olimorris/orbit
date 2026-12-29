@@ -1,9 +1,11 @@
 // Colours that follow the terminal's palette.
 import { mkdtemp } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RGBA } from "@opentui/core";
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { closeRenders, testRender, setup, settle } from "./fixtures/tui.tsx";
@@ -122,4 +124,102 @@ test("a reload with no palette reply keeps the colours the terminal gave before"
   await run(false);
   expect(colour.faint).toBe("#9ca3af");
   expect(colour.background).toBe("#1e1e1e");
+});
+
+// The launch's own query always misses here: the test renderer has no terminal to answer it.
+const ansi = (c: string) => Array.from({ length: 16 }, (_, i) => c + i.toString(16).padStart(2, "0"));
+const night = { palette: ansi("#4455"), defaultForeground: "#c0caf5", defaultBackground: "#222435" };
+const day = { palette: ansi("#6677"), defaultForeground: "#383a42", defaultBackground: "#fafafa" };
+const until = async (f: () => unknown, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(20); expect(!!f()).toBe(true); };
+
+/** Starts the app with a terminal that answers each later query with reply(). saved: the colours the run before kept. */
+async function start(o: { saved?: typeof night; reply: () => unknown }) {
+  const { fileColours, setColour, setStageColour } = await import("../src/tui/theme.ts");
+  setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
+  setStageColour("plan", "#8b5cf6");
+  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const file = join(dir, ".orbit/state/palette.json");
+  if (o.saved) fileColours(dir, true).save({ palette: o.saved.palette, foreground: o.saved.defaultForeground, background: o.saved.defaultBackground });
+  initLog(dir, {});
+  const asked = { count: 0 };
+  const t = await testRender(() => <App model={createModel({ planning: false })} colours={fileColours(dir, !!o.saved)} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
+  (t.renderer as any).getPalette = async () => { asked.count++; const r = await o.reply(); if (!r) throw new Error("timed out"); return r; };
+  await settle(t);
+  const themes = () => {
+    flushLog();
+    return readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === "theme").map((l) => l.palette as string);
+  };
+  return { t, asked, themes, saved: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined) };
+}
+afterEach(() => stopLog());
+
+for (const [name, saved, first] of [["saved", day, "saved"], ["built-in", undefined, "fallback"]] as const) {
+  test(`a late answer replaces the ${name} colours by itself, is saved, and ends the asking`, async () => {
+    const { colour, stageColour } = await import("../src/tui/theme.ts");
+    let reply: unknown;
+    const a = await start({ saved, reply: () => reply });
+    expect(a.themes()).toEqual([first]);
+    if (saved) expect(colour.background).toBe(day.defaultBackground);
+    await until(() => a.asked.count === 1);
+    reply = night;
+    await until(() => colour.background === night.defaultBackground);
+    expect(stageColour.plan).toBe(night.palette[5]!);
+    expect(a.saved()).toEqual({ palette: night.palette, foreground: night.defaultForeground, background: night.defaultBackground });
+    expect(a.themes()).toEqual([first, "terminal"]);
+    await Bun.sleep(1200);
+    expect(a.asked.count).toBe(2);
+  });
+}
+
+test("a partial answer is used at once, and the asking goes on for the rest", async () => {
+  const { colour, stageColour } = await import("../src/tui/theme.ts");
+  let reply: unknown = { ...night, palette: [] };
+  const a = await start({ reply: () => reply });
+  await until(() => colour.background === night.defaultBackground);
+  expect(stageColour.plan).toBe("#8b5cf6");
+  reply = night;
+  await until(() => stageColour.plan === night.palette[5]);
+});
+
+test("a terminal that never answers is asked a fixed number of times, and the first colours stay", async () => {
+  const { colour, COLOUR_TRIES } = await import("../src/tui/theme.ts");
+  const a = await start({ saved: night, reply: () => undefined });
+  await until(() => a.asked.count === COLOUR_TRIES - 1);
+  await Bun.sleep(1200);
+  expect(a.asked.count).toBe(COLOUR_TRIES - 1);
+  expect(colour.background).toBe(night.defaultBackground);
+  expect(a.themes()).toEqual(["saved"]);
+}, 15_000);
+
+test("closing the app ends the asking, and drops an answer on its way", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const late = Promise.withResolvers<unknown>();
+  const a = await start({ saved: night, reply: () => late.promise });
+  await until(() => a.asked.count === 1);
+  a.t.renderer.destroy();
+  late.resolve(day);
+  await Bun.sleep(1200);
+  expect(a.asked.count).toBe(1);
+  expect(colour.background).toBe(night.defaultBackground);
+});
+
+test("a light or dark switch while Orbit is asking drops the older query's answer, and the asking goes on", async () => {
+  const { colour } = await import("../src/tui/theme.ts");
+  const older = Promise.withResolvers<unknown>();
+  let reply: () => unknown = () => older.promise;
+  const a = await start({ saved: night, reply: () => reply() });
+  await until(() => a.asked.count === 1);
+  // The switch's own query misses too, so the light mode stands in.
+  reply = () => undefined;
+  a.t.renderer.emit("theme_mode", "light");
+  await until(() => colour.background === "#fafafa");
+  older.resolve(night);
+  await settle(a.t);
+  expect(colour.background).toBe("#fafafa");
+  expect(colour.text).toBe("#383a42");
+  const light = { ...day, defaultBackground: "#eeeeee" };
+  reply = () => light;
+  await until(() => colour.background === "#eeeeee");
+  expect(a.themes()).toEqual(["saved", "fallback", "terminal"]);
+  expect(a.saved().background).toBe("#eeeeee");
 });

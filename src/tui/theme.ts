@@ -115,6 +115,14 @@ export function usePalette(palette: (string | null)[], foreground?: string | nul
 /** What a terminal said its colours are. */
 export type TerminalColours = { palette: (string | null)[]; foreground?: string | null; background?: string | null };
 
+/** How often Orbit asks the terminal for its colours at a start, the first time included, and the gap between, in ms. */
+export const COLOUR_TRIES = 8;
+export const COLOUR_GAP_MS = 500;
+
+/** Whether a reply says anything, and whether it says everything: background, text and all 16 ANSI colours. */
+export const answered = (r?: TerminalColours) => !!r && !!(r.background || r.foreground || r.palette.some(Boolean));
+export const answeredInFull = (r?: TerminalColours) => !!r?.background && !!r.foreground && Array.from({ length: 16 }, (_, i) => r.palette[i]).every(Boolean);
+
 const modeOf = (bg: string) => (luminanceOf(bg) < 0.5 ? "dark" : "light");
 
 /**
@@ -133,20 +141,19 @@ export function applyColours(reply: TerminalColours | undefined, last: TerminalC
   usePalette(merged.palette, merged.foreground, merged.background);
   if (!merged.background && mode) useMode(mode);
   const source: "terminal" | "saved" | "fallback" = reply?.background ? "terminal" : old?.background ? "saved" : "fallback";
-  const said = merged.background || merged.foreground || merged.palette.some(Boolean);
-  return { source, keep: said ? merged : last };
+  return { source, keep: answered(merged) ? merged : last };
 }
 
-/** Where the terminal's colours are kept, so a reload can use them when the terminal is slow to answer. */
+/** Where the terminal's colours are kept, so a reload or restart can use them when the terminal is slow to answer. */
 export type ColourStore = { load(): TerminalColours | undefined; save(colours: TerminalColours): void };
 
 /**
- * Keeps them in .orbit/state/palette.json. Only a reload reads what the run before saved: any other start may be in
- * another terminal, so it drops the file. A file that can't be read or written only costs the saved colours.
+ * Keeps them in .orbit/state/palette.json. Only a start in the same terminal, after a reload or a restart that
+ * bin/orbit relaunched, reads what the run before saved. Any other may be in another terminal, so it drops the file. A file that can't be read or written only costs the saved colours.
  */
-export function fileColours(repo: string, reloaded: boolean): ColourStore {
+export function fileColours(repo: string, sameTerminal: boolean): ColourStore {
   const file = join(repo, ".orbit/state/palette.json");
-  if (!reloaded) try { rmSync(file, { force: true }); } catch {}
+  if (!sameTerminal) try { rmSync(file, { force: true }); } catch {}
   return {
     load() {
       try {

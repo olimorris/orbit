@@ -7,7 +7,7 @@ import type { Socket } from "bun";
 import type { AgentSession, SessionOptions } from "../acp/session.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { flushLog, initLog, log, logError } from "../log.ts";
-import { claimRepo, RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
+import { claimRepo, RELOAD_EXIT, RESTART_EXIT, takeReloaded } from "../reload.ts";
 import { watchFiles } from "./files.ts";
 import { serveSupervisorMcp } from "./mcp.ts";
 import { sessionStore, type Connection } from "./sessions.ts";
@@ -36,9 +36,12 @@ export async function supervise(opts: {
 }): Promise<number> {
   const { repo, args, tty = !!process.stdin.isTTY, retryMs = 5000 } = opts;
   const command = opts.command ?? [process.execPath, fileURLToPath(new URL("../cli.ts", import.meta.url)), ...args];
-  // bin/orbit starts Orbit again on RESTART_EXIT. Neither variable is passed on to the child or to agents.
+  // bin/orbit starts Orbit again on RESTART_EXIT, and says when it has. Only the child is told that, and no agent gets
+  // any of these.
   const restarts = !!process.env.ORBIT_RESTARTS;
+  const relaunched = !!process.env.ORBIT_RELAUNCHED;
   delete process.env.ORBIT_RESTARTS;
+  delete process.env.ORBIT_RELAUNCHED;
   delete process.env.ORBIT_SUPERVISED;
 
   // Hashed first, as near as can be to when these files were loaded.
@@ -46,6 +49,8 @@ export async function supervise(opts: {
   initLog(repo, { process: "supervisor", cwd: repo });
   // orbit reset refuses while this file names a live process, so it does during a reload too.
   const release = claimRepo(repo);
+  // A reload that ended with no new child leaves its note behind. It isn't for a fresh start, maybe in another terminal.
+  if (!relaunched) takeReloaded(repo);
   const dir = mkdtempSync("/tmp/orbit-");
   chmodSync(dir, 0o700);
   const socketPath = join(dir, "s");
@@ -161,7 +166,7 @@ export async function supervise(opts: {
       ready = false;
       child = Bun.spawn(command, {
         cwd: repo,
-        env: { ...process.env, ...opts.env, ORBIT_SUPERVISOR: socketPath, ORBIT_SUPERVISOR_PID: String(process.pid) },
+        env: { ...process.env, ...opts.env, ORBIT_SUPERVISOR: socketPath, ORBIT_SUPERVISOR_PID: String(process.pid), ...(relaunched && { ORBIT_RELAUNCHED: "1" }) },
         stdio: ["inherit", "inherit", "inherit"],
       });
       log("engine", "supervisor_child", { pid: child.pid });
