@@ -1,9 +1,9 @@
 import { join } from "node:path";
-import { installedIn, isNewer, minimumOf, modulesDir, ORBIT_ROOT, pickAdapter, repairInstall, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
-import type { OfferedOption } from "./session.ts";
-import { WITHOUT_SANDBOX } from "../config/without-sandbox.ts";
-import { checkSandbox, machine, type SandboxCheck } from "../guard/sandbox.ts";
+import { effortOption, installedIn, isNewer, minimumOf, modulesDir, ORBIT_ROOT, pickAdapter, repairInstall, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
+import type { OfferedOption, Probed } from "./session.ts";
+import { checkSandbox, machine, sandboxFix, type SandboxCheck } from "../guard/sandbox.ts";
 
+export { sandboxFix };
 export type { Exec };
 
 /** One line of doctor's report. */
@@ -66,14 +66,15 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     // No package: the command comes from PATH. Only its guard can need a minimum version.
     const label = `${a.label} adapter`;
     const found = Bun.which(a.command[0]!, { PATH: input.path ?? process.env.PATH ?? "" });
-    const version = found ? (await input.exec([a.command[0]!, "--version"], input.repo)).out.split("\n")[0] : undefined;
+    // One that only the sandbox holds never runs outside it, not even for its version.
+    const version = found && !a.guard.onlySandbox ? (await input.exec([a.command[0]!, "--version"], input.repo)).out.split("\n")[0] : undefined;
     const oldest = a.guard.oldestVersion;
     lines.push(found && oldest && isNewer(oldest, minimumOf(version)) ? { ok: missing, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH isn't ${oldest} or newer, which its guard needs`, fix: `Update ${a.label}.` }
       : found ? { ok: true, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH` }
-      : { ok: missing, label, detail: `${a.command[0]} isn't on PATH`, fix: `Install ${a.label} so \`${a.command.join(" ")}\` runs.` });
+      : { ok: missing, label, detail: `${a.command[0]} isn't on PATH`, fix: a.guard.onlySandbox ? `Install it, or change \`command\` in ${a.guard.sandbox?.widenIn}.` : `Install ${a.label} so \`${a.command.join(" ")}\` runs.` });
   }
-  const login = await a.guard.login(input);
-  lines.push({ ok: login.ok ? true : missing, label: a.label, detail: login.detail, fix: login.ok ? undefined : login.fix });
+  const login = await a.guard.login?.(input);
+  if (login) lines.push({ ok: login.ok ? true : missing, label: a.label, detail: login.detail, fix: login.ok ? undefined : login.fix });
 
   const role = (needs: RoleNeeds, offered?: OfferedOption[]) => {
     const values = (id: string) => offered?.find((o) => o.id === id)?.values;
@@ -91,7 +92,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     const models = values("model");
     if (needs.model && models && !models.includes(needs.model)) problems.push(`It doesn't offer the model ${needs.model}. Its models: ${models.join(", ")}.`);
     if (needs.effort) {
-      const efforts = values(a.effortId);
+      const efforts = effortOption(a, offered)?.values;
       if (!efforts) problems.push("It offers no effort option.");
       else if (!efforts.includes(needs.effort)) problems.push(`It doesn't offer the effort ${needs.effort}. Its efforts: ${efforts.join(", ")}.`);
     }
@@ -100,33 +101,46 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
   return { lines, role };
 }
 
-/** What to do about a sandbox that doesn't work, for the warning, doctor and `orbit sandbox setup`. */
-export function sandboxFix(check: Extract<SandboxCheck, { works: false }>): string {
-  const repair = repairInstall(machine.root);
-  return check.reason === "missing" ? repair : check.reason === "node" ? "Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it."
-    : `${repair} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.`;
+/**
+ * Doctor's line for an agent that only the sandbox holds: it starts inside one and opens an ACP session, or why not. probed is
+ * what starting it gave, when it was started. An agent nobody uses only warns.
+ */
+export function heldLine(kind: AgentKind, used: boolean, sandbox: SandboxCheck, probed?: Probed | OfferedOption[] | (Error & { refused?: string })): Finding {
+  const { label, guard } = spec(kind);
+  const bad = used ? false : "warn";
+  if (!sandbox.works) return { ok: bad, label, detail: `it won't start, because only the sandbox holds it · ${sandbox.why}`, fix: sandboxFix(sandbox) ?? "Use another agent on this machine." };
+  if (!probed) return { ok: true, label, detail: "the sandbox works · not started" };
+  if (probed instanceof Error) {
+    const [first = "", ...rest] = probed.message.split("\n");
+    // The agent's own last words often say more than the ACP error does.
+    const last = rest.filter((l) => l.trim()).at(-1)?.trim().slice(0, 300);
+    return { ok: bad, label, detail: "it doesn't start in the sandbox and open an ACP session", fix: probed.refused ? first : `${first}${last ? ` Its last output: ${last}` : ""} Run its command by hand to see more, or check \`command\` in ${guard.sandbox?.widenIn}.` };
+  }
+  const refused = Array.isArray(probed) ? undefined : probed.refused;
+  const detail = "starts in the sandbox and opens an ACP session";
+  // It may do without what was refused, so this only warns.
+  return refused ? { ok: "warn", label, detail: `${detail} · the sandbox refused it something`, fix: refused } : { ok: true, label, detail };
 }
 
 /**
  * What the sandbox does for these reviewers, from the same check each session makes: doctor's line, and the chat's warning
- * when it can't run. Undefined when none of them can run in it. off: the user listed this repo in reposWithoutSandbox.
- * linux: whether this machine is ready for it, which only doctor asks. No session is in it there either way (ADR 0071).
+ * when it can't run. Undefined when none of them can run in it. An agent that only the sandbox holds has heldLine instead.
+ * off: the user listed this repo in reposWithoutSandbox. linux: whether this machine is ready for it, which only doctor asks.
+ * No session is in it there either way (ADR 0071). checked: the check's answer, when the caller has it.
  */
-export async function sandboxLine(reviewers: AgentKind[], off = false, linux?: () => Promise<{ ready: true } | { ready: false; why: string }>): Promise<Finding | undefined> {
-  const names = reviewers.map(spec).filter((a) => a.guard.sandbox).map((a) => a.label);
+export async function sandboxLine(reviewers: AgentKind[], off = false, linux?: () => Promise<{ ready: true } | { ready: false; why: string }>, checked?: SandboxCheck): Promise<Finding | undefined> {
+  const names = reviewers.map(spec).filter((a) => a.guard.sandbox && !a.guard.onlySandbox).map((a) => a.label);
   if (!names.length) return undefined;
   const who = `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]} reviewers`;
   const label = "Sandbox";
   const alone = "held only by their own locks";
-  // The setting changes nothing where the sandbox can't be on.
-  if (off && machine.platform === "darwin") return { ok: true, label, detail: `off · ${WITHOUT_SANDBOX}, so ${who} are ${alone}` };
   if (linux && machine.platform === "linux") {
     const found = await linux(), outside = `${who} stay outside it on Linux until a real agent has been tested in it`;
     return { ok: true, label, detail: found.ready ? `off · this machine is ready for it, but ${outside}` : `off · this machine isn't ready for it: ${found.why}. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}` };
   }
-  const check = await checkSandbox();
+  const check = checked ?? await checkSandbox(process.env, off);
   if (check.works) return { ok: true, label, detail: `on · ${who} run inside it` };
-  if (check.reason === "platform") return { ok: true, label, detail: `off · ${check.why}, so ${who} are ${alone}` };
+  if (check.reason === "platform" || check.reason === "off") return { ok: true, label, detail: `off · ${check.why}, so ${who} are ${alone}` };
   return { ok: "warn", label, detail: `off · ${check.why}. ${who} still run, ${alone}, so macOS isn't stopping their writes`,
     fix: `${sandboxFix(check)} Run \`orbit sandbox setup\` to check again.` };
 }

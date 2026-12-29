@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { inFull, linkedFrom, realPath } from "../guard/paths.ts";
 import { changeProblem, fenced, isYes, newContent, NO, replaceFile, savePending, settleChange, unifiedDiff, utf8, YES } from "./change.ts";
 import { editableFolders } from "./workflow.ts";
 
@@ -31,20 +32,6 @@ export function pendingFiles(repo: string): PendingFiles | undefined {
 
 const codeOf = (e: unknown) => (e as { code?: string }).code;
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const inFull = (path: string, home: string) => resolve(path.startsWith("~/") ? join(home, path.slice(2)) : path);
-
-/** Where a path leads once every link is followed, for a file or folder that may not exist yet. Throws on a link loop. */
-function realPath(path: string, links = 0): string {
-  try { return realpathSync.native(path); }
-  catch (e) { if (codeOf(e) !== "ENOENT") throw e; }
-  if (dirname(path) === path) return path;
-  const parent = realPath(dirname(path), links);
-  let to: string | undefined;
-  try { to = readlinkSync(path); } catch { /* not a link: it doesn't exist */ }
-  if (to === undefined) return join(parent, basename(path));
-  if (links > 40) throw new Error(`too many links at ${path}`);
-  return realPath(resolve(parent, to), links + 1);
-}
 
 const idOf = (path: string) => { try { const s = statSync(path, { bigint: true }); return `${s.dev}:${s.ino}`; } catch { return undefined; } };
 const folded = (path: string) => path.normalize("NFC").toLowerCase();
@@ -68,20 +55,6 @@ function within(path: string, folder: string, loose: boolean): boolean {
 }
 
 const isLink = (path: string) => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
-
-/** Where the links among a folder's entries lead. deep looks in its subfolders too. A link that loops leads nowhere. */
-function linkedFrom(folder: string, deep: boolean): string[] {
-  let entries;
-  try { entries = readdirSync(folder, { withFileTypes: true }); }
-  catch (e) { if (codeOf(e) === "ENOENT") return []; throw e; }
-  return entries.flatMap((entry) => {
-    const path = join(folder, entry.name);
-    if (entry.isSymbolicLink()) {
-      try { return [realPath(path)]; } catch (e) { if (codeOf(e) === "ELOOP") return []; throw e; }
-    }
-    return deep && entry.isDirectory() ? linkedFrom(path, true) : [];
-  });
-}
 
 /** What Orbit may write now: the listed folders, and what's off limits even inside one, all as real paths. */
 function rules(repo: string, home: string) {

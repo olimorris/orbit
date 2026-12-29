@@ -1,17 +1,22 @@
 /**
  * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
  * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its guard in src/guard/ and add an entry.
+ * An agent the user added in their personal config is here too, in the same shape, once the config is read (ADR 0072).
  */
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { addedGuard, type AddedAgent } from "../guard/added.ts";
 import { antigravityGuard } from "../guard/antigravity.ts";
 import { claudeGuard } from "../guard/claude.ts";
 import { codexGuard } from "../guard/codex.ts";
 import { geminiGuard } from "../guard/gemini.ts";
 import type { Guard } from "../guard/guard.ts";
+import { inFull } from "../guard/paths.ts";
+
+export type { AddedAgent };
 
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
@@ -22,10 +27,10 @@ export type AgentSpec = {
   package?: string;
   /** What keeps it in bounds, and the roles that covers. */
   guard: Guard;
-  /** The ACP protocol version the agent speaks. Default 2. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). */
+  /** The ACP protocol version the agent speaks. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). None: Orbit asks the agent. */
   protocol?: 1 | 2;
-  /** The config option ID that sets how hard the agent thinks. */
-  effortId: string;
+  /** The config option ID that sets how hard the agent thinks. None: Orbit looks for it in what the agent offers (effortOption). */
+  effortId?: string;
   /** Whether the agent echoes a prompt's user message back, so a turn can be tied to its prompt. */
   echoesPrompt: boolean;
   /** Whether it can keep its own MCP servers in a session Orbit starts. */
@@ -46,12 +51,12 @@ export const AGENTS = {
   // On Claude Code 2.1.355 a call was held for 31 minutes in a live run and still got its answer, on a server with its own
   // timeout. Orbit's server has one: ORBIT_SERVER_TIMEOUT_MS in session.ts.
   claude: {
-    label: "Claude", command: ["claude-agent-acp"], package: "@agentclientprotocol/claude-agent-acp", guard: claudeGuard, effortId: "effort",
+    label: "Claude", command: ["claude-agent-acp"], package: "@agentclientprotocol/claude-agent-acp", protocol: 2, guard: claudeGuard, effortId: "effort",
     echoesPrompt: true, keepsMcp: true, meta: true, plugins: true, leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, limitInReply: true, toolCallWaitMs: 31 * 60_000,
   },
   // Codex stops a call at 60 seconds.
   codex: {
-    label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", guard: codexGuard, effortId: "reasoning_effort",
+    label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", protocol: 2, guard: codexGuard, effortId: "reasoning_effort",
     echoesPrompt: false, keepsMcp: true, toolCallWaitMs: 50_000,
   },
   // Gemini CLI 0.72 speaks ACP v1.
@@ -65,27 +70,66 @@ export const AGENTS = {
   },
 } as const satisfies Record<string, AgentSpec>;
 
-export type AgentKind = keyof typeof AGENTS;
+/** An agent's name in the config: one of Orbit's own, or one the user added. */
+export type AgentKind = keyof typeof AGENTS | (string & {});
 
 /** The agent a role gets when its config names none. */
 export const DEFAULT_AGENT: AgentKind = "claude";
 
-export const agentNames = Object.keys(AGENTS) as AgentKind[];
-export const isAgent = (raw: unknown): raw is AgentKind => typeof raw === "string" && Object.hasOwn(AGENTS, raw);
-export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
+/** Orbit's own agents. agentKinds() has the user's too. */
+export const agentNames = Object.keys(AGENTS) as (keyof typeof AGENTS)[];
+
+/** An added agent in the shape of Orbit's own. What Orbit can't know about it is left out, or is the careful answer. */
+export function addedSpec(a: AddedAgent): AgentSpec {
+  const [program = "", ...args] = a.command;
+  return {
+    label: a.name, command: [program.startsWith("~/") ? inFull(program, homedir()) : program, ...args], guard: addedGuard(a),
+    echoesPrompt: false, keepsMcp: false, limitInReply: true, toolCallWaitMs: 50_000,
+  };
+}
+
+let added: Map<string, { entry: AddedAgent; spec: AgentSpec }> | undefined;
+/** Makes these the user's added agents, in place of any before. Only the personal config's own reader may call it. */
+export const useAddedAgents = (list: AddedAgent[]) => { added = new Map(list.map((entry) => [entry.name, { entry, spec: addedSpec(entry) }])); };
+/** Whether the personal config's agents have been read in this process. */
+export const addedAgentsRead = () => added !== undefined;
+/** Session options with the definition of an added agent in them. The supervisor starts sessions and reads no config. */
+export const withDefinition = <T extends { agent?: AgentKind; added?: AddedAgent }>(o: T): T => {
+  const entry = o.agent === undefined ? undefined : added?.get(o.agent)?.entry;
+  return entry ? { ...o, added: entry } : o;
+};
+
+/** Every agent Orbit can run now: its own, then the user's. */
+export const agentKinds = (): AgentKind[] => [...agentNames, ...(added?.keys() ?? [])];
+const find = (kind: string): AgentSpec | undefined => (Object.hasOwn(AGENTS, kind) ? AGENTS[kind as keyof typeof AGENTS] : added?.get(kind)?.spec);
+export const isAgent = (raw: unknown): raw is AgentKind => typeof raw === "string" && find(raw) !== undefined;
+export function spec(kind: AgentKind): AgentSpec {
+  const found = find(kind);
+  if (!found) throw new Error(`Orbit doesn't run the agent "${kind}".`);
+  return found;
+}
+/** What to call an agent, one since taken out of the config included. */
+export const agentLabel = (kind: AgentKind) => find(kind)?.label ?? kind;
+
+/** The option that sets how hard an agent thinks, among those it offers: the registry's ID, else the one that says that's what it is. */
+export function effortOption<T extends { id?: string; configId?: string; category?: string | null }>({ effortId }: Pick<AgentSpec, "effortId">, options: readonly T[] | undefined): T | undefined {
+  const by = (id: string) => options?.find((o) => (o.configId ?? o.id) === id);
+  if (effortId) return by(effortId);
+  return options?.find((o) => o.category === "thought_level") ?? by("effort") ?? by("reasoning_effort") ?? by("thought_level");
+}
 
 /**
  * Why this agent can't take a role, or undefined when its guard doesn't rule the role out. role is SessionOptions.role: only
  * "review" is a reviewer. An agent whose guard covers no role is refused apart from this.
  */
-export function roleRefusal(kind: AgentKind, role: string | undefined): string | undefined {
-  const { label, guard } = spec(kind);
+export function roleRefusal(agent: AgentKind | AgentSpec, role: string | undefined): string | undefined {
+  const { label, guard } = typeof agent === "string" ? spec(agent) : agent;
   if (guard.covers !== "reviewer" || role === "review") return undefined;
   return `${label} can only review. ${guard.limits ?? "Its guard gives it no edits and no shell."} Only a reviewer can work like that, because its prompt already carries the diff.`;
 }
 
 /** The names as a sentence list: "claude, codex or gemini". */
-export const agentList = () => `${agentNames.slice(0, -1).join(", ")} or ${agentNames.at(-1)}`;
+export const agentList = (names: AgentKind[] = agentKinds()) => `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 
 /** Orbit's own folder: a clone, or the package an npm install unpacked. */
 export const ORBIT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -105,7 +149,7 @@ export function modulesDir(pkg: string, root = ORBIT_ROOT): string {
 
 /** The bundled copy of a packaged adapter's bin, in the .bin beside its package. */
 export function bundledBin(kind: AgentKind, root = ORBIT_ROOT): string {
-  const { command, package: pkg } = AGENTS[kind] as AgentSpec;
+  const { command, package: pkg } = spec(kind);
   return join(pkg ? modulesDir(pkg, root) : join(root, "node_modules"), ".bin", command[0]!);
 }
 
@@ -113,8 +157,8 @@ const real = (p: string) => { try { return realpathSync(p); } catch { return p; 
 
 /** A packaged adapter's bin found on PATH, or undefined when there is none or the hit is the bundled copy (as under `bun run`). */
 export function pathBin(kind: AgentKind, path: string | undefined = process.env.PATH, root = ORBIT_ROOT): string | undefined {
-  if (!(AGENTS[kind] as AgentSpec).package || !path) return undefined;
-  const found = Bun.which(AGENTS[kind].command[0], { PATH: path });
+  if (!spec(kind).package || !path) return undefined;
+  const found = Bun.which(spec(kind).command[0]!, { PATH: path });
   if (!found) return undefined;
   const bundled = bundledBin(kind, root);
   return found === bundled || real(found) === real(bundled) ? undefined : found;
@@ -145,10 +189,10 @@ export const minimumOf = (range: unknown) => (typeof range === "string" ? range.
 export const repairInstall = (root = ORBIT_ROOT) => (installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.");
 
 /** Where Orbit keeps the versions of one adapter it installed: a folder for each, named by its version. Only src/acp/adapters.ts writes here, and only a version that has answered over ACP gets its name. */
-export const adapterDir = (kind: AgentKind, home = homedir()) => join(home, ".config/orbit/adapters", AGENTS[kind].command[0]);
+export const adapterDir = (kind: AgentKind, home = homedir()) => join(home, ".config/orbit/adapters", spec(kind).command[0]!);
 
 /** The adapter's bin in a folder it was installed in. */
-export const installedBin = (kind: AgentKind, dir: string) => join(dir, "node_modules/.bin", AGENTS[kind].command[0]);
+export const installedBin = (kind: AgentKind, dir: string) => join(dir, "node_modules/.bin", spec(kind).command[0]!);
 
 /** One copy of a packaged adapter. version is missing when it can't be read. */
 export type AdapterCopy = { from: "PATH" | "orbit" | "bundled"; bin: string; version?: string };
@@ -185,8 +229,8 @@ function ownCopy(kind: AgentKind, home?: string): AdapterCopy | undefined {
  * installed since. A PATH copy whose version can't be read can't be compared, so it's `unreadable` and never runs.
  */
 export async function pickAdapter(kind: AgentKind, where: Where = {}): Promise<{ runs: AdapterCopy; unreadable?: string }> {
-  const pkg = (AGENTS[kind] as AgentSpec).package;
-  if (!pkg) throw new Error(`${AGENTS[kind].label} has no packaged adapter.`);
+  const pkg = spec(kind).package;
+  if (!pkg) throw new Error(`${spec(kind).label} has no packaged adapter.`);
   const onPath = pathBin(kind, where.path, where.root);
   const version = onPath ? await pathVersion(onPath, pkg, where) : undefined;
   const bundled = (await Bun.file(join(modulesDir(pkg, where.root), pkg, "package.json")).json().catch(() => undefined))?.version;
@@ -199,6 +243,6 @@ export async function pickAdapter(kind: AgentKind, where: Where = {}): Promise<{
 
 /** The command that starts an agent: a packaged adapter's newest copy, or the plain command of an agent with no package. */
 export async function agentCommand(kind: AgentKind, where?: Where): Promise<string[]> {
-  const { command, package: pkg } = AGENTS[kind] as AgentSpec;
+  const { command, package: pkg } = spec(kind);
   return pkg ? [(await pickAdapter(kind, where)).runs.bin, ...command.slice(1)] : [...command];
 }

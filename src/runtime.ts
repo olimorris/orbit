@@ -1,12 +1,12 @@
 import { createModel, recordDecision, recordReply } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { killAgents, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
-import type { AgentKind } from "./acp/agents.ts";
+import { withDefinition, type AgentKind } from "./acp/agents.ts";
 import { sandboxLine } from "./acp/capability.ts";
 import { reviewerAgents, rolesOf } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
-import { checkConfig, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { checkConfig, loadAddedAgents, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { isListed } from "./config/without-sandbox.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
@@ -177,6 +177,7 @@ export async function startRuntime(opts: {
 }) {
   const home = opts.home ?? homedir();
   const supervisor = opts.demo ? undefined : opts.supervisor;
+  loadAddedAgents(home);
   // The demo runs no agent from your config, so it checks nothing. A throw here comes before anything has started.
   const problems = opts.demo ? { unknownAgents: [], lifecycle: [], skipped: [] } : await checkConfig(opts.cwd, home);
   const stops = [...problems.unknownAgents, ...problems.lifecycle];
@@ -207,7 +208,7 @@ export async function startRuntime(opts: {
   // The engine, the helpers and the MCP server start later, so what it needs of them is looked up at each call. It makes none before conversation.open().
   const conversation: Conversation = new Conversation({
     repo: opts.cwd, home, demo: opts.demo, model, chunks, settings: settings.orchestrator, store, supervisor, inFlight,
-    start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)(o),
+    start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)(withDefinition(o)),
     instructions: orchestratorInstructions,
     link,
     access: (url) => ({
@@ -288,7 +289,7 @@ export async function startRuntime(opts: {
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
   // Read once, so a change counts after a reload. The session can be in the supervisor, which reads no settings.
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
-  const startWithKnowledge: StartAgent = (o) => launch({ ...o, ...(o.role === "review" ? { withoutSandbox } : {}), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
+  const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...(o.role === "review" ? { withoutSandbox } : {}), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
   let reloadWanted = false;

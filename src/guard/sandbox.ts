@@ -1,17 +1,21 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { isNewer, minimumOf, modulesDir, ORBIT_ROOT } from "../acp/agents.ts";
+import { randomBytes } from "node:crypto";
+import { isNewer, minimumOf, modulesDir, ORBIT_ROOT, repairInstall } from "../acp/agents.ts";
+import { WITHOUT_SANDBOX } from "../config/without-sandbox.ts";
 import type { Lock, SandboxNeeds } from "./guard.ts";
+import { linkedFrom, realPath } from "./paths.ts";
+import { MARK, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
 
 /**
  * Anthropic's sandbox runtime (`srt`) around a reviewer (ADRs 0069 and 0070). It ships with Orbit, and runs on macOS only. The
  * operating system then stops the reviewer's writes and requests, whatever its own lock does. What an agent needs inside it is
- * data on its guard.
+ * data on its guard. One with no lock of its own never starts without it (ADR 0072).
  */
 
 /** What the sandbox runs on. Tests change it, so none depends on the machine it runs on. */
-export const machine: { platform: string; /** Where node is looked for. Default: the session's own PATH. */ path?: string; /** Orbit's own folder, which srt is found from. Default: the running one. */ root?: string } = { platform: process.platform };
+export const machine: { platform: string; /** Where node is looked for. Default: the session's own PATH. */ path?: string; /** Orbit's own folder, which srt is found from. Default: the running one. */ root?: string; /** What reads macOS's log. */ log?: string } = { platform: process.platform };
 
 const SRT = "@anthropic-ai/sandbox-runtime";
 
@@ -39,6 +43,26 @@ export function repoOf(cwd: string): string {
   return at < 0 ? cwd : cwd.slice(0, at);
 }
 
+/**
+ * What a folder the user opened never opens with it: the repo, its worktrees and git folder, `.orbit/` and Orbit's own
+ * config, each with where its links lead. The policy's denied paths win over its allowed ones.
+ */
+function offLimits(repo: string, cwd: string): string[] {
+  const git = (...args: string[]) => {
+    const p = Bun.spawnSync(["git", "-C", repo, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    return p.exitCode === 0 ? p.stdout.toString() : "";
+  };
+  const mine = join(homedir(), ".config/orbit"), state = join(repo, ".orbit");
+  const paths = [
+    repo, cwd, state, mine, ...linkedFrom(state, false), ...linkedFrom(mine, true),
+    ...git("rev-parse", "--path-format=absolute", "--git-common-dir").split("\n"),
+    ...git("worktree", "list", "--porcelain", "-z").split("\0").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)),
+  ].filter(Boolean);
+  const all = [...new Set(paths.flatMap((p) => [p, realPath(p)]))];
+  // Each path covers all that's in it, and macOS refuses a policy that's too long.
+  return all.filter((p) => !all.some((q) => q !== p && p.startsWith(q + "/")));
+}
+
 /** What one session may read, write and reach. It makes the folder the agent saves to, when that needs one. The folder a session works in is a task's worktree, or a repo itself. */
 export function policyFor({ needs, cwd, resume, tmp, lock = {}, port, held = [] }: {
   needs: SandboxNeeds; cwd: string; resume?: string;
@@ -55,13 +79,14 @@ export function policyFor({ needs, cwd, resume, tmp, lock = {}, port, held = [] 
   // Only a task's session is resumed. `orbit run` works in the repo itself, and its session needn't be saved.
   const own = at < 0 ? undefined : needs.writes?.({ cwd, resume });
   if (own?.make) mkdirSync(own.make, { recursive: true });
+  const folders = needs.folders ?? [];
   return {
     network: { allowedDomains: [...needs.sites], deniedDomains: [], allowLocalPorts: port ? [port] : [], ...(needs.localBinding ? { allowLocalBinding: true } : {}) },
     filesystem: {
       denyRead: [join(repo, ".orbit"), ...(lock.hides ?? [])],
       allowRead: [...(at < 0 ? [] : [cwd]), ...(lock.reads ?? [])],
-      allowWrite: [tmp, ...(lock.writes ?? []), ...(own?.allow ?? [])],
-      denyWrite: [...srtOwnWrites(), ...held.map((path): Exactly => ({ path, literal: true })), ...(own?.deny ?? [])],
+      allowWrite: [tmp, ...(lock.writes ?? []), ...(own?.allow ?? []), ...folders.map((f) => realPath(f))],
+      denyWrite: [...srtOwnWrites(), ...[...held, ...(folders.length ? offLimits(repo, cwd) : [])].map((path): Exactly => ({ path, literal: true })), ...(own?.deny ?? [])],
     },
     ...(needs.weakerNetwork ? { enableWeakerNetworkIsolation: true } : {}),
     ...(needs.pty ? { allowPty: true } : {}),
@@ -71,7 +96,7 @@ export function policyFor({ needs, cwd, resume, tmp, lock = {}, port, held = [] 
 /** How to run srt, and the folders its code is in. */
 export type Srt = { command: string[]; folders: string[] };
 /** Whether srt holds a command on this machine. why goes in the session's log, in the chat and in doctor. */
-export type SandboxCheck = { works: true; srt: Srt } | { works: false; reason: "platform" | "missing" | "node" | "failed"; why: string };
+export type SandboxCheck = { works: true; srt: Srt } | { works: false; reason: "platform" | "off" | "missing" | "node" | "failed"; why: string };
 
 const readJson = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } };
 
@@ -99,7 +124,8 @@ export function srtHelper(root = machine.root ?? ORBIT_ROOT): string | undefined
  * change that. So it's asked once, in the home folder, and what it names is what runs.
  */
 async function findNode(env: Record<string, string | undefined>, oldest?: string): Promise<{ node: string } | { why: string }> {
-  const found = Bun.which("node", { PATH: machine.path ?? env.PATH ?? "" });
+  // A folder that isn't given in full is looked for in the repo, which could hold a node of its own.
+  const found = Bun.which("node", { PATH: (machine.path ?? env.PATH ?? "").split(":").filter(isAbsolute).join(":") });
   if (!found) return { why: "Node.js isn't on PATH, and srt runs on it" };
   const p = Bun.spawn([found, "-p", "JSON.stringify([process.versions.node, process.execPath])"], { cwd: homedir(), env, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: CHECK_TIMEOUT_MS, killSignal: "SIGKILL" });
   const out = await new Response(p.stdout).text();
@@ -109,6 +135,19 @@ async function findNode(env: Record<string, string | undefined>, oldest?: string
   if (typeof version !== "string" || typeof node !== "string" || !isAbsolute(node)) return { why: `the Node.js on PATH (${found}) doesn't run, and srt needs it` };
   return isNewer(oldest, version) ? { why: `Node.js ${version} is too old, and srt needs ${oldest} or newer` } : { node };
 }
+
+/** What to do about a sandbox that doesn't work, wherever Orbit says so. Undefined when nothing here would help. */
+export function sandboxFix({ reason }: Extract<SandboxCheck, { works: false }>): string | undefined {
+  if (reason === "platform") return undefined;
+  if (reason === "off") return "Take the repo off that list, or use another agent here.";
+  if (reason === "node") return "Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it.";
+  const repair = repairInstall(machine.root);
+  return reason === "missing" ? repair : `${repair} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.`;
+}
+
+/** Why an agent that only the sandbox holds can't start here, and what to do about it. */
+export const cantHold = (agent: string, check: Extract<SandboxCheck, { works: false }>) =>
+  [`${agent} can't start, because only the sandbox holds it and ${check.why}.`, sandboxFix(check)].filter(Boolean).join(" ");
 
 /** A folder for one process: its policy, and a temp folder beside it that it can write. It can't write the policy. */
 function makeBox() {
@@ -134,9 +173,11 @@ const errorLine = (said: string) => {
 /**
  * Whether a session's sandbox can be on. Each session and doctor runs it, so doctor never says the sandbox is on when a
  * session would start without it. Off macOS the answer is always no, even where `orbit sandbox setup` has worked (ADR 0071).
+ * off: the user listed this repo in reposWithoutSandbox.
  */
-export async function checkSandbox(env: Record<string, string | undefined> = process.env): Promise<SandboxCheck> {
+export async function checkSandbox(env: Record<string, string | undefined> = process.env, off = false): Promise<SandboxCheck> {
   if (machine.platform !== "darwin") return { works: false, reason: "platform", why: `it hasn't been tested on ${machine.platform === "linux" ? "Linux" : "this system"} yet` };
+  if (off) return { works: false, reason: "off", why: WITHOUT_SANDBOX };
   return tryShippedSrt(env);
 }
 
@@ -176,27 +217,35 @@ export async function tryShippedSrt(env: Record<string, string | undefined> = pr
 /** Every session's folder still on disk, so quitting Orbit removes them too. */
 const boxes = new Set<string>();
 /** Deletes what's left once Orbit has stopped every agent. A policy is read as srt starts, so its file isn't needed after. */
-export function removeSandboxes() { for (const dir of boxes) rmSync(dir, { recursive: true, force: true }); boxes.clear(); }
+export function removeSandboxes() { stopRefusals(); for (const dir of boxes) rmSync(dir, { recursive: true, force: true }); boxes.clear(); }
 
 export type Sandboxed = {
   command: string[];
   env: Record<string, string>;
   /** The TMPDIR the agent gets. */
   tmp: string;
+  /** What the sandbox refused it, when the user can open more. */
+  refusals?: Refusals;
   /** Cleans up. Runs once the process has exited. */
   remove(): void;
 };
 
 /** Puts a session's command inside srt, with a policy of its own. */
-export function sandboxed(srt: Srt, command: string[], session: { needs: SandboxNeeds; cwd: string; resume?: string; lock: Lock; mcp?: { name: string; url?: string }[] }): Sandboxed {
+export function sandboxed(srt: Srt, command: string[], session: { needs: SandboxNeeds; cwd: string; resume?: string; lock: Lock; mcp?: { name: string; url?: string }[]; /** Runs on each new refusal. */ onRefused?: () => void }): Sandboxed {
   const box = makeBox();
+  let refusals: Refusals | undefined;
   boxes.add(box.dir);
-  const remove = () => { boxes.delete(box.dir); rmSync(box.dir, { recursive: true, force: true }); };
+  const remove = () => { refusals?.stop(); boxes.delete(box.dir); rmSync(box.dir, { recursive: true, force: true }); };
+  const id = randomBytes(12).toString("hex");
   try {
     const url = session.mcp?.find((m) => m.name === "orbit")?.url;
     const port = url ? Number(new URL(url).port) || undefined : undefined;
     const policy = policyFor({ needs: session.needs, cwd: realpathSync(session.cwd), resume: session.resume, tmp: box.tmp, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
     writeFileSync(box.policy, JSON.stringify(policy, null, 2));
+    const { widenIn } = session.needs;
+    if (widenIn) refusals = watchRefusals({ id, shut: policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), widenIn, onNew: session.onRefused, log: machine.log });
   } catch (e) { remove(); throw e; }
-  return { command: wrap(srt, box.policy, command), env: boxEnv(box), tmp: box.tmp, remove };
+  // srt names the sites it refused only when it's asked to.
+  const [marked, env] = refusals ? [[...`${MARK}${id}`.split(" "), ...command], { ...boxEnv(box), SRT_DEBUG: "1" }] : [command, boxEnv(box)];
+  return { command: wrap(srt, box.policy, marked), env, tmp: box.tmp, remove, ...(refusals ? { refusals } : {}) };
 }

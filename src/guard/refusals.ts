@@ -1,0 +1,105 @@
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
+
+/**
+ * What the sandbox refused one session, for an agent the user can open more for. srt says which sites on stderr, when it's
+ * asked to. macOS says which writes in its log, under a tag that holds the start of the command, so a session's ID there
+ * tells its own from any other's. Neither is asked for when the needs are fixed.
+ */
+
+/** The start of the command, a whole number of base64's 3-byte groups. So the ID after it reads the same in any tag. */
+export const MARK = "/usr/bin/env ORBIT_SANDBOX=";
+const MOST = 3, KEEP = 50;
+/** macOS's log is a moment behind what it reports. */
+const LATE_MS = 400;
+
+const DEBUG = "[SandboxDebug] ";
+const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):\d+$/;
+const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: .*? deny\(\d+\) (\S+) (.*)/;
+
+export type Refusals = {
+  /** Reads one line of stderr. True when it's srt's own, not the agent's. */
+  line(line: string): boolean;
+  /** The refusals so far in a sentence or two, or "" when nothing was reported. */
+  note(agent: string): string;
+  /** The same, once macOS has had time to report the last ones. */
+  settled(agent: string): Promise<string>;
+  /** Stops reading macOS's log, once the last reports are in. */
+  stop(): void;
+};
+
+const home = (path: string) => (path === homedir() || path.startsWith(homedir() + "/") ? "~" + path.slice(homedir().length) : path);
+const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.replace(/\/$/, "") + "/");
+const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+
+/** The folder to open for a refused write: the one it's in, but never one that holds the whole home folder. */
+function folderOf(path: string): string {
+  const parent = dirname(path);
+  return isFolder(path) || !isFolder(parent) || inside(homedir(), parent) ? path : parent;
+}
+
+const some = (all: string[]) => (all.length > MOST ? `${all.slice(0, MOST).join(", ")} and ${all.length - MOST} more` : all.join(" and ").replace(/ and (?=.* and )/g, ", "));
+
+/** Every log reader still running, so none outlives Orbit. */
+const readers = new Set<ReturnType<typeof Bun.spawn>>();
+export function stopRefusals() { for (const p of readers) p.kill(); readers.clear(); }
+
+/** id: the session's, 24 characters. shut: paths the policy never opens, so no setting helps. onNew runs on each new refusal. log: the command that reads macOS's log. */
+export function watchRefusals({ id, shut, widenIn, onNew, log = "/usr/bin/log" }: { id: string; shut: string[]; widenIn: string; onNew?: () => void; log?: string }): Refusals {
+  const sites = new Set<string>(), paths = new Set<string>(), other = new Set<string>();
+  const add = (to: Set<string>, what: string) => { if (to.size < KEEP && !to.has(what)) { to.add(what); onNew?.(); } };
+  /** srt prints its network rules over several lines. */
+  let rules = false;
+
+  const denied = (message: string) => {
+    const [, operation = "", what = ""] = DENIED.exec(message.split("\n")[0]!) ?? [];
+    if (operation.startsWith("file-write")) { if (what.startsWith("/") && !what.startsWith("/dev/") && !shut.some((s) => inside(what, s))) add(paths, what); }
+    else if (operation === "network-bind") add(other, "a server of its own on localhost (`allowLocalPorts`)");
+    else if (operation === "mach-lookup" && what.startsWith("com.apple.trustd")) add(other, "macOS's certificate check (`allowSystemCertificateCheck`)");
+  };
+
+  let proc: ReturnType<typeof Bun.spawn> | undefined;
+  try {
+    const about = ["file-write", "network-bind", "com.apple.trustd"].map((w) => `eventMessage CONTAINS "${w}"`).join(" OR ");
+    // Its own time limit ends it if Orbit is killed before it can.
+    proc = Bun.spawn([log, "stream", "--style", "ndjson", "--timeout", "1d", "--predicate", `eventMessage CONTAINS "${btoa(id)}" AND (${about})`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const reader = proc;
+    readers.add(reader);
+    void reader.exited.then(() => readers.delete(reader));
+    const out = proc.stdout as ReadableStream<Uint8Array>;
+    void (async () => {
+      const decoder = new TextDecoder();
+      let rest = "";
+      for await (const chunk of out) {
+        const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+        rest = lines.pop()!;
+        for (const l of lines) { try { denied(String(JSON.parse(l).eventMessage)); } catch { /* its first line isn't JSON */ } }
+      }
+    })().catch(() => {});
+  } catch { /* with no log to read, only srt's sites are known */ }
+
+  const note = (agent: string) => {
+    const all = [...new Set([...paths].map(folderOf))];
+    const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);
+    const what = [
+      ...(sites.size ? [`${some([...sites])} (\`allowedSites\`)`] : []),
+      ...(folders.length ? [`a write to ${some(folders)} (\`writableFolders\`)`] : []),
+      ...other,
+    ];
+    return what.length ? `The sandbox refused ${what.join(", and ")}. If ${agent} needs that, set the key in brackets in ${widenIn}, then /reload.` : "";
+  };
+  return {
+    line(line) {
+      if (rules) { rules = line !== "}"; return true; }
+      if (!line.startsWith(DEBUG)) return false;
+      rules = line === `${DEBUG}{`;
+      const site = BLOCKED.exec(line)?.[1];
+      if (site) add(sites, site);
+      return true;
+    },
+    note,
+    async settled(agent) { await Bun.sleep(LATE_MS); return note(agent); },
+    stop() { setTimeout(() => proc?.kill(), 2 * LATE_MS).unref(); },
+  };
+}

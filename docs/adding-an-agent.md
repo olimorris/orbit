@@ -1,6 +1,13 @@
 # Adding an agent
 
-Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role, and Antigravity can only review. To add one:
+Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role, and Antigravity can only review. There are two ways to add one:
+
+- **In your config.** Any ACP agent can review inside the sandbox on macOS, with an entry in `addedAgents` and no change to Orbit ([ADR 0072](adr/0072-let-any-acp-agent-review-inside-the-sandbox.md)). The [guide](guide/agents.md#add-another-agent) says how.
+- **In the registry.** It takes a guard checked live. Do this when the agent should have another role, run on Linux, or work for everyone with no config. The rest of this page is about it.
+
+An agent in the registry can't be added in config too. When you add one that people may already have in `addedAgents`, say so in the release notes: Orbit skips their entry and tells them.
+
+To add one to the registry:
 
 1. Write its [guard](#the-guard) in `src/guard/<name>.ts`.
 2. Add its [entry](#the-registry-entry) to the registry, `AGENTS` in `src/acp/agents.ts`.
@@ -13,9 +20,9 @@ Then add it to [Agents](guide/agents.md), which tells users what it can run and 
 - `label`: the name in messages.
 - `command`: starts the ACP server, such as `["gemini", "--acp"]`.
 - `package`: the npm adapter, when there is one. Leave it out for a command on PATH.
-- `protocol`: `1` for an agent that only speaks ACP v1. Leave it out for v2.
+- `protocol`: `1` or `2`, the ACP version Orbit runs it on. Without it, Orbit asks the agent.
 - `guard`: its guard description. See [The guard](#the-guard).
-- `effortId`: the config option that sets effort.
+- `effortId`: the config option that sets effort. Without it, Orbit looks for one in what the agent offers.
 - `echoesPrompt`: it sends each prompt's message back.
 - `keepsMcp`: it can keep its own MCP servers in a session Orbit starts.
 - `meta`: its adapter reads the system prompt and settings from `_meta`, as Claude's does.
@@ -34,7 +41,7 @@ Every guard has:
 
 - `covers`: `all` roles, only a `reviewer`, or `none`. With `reviewer`, every session is read-only and any other role is refused. With `none`, every role fails closed.
 - `keptBy`: what keeps it in bounds, as doctor says it.
-- `login`: the [login check](#doctor).
+- `login`: the [login check](#doctor). Only an agent the user added has none.
 
 Add only what the agent needs:
 
@@ -50,6 +57,7 @@ Add only what the agent needs:
 - `callsOrbit`: spots a call to Orbit's own tools. See [Tool calls](#tool-calls).
 - `limits`: what the guard lets a reviewer do, for the message that refuses it another role.
 - `sandbox`: what a reviewer needs inside the sandbox. See [The sandbox](#the-sandbox).
+- `onlySandbox`: it has no lock, so it never starts without a working sandbox. Only `addedGuard` in `src/guard/added.ts` sets it.
 
 A proof that fails stops the process, and a review goes to its fallback at once.
 
@@ -57,13 +65,14 @@ Never write a guard from docs or `--help` alone. A guard counts only when a **li
 
 ## The sandbox
 
-On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)). Without the data, the agent is never sandboxed. An agent with no lock of its own must never start without the sandbox. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)). Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
 
 - `sites`: the domains it reaches for its model and login. All others are refused.
 - `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
 - `weakerNetwork`: it finds no model, or TLS fails, without macOS's trust service. By `srt`'s own docs, this opens a way to leak data.
 - `localBinding`: it runs its own server on localhost. This opens every port there.
 - `pty`: it needs a terminal.
+- `folders` and `widenIn`: the folders a user opened, and where they'd open more. Only an added agent has them.
 - `settings`: goes in the session's `_meta`, such as turning the agent's own sandbox off. It needs `meta` in the registry entry.
 
 Find it with a live run, not from the docs. Start with only `sites`, and add one thing at a time until a review and a resume work. Then check:

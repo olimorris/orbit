@@ -944,7 +944,7 @@ test("v1: a permission request is answered by decidePermission, between requires
   };
   const edit = { title: "Edit a.ts", kind: "edit" };
   // The request may carry the whole tool call, or only the ID of one already reported.
-  for (const how of ["perm", "perm-full"]) {
+  for (const how of ["perm", "perm-full", "perm-empty"]) {
     expect((await ask(true, edit, how)).outcome).toBe("reject");
     expect(await ask(true, { title: "Read a.ts", kind: "read" }, how)).toEqual({ outcome: "allow", denied: [] });
     expect(await ask(true, { title: "mcp__orbit__submit_verdict", kind: "other" }, how)).toEqual({ outcome: "allow", denied: [] });

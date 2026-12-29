@@ -1,4 +1,4 @@
-import { AGENTS, agentNames, type AgentKind } from "../acp/agents.ts";
+import { agentKinds, agentLabel, effortOption, isAgent, spec, type AgentKind } from "../acp/agents.ts";
 import { keepsAgentMcp, probeAgent, type OfferedOption, type Probed } from "../acp/session.ts";
 import type { Settings } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
@@ -35,8 +35,8 @@ const modelOptionOf = (options: OfferedOption[]) => options.find((o) => o.id ===
 function groupOf(kind: AgentKind, options: OfferedOption[]): Partial<PickGroup> {
   const named = (o: OfferedOption | undefined): PickChoice[] => (o?.choices ?? o?.values.map((value) => ({ value })) ?? []).map((c) => ({ value: c.value, name: (c as { name?: string }).name ?? c.value, ...((c as { description?: string }).description ? { desc: (c as { description?: string }).description } : {}) }));
   const models = named(modelOptionOf(options));
-  if (!models.length) return { state: "unavailable", reason: `${AGENTS[kind].label} offers no models to pick.` };
-  const effort = options.find((o) => o.id === AGENTS[kind].effortId);
+  if (!models.length) return { state: "unavailable", reason: `${agentLabel(kind)} offers no models to pick.` };
+  const effort = effortOption(spec(kind), options);
   return { state: "ready", models, efforts: named(effort), effort: effort?.current };
 }
 
@@ -49,15 +49,15 @@ export function modelCommands(o: Options) {
     const kind = settings.agent as AgentKind;
     const live = conversation.session?.options;
     const modelOption = live && modelOptionOf(live);
-    const effortOption = live?.find((o) => o.id === AGENTS[kind]?.effortId);
-    return { agent: kind as string, model: modelOption?.current ?? settings.model, effort: effortOption?.current ?? settings.effort };
+    const effort = isAgent(kind) ? effortOption(spec(kind), live) : undefined;
+    return { agent: kind as string, model: modelOption?.current ?? settings.model, effort: effort?.current ?? settings.effort };
   };
 
   /** What can't run the orchestrator, in a line, or undefined when it can. */
   const cantRun = (kind: AgentKind): string | undefined => {
     const refused = guardRefusal(kind, "orchestrator");
     if (refused) return refused;
-    if (o.agentMcp() && !keepsAgentMcp(kind)) return `${AGENTS[kind].label} can't keep its own MCP servers, which orchestrator.useAgentsOwnMcpServers turns on.`;
+    if (o.agentMcp() && !keepsAgentMcp(kind)) return `${agentLabel(kind)} can't keep its own MCP servers, which orchestrator.useAgentsOwnMcpServers turns on.`;
   };
 
   let pickerRun = 0;
@@ -72,12 +72,12 @@ export function modelCommands(o: Options) {
     fillGroups(run, cantRun, (kind) => (kind === now.agent ? conversation.session?.options : undefined));
   };
   /** Every agent, none of them read yet. */
-  const checking = () => agentNames.map((kind): PickGroup => ({ agent: kind, label: AGENTS[kind].label, state: "checking", models: [], efforts: [] }));
+  const checking = () => agentKinds().map((kind): PickGroup => ({ agent: kind, label: agentLabel(kind), state: "checking", models: [], efforts: [] }));
   /** Fills the open picker's agents: why one can't run, what's known of it already, or what its probe says. */
   const fillGroups = (run: number, refused: (kind: AgentKind) => string | undefined, known?: (kind: AgentKind) => OfferedOption[] | undefined) => {
     const probe = o.probe ?? ((kind: AgentKind) => probeAgent(kind, repo));
     const show = (kind: AgentKind, patch: Partial<PickGroup>) => { if (run === pickerRun) model.setModelGroup(kind, patch); };
-    for (const kind of agentNames) {
+    for (const kind of agentKinds()) {
       const why = refused(kind);
       if (why) { show(kind, { state: "unavailable", reason: why }); continue; }
       const options = known?.(kind);
@@ -87,11 +87,11 @@ export function modelCommands(o: Options) {
   };
 
   /** An agent that can't take a role, as a picker row. */
-  const refusedGroup = (kind: AgentKind, reason: string): PickGroup => ({ agent: kind, label: AGENTS[kind].label, state: "unavailable", reason, models: [], efforts: [] });
+  const refusedGroup = (kind: AgentKind, reason: string): PickGroup => ({ agent: kind, label: agentLabel(kind), state: "unavailable", reason, models: [], efforts: [] });
   /** The workers and reviewers the demo shows: sample ones, on what the sample orchestrator runs. */
   const demoSeats = (): PickSeat[] => ([["Worker", "the worker", "implement"], ["Reviewer claude/opus", "reviewer claude/opus", "review"]] as const).map(([name, who, role]) => ({
     key: name, name, who, running: demoRunning,
-    own: Object.fromEntries(agentNames.flatMap((kind) => { const why = guardRefusal(kind, role); return why ? [[kind, refusedGroup(kind, why)]] : []; })),
+    own: Object.fromEntries(agentKinds().flatMap((kind) => { const why = guardRefusal(kind, role); return why ? [[kind, refusedGroup(kind, why)]] : []; })),
   }));
 
   /** changeModel in a task's thread: the picker on its workers and reviewers with work left. It opens whatever the orchestrator is doing. */
@@ -108,7 +108,7 @@ export function modelCommands(o: Options) {
     const { agents } = found;
     open(checking(), agents.map((a) => {
       const own: Record<string, PickGroup> = {};
-      for (const kind of agentNames) {
+      for (const kind of agentKinds()) {
         const why = a.refused[kind];
         if (why) own[kind] = refusedGroup(kind, why);
         // Its live session knows its agent's models already.
@@ -147,7 +147,7 @@ export function modelCommands(o: Options) {
       conversation.pickedModel(ref);
       o.showAgent(inPlace, true);
     };
-    const runs = `${sameAgent ? "" : AGENTS[pick.agent as AgentKind].label + " "}${pick.model}${ref.effort ? ` at ${ref.effort} effort` : ""}`;
+    const runs = `${sameAgent ? "" : agentLabel(pick.agent) + " "}${pick.model}${ref.effort ? ` at ${ref.effort} effort` : ""}`;
     // The same agent, and it offers the option: set it on the session, so the chat and its context stay.
     const session = conversation.session;
     if (sameAgent && session?.setOption) {
