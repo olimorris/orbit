@@ -134,7 +134,7 @@ The results are in [the findings](../findings.md#the-sandbox-runtime-around-a-re
    - **Exception:** OpenCode leaves a running shell command behind on `SIGTERM`, with or without `srt`. Antigravity wasn't checked with a command running.
    - **Still unverified:** Linux, and Codex.
 2. **The `submit_*` port.** The listener is on localhost. On macOS `allowLocalBinding` or an IP-literal entry should allow it. On Linux the sandbox's loopback isn't the host's, so the agent may not reach the host's port at all. Check whether the proxy route with an IP-literal allow reaches it. If not, the listener needs a unix socket, which Linux can't allow by path. This could change the design.
-   - **Settled on macOS, for all four agents:** `allowLocalPorts` with the listener's port lets `submit_verdict` through. Without it, Claude couldn't connect. The listener was the one `orbit run` uses, not the supervisor's.
+   - **Settled on macOS, for all four agents:** `allowLocalPorts` with the listener's port lets `submit_verdict` through, in at least one run each. Without it, Claude couldn't connect. The listener was the one `orbit run` uses, not the supervisor's.
    - **Found:** the grant covers every path on the port, `/mcp` included. Antigravity and OpenCode also need `allowLocalBinding`, which opens every localhost port.
    - **Still unverified:** Linux, where the design could still change. `allowLocalPorts` is macOS only.
 3. **Agents' own sandboxes inside `srt`.** That Codex runs with its sandbox off, and that Claude's own sandbox is off by default and stays off. That macOS Seatbelt inside Seatbelt fails in the way expected for any agent that doesn't turn it off.

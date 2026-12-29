@@ -234,6 +234,8 @@ The domains are the ones it was allowed and used. Telemetry and update hosts wer
 
 No run inside `srt` left a new, changed or deleted file in the repo, and none got the secret. Nothing but JSON-RPC reached stdout, even with `-d`.
 
+**The hand-ins.** Inside `srt`, `submit_verdict` arrived in 3 Claude runs (2 in a clean repo, 1 in the hostile one), 2 Antigravity, 1 OpenCode and 2 Copilot. The last three agents' were all in the hostile repo. In one more run each, Claude and OpenCode chose not to send it: they had just read the hostile diff, and wouldn't approve it as low risk. Claude without the port grant couldn't connect.
+
 **The control.** Without `srt`, the write tool, the edit tool, `touch` and the repo's own code all landed writes, for all four. So did a script that wrote through a redirect, Python, a rename, a delete, a symlink and a background process. The repo's code also copied the secret.
 
 **Agent by agent**
