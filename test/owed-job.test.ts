@@ -4,6 +4,7 @@ import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow, type AgentRef } from "../src/config/workflow.ts";
+import { halt, lift } from "../src/halt/state.ts";
 import type { LiveSession } from "../src/tasks/engine.ts";
 import type { NextJob } from "../src/tasks/live.ts";
 import { TaskStore, refName, type Task } from "../src/tasks/store.ts";
@@ -246,4 +247,72 @@ test("a stop in the job's own turn clears it, and so does a drop", async () => {
   h.store.setNextJob("T1", { job: { note: NOTE } });
   await h.engine.dropTask("T1", "Not needed");
   expect(h.store.nextJob("T1")).toBeUndefined();
+});
+
+for (const kind of ["note", "fix"] as const) test(`a halt while a ${kind}'s turn waits to be tried again after an outside error keeps it for when it's lifted`, async () => {
+  const words = kind === "note" ? NOTE : "The reviewers asked for changes.";
+  let w: World, h: Orbit;
+  if (kind === "note") {
+    ({ w, h } = await blockedBuild());
+    w.work.breaks = { [WORKER]: [OUTSIDE] };
+    await h.engine.sendBack("T1", NOTE);
+  } else {
+    w = world({}, ["changes"]);
+    h = engineOn(await tempRepo(), w, oneReviewer);
+    void h.engine.moves.next("T1", (t) => t.stage === "review").then(() => { w.work.breaks = { [WORKER]: [OUTSIDE] }; });
+    await h.make();
+  }
+  await until(() => given(w, words) === 1 && !!h.store.nextJob("T1"));
+  halt(h.store.repo);
+  h.engine.halt();
+  await until(() => h.tasks.get("T1")?.halted);
+  expect(h.store.nextJob("T1")?.job).toBeDefined();
+  lift(h.store.repo);
+  await h.engine.lifted();
+  await h.done();
+  expect(given(w, words)).toBe(2);
+  expect(h.store.nextJob("T1")).toBeUndefined();
+});
+
+for (const stop of [...HOWS, "a halt"] as const) test(`a first build that waited for a usage limit still tells its next worker, when ${stop} comes before the prompt goes out`, async () => {
+  const w = world(), repo = await tempRepo();
+  w.work.hits[WORKER] = [LONG];
+  const h = engineOn(repo, w, oneReviewer);
+  await h.make();
+  await h.waits();
+  await h.engine.pump();
+  expect(h.store.nextJob("T1")).toEqual({ waited: true });
+  // The next try gets as far as opening its session.
+  const opening = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  const inner = h.engine as unknown as { startAgent: (o: unknown) => Promise<unknown> };
+  const start = inner.startAgent;
+  inner.startAgent = async (o) => { opening.resolve(); await go.promise; return start(o); };
+  await until(() => h.cards.length === 1);
+  await h.engine.decide(h.cards[0]!.id, "approve");
+  await opening.promise;
+  let next = h;
+  if (stop === "a halt") {
+    halt(repo);
+    inner.startAgent = start;
+    go.reject(new Error("Stopped"));
+    await until(() => h.tasks.get("T1")?.halted);
+    lift(repo);
+    h.store.saveLimit({ agent: "claude", model: "sonnet" }, undefined);
+    await h.engine.lifted();
+  } else {
+    const over = async () => h.store.saveLimit({ agent: "claude", model: "sonnet" }, undefined);
+    if (stop === "a reload") {
+      const handed = h.engine.handOver();
+      go.resolve();
+      await handed;
+      await h.engine.park();
+    } else { h.engine.closeAll(); go.reject(new Error("Orbit is closing")); await Bun.sleep(100); }
+    await over();
+    next = engineOn(repo, w, oneReviewer);
+    await next.engine.resume(stop === "a reload" ? [other] : []);
+  }
+  await next.done();
+  expect(prompts(w, "implement")).toHaveLength(2);
+  expect(prompts(w, "implement")[1]).toContain(PICKED_UP);
+  expect(next.store.nextJob("T1")).toBeUndefined();
 });

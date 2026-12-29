@@ -19,9 +19,9 @@ The job for a task's next turn had several copies: a note in memory and in `step
 
 **What a task's next turn is owed is in one file, `next-job.json` in its folder.** It holds a `Job` (a note, a fix round or a spec reply), and `waited` when the task waited for a usage limit. There's no copy in memory. `TaskStore` is the only way to set, read or clear it, and each is synchronous.
 
-**The turn that carries the job clears it, as its prompt goes out.** Nothing before that does: a rebase's own turn, a pause for a reload and a look at which agent comes next all leave it.
+**The turn that carries the job clears the record, as its prompt goes out.** Nothing before that clears the job: a rebase's own turn, a pause for a reload and a look at which agent comes next all leave it. `waited` goes sooner when a rebase's turn is the one that tells the worker of the work already there.
 
-**A stop clears it, and a wait doesn't.** A task that blocks or waits for approval in the job's turn is owed nothing. A usage limit with a reset time, or an outside error Orbit retries, saves the job again. Two kinds of stop keep it, because no turn had taken the job: a block before the build reads it, such as a spent budget, and a halt or restart that cuts off the rebase before it.
+**A stop clears it, and a wait doesn't.** A task that blocks or waits for approval in the job's turn is owed nothing. A usage limit with a reset time, or an outside error Orbit retries, saves the job again. Two kinds of stop leave a job that's still saved, because no turn has it: a block before the build reads it, such as a spent budget, and a halt, which carries on once it's lifted.
 
 **A newer note replaces the job.** `waited` stays, so the next worker is still told of the work already there.
 
