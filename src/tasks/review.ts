@@ -41,7 +41,7 @@ export function combine(verdicts: Verdict[]) {
 
 /** The skills from `modelSkills` that a task's latest worker session started with, and every skill its worker sessions opened. */
 export type WorkerSkills = { given: string[]; opened: string[] };
-/** A file of its own, since step.json isn't read after a full restart. */
+/** A file of its own, since a full restart clears most of step.json. */
 const WORKER_SKILLS = "worker-skills.json";
 
 /** A task's saved record, from its state folder. A task with none has no skills. */

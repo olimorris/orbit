@@ -79,7 +79,7 @@ Before each session or prompt the seat chooses the picked or set agent, else the
 
 `saveLimitHit` in the same file turns any role's limit message into the saved time: what `resetTime` in `src/acp/limits.ts` reads, but at least a minute from now.
 
-A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `waited.json`, and the stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
+A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `next-job.json`, with `waited` set, so the next worker is told of the work already there ([ADR 0068](adr/0068-keep-a-tasks-owed-job-in-one-record.md)). The stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
 
 ## What survives a reload
 
@@ -95,7 +95,8 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
 | A task's model picks, one that waits too | `models.json` in the task's folder. A full restart keeps it as well |
 | The usage limits workers, spec agents and reviewers met, and when each resets | `.orbit/state/limits.json`, by agent and model. A full restart keeps it as well |
-| A task's wait for a usage limit | `limited` in the task's `task.json`, and what its worker or spec agent was on in `waited.json`. A full restart keeps both as well |
+| A task's wait for a usage limit | `limited` in the task's `task.json`. A full restart keeps it as well |
+| The job a task's next turn is owed, and that it waited for a usage limit | `next-job.json` in the task's folder. A full restart keeps it as well |
 | How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
 
 The **Orchestrator conversation** (`Conversation` in `src/orchestrator/conversation.ts`) owns the orchestrator's session, its turn queue and waiting news, its memory and compaction, and the saved chat. It also holds whether Orbit is reloading or restarting. `startRuntime` creates one and says what happened, such as a message from you, news of a task or Orbit stopping. The conversation decides what the orchestrator is sent, and when. [How a conversation starts, changes and ends](#how-a-conversation-starts-changes-and-ends) covers the commands. What the conversation needs of the engine and the helpers is passed in, so `test/orchestrator-conversation.test.ts` runs it without them.
@@ -143,7 +144,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | What | Where it's kept |
 |---|---|
 | A stage session's ACP session ID | `step.json`, in the task's seat record (`seats.<name>.sessionId`) with its agent and stage |
-| The note of a sent-back task, or one carried through a stage's approval, until a worker's turn starts with it | `note` in the task's `step.json` |
+| The job a task's next turn is owed: a send-back's note, a fix round or a reply on the spec. A turn that hit a usage limit, or an outside error Orbit retries, is owed its job again | The task's `next-job.json`, until the prompt of the turn that carries it goes out. A rebase's own turn before it leaves it there |
 | The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
 | What you sent the orchestrator that it hasn't started on: messages, slash commands, plan answers, `/setup` and thread replies | `orchestrator-queue.json`. As a committed restart stops, `Conversation.stop` has `SavedConversation` leave only these and `quiet` news in it: **Wake-ups**, other news and an automatic `/compact` go. A quit deletes the file |
@@ -152,7 +153,7 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 
 `session.ts` saves nothing itself. It reports `AgentSession.sessionId`, and the engine and the **Orchestrator conversation** write the IDs when a session starts. A session closed for good (a task done or dropped, a seat replaced, `/new` and the other commands that replace the orchestrator's) removes its ID. Quitting keeps them: `Engine.closeAll` sets a flag first, and marks each seat with a turn in hand `cutOff`.
 
-On start with no live supervisor sessions, `Engine.resume` keeps each task's seat IDs and the note no worker's turn has had yet (the rest of `step.json` is cleared as before), and the engine starts its stage sessions again as it always did. `openSession` finds the saved seat by its name, and passes the ID as `SessionOptions.resume` only when the agent and stage are the same. `SavedConversation.restoreChat` picks the orchestrator's session to resume the same way, when the saved agent is the configured one. A rejoin after a reload starts no session, so `Conversation.adopt` calls `SavedConversation.rejoins`, which saves the held session's agent ID (from the supervisor's `welcome`) to `orchestrator-session.json` and as the chat's `acp`. Without that, the chat is saved with no agent session and a full restart can't show it.
+On start with no live supervisor sessions, `Engine.resume` keeps each task's seat IDs (the rest of `step.json` is cleared as before) and its `next-job.json`, and the engine starts its stage sessions again as it always did. `openSession` finds the saved seat by its name, and passes the ID as `SessionOptions.resume` only when the agent and stage are the same. `SavedConversation.restoreChat` picks the orchestrator's session to resume the same way, when the saved agent is the configured one. A rejoin after a reload starts no session, so `Conversation.adopt` calls `SavedConversation.rejoins`, which saves the held session's agent ID (from the supervisor's `welcome`) to `orchestrator-session.json` and as the chat's `acp`. Without that, the chat is saved with no agent session and a full restart can't show it.
 
 `launch()` then sends `session/resume` instead of `session/new`, with the options a new session gets: cwd, MCP servers (the new link and port, `/stage/<token>` or the orchestrator's `/mcp/<token>`), system prompt, model, effort and mode. Resume is a baseline method of ACP v2, so an agent that advertises session capabilities has it. A v1 agent has it when it advertises `sessionCapabilities.resume`. `session.ts` is the only code that reads capabilities. The SDK has no helper, so it sends the request and attaches the session with `ClientContext.attachSession`. History isn't replayed.
 
@@ -200,7 +201,7 @@ Last come the skills bundled with the session's model, from `modelSkills` in the
 Reviewers look for one of these that the worker skipped:
 
 1. **What it had.** When a worker's session starts, `openSession` saves its bundled skills as `given` in the task's `worker-skills.json`. A session with none clears the last one's.
-2. **What it opened.** `session.ts` puts `skill` on the `tool` event that completes a skill call. A failed call has none. `meter` adds the name to `opened` in the same file, which covers all the task's worker sessions. It's a file of its own because a full restart clears all of `step.json` but the seat IDs and an undelivered note.
+2. **What it opened.** `session.ts` puts `skill` on the `tool` event that completes a skill call. A failed call has none. `meter` adds the name to `opened` in the same file, which covers all the task's worker sessions. It's a file of its own because a full restart clears all of `step.json` but the seat IDs.
 3. **What reviewers get.** `Engine.runRound` adds a section before the diff, in the full prompt and the re-review prompt (`workerSkillsText` in `review.ts`). It gives each skill's name, whether it was opened, its description and the path to its `SKILL.md`, so a reviewer on any agent can read it. With nothing in `given`, there's no section. A plugin's skill is listed with no description or path, because `skillFile` looks only in the skills folders.
 
 A stage session can also turn on Claude Code plugins, from `plugins` in the config (ADR 0053). `openSession` reads both files through `loadPluginRules`, and `pluginsFor` picks the ones for the role. They reach the session as `SessionOptions.plugins`. `startAgent` refuses an agent whose registry entry has no `plugins: true`. Then `checkPlugins` in `src/acp/plugins.ts` runs `claude plugin list --json` and reads each plugin's folder, before the agent starts. It returns the plugin's skills, or why it can't be turned on: not installed, hooks it can't read, or a `PermissionRequest` hook. `session.ts` sends the plugin as `true` in `enabledPlugins` and adds its skills to the list. With no plugin for the role, none of this runs and the request is unchanged.
@@ -593,7 +594,7 @@ A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage
 
 ### Outside errors and restarts
 
-Every block goes through `Engine.blocked`, the merge stage's included. `src/tasks/outside.ts` reads the error's text and says whether it came from the network, the agent or GitHub. If so, the engine runs the stage again after a wait instead of blocking. What the failed turn was asked, such as a send-back's note or a fix round's findings, goes out again. The count and the timer are in memory.
+Every block goes through `Engine.blocked`, the merge stage's included. `src/tasks/outside.ts` reads the error's text and says whether it came from the network, the agent or GitHub. If so, the engine runs the stage again after a wait instead of blocking. What the failed turn was asked, such as a send-back's note or a fix round's findings, goes out again: it waits in the task's `next-job.json`. The count and the timer are in memory.
 
 At start, `Engine.resume` carries on each task still saved as working, the same way it does one parked by a reload. So a restart during a wait starts the stage again, with a new count. The stage's agent session is resumed when its saved ID allows (see "What survives a restart"), and starts fresh, with a line in the thread, when not.
 

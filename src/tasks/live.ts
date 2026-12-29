@@ -44,6 +44,15 @@ export type RebaseFlow =
  * send-back's note, or a fix round. A stage that starts again gives its agent this again.
  */
 export type Job = SpecReply | { note: string } | { fix: string; then: "build" | "review" };
+/**
+ * What a task's next turn is owed, in its next-job.json: the job of a task that was sent back, waits for a usage limit or
+ * is tried again after an outside error. The turn that carries the job clears it as its prompt goes out, so it's given once.
+ */
+export type NextJob = {
+  job?: Job;
+  /** The task waited for a usage limit, so its next worker is told of the work already there. A first build that waits has no job. */
+  waited?: boolean;
+};
 export type SpecReply = { reply: string; images?: Image[]; byOrchestrator?: boolean };
 
 /** What Orbit compares against after a worker's turn. */
@@ -91,10 +100,8 @@ export type SeatRecord = {
   /** Set on a restart: a turn was running when Orbit went down, so the resumed session is told to carry on. */
   cutOff?: boolean; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
 
-/** A task's step.json: what the engine otherwise holds only in memory. Read when taking live sessions over. A full restart reads only the note and the seats' session IDs, and clears the rest. */
+/** A task's step.json: what the engine otherwise holds only in memory. Read when taking live sessions over. A full restart reads only the seats' session IDs, and clears the rest. */
 export type StepState = {
-  /** The orchestrator's note for the worker's next turn. Removed when that turn starts, so it's sent once. */
-  note?: string;
   /** The build stages that have escalated. true from an older Orbit. */
   escalated?: boolean | string[];
   /** The draft on the newest spec card. */
