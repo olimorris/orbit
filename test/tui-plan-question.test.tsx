@@ -182,7 +182,7 @@ test("a plan question's collapsed line names a changed openCode key", () => with
   t.renderer.destroy();
 }));
 
-/** A plan question with chat after it, on real colours, so what's drawn over the chat covers it. */
+/** A plan question with chat before it and more that came in while it was open, on real colours, so what's drawn over the chat covers it. */
 async function pinnable(o: { width?: number; height?: number; text?: string; before?: number; after?: number } = {}) {
   const { colour, setColour } = await import("../src/tui/theme.ts");
   const was = { text: colour.text, background: colour.background };
@@ -214,14 +214,14 @@ test("a plan question scrolled out of view is one line at the top of the chat, c
   const long = "Ship **export** as `one` feature, " + "with every format it needs ".repeat(8) + "?\n\n```diff\n+ a line\n```\na) one feature\nb) two features";
   for (const width of [80, 130]) {
     const t = await pinnable({ width });
-    await t.scrollTo(Infinity);
+    await t.scrollTo(0);
     expect(t.pin()).toBe(PIN);
     expect(t.chatRows()[1]).not.toContain("a) one feature");
     const line = t.captureSpans().lines[1]!.spans.find((x) => x.text.includes("◆"))!;
     expect(line.fg.equals(RGBA.fromHex(colour.needsYou))).toBe(true);
 
     const cut = await pinnable({ width, text: long });
-    await cut.scrollTo(Infinity);
+    await cut.scrollTo(0);
     expect(cut.pin()).toMatch(/^ ◆ Ship export as one feature, with every .*…$/);
     expect(Bun.stringWidth(cut.pin())).toBeLessThanOrEqual((width >= 126 ? width - 36 : width) - 1);
     expect(cut.chatRows()[1]).not.toContain("format it needs");
@@ -230,7 +230,7 @@ test("a plan question scrolled out of view is one line at the top of the chat, c
 
 test("dismissing the question from its last row takes the pin away", async () => {
   const t = await pinnable();
-  await t.scrollTo(Infinity);
+  await t.scrollTo(0);
   expect(t.pin()).toBe(PIN);
   for (let i = 0; i < 4; i++) t.mockInput.pressArrow("down");
   await t.settled();
@@ -244,33 +244,28 @@ test("dismissing the question from its last row takes the pin away", async () =>
 test("the pin comes and goes at the question's edge, and moves no chat line", async () => {
   const t = await pinnable({ before: 20 });
   await t.scrollTo(Infinity);
-  await t.click();
   const block = () => t.box.findDescendantById("plan-question");
   const top = t.box.scrollTop + block().y - t.box.viewport.y;
-  const end = top + block().height;
   const view = t.box.viewport.height;
-  // Its last row is the chat's top row, then its first row is the chat's last.
-  await t.scrollTo(end - 1);
-  expect(t.pin()).not.toContain("◆");
-  expect(t.pin()).toContain("Dismiss question");
-  const seen = t.chatRows();
-  await t.scrollTo(end);
-  expect(t.pin()).toBe(PIN);
-  // One row on, and no line moved by more than that.
-  expect(t.chatRows().slice(1, view - 1)).toEqual(seen.slice(2, view));
-  // It stays the same however many frames are drawn.
-  const frame = t.captureCharFrame();
-  for (let i = 0; i < 5; i++) { await t.renderOnce(); expect(t.captureCharFrame()).toBe(frame); }
+  // It ends the chat, so only scrolling up takes it off: its first row is the chat's last, then one row more.
   await t.scrollTo(top - view + 1);
   expect(t.pin()).not.toContain("◆");
   expect(t.chatRows()[view - 1]).toContain("◆ Plan question");
+  const seen = t.chatRows();
   await t.scrollTo(top - view);
   expect(t.pin()).toBe(PIN);
+  // One row on, and no line moved by more than that.
+  expect(t.chatRows().slice(2, view)).toEqual(seen.slice(1, view - 1));
+  // It stays the same however many frames are drawn.
+  const frame = t.captureCharFrame();
+  for (let i = 0; i < 5; i++) { await t.renderOnce(); expect(t.captureCharFrame()).toBe(frame); }
 });
 
 test("the wheel scrolls the chat over the pin, and a page keeps the line the pin covers", async () => {
   const t = await pinnable();
   await t.scrollTo(Infinity);
+  await t.scrollTo(t.box.scrollTop - 60);
+  expect(t.pin()).toBe(PIN);
   const from = t.box.scrollTop;
   await t.mockMouse.scroll(10, 1, "up");
   await t.settled();
@@ -288,22 +283,21 @@ for (const width of [80, 130]) {
   test(`a click on the pin goes to the question, near or far, and the picker answers it (${width} columns)`, async () => {
     for (const after of [4, 60]) {
       const t = await pinnable({ width, before: 60, after });
-      await t.scrollTo(Infinity);
-      // Far away it isn't drawn at all.
-      if (after === 60) expect(t.box.findDescendantById("plan-question")).toBeUndefined();
+      await t.scrollTo(0);
       t.mockInput.pressEscape();
       await t.settled();
       expect(t.model.typing()).toBe(false);
       await t.click(MouseButtons.RIGHT);
       expect(t.pin()).toBe(PIN);
       await t.click();
-      expect(t.pin()).toContain("◆ Plan question");
-      for (const row of ["a) one feature", "b) two features", "Write your own…"]) expect(t.chatRows().join("\n")).toContain(row);
+      expect(t.pin()).not.toContain("◆");
+      for (const row of ["◆ Plan question", "a) one feature", "b) two features", "Write your own…"]) expect(t.chatRows().join("\n")).toContain(row);
       expect(t.model.typing()).toBe(true);
-      // Later output leaves it there.
+      // Later output goes above it and leaves it there.
       t.model.stream("More output\n\n".repeat(20));
       await t.settled();
-      expect(t.pin()).toContain("◆ Plan question");
+      expect(t.pin()).toContain("More output");
+      expect(t.chatRows().join("\n")).toMatch(/More output[^]*◆ Plan question[^]*Dismiss question/);
       t.mockInput.pressArrow("down");
       await t.settled();
       t.mockInput.pressEnter();
@@ -329,7 +323,7 @@ test("a click on the pin works from above the question, and after you've chatted
 
 test("a click on the pin shows the options of a question taller than the chat, and keeps a draft", async () => {
   const t = await pinnable({ height: 24, text: "Ship it?\n\n" + Array.from({ length: 30 }, (_, i) => "Point " + i + ".").join("\n\n") + "\n\na) yes\nb) no" });
-  await t.scrollTo(Infinity);
+  await t.scrollTo(0);
   await t.mockInput.typeText("a draft");
   await t.settled();
   await t.click();
@@ -341,12 +335,13 @@ test("a click on the pin shows the options of a question taller than the chat, a
 
 test("a plan question with no options is pinned, and a click goes to it to type the answer", async () => {
   const t = await pinnable({ text: "What should export be called?", before: 40, after: 40 });
-  await t.scrollTo(Infinity);
+  await t.scrollTo(0);
   expect(t.pin()).toBe(" ◆ What should export be called?");
   t.mockInput.pressEscape();
   await t.settled();
   await t.click();
-  expect(t.pin()).toContain("◆ Plan question");
+  expect(t.pin()).not.toContain("◆");
+  expect(t.chatRows().join("\n")).toContain("◆ Plan question");
   await t.mockInput.typeText("Dump");
   t.mockInput.pressEnter();
   await t.settled();
@@ -356,7 +351,7 @@ test("a plan question with no options is pinned, and a click goes to it to type 
 test("the pin goes when the question is answered or closed, and never shows on Tasks or Orbit", async () => {
   for (const end of ["answered", "closed"]) {
     const t = await pinnable();
-    await t.scrollTo(Infinity);
+    await t.scrollTo(0);
     expect(t.pin()).toBe(PIN);
     for (const tab of ["tasks", "orbit"] as const) {
       t.model.openTab(tab);
@@ -371,4 +366,209 @@ test("the pin goes when the question is answered or closed, and never shows on T
     await t.settled();
     expect(t.captureCharFrame()).not.toContain("◆ Ship export");
   }
+});
+
+// ---- An open question is the chat's last item ----
+
+const Q = { id: "plan-question-a", text: planText, at: 1 };
+type ChatModel = ReturnType<typeof createModel>;
+/** The chat's items, short: each one's kind, or its text where that says more. */
+const order = (m: ChatModel) => m.state.items.map((i) => (i.kind === "question" ? "question" : i.kind === "tool" ? i.title : i.kind === "shell" ? "! " + i.command : (i as { text: string }).text));
+
+test("everything that comes in while a question is open goes above it, in the same items array", () => {
+  const m = createModel();
+  m.setBusy(true);
+  m.stream("Before");
+  m.setPlan(Q);
+  const items = m.state.items;
+  m.tool("t1", "ask_user", "completed");
+  m.stream("After");
+  m.notice("T1 merged");
+  m.warn("Careful");
+  m.shell("ls", "a", 0);
+  m.record("yes", "You approved T1");
+  m.say("Something else");
+  expect(order(m)).toEqual(["Before", "ask_user", "After", "T1 merged", "Careful", "! ls", "You approved T1", "Something else", "question"]);
+  expect(m.state.items).toBe(items);
+  // Saved the same way.
+  expect(m.chat().items.at(-1)).toMatchObject({ kind: "question", id: Q.id });
+});
+
+test("text streamed in chunks and repeated notices still join above an open question", () => {
+  const m = createModel();
+  m.setBusy(true);
+  m.stream("One ");
+  m.setPlan(Q);
+  m.stream("two ");
+  m.notice("T1 passed review");
+  m.notice("T2 passed review");
+  m.stream("three");
+  expect(order(m)).toEqual(["One two three", "T1, T2: It passed review", "question"]);
+  m.setBusy(false);
+  // As with no question open, a reply that isn't last is over once the turn ends.
+  m.stream("four");
+  expect(order(m)).toEqual(["One two three", "T1, T2: It passed review", "four", "question"]);
+});
+
+test("each item keeps its own change time while the question moves down", async () => {
+  const m = createModel();
+  m.setBusy(true);
+  m.tool("t1", "Read", "in_progress");
+  m.notice("old");
+  m.setPlan({ ...Q, at: Date.now() });
+  await Bun.sleep(5);
+  const since = Date.now();
+  await Bun.sleep(5);
+  m.notice("new");
+  expect(m.chatSince(since)).toMatchObject([{ kind: "notice", text: "new" }]);
+  // A tool that finishes changes its own time, not the question's.
+  m.tool("t1", "", "completed");
+  expect(m.chatSince(since).map((i) => i.kind)).toEqual(["tool", "notice"]);
+});
+
+test("a settled question stays where it settled, mid-reply too", () => {
+  for (const how of ["answered", "closed"]) {
+    const m = createModel();
+    m.setBusy(true);
+    m.stream("Reply");
+    m.setPlan(Q);
+    m.stream(" goes on");
+    if (how === "answered") m.answerPlan("a");
+    else { m.closePlan(); m.notice("You dismissed the plan question."); }
+    m.stream("The rest");
+    m.notice("later");
+    const said = how === "answered" ? "a" : "You dismissed the plan question.";
+    expect(order(m)).toEqual(["Reply goes on", "question", said, "The rest", "later"]);
+  }
+});
+
+test("a restored chat shows its open question once and last, whichever comes back first", () => {
+  const saved = createModel();
+  saved.say("hello");
+  saved.setPlan(Q);
+  const chat = JSON.parse(JSON.stringify(saved.chat()));
+  // A chat saved before the question stayed last has items under it.
+  chat.items.push({ kind: "notice", text: "under it", at: 5 });
+
+  const late = createModel();
+  late.loadChat(chat);
+  late.notice("startup");
+  late.setPlan(Q);
+  late.notice("more");
+  expect(order(late)).toEqual(["hello", "under it", "startup", "more", "question"]);
+  // The question keeps the time it was asked at.
+  expect(late.chatSince(5).map((i) => i.kind)).toEqual(["you", "notice", "notice"]);
+
+  const early = createModel();
+  early.setPlan(Q);
+  early.notice("startup");
+  early.loadChat(chat);
+  expect(order(early)).toEqual(["hello", "under it", "startup", "question"]);
+  // Whoever loads a chat counts all its items, the question too. Only what went in comes out.
+  early.unloadChat(chat.items.length);
+  expect(order(early)).toEqual(["startup", "question"]);
+  early.unloadChat(early.state.items.length);
+  expect(order(early)).toEqual(["question"]);
+
+  // The whole chat goes, a question that has settled since included.
+  early.loadChat(chat);
+  early.closePlan();
+  early.notice("closed");
+  early.unloadChat(early.state.items.length);
+  expect(order(early)).toEqual([]);
+});
+
+const reply = (tag: string, n = 40) => Array.from({ length: n }, (_, i) => `${tag} ${i}.`).join("\n\n");
+const OPTIONS = ["◆ Plan question", "a) one feature", "b) two features", "Write your own…", "Dismiss question"];
+
+for (const width of [60, 120]) {
+  test(`at the bottom the chat follows a reply longer than the screen, with the options in view (${width} columns)`, async () => {
+    const t = await pinnable({ width, before: 3, after: 0 });
+    t.model.setBusy(true);
+    const shows = (last: string) => {
+      const f = t.captureCharFrame();
+      for (const row of OPTIONS) expect(f).toContain(row);
+      expect(f.split("Plan question")).toHaveLength(2);
+      expect(f.indexOf(last)).toBeGreaterThan(0);
+      expect(f.indexOf(last)).toBeLessThan(f.indexOf("Plan question"));
+      // Nothing of the chat is under it: the last option sits right on the input's rule.
+      const rows = f.split("\n");
+      const at = rows.findIndex((r) => r.includes("Dismiss question"));
+      expect(rows.slice(at + 1).find((r) => r.trim())).toContain("plan question open");
+    };
+    for (const chunk of reply("early").match(/[^]{1,60}/g)!) { t.model.stream(chunk); await t.renderOnce(); }
+    await t.settled();
+    shows("early 39.");
+    // The spinner and a running helper are above it too.
+    t.model.setHelpers([{ id: "h", title: "Look around", at: Date.now() }]);
+    await t.settled();
+    shows("Look around");
+    expect(t.captureCharFrame()).toContain("thinking");
+    t.model.setHelpers([]);
+    t.model.say("what about dark mode");
+    await t.settled();
+    shows("what about dark mode");
+    t.model.stream(reply("late"));
+    await t.settled();
+    shows("late 39.");
+  });
+
+  test(`scrolled up, new output moves no line and the pin goes back to the question (${width} columns)`, async () => {
+    const t = await pinnable({ width, before: 30, after: 0 });
+    t.model.setBusy(true);
+    t.model.stream(reply("early"));
+    await t.settled();
+    await t.scrollTo(t.box.scrollTop - 45);
+    expect(t.pin()).toBe(PIN);
+    const read = t.chatRows().slice(1, t.box.viewport.height);
+    for (let i = 0; i < 5; i++) { t.model.stream("\n\n" + reply("late", 5)); t.model.notice("T" + i + " is done"); t.model.tool("x" + i, "Read", "completed"); await t.settled(); }
+    expect(t.chatRows().slice(1, t.box.viewport.height)).toEqual(read);
+    await t.click();
+    for (const row of OPTIONS) expect(t.captureCharFrame()).toContain(row);
+    // It follows again.
+    t.model.stream(reply("last"));
+    await t.settled();
+    for (const row of [...OPTIONS, "last 39."]) expect(t.captureCharFrame()).toContain(row);
+  });
+
+  test(`reading back into a question taller than the screen, new output above it moves no line (${width} columns)`, async () => {
+    const text = "Ship it?\n\n" + reply("Point") + "\n\na) yes\nb) no";
+    const t = await pinnable({ width, text, before: 5, after: 0 });
+    expect(t.captureCharFrame()).toContain("Dismiss question");
+    for (const up of [1, 20, 20]) {
+      await t.scrollTo(t.box.scrollTop - up);
+      const read = t.chatRows().slice(0, t.box.viewport.height);
+      expect(read.join("\n")).toContain("Point");
+      t.model.setBusy(true);
+      for (let i = 0; i < 4; i++) {
+        t.model.stream("```ts\nlet x = 1;\n```\n\n" + reply("late", 6) + "\n\n");
+        t.model.notice("T" + i + " is done");
+        t.model.shell("ls " + i, "a\nb", 0);
+        await t.settled();
+        expect(t.chatRows().slice(0, t.box.viewport.height)).toEqual(read);
+      }
+      // The anchor doesn't get in the way of scrolling or of a trip to another tab. One row up still counts as the bottom there.
+      if (up === 1) continue;
+      t.model.openTab("tasks");
+      await t.settled();
+      t.model.openTab("chat");
+      await t.settled();
+      expect(t.chatRows().slice(0, t.box.viewport.height)).toEqual(read);
+    }
+    await t.scrollTo(Infinity);
+    t.model.stream(reply("last"));
+    await t.settled();
+    expect(t.captureCharFrame()).toContain("Dismiss question");
+  });
+}
+
+test("a dismissed question sits right above its notice, and doesn't move again", async () => {
+  const t = await pinnable({ after: 0 });
+  t.model.setBusy(true);
+  t.model.stream("The background.");
+  t.model.closePlan();
+  t.model.notice("You dismissed the plan question.");
+  t.model.stream("The rest of the reply.");
+  await t.settled();
+  expect(t.captureCharFrame()).toMatch(/The background\.[^]*Plan question[^]*b\) two features[^]*You dismissed the plan question\.[^]*The rest of the reply\./);
 });

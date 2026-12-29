@@ -277,13 +277,13 @@ test("a chat left at the bottom with a plan question open comes back at the bott
   await settle(t);
   for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 5, "down");
   await settle(t);
-  expect(t.captureCharFrame()).toContain("row 39");
+  expect(t.captureCharFrame()).toMatch(/row 39[^]*Dismiss question/);
   for (const tab of ["tasks", "orbit"] as const) {
     t.model.openTab(tab);
     await settle(t);
     t.model.openTab("chat");
     await settle(t);
     await settle(t);
-    expect(t.captureCharFrame()).toContain("row 39");
+    expect(t.captureCharFrame()).toMatch(/row 39[^]*Dismiss question/);
   }
 });

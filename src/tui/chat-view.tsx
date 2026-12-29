@@ -50,7 +50,7 @@ export type ChatViewProps = {
   asking?: string;
   /** The question picker as it stands. */
   pick?: PickView;
-  /** What openCode opens: the item it's in, and which of its blocks. Only that one names the key. */
+  /** What openCode opens: the item it's in (OPEN_QUESTION for the open plan question), and which of its blocks. Only that one names the key. */
   fold?: { at: number; block?: number };
   /** The chat wants you in the input: a plan question is new, or you clicked its pin. */
   onTyping: () => void;
@@ -236,6 +236,8 @@ export function reuseSections(prev: ChatSection[], next: ChatSection[]): ChatSec
 const lineKind = (k: string) => k === "tool" || k === "notice" || k === "record" || k === "warning";
 
 const PLAN_QUESTION_ID = "plan-question";
+/** Stands for the open plan question where an item's index goes: its own index moves as items come in above it. */
+export const OPEN_QUESTION = -1;
 
 /** The plan question on one line: its words up to its first code block, without its options or Markdown's marks. */
 function planLine(text: string): string {
@@ -267,7 +269,7 @@ function PlanQuestionBlock(props: { text: string; open: boolean; width: number; 
 const oneLiner = (x: ChatItem) => x.kind === "tool" || (x.kind === "notice" && (x.ids?.length ?? 0) > 1);
 
 /** One thing said in a chat section. */
-function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; pick?: PickView; hint?: number; questionHint?: boolean }) {
+function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; hint?: number; questionHint?: boolean }) {
   const s = props.model.state;
   const item = () => s.items[props.entry.at]!;
   const open = () => s.busy && props.entry.at === props.model.openReply();
@@ -294,7 +296,7 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
         {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={open()} growing={open()} hint={props.hint} />}
       </Match>
       <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
-        {(it) => <PlanQuestionBlock text={it().text} open={s.plan?.id === it().id} width={props.width} marginTop={gap()} pick={props.pick} hint={!!props.questionHint} />}
+        {(it) => <PlanQuestionBlock text={it().text} open={false} width={props.width} marginTop={gap()} hint={!!props.questionHint} />}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
         {(it) => <WarningLine text={it().text} tasks={s.tasks} marginTop={gap()} />}
@@ -323,11 +325,15 @@ export function ChatView(props: ChatViewProps) {
   // it, until you send something.
   let chat: ScrollBoxRenderable | undefined;
   // Only the kinds and fold counts decide the sections, so streamed text doesn't rebuild them. While the orchestrator
-  // thinks, the last section is its own, so the spinner sits under ORCHESTRATOR. A section and entry that didn't change
+  // thinks or asks, the last section is its own, so the spinner and the open plan question sit under ORCHESTRATOR. A section and entry that didn't change
   // keep their object (reuseSections), so a new item redraws only what it touched, not the whole chat (T155).
   const sections = createMemo((prev: ChatSection[] | undefined) => timed("chat sections", () => {
-    const out = chatSections(chatEntries(s.items, s.showTools));
-    return reuseSections(prev ?? [], s.busy && out[out.length - 1]?.who !== "orchestrator" ? [...out, { who: "orchestrator" as Speaker, entries: [] }] : out);
+    const entries = chatEntries(s.items, s.showTools);
+    // The open plan question is drawn on its own, under the last section, so new items don't redraw it.
+    const asking = m.openQuestionAt() !== -1;
+    if (asking) entries.pop();
+    const out = chatSections(entries);
+    return reuseSections(prev ?? [], (s.busy || asking) && out[out.length - 1]?.who !== "orchestrator" ? [...out, { who: "orchestrator" as Speaker, entries: [] }] : out);
   }));
   /**
    * Each turn's tool calls, worked out once for every folded line. A line that scanned the chat itself cost the folds
@@ -339,6 +345,8 @@ export function ChatView(props: ChatViewProps) {
     return out;
   }), undefined, { equals: false });
   const toolsOf = (turn: number | undefined) => toolsByTurn().get(turn) ?? [];
+  /** The open plan question asks under a heading with nothing else below it, so what's drawn first there needs no gap. */
+  const bareHeading = () => m.openQuestionAt() !== -1 && !s.busy && !sections().at(-1)?.entries.length;
   /** When a section started: its first item's time. */
   const sectionAt = (entries: ChatEntry[]) => entries.map((e) => (s.items[e.at] as { at?: number } | undefined)?.at).find(Boolean);
   /** The turn each section's tokens show under: the orchestrator's last turn in it, when no later section carries on with it. Worked out once for all sections. */
@@ -395,7 +403,7 @@ export function ChatView(props: ChatViewProps) {
   const windowTop = () => {
     const p = place();
     if (!p) return scrolled().top;
-    return p === "end" ? Infinity : (chatLayout().tops[p.section] ?? 0) + Math.min(p.into, heights()[p.section] ?? 0);
+    return p === "end" ? Infinity : (chatLayout().tops[p.section] ?? chatLayout().total) + Math.min(p.into, heights()[p.section] ?? 0);
   };
   const mounted = createMemo(() => visibleRange(chatLayout(), heights(), windowTop(), Math.max(scrolled().view, props.height), Math.max(scrolled().view, props.height)), undefined, { equals: (a, b) => a.from === b.from && a.to === b.to });
   /** The sections drawn, by index. The ones before and after are two blank boxes of their height, not a box each. */
@@ -407,7 +415,8 @@ export function ChatView(props: ChatViewProps) {
   // height was read, which moved it back, until the frame failed (T201). So the hooks only note what they saw, and
   // settleChat applies it once, after the frame. Every mounted section is then measured, so the next frame agrees.
   const drawn = new Map<number, number>();
-  /** Each drawn section's index, by its box. */
+  /** Each drawn section's index, by its box. What's drawn under the sections is AFTER_SECTIONS. */
+  const AFTER_SECTIONS = Infinity;
   const sectionOf = new WeakMap<Renderable, number>();
   /** The chat was just scrolled back to its place, so the next settle lets go of it. */
   let returned = false;
@@ -430,6 +439,7 @@ export function ChatView(props: ChatViewProps) {
     const box = chat;
     // Hidden, nothing has a height and the scroll position is the top's. The place holds both until it shows again.
     if (!box || box.isDestroyed || !untrack(() => props.shown)) return;
+    holdPlan(box);
     const view = box.height || untrack(() => props.height);
     const atEnd = box.scrollTop + view >= box.scrollHeight - 1;
     const top = atEnd ? Infinity : box.scrollTop;
@@ -460,8 +470,22 @@ export function ChatView(props: ChatViewProps) {
   };
   // Whether no row of the open plan question is on screen. Read after each frame of the chat, never while it draws.
   const [planAway, setPlanAway] = createSignal(false);
+  /**
+   * What comes in goes above the open question. Read back into a question taller than the chat, its lines would move down,
+   * so the chat is anchored to it while its first row is off the top. release is set while it is.
+   */
+  let release: (() => void) | undefined;
+  const letGo = () => { release?.(); release = undefined; };
+  const holdPlan = (box: ScrollBoxRenderable) => {
+    const block = s.plan && box.scrollTop + box.viewport.height < box.scrollHeight ? box.findDescendantById(PLAN_QUESTION_ID) : undefined;
+    if (!block?.height || block.y > box.viewport.y || block.y + block.height <= box.viewport.y) letGo();
+    else release ??= box.anchor(block);
+  };
+  /** Goes to the bottom of the chat, which then follows what comes in. */
+  const toBottom = (box: ScrollBoxRenderable) => { letGo(); box.scrollTo(Infinity); };
   const findPlan = () => {
     const box = chat;
+    if (box && !box.isDestroyed) holdPlan(box);
     if (!box || box.isDestroyed || !s.plan) return void setPlanAway(false);
     const block = box.findDescendantById(PLAN_QUESTION_ID);
     // Just mounted, it has no place until the next frame.
@@ -471,13 +495,10 @@ export function ChatView(props: ChatViewProps) {
   };
   // The count is a memo: `on` alone reruns on every new item, whether or not the count moved.
   const sentCount = createMemo(() => s.items.filter((x) => x.kind === "you").length);
-  // The open plan question you've sent a message past. The chat follows output again, so the reply shows.
-  let followed: string | undefined;
   createEffect(on(sentCount, () => {
     if (!chat) return;
     if (place()) setPlace("end");
-    if (s.plan) { followed = s.plan.id; chat.stickyScroll = true; }
-    chat.scrollTo(Infinity);
+    toBottom(chat);
   }, { defer: true }));
   /**
    * The line at the top of the chat's view: its section, how far into it the view starts, and the boxes the line is in,
@@ -528,9 +549,10 @@ export function ChatView(props: ChatViewProps) {
     returned = false;
     const show = shows;
     const line = p.boxes.find((x) => !x.el.isDestroyed);
-    const release = line && box.anchor(line.el);
+    letGo();
+    const unanchor = line && box.anchor(line.el);
     box.afterLayout(() => {
-      release?.();
+      unanchor?.();
       if (place() !== p || show !== shows) return;
       scrollToPlace(box, p);
       returned = true;
@@ -559,8 +581,8 @@ export function ChatView(props: ChatViewProps) {
       settleLater();
     }));
   }, { defer: true }));
-  // A new plan question scrolls into view and takes focus. Until you send something, the chat stops following, so later
-  // output can't push it off screen. Closed, the chat sticks to the bottom again.
+  // A new plan question is last in the chat: it takes you to the bottom and takes focus. Answered or closed, the chat is
+  // at the bottom again.
   // One already open at launch, as after a restart, counts as seen.
   let openPlan = untrack(() => props.asking);
   createEffect(on(() => props.asking, (key) => {
@@ -571,12 +593,10 @@ export function ChatView(props: ChatViewProps) {
     const answered = !key && s.screen === "chat";
     if (key) openPlan = key;
     else if (answered) openPlan = undefined;
-    if (!key) { box.stickyScroll = true; if (answered) box.scrollTo(Infinity); return; }
-    box.stickyScroll = key === followed;
-    if (again) return;
+    if (answered) toBottom(box);
+    if (!key || again) return;
     setPlace(undefined);
-    box.scrollTo(Infinity);
-    box.afterLayout(() => box.scrollChildIntoView(PLAN_QUESTION_ID, { align: "start" }));
+    toBottom(box);
     if (s.focus !== "input") props.onTyping();
   }, { defer: true }));
   // The queued messages take their rows from the chat's bottom, and so does what you type under them. An open plan question
@@ -597,28 +617,17 @@ export function ChatView(props: ChatViewProps) {
       if (by > 0) box.scrollTo(box.scrollTop + by);
     });
   }, { defer: true }));
-  /** A click on the pin: scrolls to the open plan question and focuses the input. */
+  /** A click on the pin: goes to the open plan question, at the bottom of the chat, and focuses the input. */
   const toPlan = () => {
     const box = chat;
-    const at = sections().findIndex((sec) => sec.entries.some((e) => { const it = s.items[e.at]; return it?.kind === "question" && it.id === s.plan?.id; }));
-    if (!box || box.isDestroyed || at < 0) return;
-    // As when it was new, output doesn't push it off screen until you send something.
-    if (props.asking) { followed = undefined; box.stickyScroll = false; }
+    if (!box || box.isDestroyed) return;
     props.onTyping();
-    // Far away, its section isn't mounted. Moving the window there mounts it, and the next layout gives it a place.
-    const top = chatLayout().tops[at]!;
     setPlace(undefined);
-    setScrolled((was) => ({ ...was, top }));
-    box.scrollTo(top);
-    box.afterLayout(() => {
-      const block = box.findDescendantById(PLAN_QUESTION_ID);
-      // The options end the block, so one taller than the chat shows its end.
-      if (block) box.scrollChildIntoView(block, { align: block.height > box.viewport.height ? "end" : "start" });
-    });
+    toBottom(box);
   };
   props.ref({
     toTop: () => chat?.scrollTo(0),
-    toEnd: () => chat?.scrollTo(Infinity),
+    toEnd: () => { if (chat) toBottom(chat); },
     scrollLines: (dir) => chat?.scrollBy(dir * CHAT_STEP),
     scrollHalfPage: (dir) => chat?.scrollBy(dir * Math.max(1, Math.floor(chat.height / 2))),
     scrollPage: (dir) => chat?.scrollBy(dir * Math.max(1, chat.height - (s.plan ? 1 : 0))),
@@ -633,9 +642,9 @@ export function ChatView(props: ChatViewProps) {
             const sec = createMemo(() => sections()[i]!);
             return (
               <box flexDirection="column" flexShrink={0} marginTop={1} ref={(el: Renderable) => { sectionOf.set(el, i); el.onSizeChange = () => measure(i, el); }}>
-                <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries)} parts={sectionParts(i)} width={props.width} first />
+                <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries) ?? (i === sections().length - 1 ? s.plan?.at : undefined)} parts={sectionParts(i)} width={props.width} first />
                 <box paddingLeft={2} flexDirection="column">
-                  <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={props.width - 2} pick={props.pick} hint={props.fold?.at === e().at ? props.fold!.block : undefined} questionHint={props.fold?.at === e().at} />}</Index>
+                  <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={props.width - 2} hint={props.fold?.at === e().at ? props.fold!.block : undefined} questionHint={props.fold?.at === e().at} />}</Index>
                   <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
                 </box>
               </box>
@@ -644,9 +653,16 @@ export function ChatView(props: ChatViewProps) {
         </For>
         <box flexShrink={0} height={rowsBelow()} />
         <Show when={s.helpers.length}>
-          <box flexDirection="column" flexShrink={0} marginTop={1} paddingLeft={2}>
+          <box flexDirection="column" flexShrink={0} marginTop={bareHeading() ? 0 : 1} paddingLeft={2} ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}>
             <For each={s.helpers}>{(h) => <HelperLine helper={h} width={props.width - 2} />}</For>
           </box>
+        </Show>
+        <Show when={m.openQuestionAt() !== -1 && s.plan}>
+          {(q) => (
+            <box flexDirection="column" flexShrink={0} paddingLeft={2} ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}>
+              <PlanQuestionBlock text={q().text} open width={props.width - 2} marginTop={bareHeading() && !s.helpers.length ? 0 : 1} pick={props.pick} hint={props.fold?.at === OPEN_QUESTION} />
+            </box>
+          )}
         </Show>
       </scrollbox>
       {/* Drawn over the chat's top row, so the lines you're reading don't move when it comes and goes. */}

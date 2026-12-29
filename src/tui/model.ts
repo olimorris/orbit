@@ -1,3 +1,4 @@
+import { batch } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { log } from "../log.ts";
 import type { Stage } from "./theme.ts";
@@ -305,34 +306,60 @@ export function createModel(init: Partial<State> = {}) {
   const ran: { command: string; output: string }[] = [];
   /** When each chat item last changed, in ms, by index. Kept apart so the items stay plain. Headless reads use it to show only what's new. */
   const itemAt: number[] = [];
+  /** How many of the loaded chat's items loadChat left out, so unloadChat takes out only what went in. */
+  let leftOut = 0;
   /** Told after the chat's items change. Set by the app that owns the files. */
   let changed: (() => void) | undefined;
-  const touched = (i = state.items.length - 1) => { while (itemAt.length < state.items.length) itemAt.push(Date.now()); if (i >= 0) itemAt[i] = Date.now(); changed?.(); };
+  const fillTimes = () => { while (itemAt.length < state.items.length) itemAt.push(Date.now()); };
+  const touched = (i: number) => { fillTimes(); itemAt[i] = Date.now(); changed?.(); };
+  /** The open plan question's index, which is always the last, or -1 when none is open. */
+  const openQuestionAt = () => {
+    const i = state.items.length - 1;
+    const x = state.items[i];
+    return state.plan && x?.kind === "question" && x.id === state.plan.id ? i : -1;
+  };
+  /** Where the next item goes: the end of the chat, or just above the open plan question. */
+  const nextAt = () => { const open = openQuestionAt(); return open === -1 ? state.items.length : open; };
   /**
    * The index of the reply the orchestrator's next words join, or -1 when they start a new one. It's the last item, or,
-   * mid-turn, the last one above the notices, records and warnings that have landed since.
+   * mid-turn, the last one above the notices, records and warnings that have landed since. An open plan question doesn't count.
    * Those are Orbit's lines, not part of the reply. Anything else ends it: the orchestrator's tool calls come in
    * order with its words, and so do your messages and ! commands.
    */
   const openReply = () => {
-    let i = state.items.length - 1;
+    const last = nextAt() - 1;
+    let i = last;
     if (state.busy) while (["notice", "record", "warning"].includes(state.items[i]?.kind ?? "")) i--;
     const x = state.items[i];
-    return x?.kind === "orchestrator" && (i === state.items.length - 1 || x.turn === turn) ? i : -1;
+    return x?.kind === "orchestrator" && (i === last || x.turn === turn) ? i : -1;
   };
-  /** Puts the open plan question in the chat, once: a restored chat may already have it. */
+  /** Puts the open plan question last in the chat, once. A restored chat may already have it, with items after it. */
   const postPlan = () => {
     const q = state.plan;
-    if (!q || state.items.some((x) => x.kind === "question" && x.id === q.id)) return;
-    push({ kind: "question", id: q.id, text: q.text, at: q.at });
-    touched();
+    if (!q || openQuestionAt() !== -1) return;
+    fillTimes();
+    const was = state.items.findIndex((x) => x.kind === "question" && x.id === q.id);
+    if (was === -1) set("items", state.items.length, { kind: "question", id: q.id, text: q.text, at: q.at });
+    else set("items", produce((items) => { items.push(...items.splice(was, 1)); }));
+    itemAt.push(was === -1 ? q.at : itemAt.splice(was, 1)[0]!);
+    changed?.();
   };
   /**
-   * Adds an item to the chat. It sets the next index and leaves the array in place: a new array would tell every line
-   * of the chat its item changed, and the whole chat redraws on each new line (T155).
+   * Adds an item to the chat, above the open plan question if there is one. It sets only the last indexes and leaves the
+   * array in place: a new array would tell every line of the chat its item changed, and the whole chat redraws on each
+   * new line (T155).
    */
-  const push = (item: ChatItem) => set("items", state.items.length, item);
-  const record = (answer: Answer["kind"], text: string) => { push({ kind: "record", answer, text, at: Date.now() }); touched(); };
+  const push = (item: ChatItem) => {
+    const at = nextAt();
+    fillTimes();
+    set("items", produce((items) => {
+      if (at < items.length) items.push(items[at]!);
+      items[at] = item;
+    }));
+    itemAt.splice(at, 0, Date.now());
+    changed?.();
+  };
+  const record = (answer: Answer["kind"], text: string) => push({ kind: "record", answer, text, at: Date.now() });
 
   const openOrbit = () => {
     if (state.screen === "orbit") return;
@@ -372,15 +399,17 @@ export function createModel(init: Partial<State> = {}) {
     reachImage(n: number) { held = Math.max(held, n); if (n > images) images = n; },
     /** A fresh conversation: the next image is 1 again (or after a draft's own images). */
     resetImages() { images = held; changed?.(); },
-    /** Puts a saved chat in front. rejoining: its last turn is still in hand, so the next setBusy(true) carries it on. */
+    /** Puts a saved chat in front. rejoining: its last turn is still in hand, so the next setBusy(true) carries it on. The open plan question stays last, so the saved copy of it is left out. */
     loadChat(chat: SavedChat, rejoining = false) {
       turn = rejoining ? chat.turn - 1 : chat.turn;
       images = Math.max(held, chat.images ?? 0);
-      itemAt.unshift(...chat.items.map((i) => i.at ?? 0));
-      set("items", (xs) => [...chat.items, ...xs]);
+      const items = chat.items.filter((i) => !(i.kind === "question" && i.id === state.plan?.id));
+      itemAt.unshift(...items.map((i) => i.at ?? 0));
+      set("items", (xs) => [...items, ...xs]);
+      leftOut = chat.items.length - items.length;
     },
-    /** Takes the first n items out again: a loaded chat that turned out to belong to another session. */
-    unloadChat(n: number) { images = held; itemAt.splice(0, n); set("items", (xs) => xs.slice(n)); changed?.(); postPlan(); },
+    /** Takes a loaded chat of n items out again, when it turned out to belong to another session, or the whole chat when n is all of it. */
+    unloadChat(n: number) { if (n < state.items.length) n -= leftOut; leftOut = 0; images = held; itemAt.splice(0, n); set("items", (xs) => xs.slice(n)); changed?.(); postPlan(); },
     onSeen(fn: (taskId: string, at: number) => void) { persistSeen = fn; },
     /** Puts back when each thread was last open, as saved. */
     loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },
@@ -516,19 +545,20 @@ export function createModel(init: Partial<State> = {}) {
       const next = group.efforts[(Math.max(at, 0) + by + group.efforts.length) % group.efforts.length]!;
       set("modelPicker", "efforts", p.agent, next.value);
     },
-    say(text: string) { push({ kind: "you", text, at: Date.now() }); touched(); },
+    say(text: string) { push({ kind: "you", text, at: Date.now() }); },
     setQueued(texts: string[]) { set("queued", texts); },
     notice(text: string, tone?: Tone) {
       // The same notice for another task, right after the last one, joins it.
-      const last = state.items[state.items.length - 1];
+      const at = nextAt() - 1;
+      const last = state.items[at];
       const ids = taskIds(text);
       if (last?.kind === "notice" && last.tone === tone && ids.length === 1 && noticeShape(last.text) === noticeShape(text)) {
         const all = [...new Set([...(last.ids ?? taskIds(last.text)), ...ids])];
-        if (all.length > 1) { set("items", state.items.length - 1, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}), ...(last.at ? { at: last.at } : {}) }); touched(); return; }
+        if (all.length > 1) { set("items", at, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}), ...(last.at ? { at: last.at } : {}) }); touched(at); return; }
       }
-      push({ kind: "notice", text, ...(tone ? { tone } : {}), at: Date.now() }); touched();
+      push({ kind: "notice", text, ...(tone ? { tone } : {}), at: Date.now() });
     },
-    warn(text: string) { push({ kind: "warning", text, at: Date.now() }); touched(); },
+    warn(text: string) { push({ kind: "warning", text, at: Date.now() }); },
     /** Adds to the tokens the orchestrator's turn in hand counted. */
     replyTokens(n: number) { if (n > 0) set("replies", turn, (t) => (t ?? 0) + n); },
     /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
@@ -539,13 +569,13 @@ export function createModel(init: Partial<State> = {}) {
       const kept = lines.slice(-100).join("\n");
       ran.push({ command, output: kept });
       push({ kind: "shell", command, output: kept, code, at: Date.now() });
-      touched();
     },
     /** The commands you ran since your last message, and what they printed. Taken once: "" until you run another. */
     takeShell(): string { return ran.splice(0).map((r) => "$ " + r.command + (r.output ? "\n" + r.output : "")).join("\n\n"); },
     /** Puts the commands you ran since your last message, and what they printed, in front of that message. */
     withShell(text: string): string { return withShellOutput(this.takeShell(), text); },
     openReply,
+    openQuestionAt,
     /** Appends streamed orchestrator text to its open reply, or starts a new one. */
     stream(text: string) {
       const i = openReply();
@@ -553,20 +583,19 @@ export function createModel(init: Partial<State> = {}) {
       const from = streamedTurn ?? (x0?.kind === "orchestrator" ? x0.turn : undefined);
       const apart = i !== -1 && from !== turn && text.length > 0;
       if (text.length > 0) streamedTurn = turn;
-      set(produce((s) => {
-        const x = s.items[i];
-        if (x?.kind === "orchestrator") x.text += (apart ? (x.text.endsWith("\n\n") ? "" : x.text.endsWith("\n") ? "\n" : "\n\n") : "") + text;
-        else s.items.push({ kind: "orchestrator", text, at: Date.now(), turn });
+      if (x0?.kind !== "orchestrator") return push({ kind: "orchestrator", text, at: Date.now(), turn });
+      set("items", i, produce((x) => {
+        if (x.kind === "orchestrator") x.text += (apart ? (x.text.endsWith("\n\n") ? "" : x.text.endsWith("\n") ? "\n" : "\n\n") : "") + text;
       }));
-      touched(i === -1 ? undefined : i);
+      touched(i);
     },
     tool(id: string, title: string, status?: string) {
-      set(produce((s) => {
-        const t = s.items.find((x) => x.kind === "tool" && x.id === id);
-        if (t && t.kind === "tool") { if (title) t.title = title; if (status) t.status = status; }
-        else s.items.push({ kind: "tool", id, title, status, turn, at: Date.now() });
+      const at = state.items.findIndex((x) => x.kind === "tool" && x.id === id);
+      if (at === -1) return push({ kind: "tool", id, title, status, turn, at: Date.now() });
+      set("items", at, produce((t) => {
+        if (t.kind === "tool") { if (title) t.title = title; if (status) t.status = status; }
       }));
-      touched();
+      touched(at);
     },
     /** A new message, in its task's thread. It replaces an older unanswered one about the same task, which it brings up to date. */
     message(msg: Omit<Message, "at" | "answer"> & { at?: number }) {
@@ -576,9 +605,9 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** The message you can answer: the latest one waiting in the open thread. */
     current(): Message | undefined { return state.thread ? latest(state.thread) : undefined; },
-    /** The plan question is open: it shows in the chat. */
-    setPlan(question: PlanQuestion) { set("plan", question); postPlan(); },
-    /** The plan question is closed with no answer: it draws as an answered one does. */
+    /** The plan question is open: it shows last in the chat, and what comes in goes above it. */
+    setPlan(question: PlanQuestion) { batch(() => { set("plan", question); postPlan(); }); },
+    /** The plan question is closed with no answer: it draws as an answered one does, and stays where it is. */
     closePlan() { set("plan", undefined); },
     /**
      * Answers the plan question. The chat shows your answer under it, as your message. Returns the question, or
