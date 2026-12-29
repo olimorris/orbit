@@ -4,7 +4,7 @@ topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/agents.ts", "src/acp/session.ts", "src/acp/capability.ts", "docs/adding-an-agent.md"]
 supersedes: [28]
 amends: [14, 40]
-amended_by: [69, 72]
+amended_by: [69, 72, 73]
 ---
 
 # Describe every agent's guard in one shape
@@ -18,6 +18,8 @@ Changes two decisions and replaces a third:
 - [0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md): the user declined the sandbox for every run, so each agent keeps its own guard. Since then [0069](0069-run-reviewers-inside-the-sandbox-where-its-installed.md) puts reviewers in it as well, on macOS, where it's installed.
 
 Partly changed by [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md): an agent the user adds has a guard with no lock and no proof, because only the sandbox holds it. Its guard is made from their config.
+
+[0073](0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md) sets an end state where one sandbox replaces every agent's lock. Until it's built, the guards stand.
 
 ## Context
 
