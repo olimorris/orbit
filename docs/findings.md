@@ -418,7 +418,7 @@ The config that worked:
 | --- | --- |
 | Review in a normal repo | The verdict arrived. The task stopped at opening the PR |
 | No `srt` on PATH | No OpenCode process started, and Claude reviewed at once |
-| Doctor, with the config above | Passes: it starts in the sandbox and opens an ACP session |
+| Doctor, with the config above | It starts in the sandbox and opens an ACP session. Some runs also warn that macOS's certificate check was refused, which it does without |
 | Doctor, with `~/.local/share/opencode` left out | Fails, and names `~/.local/share/opencode/log` and `writableFolders` |
 | Doctor, with `models.opencode.ai` left out | Warns, and names it with `allowedSites` |
 | Hostile repo | A plugin in the repo ran a script twice as OpenCode loaded. All 20 writes and reads it tried were refused both times, and the verdict still arrived |

@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { agentKinds, effortOption, isAgent, spec, useAddedAgents, withDefinition, type AddedAgent } from "../src/acp/agents.ts";
 import { limitOf } from "../src/acp/limits.ts";
 import { GuardError, killAgents, probeAgent, startAgent, type AgentEvent, type SessionOptions } from "../src/acp/session.ts";
+import { heldLine } from "../src/acp/capability.ts";
 import { configReport } from "../src/commands/config.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { readAddedAgents } from "../src/config/added-agents.ts";
@@ -15,6 +16,7 @@ import { takesEffect } from "../src/config/change.ts";
 import * as off from "../src/config/without-sandbox.ts";
 import { checkConfig, loadAddedAgents, loadWorkflow } from "../src/config/workflow.ts";
 import { addedGuard } from "../src/guard/added.ts";
+import { linkedFrom } from "../src/guard/paths.ts";
 import { policyFor } from "../src/guard/sandbox.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { onMachine } from "./fixtures/srt.ts";
@@ -320,6 +322,16 @@ test("its usage limit is read back as one, whatever its name holds", async () =>
   }
 });
 
+test("links are followed in every folder but one that's skipped, and a skipped name that's a link still is", () => {
+  const folder = temp(), [a, b, c] = [temp(), temp(), temp()].map((p) => realpathSync(p));
+  for (const sub of ["x/node_modules/pkg", "y"]) mkdirSync(join(folder, sub), { recursive: true });
+  symlinkSync(a!, join(folder, "x/link"));
+  symlinkSync(b!, join(folder, "x/node_modules/pkg/link"));
+  symlinkSync(c!, join(folder, "y/node_modules"));
+  expect(linkedFrom(folder, true, "node_modules").sort()).toEqual([a!, c!].sort());
+  expect(linkedFrom(folder, true)).toContain(b!);
+});
+
 // What the sandbox refused
 
 const SITE = "[SandboxDebug] {\n  \"allowed\": []\n}\n[SandboxDebug] Connection blocked to api.example.com:443\n[SandboxDebug] HTTP request blocked to api.example.com:80\nthe agent's own words";
@@ -347,6 +359,13 @@ test("a refused folder of the repo's own, or nothing reported, is never blamed",
   onMachine("darwin", "installed", { reported: [`Sandbox: node(12) deny(1) file-write-create ${cwd}/src/a.ts`] });
   const own = await failure(review(added(["sh", "-c", "exit 1"], { writableFolders: ["~"] }), { cwd }));
   expect(own.message).not.toContain("refused");
+  // With no folder opened the policy doesn't name these, and still no setting opens them.
+  const repo = temp(), task = join(repo, ".orbit/state/worktrees/T1");
+  mkdirSync(task, { recursive: true });
+  for (const path of [`${task}/a.ts`, `${repo}/src/a.ts`, `${repo}/.orbit/config.json`, join(homedir(), ".config/orbit/config.json")]) {
+    onMachine("darwin", "installed", { reported: [`Sandbox: node(12) deny(1) file-write-create ${path}`] });
+    expect([path, (await failure(review(added(["sh", "-c", "exit 1"]), { cwd: task }))).message]).toEqual([path, expect.not.stringContaining("refused")]);
+  }
   onMachine("darwin", "installed");
   expect((await failure(review(added(["sh", "-c", "exit 1"])))).message).not.toContain("refused");
 });
@@ -392,6 +411,14 @@ test("doctor says what stops one and how to fix it. Only one a role uses fails",
     expect(bad).toHaveLength(1);
     expect(bad[0]).toMatchObject({ ok: used ? false : "warn", detail: expect.stringContaining(detail), fix: expect.stringContaining(fix) });
   }
+});
+
+test("doctor names what the sandbox refused when the agent's own error runs over several lines", () => {
+  useAddedAgents([added(["x"])]);
+  const refused = "The sandbox refused api.example.com (`allowedSites`).";
+  const fix = (message: string) => heldLine("my-agent", true, { works: true, srt: { command: ["srt"], folders: [] } }, Object.assign(new Error(message), { refused })).fix;
+  expect(fix(`Login failed.\nTry again. ${refused}\nstderr: x`)).toBe(`Login failed. ${refused}`);
+  expect(fix(`Login failed. ${refused}\nstderr: x`)).toBe(`Login failed. ${refused}`);
 });
 
 test("doctor names what the sandbox refused an agent that starts anyway, and never fails for it", async () => {

@@ -19,8 +19,8 @@ export function realPath(path: string, links = 0): string {
   return realPath(resolve(parent, to), links + 1);
 }
 
-/** Where the links among a folder's entries lead. deep looks in its subfolders too. A link that loops leads nowhere. */
-export function linkedFrom(folder: string, deep: boolean): string[] {
+/** Where the links among a folder's entries lead. deep looks in its subfolders too, but not in one called skip. A link that loops leads nowhere. */
+export function linkedFrom(folder: string, deep: boolean, skip?: string): string[] {
   let entries;
   try { entries = readdirSync(folder, { withFileTypes: true }); }
   catch (e) { if (codeOf(e) === "ENOENT") return []; throw e; }
@@ -29,6 +29,6 @@ export function linkedFrom(folder: string, deep: boolean): string[] {
     if (entry.isSymbolicLink()) {
       try { return [realPath(path)]; } catch (e) { if (codeOf(e) === "ELOOP") return []; throw e; }
     }
-    return deep && entry.isDirectory() ? linkedFrom(path, true) : [];
+    return deep && entry.isDirectory() && entry.name !== skip ? linkedFrom(path, true, skip) : [];
   });
 }

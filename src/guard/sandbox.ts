@@ -37,7 +37,7 @@ export type Policy = {
 
 const WORKTREES = "/.orbit/state/worktrees/";
 
-/** The repo a session's folder belongs to. */
+/** The repo a session's folder belongs to: a task's worktree is inside it, and any other folder is a repo itself. */
 export function repoOf(cwd: string): string {
   const at = cwd.lastIndexOf(WORKTREES);
   return at < 0 ? cwd : cwd.slice(0, at);
@@ -45,7 +45,8 @@ export function repoOf(cwd: string): string {
 
 /**
  * What a folder the user opened never opens with it: the repo, its worktrees and git folder, `.orbit/` and Orbit's own
- * config, each with where its links lead. The policy's denied paths win over its allowed ones.
+ * config, each with where its links lead. The packages of the adapters Orbit installed are thousands of files with no link
+ * out, so they aren't looked through. The policy's denied paths win over its allowed ones.
  */
 function offLimits(repo: string, cwd: string): string[] {
   const git = (...args: string[]) => {
@@ -54,7 +55,7 @@ function offLimits(repo: string, cwd: string): string[] {
   };
   const mine = join(homedir(), ".config/orbit"), state = join(repo, ".orbit");
   const paths = [
-    repo, cwd, state, mine, ...linkedFrom(state, false), ...linkedFrom(mine, true),
+    repo, cwd, state, mine, ...linkedFrom(state, false), ...linkedFrom(mine, true, "node_modules"),
     ...git("rev-parse", "--path-format=absolute", "--git-common-dir").split("\n"),
     ...git("worktree", "list", "--porcelain", "-z").split("\0").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)),
   ].filter(Boolean);
@@ -74,17 +75,16 @@ export function policyFor({ needs, cwd, resume, tmp, lock = {}, port, held = [] 
   /** What it may never write, even inside a path it's allowed: srt's own files and this policy's. */
   held?: string[];
 }): Policy {
-  const at = cwd.lastIndexOf(WORKTREES);
-  const repo = repoOf(cwd);
+  const repo = repoOf(cwd), inTask = repo !== cwd;
   // Only a task's session is resumed. `orbit run` works in the repo itself, and its session needn't be saved.
-  const own = at < 0 ? undefined : needs.writes?.({ cwd, resume });
+  const own = !inTask ? undefined : needs.writes?.({ cwd, resume });
   if (own?.make) mkdirSync(own.make, { recursive: true });
   const folders = needs.folders ?? [];
   return {
     network: { allowedDomains: [...needs.sites], deniedDomains: [], allowLocalPorts: port ? [port] : [], ...(needs.localBinding ? { allowLocalBinding: true } : {}) },
     filesystem: {
       denyRead: [join(repo, ".orbit"), ...(lock.hides ?? [])],
-      allowRead: [...(at < 0 ? [] : [cwd]), ...(lock.reads ?? [])],
+      allowRead: [...(inTask ? [cwd] : []), ...(lock.reads ?? [])],
       allowWrite: [tmp, ...(lock.writes ?? []), ...(own?.allow ?? []), ...folders.map((f) => realPath(f))],
       denyWrite: [...srtOwnWrites(), ...[...held, ...(folders.length ? offLimits(repo, cwd) : [])].map((path): Exactly => ({ path, literal: true })), ...(own?.deny ?? [])],
     },
@@ -240,10 +240,12 @@ export function sandboxed(srt: Srt, command: string[], session: { needs: Sandbox
   try {
     const url = session.mcp?.find((m) => m.name === "orbit")?.url;
     const port = url ? Number(new URL(url).port) || undefined : undefined;
-    const policy = policyFor({ needs: session.needs, cwd: realpathSync(session.cwd), resume: session.resume, tmp: box.tmp, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
+    const cwd = realpathSync(session.cwd);
+    const policy = policyFor({ needs: session.needs, cwd, resume: session.resume, tmp: box.tmp, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
     writeFileSync(box.policy, JSON.stringify(policy, null, 2));
     const { widenIn } = session.needs;
-    if (widenIn) refusals = watchRefusals({ id, shut: policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), widenIn, onNew: session.onRefused, log: machine.log });
+    // The policy names the paths that never open only when a folder is open. Either way, no setting would open them.
+    if (widenIn) refusals = watchRefusals({ id, shut: [...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), ...offLimits(repoOf(cwd), cwd)], widenIn, onNew: session.onRefused, log: machine.log });
   } catch (e) { remove(); throw e; }
   // srt names the sites it refused only when it's asked to.
   const [marked, env] = refusals ? [[...`${MARK}${id}`.split(" "), ...command], { ...boxEnv(box), SRT_DEBUG: "1" }] : [command, boxEnv(box)];

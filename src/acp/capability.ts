@@ -114,7 +114,7 @@ export function heldLine(kind: AgentKind, used: boolean, sandbox: SandboxCheck, 
     const [first = "", ...rest] = probed.message.split("\n");
     // The agent's own last words often say more than the ACP error does.
     const last = rest.filter((l) => l.trim()).at(-1)?.trim().slice(0, 300);
-    return { ok: bad, label, detail: "it doesn't start in the sandbox and open an ACP session", fix: probed.refused ? first : `${first}${last ? ` Its last output: ${last}` : ""} Run its command by hand to see more, or check \`command\` in ${guard.sandbox?.widenIn}.` };
+    return { ok: bad, label, detail: "it doesn't start in the sandbox and open an ACP session", fix: probed.refused ? (first.includes(probed.refused) ? first : `${first} ${probed.refused}`) : `${first}${last ? ` Its last output: ${last}` : ""} Run its command by hand to see more, or check \`command\` in ${guard.sandbox?.widenIn}.` };
   }
   const refused = Array.isArray(probed) ? undefined : probed.refused;
   const detail = "starts in the sandbox and opens an ACP session";

@@ -144,7 +144,7 @@ To set an environment variable, start `command` with `env`, as above. Orbit find
 
 Start with the site its model is on, and no folders. Run `orbit doctor --all`, add what it names, and run it again until the agent passes. Then run a review. If that fails, the reason in the task's thread names what was refused in the same way.
 
-- **Add only what it needs.** An agent can work without everything it tries. Leave out a site that's only for telemetry. OpenCode always asks for the certificate check and reviews without it.
+- **Add only what it needs.** An agent can work without everything it tries. Leave out a site that's only for telemetry. OpenCode asks for the certificate check, so doctor can warn about `allowSystemCertificateCheck`, but it reviews without it.
 - **Open the narrowest folder.** One that holds the agent's settings, plugins or hooks lets a hostile repo change what the agent runs later, outside the sandbox. Never open `~`.
 - **Some folders stay shut,** even when you open one that holds them: the repo, its worktrees, `.orbit/` and `~/.config/orbit`.
 - **Doctor names nothing** when neither macOS nor the sandbox reported a refusal. Run the agent's command by hand to see what it says.
