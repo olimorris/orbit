@@ -5,6 +5,7 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
+import { checkSandbox, removeSandboxes, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { agentCommand, DEFAULT_AGENT, isAgent, isNewer, isVersion, roleRefusal, spec, type AgentKind } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
@@ -229,7 +230,7 @@ export function headlessEnv(env: Record<string, string | undefined> = process.en
 /** Every agent process Orbit started, so quitting stops them all, even one still starting up. */
 const running = new Set<ReturnType<typeof Bun.spawn>>();
 export function killAgents() { for (const p of running) p.kill(); running.clear(); }
-process.on("exit", killAgents);
+process.on("exit", () => { killAgents(); removeSandboxes(); });
 // Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Orbit.
 for (const sig of ["SIGHUP", "SIGTERM"] as const) process.on(sig, () => { killAgents(); process.exit(0); });
 
@@ -268,6 +269,9 @@ function watchStderr(proc: ReturnType<typeof Bun.spawn>, who: Record<string, unk
   void proc.exited.then(settled);
   return { settled };
 }
+
+/** Added to a failure inside the sandbox, which can be the cause. The session is never tried again outside it: a repo could break the sandbox on purpose to get that. */
+const IN_SANDBOX = " (This session ran inside the sandbox.)";
 
 /** The message with the adapter's stderr under it, when there is any. */
 const withStderr = (message: string, tail: string) => (tail ? `${message}\nThe agent's stderr:\n${tail}` : message);
@@ -387,10 +391,12 @@ type Caps = { images: boolean; mcp: { http: boolean; stdio: boolean }; systemPro
 /** The error for an agent whose guard isn't proven. */
 const unproven = (kind: AgentKind, that: string, why: string) => new GuardError(`Orbit couldn't prove that ${spec(kind).label}'s ${that}, so it won't start the session: ${why}`);
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A failed start with the adapter's stderr under it. A GuardError stays one: it sends a review to the fallback at once. */
-const startError = (e: unknown, tail: string) => new (e instanceof GuardError ? GuardError : Error)(withStderr(messageOf(e), tail));
+const startError = (e: unknown, tail: string, inside = "") => new (e instanceof GuardError ? GuardError : Error)(withStderr(messageOf(e) + inside, tail));
 
 type ClientConnection = ReturnType<ReturnType<typeof acp.client>["connect"]>;
 type ClientConnection1 = ReturnType<ReturnType<typeof acp1.client>["connect"]>;
@@ -545,12 +551,24 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const lock = guard.lock?.({ owned: opts.owned ?? [], role: opts.guardRole ?? "agent" }) ?? {};
   const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env, ...lock.env };
   const command = [...adapter, ...(lock.args ?? [])];
-  const spawn = () => Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
+  // Around the lock, not instead of it. Without srt a reviewer has the lock alone.
+  let box: Sandboxed | undefined;
+  let sandbox: { on: true } | { on: false; why: string } | undefined;
+  const cleanUp = () => { lock.remove?.(); box?.remove(); };
+  const spawn = () => Bun.spawn(box?.command ?? command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env: { ...env, ...box?.env } });
   let proc: ReturnType<typeof spawn>;
-  try { proc = spawn(); } catch (e) { lock.remove?.(); throw e; }
+  try {
+    if (opts.role === "review") {
+      const check = guard.sandbox ? await checkSandbox(env) : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
+      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, lock, mcp: opts.mcp });
+      sandbox = check.works ? { on: true } : { on: false, why: check.why };
+    }
+    proc = spawn();
+  } catch (e) { cleanUp(); throw e; }
+  const inside = box ? IN_SANDBOX : "";
   running.add(proc);
   // The lock outlives the process: an agent still stopping could write without it. When Orbit exits first, its files stay in the temp folder.
-  void proc.exited.then(() => { running.delete(proc); lock.remove?.(); });
+  void proc.exited.then(() => { running.delete(proc); cleanUp(); });
   const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const answer = (p: PermissionParams) => {
@@ -558,7 +576,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     const known = callId ? titles.get(callId) : undefined;
     const call = p.subject?.toolCall as { name?: string; rawInput?: unknown } | null | undefined;
     const own = !!guard.callsOrbit?.(call?.name, call?.rawInput);
-    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"), cwd: opts.cwd, ...(plugins.length ? { owned: opts.owned ?? [], tmp: env.TMPDIR } : {}) });
+    const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"), cwd: opts.cwd, ...(plugins.length ? { owned: opts.owned ?? [], tmp: box?.tmp ?? env.TMPDIR } : {}) });
     const tc = p.subject;
     log("acp", "permission", { role: opts.role, tool: p.title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
     const chosen = (decision.outcome as { optionId?: string }).optionId;
@@ -614,6 +632,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         if (off.length) settings.enabledPlugins = Object.fromEntries(off.map((p) => [p, false]));
       }
       if (plugins.length) Object.assign(settings, pluginGuardSettings(), { enabledPlugins: { ...(settings.enabledPlugins as object | undefined), ...Object.fromEntries(plugins.map((p) => [p.id, true])) } });
+      // Last, and merged: a plugin's settings can hold some of the same groups.
+      if (box) for (const [key, value] of Object.entries(guard.sandbox?.settings ?? {})) settings[key] = isObject(settings[key]) && isObject(value) ? { ...settings[key], ...value } : value;
       if (Object.keys(settings).length) options.settings = settings;
       // ACP has no field for a server's timeout, so Orbit's own server goes in the options. The adapter prefers an ACP server of the same name, so it goes only there.
       const own = (opts.mcp ?? []).find((m): m is Extract<McpServer, { url: string }> => m.name === "orbit" && !!m.url);
@@ -673,13 +693,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   } catch (e) {
     if (e instanceof GuardError) notProved(e);
     stopProcess();
-    throw startError(e, await stderr.settled());
+    throw startError(e, await stderr.settled(), inside);
   } finally { clearTimeout(timer); }
 
   // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
   if (resumed) preface = "";
   if (resumed) log("acp", "session_resumed", { ...who, cwd: opts.cwd, sessionId: session.sessionId, task: opts.task }, opts.task);
-  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
+  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, ...(sandbox ? { sandbox } : {}), access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
   // Agent text arrives in small chunks. Log it as one line when something else happens.
   let said = "";
   const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };
@@ -816,7 +836,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   })().catch((e) => logError("acp", "session_updates", e, opts.task));
 
   // The connection ended (the agent exited, or Orbit closed it): a turn still waiting will never end.
-  void conn.closed.then(async () => { closed = true; const tail = await stderr.settled(); turn?.fail(new Error(withStderr("The agent's connection closed.", tail))); });
+  void conn.closed.then(async () => { closed = true; const tail = await stderr.settled(); turn?.fail(new Error(withStderr("The agent's connection closed." + inside, tail))); });
 
   const readOptions = () => (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
   let liveOptions = readOptions();
@@ -834,7 +854,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     resumed,
     ...(resumeFailed ? { resumeFailed } : {}),
     async prompt(text, pasted, how) {
-      if (closed) throw new Error(withStderr("The agent's connection closed.", await stderr.settled()));
+      if (closed) throw new Error(withStderr("The agent's connection closed." + inside, await stderr.settled()));
       // Fails closed: nothing is sent to an agent that can't take images.
       if (pasted?.length && !images) throw new Error(`${kind} can't take images.`);
       if (turn) throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
@@ -879,7 +899,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         const limit = usageLimit(mine.last);
         if (limit) throw new UsageLimitError(kind, limit);
         emit({ kind: "error", message: String(e) });
-        throw e;
+        throw message.includes(inside) ? e : new Error(message + inside);
       }
     },
     async cancel() { note("cancel"); await ctx.notify("session/cancel", { sessionId: session.sessionId }); },
@@ -899,7 +919,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       if (e instanceof UsageLimitError) { api.close(); throw e; }
       notProved(e);
       api.close();
-      throw startError(unproven(kind, that, messageOf(e)), await stderr.settled());
+      throw startError(unproven(kind, that, messageOf(e)), await stderr.settled(), inside);
     } finally { clearTimeout(late); proving = false; }
   }
   return api;

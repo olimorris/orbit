@@ -37,6 +37,8 @@ What holds an agent depends on which one it is:
 | Codex | Codex's own sandbox mode, set by Orbit: `workspace-write` for a worker, `read-only` for any other role. There's no hook | Nothing holds a worker to its owned paths while it works. Parts of this [haven't been checked live](../findings.md#codex-acp) |
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
 
+On a Mac, reviewers can have [a sandbox](#the-sandbox-around-reviewers) as well.
+
 **The forbidden list** blocks git and GitHub commands that commit, push or merge. It also blocks obvious writes outside the worktree, such as an `rm` or a redirect. It's a best effort: Orbit reads the command line, not the scripts it runs.
 
 **After a worker's turn,** Orbit puts back files that changed outside the owned paths, and tells the worker. If it happens again on the next try, the task blocks. This covers files git can see in the task's worktree. It doesn't cover ignored files or the rest of your disk.
@@ -49,6 +51,23 @@ What holds an agent depends on which one it is:
 - try to get the link itself, from the memory of a program that has it
 
 **MCP servers you add** aren't held to owned paths or to read-only access. Read [MCP servers](skills-and-tools.md#mcp-servers) before you add one.
+
+## The sandbox around reviewers
+
+On a Mac, Claude and Antigravity reviewers run inside a sandbox when you've [installed it](agents.md#sandbox-for-reviewers). It's on top of the guard, and it covers everything the reviewer starts, such as a hook or a script in the repo. No other role has it.
+
+**It stops a reviewer:**
+
+- changing anything in the repo or its worktree
+- writing anywhere else, except a temp folder of its own and where its session is saved
+- reading `.orbit/`, apart from the task's worktree
+- reaching any site but its model's and its login's
+
+**It doesn't stop a reviewer:**
+
+- reading the rest of your disk, and sending what it finds to a site it's allowed
+- reading and adding to the repo's knowledge notes, through Orbit's port
+- in Antigravity's case, reaching every port on your machine, such as a local database, and changing its other saved conversations
 
 ## What no lifecycle can turn off
 

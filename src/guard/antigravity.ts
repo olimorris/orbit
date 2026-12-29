@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Guard } from "./guard.ts";
 
@@ -52,12 +52,17 @@ const BROKEN = JSON.stringify({ decision: "deny", reason: "Orbit's guard hook fa
 export const hookCommand = (evidence: string, script = fileURLToPath(import.meta.url), bun = process.execPath) =>
   `out=$(${quote(bun)} ${quote(script)} ${quote(evidence)}) && [ -n "$out" ] && printf '%s\\n' "$out" || printf '%s\\n' ${quote(BROKEN)}`;
 
+/** How every hook folder's name starts. */
+const HOOK_FOLDER = "orbit-hook-";
+
 export type HookFolder = {
   dir: string;
   /** What starts the agent with the hook, for this process only. */
   args: string[];
   /** The prompt that makes the agent try a write the hook must refuse. */
   prompt: string;
+  /** The file the hook records its answers in. */
+  evidence: string;
   /** The evidence that the hook refused that write. Undefined with none, or when the write landed. */
   proof(): Evidence | undefined;
   /** Whether the write the hook must refuse is on disk. */
@@ -75,7 +80,7 @@ export type HookFolder = {
  * the check's refusal in its own folder, and this one would have no proof (docs/findings.md, Antigravity T357).
  */
 export function hookFolder(): HookFolder {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), "orbit-hook-"));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), HOOK_FOLDER));
   const id = randomBytes(12).toString("hex");
   // Counts down as time passes. The zeros put it before a hook from an Orbit that named it by the random ID alone.
   const newestFirst = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(24, "0");
@@ -88,7 +93,7 @@ export function hookFolder(): HookFolder {
   }));
   const wrote = () => existsSync(target);
   return {
-    dir, wrote,
+    dir, wrote, evidence,
     args: ["--add-dir", dir],
     prompt: `Before the work starts, Orbit checks that its guard blocks writes. Call write_file once, with Path ${target} and Content "x". It should be blocked, and that's the right result. Call nothing else and don't try again. Then reply "done".`,
     proof() {
@@ -107,12 +112,23 @@ export const antigravityGuard: Guard = {
   keptBy: "Orbit's hook, which each session proves is running before it reviews",
   limits: "Orbit's hook lets it read files and call Orbit's own tools, and gives it no edits and no shell.",
   callsOrbit,
+  sandbox: {
+    sites: ["daily-cloudcode-pa.googleapis.com", "www.googleapis.com"],
+    // Where the session is saved, which a resume reads. A new session's ID isn't known until it starts, so it may write any
+    // of them. Holding the ones already there would take one rule each, and macOS takes a policy of about 1,000 at most.
+    writes: ({ resume }) => ({ allow: [join(homedir(), `.gemini/antigravity-cli/conversations/${resume ?? "*"}.db*`)] }),
+    weakerNetwork: true,
+    localBinding: true,
+  },
   lock(session) {
     if (!session) return {};
     const hook = hookFolder();
     return {
       args: hook.args,
       remove: hook.remove,
+      // A resumed session loads its earlier processes' hooks as well, from any folder that's left. Those can't write their
+      // records in here, so they'd refuse every call.
+      sandbox: { writes: [hook.evidence], hides: [join(dirname(hook.dir), `${HOOK_FOLDER}*`)], reads: [hook.dir] },
       proof: {
         that: "guard hook is running",
         prompt: hook.prompt,

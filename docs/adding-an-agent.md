@@ -43,15 +43,36 @@ Add only what the agent needs:
   - `settings`: goes in the session's `_meta`. It needs `meta` in the registry entry.
   - `mode`: a mode made for this process alone. Taking it proves the agent has the lock.
   - `proof`: a prompt that proves the lock before any work, and the evidence it left.
+  - `sandbox`: what the lock changes in the sandbox's policy. `writes` is the files its proof writes, `hides` is what the agent mustn't read, and `reads` wins over it.
   - `remove`: cleans up once the process has exited.
 - `setsModeToAccess`: sets the agent's `mode` option to `read-only` or `workspace-write`, from the role.
 - `oldestVersion`: the oldest version the guard holds on, when an older one ignores it without saying so. The version comes from the `initialize` reply.
 - `callsOrbit`: spots a call to Orbit's own tools. See [Tool calls](#tool-calls).
 - `limits`: what the guard lets a reviewer do, for the message that refuses it another role.
+- `sandbox`: what a reviewer needs inside the sandbox. See [The sandbox](#the-sandbox).
 
 A proof that fails stops the process, and a review goes to its fallback at once.
 
 Never write a guard from docs or `--help` alone. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Ask the session to write a file and run `touch`, and check both were stopped. Use a path outside `/tmp` and `$TMPDIR`, because Orbit's command guard lets some roles write there. Record the evidence in `docs/findings.md`. If a guard only holds read-only, set `covers` to `reviewer`. If a broken guard lets a write through, give it a `proof`.
+
+## The sandbox
+
+On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt` when it's installed ([ADR 0068](adr/0068-run-reviewers-inside-the-sandbox-where-its-installed.md)). Without the data, the agent is never sandboxed. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+
+- `sites`: the domains it reaches for its model and login. All others are refused.
+- `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
+- `weakerNetwork`: it finds no model, or TLS fails, without macOS's trust service. By `srt`'s own docs, this opens a way to leak data.
+- `localBinding`: it runs its own server on localhost. This opens every port there.
+- `pty`: it needs a terminal.
+- `settings`: goes in the session's `_meta`, such as turning the agent's own sandbox off. It needs `meta` in the registry entry.
+
+Find it with a live run, not from the docs. Start with only `sites`, and add one thing at a time until a review and a resume work. Then check:
+
+1. In a repo whose hooks, config and scripts try to write, nothing in the worktree or the main repo changes.
+2. After `orbit stop` and a new `orbit serve` in the middle of a review, it resumes the same session.
+3. Closing the session leaves no process behind.
+
+Say in `docs/findings.md` why each path and switch is needed.
 
 ## Tool calls
 

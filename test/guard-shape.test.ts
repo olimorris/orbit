@@ -1,6 +1,6 @@
 // The shape of a guard fits an agent Orbit doesn't have yet. Each test gives Gemini, a v1 agent, a made-up guard.
 import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS, roleRefusal } from "../src/acp/agents.ts";
@@ -8,6 +8,7 @@ import { checkAgent } from "../src/acp/capability.ts";
 import { GuardError, killAgents, probeAgent, startAgent, type SessionOptions } from "../src/acp/session.ts";
 import type { Guard, Lock } from "../src/guard/guard.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
+import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 
 // Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
@@ -121,4 +122,25 @@ test("doctor reads what keeps the agent in bounds, its login and its oldest vers
   expect((await check("1.0.129")).lines[0]).toEqual({ ok: true, label: "Gemini adapter", detail: "gemini 1.0.129 on PATH" });
   expect(old.role({ access: "read-only", reviewer: true })).toEqual({ problems: [], kept: "a made-up lock", refused: undefined });
   expect(old.role({ access: "read-only" }).refused).toContain("Gemini can only review.");
+});
+
+test("what a guard says its agent needs in the sandbox reaches the policy, and a guard that says nothing isn't sandboxed", async () => {
+  onMachine("darwin", "installed");
+  const repo = await realpath(await mkdtemp(join(tmpdir(), "orbit-repo-")));
+  onTestFinished(() => rm(repo, { recursive: true, force: true }));
+  const cwd = join(repo, ".orbit/state/worktrees/T1"), kept = join(repo, "policy.json"), saved = join(repo, "saved"), record = join(repo, "lock/record");
+  await mkdir(cwd, { recursive: true });
+  const start = async (sandbox?: Guard["sandbox"]) => {
+    await rm(kept, { force: true });
+    guardWith(() => ({ sandbox: { writes: [record] } }), { sandbox });
+    (await review({ cwd, resume: "s7", command: (await recorded()).command, env: { FAKE_SRT_KEEP: kept, FAKE_RESUME: "1" }, mcp: [{ name: "orbit", url: "http://127.0.0.1:4567/stage/abc" }] })).close();
+    return (await Bun.file(kept).exists()) ? Bun.file(kept).json() : undefined;
+  };
+  const policy = await start({ sites: ["made-up.example"], pty: true, writes: ({ cwd: at, resume }) => ({ allow: [join(saved, `${resume}.db`)], deny: [at] }) });
+  expect(policy).toMatchObject({ allowPty: true, network: { allowedDomains: ["made-up.example"], allowLocalPorts: [4567] } });
+  expect(policy.network).not.toHaveProperty("allowLocalBinding");
+  expect(policy).not.toHaveProperty("enableWeakerNetworkIsolation");
+  expect(policy.filesystem.allowWrite.slice(1)).toEqual([record, join(saved, "s7.db")]);
+  expect(policy.filesystem.denyWrite.at(-1)).toBe(cwd);
+  expect(await start()).toBeUndefined();
 });

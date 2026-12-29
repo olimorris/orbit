@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { installedIn, isNewer, modulesDir, ORBIT_ROOT, pickAdapter, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
+import { checkSandbox } from "../guard/sandbox.ts";
 
 export type { Exec };
 
@@ -100,4 +101,19 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     return { problems, kept, refused };
   };
   return { lines, role };
+}
+
+/** Doctor's line for the sandbox, from the same check each session makes. Undefined when no reviewer among these can run in it. */
+export async function sandboxLine(reviewers: AgentKind[]): Promise<Finding | undefined> {
+  const names = reviewers.map(spec).filter((a) => a.guard.sandbox).map((a) => a.label);
+  if (!names.length) return undefined;
+  const who = `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]} reviewers`;
+  const label = "Sandbox";
+  const alone = `${who} run with their own guard alone`;
+  const check = await checkSandbox();
+  if (check.works) return { ok: true, label, detail: `on · ${who} run inside it` };
+  if (check.reason === "platform") return { ok: true, label, detail: `off · ${check.why}, so ${alone}` };
+  const install = "`npm install -g @anthropic-ai/sandbox-runtime`";
+  return { ok: "warn", label, detail: `off · ${check.why}, so ${alone}`,
+    fix: check.reason === "missing" ? `It's optional. To turn it on, run ${install}. It needs Node 22.12 or newer.` : `Reviews still run. To turn it on, update srt with ${install}, and check that Node is 22.12 or newer.` };
 }

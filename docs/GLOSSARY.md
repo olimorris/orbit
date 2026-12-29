@@ -44,8 +44,12 @@ _Avoid_: slot, reviewer session
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
 
 **Guard**:
-What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/guard/`, and all have the same shape (ADR 0067). It isn't a sandbox.
+What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/guard/`, and all have the same shape (ADR 0067). It isn't the **Sandbox**, which goes around it.
 _Avoid_: guard kind, sandbox, permissions
+
+**Sandbox**:
+The operating system's hold on a **Reviewer**'s whole process, through Anthropic's `srt`, on top of its **Guard** (ADR 0068). It's optional and macOS only. The **Guard** says what its **Agent** needs inside it.
+_Avoid_: guard, container. Codex's sandbox mode is Codex's **Guard**
 
 ## Autonomy
 

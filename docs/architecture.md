@@ -177,6 +177,15 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
+**The sandbox** goes around the lock, for a reviewer only ([ADR 0068](adr/0068-run-reviewers-inside-the-sandbox-where-its-installed.md)). `src/guard/sandbox.ts` has all of it:
+
+1. **The check.** `checkSandbox` finds `srt` on the session's PATH and runs it twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with the role `review` whose guard has `sandbox` data. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one.
+2. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link.
+3. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `srt --settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
+4. **The log.** The reviewer's `session_start` line has `sandbox: { on: true }`, or `on: false` and why.
+
+When the check fails, the session starts with its lock alone. When the check passes and the agent then fails, nothing starts it again outside.
+
 | Agent | What holds it | Covers |
 | --- | --- | --- |
 | Claude | A PreToolUse hook built from the owned paths | Every role |
@@ -641,6 +650,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | Helpers | `src/helpers/helpers.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
+| The sandbox around a reviewer | `src/guard/sandbox.ts` |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |
 | The words around your message or the news in its prompt | `src/orchestrator/prompts.ts` |
 | The orchestrator's saved chat and state files | `src/orchestrator/saved.ts`, `src/orchestrator/files.ts` |
