@@ -575,9 +575,12 @@ export async function startRuntime(opts: {
       helpers?.carryOn();
       return true;
     },
-    /** Orbit owns shutdown: stops every agent and the MCP server. The caller exits the process. */
-    stop() {
-      const handsOver = conversation.stop() === "reload" && !!supervisor;
+    /**
+     * Orbit owns shutdown: stops every agent and the MCP server. The caller exits the process. It passes `restarts` to
+     * finish a restart, which keeps your queued messages. Any other stop but a reload's is a quit, which drops them.
+     */
+    stop(how: { restarts?: boolean } = {}) {
+      const handsOver = conversation.stop(how) === "reload" && !!supervisor;
       chunks.flush();
       clearInterval(watcher);
       stopStalls();

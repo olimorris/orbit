@@ -398,9 +398,12 @@ export class Conversation {
     return true;
   }
 
-  /** The runtime is stopping, and this says how. A reload under a supervisor leaves the session there, with any turn it's running. */
-  stop(): Ending {
-    const ending = this.reloading ? "reload" : this.restart?.committed ? "restart" : "quit";
+  /**
+   * The runtime is stopping, and this says how. `restarts` is true when it stops to finish a restart: you can still quit
+   * once one has committed. A reload under a supervisor leaves the session there, with any turn it's running.
+   */
+  stop({ restarts = false }: { restarts?: boolean } = {}): Ending {
+    const ending = this.reloading ? "reload" : restarts ? "restart" : "quit";
     this.stopped = true;
     this.saved.stop(ending, this.queueNow());
     if (!(this.o.supervisor && ending === "reload")) this.live?.close();

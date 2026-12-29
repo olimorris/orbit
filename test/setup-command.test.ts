@@ -187,7 +187,7 @@ for (const ends of ["restart", "cancel"] as const) {
     sup.end();
     if (ends === "restart") {
       expect(await asked.done).toBe(true);
-      r.stop();
+      r.stop({ restarts: true });
       running.splice(0);
       sup = supervisor([], [], { id: "acp-1" });
       r = await open(sup);

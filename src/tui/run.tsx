@@ -126,7 +126,8 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   const quit = async (code = 0) => {
     if (quitting) return;
     quitting = true;
-    rt.stop();
+    // You can quit after a restart has committed and before it exits, so the exit code says which this is.
+    rt.stop({ restarts: code === RESTART_EXIT });
     await editor.stop();
     await clipboard.dispose().catch(() => {});
     try { renderer.setProgramStatus({ state: "clear" }); } catch {}
