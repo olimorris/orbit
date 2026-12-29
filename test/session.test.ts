@@ -6,9 +6,11 @@ import { Engine } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
-import { AGENTS, type Guard } from "../src/acp/agents.ts";
+import { AGENTS } from "../src/acp/agents.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import { hookFolder } from "../src/guard/antigravity.ts";
+import { codexGuard } from "../src/guard/codex.ts";
+import type { Guard } from "../src/guard/guard.ts";
 import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
@@ -893,7 +895,7 @@ const fakeV1 = ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).p
 const gemini = AGENTS.gemini as { guard: Guard };
 const geminiGuard = gemini.guard;
 afterEach(() => { gemini.guard = geminiGuard; });
-const startV1 = (opts: Partial<SessionOptions> = {}) => { gemini.guard = "sandbox"; return start({ agent: "gemini", command: fakeV1, ...opts }); };
+const startV1 = (opts: Partial<SessionOptions> = {}) => { gemini.guard = codexGuard; return start({ agent: "gemini", command: fakeV1, ...opts }); };
 const statesOf = (events: AgentEvent[]) => events.flatMap((e) => (e.kind === "state" ? [e.state] : []));
 const failsV1 = (opts: Partial<SessionOptions>) => startV1(opts).then(() => "", (e: Error) => e.message);
 

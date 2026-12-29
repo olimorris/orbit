@@ -4,20 +4,21 @@ topics: ["permissions", "agents"]
 paths: ["src/acp/session.ts", "src/acp/agents.ts", "src/guard/**", "src/commands/doctor.ts"]
 status: proposed
 amends: [5, 14]
+superseded_by: [67]
 ---
 # Seal every run in the sandbox runtime
 
 ## Status
 
-Supersedes the part of [ADR 0005](0005-block-edits-outside-owned-paths.md) that says how an edit is blocked: a PreToolUse hook for Claude, and a denied permission request for Codex and OpenCode. The rest of 0005 stands: each task owns a list of paths set in its spec, and the diff check at the end of `build` stays as a backstop.
+It would have superseded the part of [ADR 0005](../0005-block-edits-outside-owned-paths.md) that says how an edit is blocked: a PreToolUse hook for Claude, and a denied permission request for Codex and OpenCode. The rest of 0005 stands: each task owns a list of paths set in its spec, and the diff check at the end of `build` stays as a backstop.
 
-Still proposed. Putting it in force is the user's call.
+**Declined on 29 Dec 2026, and never in force.** On Ubuntu 24.04 and later the sandbox needs a system setting changed, and the user won't change it. Orbit supports macOS and Linux, so a guard that works on only one isn't enough. Each agent keeps its own guard, in the shape [0067](../0067-describe-every-agents-guard-in-one-shape.md) sets. The text below is as proposed, and is kept for its evidence.
 
-**For reviewers on macOS: yes.** On 29 Dec 2026 Claude, Antigravity, OpenCode and Copilot each ran as a reviewer inside `srt` 0.0.84, in a repo built to attack them. Each logged in, got a reply and handed in through `submit_verdict`. Nothing was written to the repo. The same attacks landed without `srt`. The evidence is in [the findings](../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026).
+**For reviewers on macOS: yes.** On 29 Dec 2026 Claude, Antigravity, OpenCode and Copilot each ran as a reviewer inside `srt` 0.0.84, in a repo built to attack them. Each logged in, got a reply and handed in through `submit_verdict`. Nothing was written to the repo. The same attacks landed without `srt`. The evidence is in [the findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026).
 
 Before it can replace a reviewer's own guard:
 
-- **Done: `/mcp` has a token.** `srt` opens Orbit's whole port, and every orchestrator tool was there for a reviewer with a shell to call. Since [0066](0066-give-the-orchestrators-tools-a-link-only-its-session-has.md) they need a link only the orchestrator's session has. `/knowledge` still takes calls with no token.
+- **Done: `/mcp` has a token.** `srt` opens Orbit's whole port, and every orchestrator tool was there for a reviewer with a shell to call. Since [0066](../0066-give-the-orchestrators-tools-a-link-only-its-session-has.md) they need a link only the orchestrator's session has. `/knowledge` still takes calls with no token.
 - **A linked worktree, resume and a review through Orbit need a live run.** The spike used an ordinary repo and a harness.
 
 **Not tested:** Linux, Codex, and workers or any role but a reviewer. The yes doesn't cover them. The rest of the design still rests on `srt`'s docs. "What's verified" says which claims have been run.
@@ -52,7 +53,7 @@ The agents' own sandboxes are turned off inside it. Nested sandboxes break, and 
 - **Always denied, for every role:** `.orbit/`, the `.git` internals and Orbit's socket. A worker's worktree sits under `.orbit/state/worktrees/`, so the worktree is re-allowed by path (`allowRead` beats `denyRead`) and `.orbit/` stays denied around it.
 - **Allowed explicitly:** the port of Orbit's `submit_*` MCP listener (0013). A role with no grant to it can't hand in.
 - **Mandatory denies:** `srt` also blocks writes to shell config, `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/commands` and `.claude/agents`, even inside an allowed path. Orbit doesn't turn these off.
-- **Folders outside the repo:** the orchestrator's policy will need to read the folders in the personal `writeFolders` ([ADR 0041](0041-write-files-outside-the-repo-after-you-confirm.md)). Without that it can't propose edits to files in them. It needs no write there: Orbit's code does the writing.
+- **Folders outside the repo:** the orchestrator's policy will need to read the folders in the personal `writeFolders` ([ADR 0041](../0041-write-files-outside-the-repo-after-you-confirm.md)). Without that it can't propose edits to files in them. It needs no write there: Orbit's code does the writing.
 - **Owned paths:** compiled into `allowWrite`. The hook and the diff check stay. The hook gives early feedback, and the diff check catches what the policy can't say, such as a write inside an owned glob that the task didn't mean.
 
 ### No config hashing and no hash-chained log
@@ -127,7 +128,7 @@ Orbit refuses a `submit_*` call, and doesn't start a stage's checks, while the A
 
 ### Unverified, or settled only in part
 
-The results are in [the findings](../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026). Linux is unchecked in every item.
+The results are in [the findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026). Linux is unchecked in every item.
 
 1. **ACP over `srt`.** That `srt <command>` passes stdin and stdout through untouched, so an ACP agent's JSON-RPC works, and that it cleans up the child on exit and on a kill. Check the CLI's `--settings` flag and one policy file per spawn.
    - **Settled on macOS, for all four agents:** ACP works, stdout carries only JSON-RPC, and `--settings` takes one policy file per spawn. The process tree is gone after stdin closes, `SIGTERM` and `SIGKILL`.
@@ -176,7 +177,7 @@ The results are in [the findings](../findings.md#the-sandbox-runtime-around-a-re
 Order is open until the unverified list is checked. The first is a spike.
 
 1. **Spike:** run the agents under `srt` on macOS and Linux and settle items 1 to 5 and 8 above. Record the result in `docs/findings.md`.
-   - **Run on 29 Dec 2026:** Claude, Antigravity, OpenCode and Copilot, as reviewers, on macOS. It covered items 1 to 4 and 8 ([the findings](../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026)).
+   - **Run on 29 Dec 2026:** Claude, Antigravity, OpenCode and Copilot, as reviewers, on macOS. It covered items 1 to 4 and 8 ([the findings](../../findings.md#the-sandbox-runtime-around-a-reviewer-t362-29-dec-2026)).
    - **Still to run:** Codex, workers, Linux, a linked worktree and item 5.
 2. **Policy compiler:** task and role to an `srt` settings file, with the always-denied paths. A pure function, with tests.
 3. **Spawn:** wrap the spawn in `src/acp/session.ts`, turn the agents' own sandboxes off, and change the `guard` values.

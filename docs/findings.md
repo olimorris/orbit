@@ -107,7 +107,7 @@ Not checked live over v1: stdio MCP servers, images, a system prompt and `setOpt
 
 Gemini CLI 0.72.0, started with `gemini --acp`. It speaks ACP v1.
 
-- **Its guard is `none` because nothing has been seen to stop an edit.** There was no Gemini login to test with. `session/new` fails with "Gemini API key is missing or not configured.", so no mode, sandbox or hook was checked live. Every Gemini role fails closed, when a session starts and in doctor.
+- **Its guard covers no role because nothing has been seen to stop an edit.** There was no Gemini login to test with. `session/new` fails with "Gemini API key is missing or not configured.", so no mode, sandbox or hook was checked live. Every Gemini role fails closed, when a session starts and in doctor.
 - **A folder it doesn't trust loses its project hooks.** stderr says "Project hooks disabled because the folder is not trusted." A hook guard would need the folder trusted.
 - **To change that,** someone with a login must:
   1. Read the config options in `session/new`'s reply, for a `mode` or approval mode such as `plan`.
@@ -184,7 +184,7 @@ The earlier folder is only left behind when Orbit exits before the agent does, a
 
 ## The sandbox runtime around a reviewer (T362, 29 Dec 2026)
 
-The spike for ADR 0028. Can Anthropic's sandbox runtime (`srt`) guard any review-only agent? **On macOS, yes.** One policy shape stopped every write by all four agents. Each agent still needed a few settings of its own.
+The spike for ADR 0028, which was declined because of what the sandbox needs on Ubuntu (ADR 0067). Can Anthropic's sandbox runtime (`srt`) guard any review-only agent? **On macOS, yes.** One policy shape stopped every write by all four agents. Each agent still needed a few settings of its own.
 
 **Linux wasn't tested.** Nothing here says how `srt` behaves there: not the `submit_*` port, `.orbit/`, agents that ignore the proxy, or cleanup.
 

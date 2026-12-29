@@ -1,7 +1,5 @@
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { installedIn, isNewer, modulesDir, ORBIT_ROOT, pickAdapter, roleRefusal, spec, type AgentKind, type AgentSpec, type Exec } from "./agents.ts";
+import { installedIn, isNewer, modulesDir, ORBIT_ROOT, pickAdapter, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
 import type { OfferedOption } from "./session.ts";
 
 export type { Exec };
@@ -15,7 +13,7 @@ export type Capability = {
   /** The agent's login and adapter lines. */
   lines: Finding[];
   /** What a role needs of the agent that the probe's options don't offer, and what keeps the role in bounds. */
-  role(needs: RoleNeeds, offered?: OfferedOption[]): { problems: string[]; kept: string; /** Set when the agent's guard rules the role out, or it has none. That fails the role whatever a probe finds. */ refused?: string };
+  role(needs: RoleNeeds, offered?: OfferedOption[]): { problems: string[]; kept: string; /** Set when the agent's guard doesn't cover the role. That fails the role whatever a probe finds. */ refused?: string };
 };
 
 type Input = {
@@ -31,31 +29,7 @@ type Input = {
   home?: string;
 };
 
-type Login = { ok: boolean; detail: string; fix: string };
-
-const logins: Record<AgentSpec["login"], (i: Input) => Promise<Login>> = {
-  async claude({ exec, repo }) {
-    let auth: { loggedIn?: boolean; authMethod?: string } = {};
-    try { auth = JSON.parse((await exec(["claude", "auth", "status"], repo)).out); } catch {}
-    return { ok: !!auth.loggedIn, detail: auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in",
-      fix: "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`." };
-  },
-  async codex() {
-    const ok = !!(process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) || (await Bun.file(join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json")).exists());
-    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `codex login` or set CODEX_API_KEY. Orbit never signs in for you." };
-  },
-  async gemini() {
-    const ok = !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI) || existsSync(join(homedir(), ".gemini/oauth_creds.json"));
-    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `gemini` and log in, or set GEMINI_API_KEY. Orbit never signs in for you." };
-  },
-  // Listing the models needs a login and sends no prompt.
-  async antigravity({ exec, repo }) {
-    const ok = await exec(["agy", "models"], repo).then((r) => r.ok, () => false);
-    return { ok, detail: ok ? "logged in" : "not logged in, or `agy models` can't reach Google", fix: "Run `agy` and log in, then check that `agy models` lists the models. Orbit never signs in for you." };
-  },
-};
-
-/** The version in a range such as `>=1.2.3`. Bun.semver.order throws on the range itself, and `satisfies` refuses a newer prerelease. */
+/** The version in a range such as `>=1.2.3`, or in what `--version` printed. Bun.semver.order throws on the range itself, and `satisfies` refuses a newer prerelease. */
 const minimumOf = (range: unknown) => (typeof range === "string" ? range.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined);
 
 /**
@@ -91,34 +65,30 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
         : { ok: true, label, detail: `${name} ${version} bundled (needs ${minimum} or newer)` });
     }
   } else {
-    // No package: the command comes from PATH, and Orbit sets no minimum version for it.
+    // No package: the command comes from PATH. Only its guard can need a minimum version.
     const label = `${a.label} adapter`;
     const found = Bun.which(a.command[0]!, { PATH: input.path ?? process.env.PATH ?? "" });
     const version = found ? (await input.exec([a.command[0]!, "--version"], input.repo)).out.split("\n")[0] : undefined;
-    lines.push(found ? { ok: true, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH` }
+    const oldest = a.guard.oldestVersion;
+    lines.push(found && oldest && isNewer(oldest, minimumOf(version)) ? { ok: missing, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH isn't ${oldest} or newer, which its guard needs`, fix: `Update ${a.label}.` }
+      : found ? { ok: true, label, detail: `${a.command[0]}${version ? " " + version : ""} on PATH` }
       : { ok: missing, label, detail: `${a.command[0]} isn't on PATH`, fix: `Install ${a.label} so \`${a.command.join(" ")}\` runs.` });
   }
-  const login = await logins[a.login](input);
+  const login = await a.guard.login(input);
   lines.push({ ok: login.ok ? true : missing, label: a.label, detail: login.detail, fix: login.ok ? undefined : login.fix });
 
   const role = (needs: RoleNeeds, offered?: OfferedOption[]) => {
     const values = (id: string) => offered?.find((o) => o.id === id)?.values;
     const problems: string[] = [];
-    let kept: string, refused: string | undefined;
-    if (a.guard === "hook") kept = "Orbit's hook";
-    else if (a.guard === "sandbox") {
-      kept = `sandbox mode ${needs.access}`;
+    const kept = a.guard.keptBy + (a.guard.setsModeToAccess ? ` ${needs.access}` : "");
+    const refused = a.guard.covers === "none"
+      ? `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and describe that guard in src/guard/ (https://github.com/olimorris/orbit/blob/main/docs/adding-an-agent.md).`
+      : roleRefusal(kind, needs.reviewer ? "review" : undefined);
+    if (refused) problems.push(refused);
+    if (a.guard.setsModeToAccess) {
       const modes = values("mode");
       if (!modes) problems.push("It offers no mode option, so Orbit can't make it read-only or keep it in its worktree, and refuses to start it.");
       else if (!modes.includes(needs.access)) problems.push(`Its modes (${modes.join(", ")}) don't include ${needs.access}.`);
-    } else if (a.guard === "read-only-hook") {
-      kept = "Orbit's hook, which each session proves is running before it reviews";
-      refused = roleRefusal(kind, needs.reviewer ? "review" : undefined);
-      if (refused) problems.push(refused);
-    } else {
-      kept = "nothing";
-      refused = `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and set its guard in src/acp/agents.ts (https://github.com/olimorris/orbit/blob/main/docs/adding-an-agent.md).`;
-      problems.push(refused);
     }
     const models = values("model");
     if (needs.model && models && !models.includes(needs.model)) problems.push(`It doesn't offer the model ${needs.model}. Its models: ${models.join(", ")}.`);

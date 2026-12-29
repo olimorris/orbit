@@ -9,7 +9,7 @@ amends: [13, 19]
 
 ## Context
 
-Orbit's MCP server listens on a localhost port. Stage agents reach it on `/stage/<token>`, but the orchestrator's tools were on plain `/mcp`, and on any path the router didn't know. So any local process that found the port could call `create_task`, `overrule` or `update_config`. [0028](0028-seal-every-run-in-the-sandbox-runtime.md) would open that port to sandboxed reviewers.
+Orbit's MCP server listens on a localhost port. Stage agents reach it on `/stage/<token>`, but the orchestrator's tools were on plain `/mcp`, and on any path the router didn't know. So any local process that found the port could call `create_task`, `overrule` or `update_config`. [0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md) would open that port to sandboxed reviewers.
 
 The orchestrator's session outlives a reload with the URL it started with, and a session can't be given a new URL while it runs.
 

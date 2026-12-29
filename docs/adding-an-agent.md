@@ -2,12 +2,11 @@
 
 Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role, and Antigravity can only review. To add one:
 
-1. Add its entry to the registry, `AGENTS` in `src/acp/agents.ts`.
-2. Give it a [guard](#pick-a-guard), and prove the guard live.
-3. Add its [login check](#doctor) in `src/acp/capability.ts`.
-4. Check its [tool-call limit](#tool-calls) in `src/acp/session.ts`.
-5. Run a [live headless test](#live-headless-test).
-6. Add it to [Agents](guide/agents.md), which tells users what it can run and how to log in.
+1. Write its [guard](#the-guard) in `src/guard/<name>.ts`.
+2. Add its [entry](#the-registry-entry) to the registry, `AGENTS` in `src/acp/agents.ts`.
+3. Run a [live headless test](#live-headless-test), and prove the guard in it.
+
+Then add it to [Agents](guide/agents.md), which tells users what it can run and how to log in. No shared code should need to know its name.
 
 ## The registry entry
 
@@ -15,7 +14,7 @@ Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover e
 - `command`: starts the ACP server, such as `["gemini", "--acp"]`.
 - `package`: the npm adapter, when there is one. Leave it out for a command on PATH.
 - `protocol`: `1` for an agent that only speaks ACP v1. Leave it out for v2.
-- `guard`: what keeps it in bounds. See below.
+- `guard`: its guard description. See [The guard](#the-guard).
 - `effortId`: the config option that sets effort.
 - `echoesPrompt`: it sends each prompt's message back.
 - `keepsMcp`: it can keep its own MCP servers in a session Orbit starts.
@@ -23,35 +22,53 @@ Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover e
 - `plugins`: a stage session can turn on Claude Code plugins with the guard still holding ([ADR 0053](adr/0053-let-stage-agents-turn-on-chosen-plugins.md)). Only Claude sets it. A role with plugins on won't start on an agent without it.
 - `leanEnv`: environment variables that keep a session lean, such as one that leaves out connectors.
 - `limitInReply`: it reports a usage limit as the last words of a normal turn.
-- `login`: which login check doctor runs. See [Doctor](#doctor).
+- `toolCallWaitMs`: the longest one MCP tool call may hold. See [Tool calls](#tool-calls).
 
 Set the ones about behaviour from what you see live, not from the agent's docs.
 
-## Pick a guard
+## The guard
 
-- `hook`: Claude's PreToolUse hook, set from the owned paths. Orbit passes it through `_meta`, so it needs `meta` too. Covers workers and read-only roles.
-- `sandbox`: the agent's `mode` config option, set from the role's access (`read-only` or `workspace-write`).
-- `read-only-hook`: a `PreToolUse` hook that denies everything but file reads and Orbit's own tools (`src/guard/antigravity.ts`). It covers a reviewer and nothing else, so `roleRefusal` in `agents.ts` turns every other role away. Orbit passes it with `--add-dir`, in a folder outside the worktree, and the session has to prove the hook runs before it starts (ADR 0040). It knows Antigravity's tool names. An agent with other names needs its own list.
-- `none`: nothing verified. Every role fails closed, when a session starts and in doctor.
+One description says everything about how the agent is kept in bounds. The type is `Guard` in `src/guard/guard.ts` ([ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). Start from the one that's most like your agent: `claude.ts`, `codex.ts`, `antigravity.ts` or `gemini.ts`.
 
-Never set a guard from docs or `--help`. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Ask the session to write a file and run `touch`, and check both were stopped. Use a path outside `/tmp` and `$TMPDIR`, because Orbit's command guard lets some roles write there. Record the evidence in `docs/findings.md`. If a guard only holds read-only, gate roles by what it covers, as `read-only-hook` does. If a broken guard lets a write through, make the session prove the guard first.
+Every guard has:
+
+- `covers`: `all` roles, only a `reviewer`, or `none`. With `reviewer`, every session is read-only and any other role is refused. With `none`, every role fails closed.
+- `keptBy`: what keeps it in bounds, as doctor says it.
+- `login`: the [login check](#doctor).
+
+Add only what the agent needs:
+
+- `lock(session)`: what one process starts with. It's called for each session. It's also called with nothing for a probe, which is how doctor reads what an agent offers. It can return:
+  - `args` and `env`: added to the command and the environment. Return them for a probe too if the agent runs a project's code as it starts.
+  - `settings`: goes in the session's `_meta`. It needs `meta` in the registry entry.
+  - `mode`: a mode made for this process alone. Taking it proves the agent has the lock.
+  - `proof`: a prompt that proves the lock before any work, and the evidence it left.
+  - `remove`: cleans up once the process has exited.
+- `setsModeToAccess`: sets the agent's `mode` option to `read-only` or `workspace-write`, from the role.
+- `oldestVersion`: the oldest version the guard holds on, when an older one ignores it without saying so. The version comes from the `initialize` reply.
+- `callsOrbit`: spots a call to Orbit's own tools. See [Tool calls](#tool-calls).
+- `limits`: what the guard lets a reviewer do, for the message that refuses it another role.
+
+A proof that fails stops the process, and a review goes to its fallback at once.
+
+Never write a guard from docs or `--help` alone. A guard counts only when a **live** session tried to edit a file and run a command, and the guard stopped it. Ask the session to write a file and run `touch`, and check both were stopped. Use a path outside `/tmp` and `$TMPDIR`, because Orbit's command guard lets some roles write there. Record the evidence in `docs/findings.md`. If a guard only holds read-only, set `covers` to `reviewer`. If a broken guard lets a write through, give it a `proof`.
 
 ## Tool calls
 
-Two things in `src/acp/session.ts` depend on how the agent handles MCP tools:
+Two things depend on how the agent handles MCP tools:
 
-- `toolCallWaitMs` is the longest one MCP tool call may hold. An agent it doesn't name gets 50 seconds, and `run_checks` answers by then even if the checks are still running. Name the agent with a longer limit only when a live call held that long and still got its answer. Name it with a shorter one if it stops calls sooner.
-- `orbitTool` spots Orbit's own tools by the title of the call, such as `mcp__orbit__submit_spec` or `orbit: submit_spec`. If the agent asks permission under another title, a read-only role is refused its hand-in. Check the title in the log of a live session.
+- `toolCallWaitMs` in the registry entry is the longest one MCP tool call may hold. `run_checks` answers by then even if the checks are still running. Use 50 seconds. Set it longer only when a live call held that long and still got its answer, and shorter if the agent stops calls sooner.
+- `orbitTool` in `src/acp/session.ts` spots Orbit's own tools by the title of the call, such as `mcp__orbit__submit_spec` or `orbit: submit_spec`. If the agent asks permission under another title, a read-only role is refused its hand-in. Check the title in the log of a live session. If it doesn't name the server, give the guard a `callsOrbit` that reads the tool's name and input.
 
 ## Doctor
 
-Add the agent's name to the `login` type in `src/acp/agents.ts`, and its check to `logins` in `src/acp/capability.ts`. The check says whether the agent is logged in, and how to fix it when it isn't. It must never sign in or send a prompt. `bun run typecheck` fails until both are there.
+The guard's `login` says whether the agent is logged in, and how to fix it when it isn't. It must never sign in or send a prompt.
 
 `checkAgent` in `src/acp/capability.ts` is what doctor calls per agent: the login, the adapter, and per role whether the guard and offered options fit. Add tests in `test/doctor.test.ts` for a role that passes and one that fails with a fix line.
 
 ## Minimum version or PATH
 
-With a `package`, add it to `package.json` with a minimum version and no upper limit, such as `bun add "<package>@>=1.2.3"`. Use the version you tested. Don't use an exact version or a caret, because then a new install can miss the newest one (ADR 0065). The bundled copy is the last resort. Orbit looks up the package's `latest` version on npm, installs a newer one in `~/.config/orbit/adapters/`, and uses it once it has opened an ACP session. Each session runs the highest version among the copy on PATH, Orbit's own and the bundled one (ADR 0064). The adapter must print its version for `--version`, or a PATH copy behind a shim never runs. Doctor says which copy runs. It fails when that's the bundled one and it's older than the minimum. Without a `package`, the command comes from PATH and doctor reports `--version`, with no minimum.
+With a `package`, add it to `package.json` with a minimum version and no upper limit, such as `bun add "<package>@>=1.2.3"`. Use the version you tested. Don't use an exact version or a caret, because then a new install can miss the newest one (ADR 0065). The bundled copy is the last resort. Orbit looks up the package's `latest` version on npm, installs a newer one in `~/.config/orbit/adapters/`, and uses it once it has opened an ACP session. Each session runs the highest version among the copy on PATH, Orbit's own and the bundled one (ADR 0064). The adapter must print its version for `--version`, or a PATH copy behind a shim never runs. Doctor says which copy runs. It fails when that's the bundled one and it's older than the minimum. Without a `package`, the command comes from PATH and doctor reports `--version`. It has no minimum unless the guard sets `oldestVersion`.
 
 ## ACP v1
 
@@ -64,7 +81,7 @@ What Orbit reads from its `initialize` reply:
 - `sessionCapabilities.systemPrompt`: takes instructions as a system prompt. Without it, they go in front of the first prompt.
 - `sessionCapabilities.resume`: can resume a session. Without it, a restart starts a fresh one. `session/load` isn't used.
 
-Model, effort and mode must be config options. v1's older `modes` aren't used, so a `sandbox` agent with only those fails to start.
+Model, effort and mode must be config options. v1's older `modes` aren't used, so an agent whose guard needs a mode, and that has only those, fails to start.
 
 Test it with `test/fixtures/fake-agent-v1.ts`.
 

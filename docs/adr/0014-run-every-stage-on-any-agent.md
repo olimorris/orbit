@@ -3,13 +3,15 @@ date: 2026-12-06
 topics: ["agents", "permissions"]
 paths: ["src/acp/agents.ts", "src/acp/session.ts", "src/tasks/engine.ts", "src/commands/doctor.ts"]
 amends: [5, 11]
-amended_by: [34, 38, 40, 41]
+amended_by: [34, 38, 40, 41, 67]
 ---
 # Run every stage on any agent
 
 ## Status
 
 Changed by [0040](0040-let-antigravity-only-review.md): an agent whose guard covers only a reviewer, such as Antigravity, is refused in every other role.
+
+Changed by [0067](0067-describe-every-agents-guard-in-one-shape.md): what holds each agent is in its guard description, in `src/guard/`.
 
 ## Context
 

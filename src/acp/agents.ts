@@ -1,18 +1,17 @@
 /**
  * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
- * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, add an entry.
+ * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its guard in src/guard/ and add an entry.
  */
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-/**
- * How an agent is kept in bounds: Claude's PreToolUse hook, a sandbox set through its "mode" config option, a hook that allows
- * only reads and Orbit's own tools (src/guard/antigravity.ts), or not at all. A "read-only-hook" agent can only review (ADR 0040).
- */
-export type Guard = "hook" | "sandbox" | "read-only-hook" | "none";
+import { antigravityGuard } from "../guard/antigravity.ts";
+import { claudeGuard } from "../guard/claude.ts";
+import { codexGuard } from "../guard/codex.ts";
+import { geminiGuard } from "../guard/gemini.ts";
+import type { Guard } from "../guard/guard.ts";
 
 export type AgentSpec = {
   /** The name a config file uses: `agent: claude`. */
@@ -21,6 +20,7 @@ export type AgentSpec = {
   command: string[];
   /** The npm package of the adapter. package.json gives its minimum version, with no upper limit, so a new install gets the newest one as the bundled copy (ADR 0065). Orbit installs newer versions itself and runs the newest copy there is (ADR 0064). None: the command comes from PATH. */
   package?: string;
+  /** What keeps it in bounds, and the roles that covers. */
   guard: Guard;
   /** The ACP protocol version the agent speaks. Default 2. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). */
   protocol?: 1 | 2;
@@ -38,30 +38,30 @@ export type AgentSpec = {
   leanEnv?: Record<string, string>;
   /** Whether a normal turn whose last words are a limit message is the agent's usage limit. */
   limitInReply?: boolean;
-  /** How doctor finds out the agent is logged in. */
-  login: "claude" | "codex" | "gemini" | "antigravity";
+  /** The longest one MCP tool call may hold on it, in ms. 50 seconds unless a longer call got its answer in a live run. */
+  toolCallWaitMs: number;
 };
 
 export const AGENTS = {
+  // On Claude Code 2.1.355 a call was held for 31 minutes in a live run and still got its answer, on a server with its own
+  // timeout. Orbit's server has one: ORBIT_SERVER_TIMEOUT_MS in session.ts.
   claude: {
-    label: "Claude", command: ["claude-agent-acp"], package: "@agentclientprotocol/claude-agent-acp", guard: "hook", effortId: "effort",
-    echoesPrompt: true, keepsMcp: true, meta: true, plugins: true, leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, limitInReply: true, login: "claude",
+    label: "Claude", command: ["claude-agent-acp"], package: "@agentclientprotocol/claude-agent-acp", guard: claudeGuard, effortId: "effort",
+    echoesPrompt: true, keepsMcp: true, meta: true, plugins: true, leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, limitInReply: true, toolCallWaitMs: 31 * 60_000,
   },
+  // Codex stops a call at 60 seconds.
   codex: {
-    label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", guard: "sandbox", effortId: "reasoning_effort",
-    echoesPrompt: false, keepsMcp: true, login: "codex",
+    label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", guard: codexGuard, effortId: "reasoning_effort",
+    echoesPrompt: false, keepsMcp: true, toolCallWaitMs: 50_000,
   },
-  // Gemini CLI 0.72 speaks ACP v1. Its guard stays "none" until a logged-in live session shows a mode, sandbox or hook stops an edit
-  // (docs/findings.md, "Gemini (T205)"). Until then every Gemini role fails closed.
+  // Gemini CLI 0.72 speaks ACP v1.
   gemini: {
-    label: "Gemini", command: ["gemini", "--acp"], protocol: 1, guard: "none", effortId: "effort",
-    echoesPrompt: false, keepsMcp: false, login: "gemini",
+    label: "Gemini", command: ["gemini", "--acp"], protocol: 1, guard: geminiGuard, effortId: "effort",
+    echoesPrompt: false, keepsMcp: false, toolCallWaitMs: 50_000,
   },
-  // Only a PreToolUse hook stops its edit tool, and it can't hold a shell to owned paths
-  // (docs/findings.md, "Antigravity as a reviewer (T208)").
   antigravity: {
-    label: "Antigravity", command: ["agy", "acp"], protocol: 1, guard: "read-only-hook", effortId: "thought_level",
-    echoesPrompt: false, keepsMcp: false, limitInReply: true, login: "antigravity",
+    label: "Antigravity", command: ["agy", "acp"], protocol: 1, guard: antigravityGuard, effortId: "thought_level",
+    echoesPrompt: false, keepsMcp: false, limitInReply: true, toolCallWaitMs: 50_000,
   },
 } as const satisfies Record<string, AgentSpec>;
 
@@ -76,12 +76,12 @@ export const spec = (kind: AgentKind): AgentSpec => AGENTS[kind];
 
 /**
  * Why this agent can't take a role, or undefined when its guard doesn't rule the role out. role is SessionOptions.role: only
- * "review" is a reviewer. An agent with no guard at all is refused apart from this.
+ * "review" is a reviewer. An agent whose guard covers no role is refused apart from this.
  */
 export function roleRefusal(kind: AgentKind, role: string | undefined): string | undefined {
-  const a = spec(kind);
-  if (a.guard !== "read-only-hook" || role === "review") return undefined;
-  return `${a.label} can only review. Orbit's hook lets it read files and call Orbit's own tools, and gives it no edits and no shell. Only a reviewer can work like that, because its prompt already carries the diff.`;
+  const { label, guard } = spec(kind);
+  if (guard.covers !== "reviewer" || role === "review") return undefined;
+  return `${label} can only review. ${guard.limits ?? "Its guard gives it no edits and no shell."} Only a reviewer can work like that, because its prompt already carries the diff.`;
 }
 
 /** The names as a sentence list: "claude, codex or gemini". */

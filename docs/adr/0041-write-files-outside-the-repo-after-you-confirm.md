@@ -47,5 +47,5 @@ On yes, Orbit checks every path again and compares every file with the text its 
 - Several files aren't written as one step. If a write fails partway, the earlier files stay, and the line names what was written, what wasn't and the error.
 - `write_files` is in `orbitTool` in `src/acp/session.ts`, or a Codex orchestrator's call is refused. The supervisor loads that file, so the tool needs a full restart of Orbit there, not a `/reload`.
 - A `.git` file that points to a git folder with another name isn't followed, so that folder isn't protected.
-- [ADR 0028](0028-seal-every-run-in-the-sandbox-runtime.md)'s sandbox must let the orchestrator read the listed folders.
+- [ADR 0028](superseded/0028-seal-every-run-in-the-sandbox-runtime.md)'s sandbox must let the orchestrator read the listed folders.
 - One plan question is open at a time, so `write_files` waits for any other.

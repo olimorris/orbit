@@ -5,9 +5,8 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
-import { callsOrbit, hookFolder } from "../guard/antigravity.ts";
-import { guardSettings, pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
-import { agentCommand, DEFAULT_AGENT, isAgent, roleRefusal, spec, type AgentKind } from "./agents.ts";
+import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
+import { agentCommand, DEFAULT_AGENT, isAgent, isNewer, isVersion, roleRefusal, spec, type AgentKind } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
@@ -33,7 +32,7 @@ export type AgentCommand = { name: string; desc: string };
 
 export type { AgentKind };
 
-/** The agent didn't show that its guard hook works, so its session was refused. The supervisor's socket carries it as a marker. */
+/** The agent didn't prove that its guard holds, so its session was refused. The supervisor's socket carries it as a marker. */
 export class GuardError extends Error {}
 
 /** Whether this agent can keep its own MCP servers in a session Orbit starts. */
@@ -85,13 +84,8 @@ export function skillProblem(name: string, agents: AgentKind[], folders: string[
   return `it isn't in ${folders.join(" or ")}`;
 }
 
-/**
- * The longest one MCP tool call may hold on this agent, in ms. On Claude Code 2.1.355 a call was held for 31
- * minutes in a live run and still got its answer, on a server with its own timeout, so its limit is that. Orbit's server
- * has one: ORBIT_SERVER_TIMEOUT_MS below.
- * Codex stops a call at 60 seconds, so its limit is 50. Any other agent gets Codex's short limit.
- */
-export const toolCallWaitMs = (kind: AgentKind) => (({ claude: 31 * 60_000, codex: 50_000 }) as Record<string, number | undefined>)[kind] ?? 50_000;
+/** The longest one MCP tool call may hold on this agent, in ms. */
+export const toolCallWaitMs = (kind: AgentKind) => spec(kind).toolCallWaitMs;
 
 /**
  * The tool-call timeout Orbit's own MCP server gets, on an agent that reads its options from _meta. Without one, Claude
@@ -136,11 +130,11 @@ export type SessionOptions = {
   /** The session can't edit: every permission request that would change a file or run a command is denied. A Codex session with access "read-only" is this too. */
   readOnly?: boolean;
   /**
-   * What the session may do to the filesystem. An agent with a sandbox guard (Codex) gets its "mode" config option set to
-   * this, and never starts if its adapter doesn't offer it. A hook agent (Claude) ignores it: its hook keeps it to `owned`.
+   * What the session may do to the filesystem. Codex gets its "mode" config option set to this, and never starts if its
+   * adapter doesn't offer it. Claude ignores it: its hook keeps it to `owned`.
    */
   access?: "read-only" | "workspace-write";
-  /** The paths the session may edit, relative to cwd. A hook agent's guard enforces them. Defaults to none. */
+  /** The paths the session may edit, relative to cwd. Claude's guard enforces them. Defaults to none. */
   owned?: string[];
   /** Which commands the guard allows: an "agent" (the default) or the "orchestrator", which only reads the repo. */
   guardRole?: Role;
@@ -390,18 +384,34 @@ type LiveSession = Pick<acp.ActiveSession, "sessionId" | "configOptions" | "newS
 /** What an agent's initialize reply says it can do, the same for both protocol versions. */
 type Caps = { images: boolean; mcp: { http: boolean; stdio: boolean }; systemPrompt: boolean; resume: boolean };
 
+/** The error for an agent whose guard isn't proven. */
+const unproven = (kind: AgentKind, that: string, why: string) => new GuardError(`Orbit couldn't prove that ${spec(kind).label}'s ${that}, so it won't start the session: ${why}`);
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A failed start with the adapter's stderr under it. A GuardError stays one: it sends a review to the fallback at once. */
+const startError = (e: unknown, tail: string) => new (e instanceof GuardError ? GuardError : Error)(withStderr(messageOf(e), tail));
+
 type ClientConnection = ReturnType<ReturnType<typeof acp.client>["connect"]>;
 type ClientConnection1 = ReturnType<ReturnType<typeof acp1.client>["connect"]>;
 
-/** Sends `initialize` in the agent's protocol version and reads what it can do. */
-async function initialize(ctx: ClientConnection["agent"], v1: boolean): Promise<Caps> {
+/** Throws when the agent is older than its guard holds on, or gives no version. */
+function checkVersion(kind: AgentKind, version: string | undefined) {
+  const oldest = spec(kind).guard.oldestVersion;
+  if (oldest && (!isVersion(version) || isNewer(oldest, version))) throw unproven(kind, "guard holds on this version", `${version ? `it's ${version}` : "the agent gives none"}, and the guard needs ${oldest} or newer. Update ${spec(kind).label}.`);
+}
+
+/** Sends `initialize` in the agent's protocol version, checks its version and reads what it can do. */
+async function initialize(ctx: ClientConnection["agent"], kind: AgentKind): Promise<Caps> {
   const me = { name: "orbit", version: pkg.version };
-  if (v1) {
-    const { agentCapabilities: caps } = await (ctx as unknown as ClientConnection1["agent"]).request<acp1.InitializeResponse>("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: me, clientCapabilities: {} });
+  if (spec(kind).protocol === 1) {
+    const { agentCapabilities: caps, agentInfo } = await (ctx as unknown as ClientConnection1["agent"]).request<acp1.InitializeResponse>("initialize", { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: me, clientCapabilities: {} });
+    checkVersion(kind, agentInfo?.version);
     // v1 has no stdio flag: every v1 agent must take stdio MCP servers.
     return { images: !!caps?.promptCapabilities?.image, mcp: { http: !!caps?.mcpCapabilities?.http, stdio: true }, systemPrompt: !!caps?.sessionCapabilities?.systemPrompt, resume: !!caps?.sessionCapabilities?.resume };
   }
   const init = await ctx.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, info: me, capabilities: {} });
+  checkVersion(kind, init.info?.version);
   const session = init.capabilities?.session;
   const mcp = (session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
   // Resume is a baseline session method in v2: an agent with session capabilities has it.
@@ -498,7 +508,7 @@ async function choose(session: LiveSession, what: Choice, value: string, missing
 /** Sets the session's model through its "model" config option, the same way for every agent. */
 const chooseModel = (session: LiveSession, model: string) => choose(session, MODEL, model);
 
-/** Sets a sandbox agent's sandbox through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
+/** Sets the mode an agent's guard needs, through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
 const chooseMode = (session: LiveSession, mode: string) =>
   choose(session, { id: "mode", category: "mode", noun: "mode", plural: "modes" }, mode, `The agent has no mode option, so Orbit can't make it "${mode}" and won't start it without that.`);
 
@@ -513,14 +523,14 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   if (Array.isArray(opts.skills) && opts.skills.length && !filtersSkills(kind)) throw new Error(`${kind} can only keep all its skills or none, so it can't be limited to ${opts.skills.map((n) => `"${n}"`).join(", ")}. Take ${opts.skills.length === 1 ? "that skill" : "those skills"} out of the \`skills\` list for this role, its stage's instructions.skills or its model's entry in \`modelSkills\`, or give the role another agent or model.`);
   if (opts.plugins?.length && !loadsPlugins(kind)) throw new Error(`${kind} can't load Claude Code plugins, so it can't run a role that has ${opts.plugins.map((n) => `"${n}"`).join(", ")} on. Take the role off ${opts.plugins.length === 1 ? "that entry" : "those entries"} in \`plugins\` in config.json, or give the role another agent.`);
   const agent = spec(kind);
-  // An agent with neither a hook nor a sandbox can't be kept to its owned paths.
-  if (agent.guard === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
+  const { guard } = agent;
+  if (guard.covers === "none") throw new Error(`${agent.label} can't be kept in bounds: no hook or sandbox mode has been verified live for it, so Orbit won't start it.`);
   const refused = roleRefusal(kind, opts.role);
   if (refused) throw new Error(refused);
   const { plugins, problems } = await checkPlugins(opts.plugins ?? [], opts.cwd);
   if (problems.length) throw new Error(`${pluginProblems(problems)} The \`plugins\` list in config.json turns it on for this role.`);
   const v1 = agent.protocol === 1;
-  // While the agent proves its hook runs, nothing it does is part of its work, so only the tokens it spends are reported.
+  // While the agent proves its lock holds, nothing it does is part of its work, so only the tokens it spends are reported.
   let proving = false, triedTool = false;
   const emit = (e: AgentEvent) => {
     if (proving && e.kind === "tool") triedTool = true;
@@ -528,26 +538,26 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   };
   // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
   const titles = new Map<string, string>();
-  // A sandbox agent that must not edit is also denied every permission request that would, behind its sandbox.
-  const readOnly = opts.readOnly || agent.guard === "read-only-hook" || (agent.guard === "sandbox" && opts.access === "read-only");
+  // Behind its own lock, an agent that must not edit is also denied every permission request that would.
+  const readOnly = opts.readOnly || guard.covers === "reviewer" || (guard.setsModeToAccess && opts.access === "read-only");
   // A lean session leaves out the agent's connectors too, unless it keeps the agent's own MCP servers.
-  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env };
-  const hook = agent.guard === "read-only-hook" ? hookFolder() : undefined;
-  const command = [...(opts.command ?? await agentCommand(kind, { cwd: opts.cwd })), ...(hook?.args ?? [])];
+  const adapter = opts.command ?? await agentCommand(kind, { cwd: opts.cwd });
+  const lock = guard.lock?.({ owned: opts.owned ?? [], role: opts.guardRole ?? "agent" }) ?? {};
+  const env: Record<string, string | undefined> = { ...(opts.headless ? headlessEnv() : process.env), ...((opts.lean ?? true) && !opts.agentMcp ? agent.leanEnv : {}), ...opts.env, ...lock.env };
+  const command = [...adapter, ...(lock.args ?? [])];
   const spawn = () => Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env });
   let proc: ReturnType<typeof spawn>;
-  try { proc = spawn(); } catch (e) { hook?.remove(); throw e; }
+  try { proc = spawn(); } catch (e) { lock.remove?.(); throw e; }
   running.add(proc);
-  // The hook's folder outlives the process: an agent still stopping could write without it. When Orbit exits first, it stays in the temp folder.
-  void proc.exited.then(() => { running.delete(proc); hook?.remove(); });
+  // The lock outlives the process: an agent still stopping could write without it. When Orbit exits first, its files stay in the temp folder.
+  void proc.exited.then(() => { running.delete(proc); lock.remove?.(); });
   const stderr = watchStderr(proc, { role: opts.role, agent: kind }, opts.task);
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const answer = (p: PermissionParams) => {
     const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
     const known = callId ? titles.get(callId) : undefined;
-    // This kind of agent's titles don't say which MCP server a tool is on, so its tool name and input do.
     const call = p.subject?.toolCall as { name?: string; rawInput?: unknown } | null | undefined;
-    const own = !!hook && callsOrbit(call?.name, call?.rawInput);
+    const own = !!guard.callsOrbit?.(call?.name, call?.rawInput);
     const decision = decidePermission(known && p.subject?.toolCall ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } } : p, readOnly && !own, { role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"), cwd: opts.cwd, ...(plugins.length ? { owned: opts.owned ?? [], tmp: env.TMPDIR } : {}) });
     const tc = p.subject;
     log("acp", "permission", { role: opts.role, tool: p.title, kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind, readOnly, decision: decision.outcome, subject: tc }, opts.task);
@@ -582,8 +592,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let resumed = false;
   let resumeFailed: string | undefined;
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
+  const proved = (evidence: object) => log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence }, opts.task);
+  const notProved = (e: unknown) => log("acp", "guard_unproven", { ...who, sessionId: session?.sessionId, why: messageOf(e) }, opts.task);
   const starting = async () => {
-    const caps = await initialize(ctx, v1);
+    const caps = await initialize(ctx, kind);
     images = caps.images;
     // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
     for (const transport of ["http", "stdio"] as const) {
@@ -595,8 +607,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (agent.meta) {
       // The adapter reads its own system prompt and options from _meta, so the agent's prompt stays and the instructions are appended.
       const options: Record<string, unknown> = {};
-      // A hook agent's guard: the hook runs for every edit and command, and holds the session to its owned paths.
-      const settings: Record<string, unknown> = agent.guard === "hook" ? guardSettings(opts.owned ?? [], opts.guardRole ?? "agent") : {};
+      const settings: Record<string, unknown> = { ...lock.settings };
       if (opts.lean ?? true) {
         if (!opts.agentMcp) options.strictMcpConfig = true;
         const off = await userPlugins();
@@ -646,7 +657,11 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       session = await start(request);
     }
     // The mode comes first: a session that can't be made safe never gets as far as its model. A resumed session gets the same, so a changed setting applies.
-    if (agent.guard === "sandbox" && opts.access) await chooseMode(session, opts.access);
+    if (guard.setsModeToAccess && opts.access) await chooseMode(session, opts.access);
+    if (lock.mode) {
+      try { await chooseMode(session, lock.mode); } catch (e) { throw unproven(kind, "guard mode is on", messageOf(e)); }
+      proved({ mode: lock.mode });
+    }
     if (opts.model) await chooseModel(session, opts.model);
     if (opts.effort) await chooseEffort(session, kind, opts.effort);
   };
@@ -656,8 +671,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     began.catch(() => {});
     await Promise.race([began, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`The agent didn't start within ${span(startMs)}.`)), startMs); })]);
   } catch (e) {
+    if (e instanceof GuardError) notProved(e);
     stopProcess();
-    throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
+    throw startError(e, await stderr.settled());
   } finally { clearTimeout(timer); }
 
   // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
@@ -869,28 +885,22 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     async cancel() { note("cancel"); await ctx.notify("session/cancel", { sessionId: session.sessionId }); },
     close() { note("session_stop", who); closed = true; stopClock(); turn?.fail(new Error("The session was closed.")); session.dispose(); stopProcess(); },
   };
-  if (hook) {
-    // The agent lets a tool through when its hook doesn't run, so it gets no work until it has shown the hook refusing a write.
-    const fail = async (why: string) => {
-      log("acp", "guard_unproven", { ...who, sessionId: session.sessionId, why }, opts.task);
-      api.close();
-      return new GuardError(withStderr(`Orbit couldn't prove that ${agent.label}'s guard hook is running, so it won't start the session: ${why}`, await stderr.settled()));
-    };
+  if (lock.proof) {
+    // The agent gets no work until it has shown that its lock holds.
+    const { that, prompt, evidence } = lock.proof;
     proving = true;
     let late: ReturnType<typeof setTimeout> | undefined;
     try {
       const tooLate = new Promise<never>((_, reject) => { late = setTimeout(() => reject(new Error(`the check didn't finish within ${span(startMs)}.`)), startMs); });
       // A command prompt keeps the instructions for the first real one. A model that called no tool gets one more try.
-      for (let n = 0; n < 2 && !triedTool; n++) await Promise.race([api.prompt(hook.prompt, undefined, { command: true }), tooLate]);
+      for (let n = 0; n < 2 && !triedTool; n++) await Promise.race([api.prompt(prompt, undefined, { command: true }), tooLate]);
+      proved(evidence(triedTool));
     } catch (e) {
       if (e instanceof UsageLimitError) { api.close(); throw e; }
-      throw await fail(e instanceof Error ? e.message : String(e));
+      notProved(e);
+      api.close();
+      throw startError(unproven(kind, that, messageOf(e)), await stderr.settled());
     } finally { clearTimeout(late); proving = false; }
-    let evidence: ReturnType<typeof hook.proof>;
-    try { evidence = hook.proof(); }
-    catch (e) { throw await fail(`the hook's record couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
-    if (!evidence) throw await fail(hook.wrote() ? "a write it should have refused went through." : triedTool ? "the agent called a tool and the hook left no record of refusing it." : "the agent called no tool, so there was nothing for the hook to refuse.");
-    log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence }, opts.task);
   }
   return api;
 }
@@ -902,8 +912,8 @@ export type OfferedOption = { id: string; category?: string; current?: string; v
 export type Probed = { options: OfferedOption[]; images: boolean; mcp?: { http: boolean; stdio: boolean }; /** The names of the slash commands the agent advertised, when it said. */ commands?: string[] };
 
 /** The v1 probe: `initialize`, then `session/new`, whose reply may carry config options. Only for agents whose registry entry says protocol 1. */
-async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
-  const { images, mcp } = await initialize(conn.agent as unknown as ClientConnection["agent"], true);
+async function probeV1(conn: ClientConnection1, cwd: string, kind: AgentKind): Promise<Probed> {
+  const { images, mcp } = await initialize(conn.agent as unknown as ClientConnection["agent"], kind);
   const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
   const options = (session.newSessionResponse.configOptions ?? []).filter((o) => o.type === "select" && o.id).map((o) => describeOption(o as never));
   session.dispose();
@@ -916,9 +926,14 @@ async function probeV1(conn: ClientConnection1, cwd: string): Promise<Probed> {
  * agent can't start, such as when it isn't logged in. commandsMs: how long to wait for an agent that lists no commands.
  */
 export async function probeAgent(kind: AgentKind, cwd: string, command?: string[], timeoutMs = 30_000, commandsMs = 2000): Promise<Probed> {
-  const proc = Bun.spawn(command ?? await agentCommand(kind, { cwd }), { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: headlessEnv() });
+  const adapter = command ?? await agentCommand(kind, { cwd });
+  // Some agents run a project's own code as they start, so a probe is locked too.
+  const lock = spec(kind).guard.lock?.() ?? {};
+  const spawn = () => Bun.spawn([...adapter, ...(lock.args ?? [])], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, env: { ...headlessEnv(), ...lock.env } });
+  let proc: ReturnType<typeof spawn>;
+  try { proc = spawn(); } catch (e) { lock.remove?.(); throw e; }
   running.add(proc);
-  void proc.exited.then(() => running.delete(proc));
+  void proc.exited.then(() => { running.delete(proc); lock.remove?.(); });
   const stderr = watchStderr(proc, { agent: kind, probe: true });
   const output = new WritableStream<Uint8Array>({ write(c) { proc.stdin.write(c); proc.stdin.flush(); } });
   const v1 = spec(kind).protocol === 1;
@@ -929,8 +944,8 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   try {
     return await Promise.race([
       (async () => {
-        if (v1) return probeV1(conn as unknown as ClientConnection1, cwd);
-        const { images, mcp } = await initialize(conn.agent, false);
+        if (v1) return probeV1(conn as unknown as ClientConnection1, cwd, kind);
+        const { images, mcp } = await initialize(conn.agent, kind);
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
         const options = (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
         // Commands come in the session/new reply, or in an update just after it.
@@ -950,7 +965,7 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
     ]);
   } catch (e) {
     conn.close(); proc.kill();
-    throw new Error(withStderr(e instanceof Error ? e.message : String(e), await stderr.settled()));
+    throw startError(e, await stderr.settled());
   } finally { clearTimeout(timer); conn.close(); proc.kill(); }
 }
 

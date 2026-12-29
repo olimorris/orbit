@@ -3,13 +3,14 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Guard } from "./guard.ts";
 
 /**
  * The guard for an agent that only a PreToolUse hook can hold (Antigravity, ADR 0040). It denies every tool but reading a
  * file and calling Orbit's own MCP server. The agent lets a tool through when its hook breaks, so Orbit also makes it
  * prove the hook runs, by having it try a write the hook must refuse.
  *
- * Run as a script, this file is the hook. Imported, it builds the hook's folder and reads its evidence.
+ * Run as a script, this file is the hook, on every tool call, so it imports little. Imported, it's Antigravity's guard.
  */
 
 /** The arguments the read tool is known to take (agy 1.6.3). A call with any other is denied. */
@@ -99,6 +100,40 @@ export function hookFolder(): HookFolder {
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
+
+/** Only a PreToolUse hook stops Antigravity's edit tool, and it can't hold a shell to owned paths (docs/findings.md, "Antigravity as a reviewer (T208)"). */
+export const antigravityGuard: Guard = {
+  covers: "reviewer",
+  keptBy: "Orbit's hook, which each session proves is running before it reviews",
+  limits: "Orbit's hook lets it read files and call Orbit's own tools, and gives it no edits and no shell.",
+  callsOrbit,
+  lock(session) {
+    if (!session) return {};
+    const hook = hookFolder();
+    return {
+      args: hook.args,
+      remove: hook.remove,
+      proof: {
+        that: "guard hook is running",
+        prompt: hook.prompt,
+        evidence(calledTool) {
+          let refusal: Evidence | undefined;
+          try { refusal = hook.proof(); }
+          catch (e) { throw new Error(`the hook's record couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
+          if (refusal) return refusal;
+          throw new Error(hook.wrote() ? "a write it should have refused went through."
+            : calledTool ? "the agent called a tool and the hook left no record of refusing it."
+            : "the agent called no tool, so there was nothing for the hook to refuse.");
+        },
+      },
+    };
+  },
+  // Listing the models needs a login and sends no prompt.
+  async login({ exec, repo }) {
+    const ok = await exec(["agy", "models"], repo).then((r) => r.ok, () => false);
+    return { ok, detail: ok ? "logged in" : "not logged in, or `agy models` can't reach Google", fix: "Run `agy` and log in, then check that `agy models` lists the models. Orbit never signs in for you." };
+  },
+};
 
 if (import.meta.main) {
   // No input in 20 seconds is a failure, which the shell around this turns into a deny.
