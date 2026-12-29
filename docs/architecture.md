@@ -178,7 +178,14 @@ An agent's **Guard** is one description in `src/guard/`, and all have the same s
 
 A failed proof is a `GuardError`. The process stops, and a review goes to its fallback. The log has `guard_proof` or `guard_unproven`.
 
-**Where this is heading.** One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today every role but the orchestrator is in it, on macOS, and so are the checks on a task's code. Every agent with a lock keeps it. The orchestrator and Linux aren't in it yet.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/sandbox.png">
+  <img src="images/sandbox-light.png" alt="Nested boxes. On your machine, Orbit runs outside any sandbox and starts each agent with a sandbox policy. A worker, a reviewer and a research agent each sit in their own sandbox, and so do Orbit's checks. The worker writes only its owned paths in your repo, and the others read the repo. The agents reach their model sites, and Orbit commits, pushes and merges to GitHub" width="800">
+</picture>
+
+**Where this is heading**, as the picture shows. One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today every role but the orchestrator is in it, on macOS, and so are the checks on a task's code. Every agent with a lock keeps it. The orchestrator and Linux aren't in it yet.
+
+The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it is for the dark one, or with `#light` for the light one, and screenshot it at 800 × 884, twice the scale.
 
 **The sandbox** goes around the lock, for every role but the orchestrator (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md) and [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md)). `isSandboxed` has the roles: `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
 

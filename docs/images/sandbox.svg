@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 884" width="800" height="884">
+<style>
+:root { --bg:#1e1f2e; --fg:#e9e9ea; --dim:#9a9ba6; --line:#666877; --fill:#282a3a;
+  --blue:#7aa6da; --cyan:#8abeb7; --magenta:#c397d8; --green:#b5bd68; --yellow:#f0c674; }
+#light:target ~ .page { --bg:#fafafa; --fg:#1f2024; --dim:#62636b; --line:#8b8c94; --fill:#eeeef1;
+  --blue:#3f74b5; --cyan:#2f8a80; --magenta:#9457b0; --green:#6f7d17; --yellow:#b5820f; }
+text { font-family: Menlo, "DejaVu Sans Mono", monospace; font-size:13px; fill:var(--fg); text-anchor:middle; }
+.title { font-size:22px; font-weight:bold; } .h { font-size:15px; font-weight:bold; } .b { font-weight:bold; }
+.dim { fill:var(--dim); font-size:12.5px; } .start { text-anchor:start; }
+rect { stroke-width:1.5; fill:none; stroke:var(--line); }
+.bg { fill:var(--bg); stroke:none; }
+.box { fill:var(--fill); stroke:var(--line); }
+.machine { stroke-width:2.5; }
+.orbit { stroke:var(--blue); stroke-width:3; }
+.group { stroke-dasharray:2 5; }
+.sandbox { stroke-width:2.5; stroke-dasharray:8 5; }
+.worker { stroke:var(--cyan); } .reviewer { stroke:var(--magenta); } .research { stroke:var(--blue); } .checks { stroke:var(--green); }
+.policy { fill:var(--fill); stroke:var(--yellow); stroke-width:2; }
+.gate { fill:var(--fill); stroke:var(--green); stroke-width:2; }
+.arrow { fill:none; stroke:var(--dim); stroke-width:1.8; }
+.head { fill:var(--dim); }
+</style>
+<!-- Dark as it is. Open sandbox.svg#light for the light one. -->
+<g id="light"/>
+<g class="page">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="bg" width="800" height="884"/>
+<rect class="box" x="32" y="16" width="200" height="44" rx="10"/>
+<text class="h" x="127" y="44">GitHub</text>
+<rect class="box" x="372" y="16" width="218" height="44" rx="10"/>
+<text class="h" x="481" y="44">the agents' model sites</text>
+<rect class="machine" x="12" y="112" width="776" height="756" rx="18"/>
+<text class="h" x="400" y="830">Your machine · macOS or Linux</text>
+<text class="dim" x="400" y="852">the operating system enforces each sandbox</text>
+<rect class="orbit" x="32" y="140" width="190" height="640" rx="10"/>
+<text class="title" x="127" y="172">Orbit</text>
+<text class="dim" x="127" y="192">no sandbox</text>
+<rect class="box" x="46" y="220" width="162" height="40" rx="8"/>
+<text class="" x="127" y="245">task + owned paths</text>
+<rect class="box" x="46" y="272" width="162" height="40" rx="8"/>
+<text class="" x="127" y="297">your config</text>
+<rect class="box" x="46" y="324" width="162" height="40" rx="8"/>
+<text class="" x="127" y="349">the agent's entry</text>
+<path class="arrow" d="M127 368 V404" marker-end="url(#head)"/>
+<rect class="policy" x="46" y="408" width="162" height="48" rx="8"/>
+<text class="b" x="127" y="437">sandbox policy</text>
+<rect class="gate" x="46" y="708" width="162" height="48" rx="8"/>
+<text class="b" x="127" y="737">merge gate</text>
+<rect class="group" x="390" y="140" width="184" height="450" rx="14"/>
+<text class="dim" x="482" y="166">one per session</text>
+<rect class="sandbox worker" x="402" y="180" width="160" height="124" rx="10"/>
+<text class="dim" x="482" y="204">sandbox</text>
+<rect class="box" x="414" y="218" width="136" height="72" rx="8"/>
+<text class="h" x="482" y="248">worker</text>
+<text class="dim" x="482" y="272">any ACP agent</text>
+<path class="arrow" d="M222 230 H400" marker-end="url(#head)"/>
+<path class="arrow" d="M402 272 H224" marker-end="url(#head)"/>
+<rect class="sandbox reviewer" x="402" y="314" width="160" height="124" rx="10"/>
+<text class="dim" x="482" y="338">sandbox</text>
+<rect class="box" x="414" y="352" width="136" height="72" rx="8"/>
+<text class="h" x="482" y="382">reviewer</text>
+<text class="dim" x="482" y="406">any ACP agent</text>
+<path class="arrow" d="M222 364 H400" marker-end="url(#head)"/>
+<path class="arrow" d="M402 406 H224" marker-end="url(#head)"/>
+<rect class="sandbox research" x="402" y="448" width="160" height="124" rx="10"/>
+<text class="dim" x="482" y="472">sandbox</text>
+<rect class="box" x="414" y="486" width="136" height="72" rx="8"/>
+<text class="h" x="482" y="516">research agent</text>
+<text class="dim" x="482" y="540">any ACP agent</text>
+<path class="arrow" d="M222 498 H400" marker-end="url(#head)"/>
+<path class="arrow" d="M402 540 H224" marker-end="url(#head)"/>
+<text class="" x="306" y="221">starts, with a policy</text>
+<text class="" x="306" y="291">hands in</text>
+<rect class="sandbox checks" x="402" y="680" width="160" height="100" rx="10"/>
+<text class="dim" x="482" y="704">sandbox</text>
+<rect class="box" x="414" y="718" width="136" height="48" rx="8"/>
+<text class="b" x="482" y="747">Orbit's checks</text>
+<path class="arrow" d="M222 732 H400" marker-end="url(#head)"/>
+<text class="" x="306" y="722">runs</text>
+<rect class="box" x="652" y="180" width="124" height="392" rx="10"/>
+<text class="h" x="714" y="424">your repo</text>
+<rect class="policy" x="662" y="212" width="104" height="60" rx="8"/>
+<text class="b" x="714" y="247">owned paths</text>
+<path class="arrow" d="M562 242 H660" marker-end="url(#head)"/>
+<text class="" x="613" y="232">writes</text>
+<path class="arrow" d="M562 376 H650" marker-end="url(#head)"/>
+<text class="" x="613" y="366">read-only</text>
+<path class="arrow" d="M562 510 H650" marker-end="url(#head)"/>
+<text class="" x="613" y="500">read-only</text>
+<rect class="box" x="652" y="680" width="124" height="100" rx="10"/>
+<text class="" x="714" y="726">your other</text>
+<text class="" x="714" y="746">files</text>
+<path class="arrow" d="M60 140 V62" marker-end="url(#head)"/>
+<text class="b start" x="72" y="92">commits, pushes, merges</text>
+<path class="arrow" d="M481 140 V62" marker-end="url(#head)"/>
+</g>
+</svg>
