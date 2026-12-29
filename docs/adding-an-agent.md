@@ -56,7 +56,7 @@ Add only what the agent needs:
 - `oldestVersion`: the oldest version the guard holds on, when an older one ignores it without saying so. The version comes from the `initialize` reply.
 - `callsOrbit`: spots a call to Orbit's own tools. See [Tool calls](#tool-calls).
 - `limits`: what the guard lets a reviewer do, for the message that refuses it another role.
-- `sandbox`: what a reviewer needs inside the sandbox. See [The sandbox](#the-sandbox).
+- `sandbox`: what the agent needs inside the sandbox. See [The sandbox](#the-sandbox).
 - `onlySandbox`: it has no lock, so it never starts without a working sandbox. Only `addedGuard` in `src/guard/added.ts` sets it.
 
 A proof that fails stops the process, and a review goes to its fallback at once.
@@ -65,9 +65,9 @@ Never write a guard from docs or `--help` alone. A guard counts only when a **li
 
 ## The sandbox
 
-On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)). Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+On macOS, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md) and [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md)) in every role it can have, apart from worker and orchestrator ([0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md)). Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
 
-- `sites`: the domains it reaches for its model and login. All others are refused.
+- `sites`: the domains it reaches for its model and login. A reviewer is refused all others. The other sandboxed roles also reach any site, or the ones the user listed.
 - `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
 - `weakerNetwork`: it finds no model, or TLS fails, without macOS's trust service. By `srt`'s own docs, this opens a way to leak data.
 - `localBinding`: it runs its own server on localhost. This opens every port there.
@@ -75,7 +75,7 @@ On macOS, a reviewer whose guard has `sandbox` data runs inside Anthropic's `srt
 - `folders` and `widenIn`: the folders a user opened, and where they'd open more. Only an added agent has them.
 - `settings`: goes in the session's `_meta`, such as turning the agent's own sandbox off. It needs `meta` in the registry entry.
 
-Find it with a live run, not from the docs. Start with only `sites`, and add one thing at a time until a review and a resume work. Then check:
+Find it with a live run, not from the docs. Start with only `sites`, and add one thing at a time until each role it can have works, and resumes. None of them can write to the repo, or read `.orbit/` outside the task's worktree. Then check:
 
 1. In a repo whose hooks, config and scripts try to write, nothing in the worktree or the main repo changes.
 2. After `orbit stop` and a new `orbit serve` in the middle of a review, it resumes the same session.

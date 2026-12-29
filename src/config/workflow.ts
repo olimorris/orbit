@@ -13,6 +13,7 @@ import type { Keys } from "../tui/keys.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
 import { oldNames, renamedLine, type Block } from "./renamed.ts";
 import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, type Level } from "./autonomy.ts";
+import { ALLOWED_SITES } from "./without-sandbox.ts";
 import { defaultOf, FILES, resolve, settingNames, settingProblems, type Layer, type SettingName } from "./settings.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
@@ -103,8 +104,10 @@ export type Settings = {
   keepAwake: boolean;
   /** Whether new work is held while the machine is short of memory or CPU, from the personal config only (ADR 0061). */
   holdNewWorkWhenMachineBusy: boolean;
-  /** The repos whose reviewers run outside the sandbox (ADR 0070), as the user wrote them. From the personal config only. */
+  /** The repos whose agents run outside the sandbox (ADR 0070), as the user wrote them. From the personal config only. */
   reposWithoutSandbox: string[];
+  /** The sites that spec, report and helper agents may reach inside the sandbox, besides their agent's own (ADR 0074). Unset is any site. From the personal config only. */
+  allowedSitesForSpecReportAndHelperAgents?: string[];
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
   skills?: SkillRule[];
   /** The skills that come with a model, from the top-level modelSkills: list (ADR 0051). Unset: none do. */
@@ -719,6 +722,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     keepAwake: get("keepAwake"),
     holdNewWorkWhenMachineBusy: get("holdNewWorkWhenMachineBusy"),
     reposWithoutSandbox: get("reposWithoutSandbox"),
+    allowedSitesForSpecReportAndHelperAgents: get(ALLOWED_SITES),
     ...(skills.length ? { skills } : {}),
     ...(modelRules.length ? { modelSkills: modelRules } : {}),
     ...(plugins.length ? { plugins } : {}),

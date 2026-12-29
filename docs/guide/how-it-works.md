@@ -36,9 +36,9 @@ What holds an agent depends on which one it is:
 | Claude | A hook refuses an edit outside the owned paths when Claude uses its edit tools. In a read-only role it refuses every edit. Shell commands are checked against a forbidden list | A script can write elsewhere on your machine, or push, without Orbit seeing it |
 | Codex | Codex's own sandbox mode, set by Orbit: `workspace-write` for a worker, `read-only` for any other role. There's no hook | Nothing holds a worker to its owned paths while it works. Parts of this [haven't been checked live](../findings.md#codex-acp) |
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
-| [One you added](agents.md#add-another-agent) | It can only review. The sandbox holds it and nothing else does, so it never starts without one. Commands it asks to run are checked against the forbidden list | Everything the sandbox [doesn't stop](#the-sandbox-around-reviewers) |
+| [One you added](agents.md#add-another-agent) | It can only review. The sandbox holds it and nothing else does, so it never starts without one. Commands it asks to run are checked against the forbidden list | Everything the sandbox [doesn't stop](#the-sandbox) |
 
-On a Mac, Claude and Antigravity reviewers have [a sandbox](#the-sandbox-around-reviewers) as well. On Linux, the table is all there is.
+On a Mac, Claude and Antigravity have [a sandbox](#the-sandbox) as well, in every role that only reads but the orchestrator. On Linux, the table is all there is.
 
 **The forbidden list** blocks git and GitHub commands that commit, push or merge. It also blocks obvious writes outside the worktree, such as an `rm` or a redirect. It's a best effort: Orbit reads the command line, not the scripts it runs.
 
@@ -53,26 +53,36 @@ On a Mac, Claude and Antigravity reviewers have [a sandbox](#the-sandbox-around-
 
 **MCP servers you add** aren't held to owned paths or to read-only access. Read [MCP servers](skills-and-tools.md#mcp-servers) before you add one.
 
-## The sandbox around reviewers
+## The sandbox
 
-On a Mac, Claude and Antigravity reviewers run inside a [sandbox that comes with Orbit](agents.md#sandbox-for-reviewers). It's on top of the guard, and it covers everything the reviewer starts, such as a hook or a script in the repo. No other role has it, and nothing has it on Linux.
+On a Mac, some agents run inside a [sandbox that comes with Orbit](agents.md#sandbox). It's on top of the guard, and it covers everything the agent starts, such as a hook or a script in the repo.
 
-On Linux, [`orbit sandbox setup`](commands.md#sandbox) installs what the sandbox needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on. Claude and Antigravity have their guard alone there, and an agent you added doesn't start, until a real agent has been tested in it.
+| Role | In the sandbox |
+| --- | --- |
+| Spec, research and design agents, and helpers | Claude |
+| Reviewers | Claude, Antigravity and any agent you added |
+| Workers and the orchestrator | None |
+
+Codex has its own sandbox mode instead, in every role.
+
+On Linux nothing is in the sandbox, until a real agent has been tested in it. [`orbit sandbox setup`](commands.md#sandbox) installs what it needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on.
 
 If it can't run, or you've turned it off for the repo, Claude and Antigravity have their guard alone. An agent you added doesn't start.
 
-An agent you added always runs inside it, with the sites and folders you opened.
-
-**It stops a reviewer:**
+**It stops the agent:**
 
 - changing anything in the repo or its worktree
 - writing anywhere else, except a temp folder of its own and where its session is saved. An agent you added can write in its `writableFolders` instead, but never in the repo, `.orbit/` or `~/.config/orbit`
-- reading `.orbit/`, apart from the task's worktree
-- reaching any site but its model's and its login's, or an added agent's `allowedSites`
+- in Claude's case, changing a chat that was already saved when it started
+- reading `.orbit/`, apart from its task's worktree
+- connecting to a server on your own machine other than Orbit's, apart from the last two cases below
+- as a reviewer, reaching any site but its model's and its login's, or an added agent's `allowedSites`
 
-**It doesn't stop a reviewer:**
+**It doesn't stop the agent:**
 
 - reading the rest of your disk, and sending what it finds to a site it's allowed
+- as a spec, research or design agent or a helper, reaching any site. A script it sets off can send what it can read anywhere, and can use your GitHub login if it can read it. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
+- in those same roles, reaching other machines on your network
 - reading and adding to the repo's knowledge notes, through Orbit's port
 - in Antigravity's case, reaching every port on your machine, such as a local database, and changing its other saved conversations
 - in an added agent's case, reaching those ports with `allowLocalPorts`, and changing settings or code in a folder you opened, which can run later with no sandbox

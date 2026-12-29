@@ -52,18 +52,41 @@ stages:
 - It can't be limited to a list of skills. A [`skills`](skills-and-tools.md#skills) entry that reaches reviewers stops it starting.
 - Each time its session starts, Orbit asks it to try a write, which its guard must block. This takes one short prompt. If the guard doesn't block it, the session doesn't start. The review goes to the `fallback`, or the task blocks when there's none.
 
-## Sandbox for reviewers
+## Sandbox
 
-On a Mac, Claude and Antigravity reviewers run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime). macOS itself then stops a reviewer, and any script in the repo it sets off, from changing your files. [How it works](how-it-works.md#the-sandbox-around-reviewers) says what it stops.
+On a Mac, these run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime):
+
+- Claude as a spec, research or design agent, a helper or a reviewer
+- Antigravity as a reviewer
+- [an agent you added](#add-another-agent)
+
+macOS itself then stops the agent, and any script in the repo it sets off, from changing your files. [How it works](how-it-works.md#the-sandbox) says what it stops.
 
 It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
-- **Codex reviewers** aren't in it. They have Codex's own sandbox mode.
-- **On Linux** no reviewer is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put reviewers in it.
+- **Workers and the orchestrator** aren't in it.
+- **Codex** isn't in it. It has its own sandbox mode.
+- **On Linux** nothing is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put agents in it.
 
-To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why. On Linux it says whether the machine is ready.
+To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why, and names the roles it covers. On Linux it says whether the machine is ready.
 
-If it can't run, Claude and Antigravity carry on with their own guard, and [an agent you added](#add-another-agent) doesn't start. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
+If it can't run, Claude and Antigravity carry on with their own guard, and an agent you added doesn't start. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
+
+### Limit the sites agents can reach
+
+Spec, research, design and helper agents can open any web page and read GitHub issues, as they could before the sandbox. So can any script they set off. To limit them, list the sites in your personal `config.json`, then run `/reload`:
+
+```json
+{ "allowedSitesForSpecReportAndHelperAgents": ["docs.example.com", "*.python.org"] }
+```
+
+- `*.python.org` is every site under `python.org`, and not `python.org` itself. A bare `*` isn't allowed.
+- An empty list allows only the sites the agent itself needs. Claude can still search the web, because Anthropic runs the search.
+- **`gh` doesn't work** once there's a list, even with `api.github.com` on it. It needs macOS's certificate check, which would open a way round the list.
+- **Some pages may fail to load** once there's a list, even from a site on it. The sandbox can cut off the end of a page.
+- "Report" covers research, design and any other stage of [kind `report`](lifecycles.md#your-own-lifecycle).
+
+The list doesn't change reviewers. They reach only the sites their agent needs, because they read code that nobody has checked yet.
 
 ### Turn it off for a repo
 
@@ -73,19 +96,22 @@ If it breaks something in one repo, list that repo in your personal `config.json
 { "reposWithoutSandbox": ["~/Code/legacy-app"] }
 ```
 
-Claude and Antigravity reviewers there have only their own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none. A repo's own files can't turn it off.
+This covers every role that's sandboxed: spec, research and design agents, helpers and reviewers. Each then has only its agent's own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none. A repo's own files can't turn it off.
 
 ### What may not work inside it
 
-- **Your own MCP servers.** One you gave to reviewers runs under the same rules, so it can't write files or reach its own sites.
-- **Other ways to log in.** Only the sites a normal login uses are open. One that goes through a company gateway or a cloud provider may fail.
-- **Screenshots.** A reviewer can't open the ones a worker handed in, because they're kept in `.orbit/`.
+- **Your own MCP servers.** One you gave to a sandboxed role runs under the same rules, so it can't write files. A reviewer's can't reach its own sites either.
+- **Other ways to log in.** A reviewer reaches only the sites a normal login uses. One that goes through a company gateway or a cloud provider may fail. The same goes for the other roles once you limit their sites.
+- **Files in `.orbit/`.** A spec agent or helper can't open anything there, such as Orbit's log or another task's files. The other roles can open only their task's worktree. So a reviewer can't see the screenshots a worker handed in.
+- **Commands that write to the repo,** such as a build or a test that saves files beside the code.
+- **Servers on your own machine,** such as a dev server on `localhost`.
+- **Resuming a spec session in a repo with about 1,000 saved Claude chats.** The sandbox can't protect that many, so Orbit doesn't let it save its own. If Orbit restarts before you approve the spec, a new session takes over without the earlier conversation.
 
-A reviewer that fails inside the sandbox isn't tried again outside it. It counts as a [failed review](#review-fallback), and the error says it was in the sandbox.
+A session that fails inside the sandbox isn't tried again outside it, and the error says it was in the sandbox. For a reviewer it counts as a [failed review](#review-fallback).
 
 ## Add another agent
 
-Any agent that speaks [ACP](https://agentclientprotocol.com) can review, once you add it to your personal config. It can't have any other role. Orbit doesn't know how to hold it, so it runs only [inside the sandbox](#sandbox-for-reviewers). That comes with Orbit, and works on a Mac.
+Any agent that speaks [ACP](https://agentclientprotocol.com) can review, once you add it to your personal config. It can't have any other role. Orbit doesn't know how to hold it, so it runs only [inside the sandbox](#sandbox). That comes with Orbit, and works on a Mac.
 
 This adds [OpenCode](https://opencode.ai), using a Claude model from Anthropic:
 
@@ -151,7 +177,7 @@ Start with the site its model is on, and no folders. Run `orbit doctor --all`, a
 
 ### What it can read
 
-It can read most of your disk, as Claude and Antigravity can in the sandbox. That includes your keys and other projects. The one place it can't read is the repo's `.orbit/`, apart from the task's worktree. It could send what it reads to a site you allowed, so add only an agent and sites you trust. [How it works](how-it-works.md#the-sandbox-around-reviewers) says what else gets past.
+It can read most of your disk, as Claude and Antigravity can in the sandbox. That includes your keys and other projects. The one place it can't read is the repo's `.orbit/`, apart from the task's worktree. It could send what it reads to a site you allowed, so add only an agent and sites you trust. [How it works](how-it-works.md#the-sandbox) says what else gets past.
 
 ## Review fallback
 

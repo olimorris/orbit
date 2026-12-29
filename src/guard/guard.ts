@@ -57,8 +57,8 @@ export type Lock = {
 };
 
 /**
- * What an agent needs inside the sandbox, found by a live run. Everything else is refused, so list only what a review or a
- * resume fails without.
+ * What an agent needs inside the sandbox, found by a live run. Everything else is refused, so list only what the
+ * agent's work or a resume fails without.
  */
 export type SandboxNeeds = {
   /** The sites it reaches: its model and its login. */

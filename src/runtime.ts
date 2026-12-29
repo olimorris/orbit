@@ -3,11 +3,12 @@ import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/dem
 import { killAgents, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
 import { withDefinition, type AgentKind } from "./acp/agents.ts";
 import { sandboxLine } from "./acp/capability.ts";
-import { reviewerAgents, rolesOf } from "./commands/doctor.ts";
+import { rolesOf, sandboxedRoles } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { checkConfig, loadAddedAgents, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { isListed } from "./config/without-sandbox.ts";
+import { isSandboxed } from "./guard/sandbox.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { readFileSync } from "node:fs";
@@ -289,7 +290,8 @@ export async function startRuntime(opts: {
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
   // Read once, so a change counts after a reload. The session can be in the supervisor, which reads no settings.
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
-  const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...(o.role === "review" ? { withoutSandbox } : {}), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
+  const allowedSites = settings.allowedSitesForSpecReportAndHelperAgents ?? "any";
+  const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...(isSandboxed(o.role) ? { withoutSandbox, ...(o.role === "review" ? {} : { allowedSites }) } : {}), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
   let reloadWanted = false;
@@ -359,7 +361,7 @@ export async function startRuntime(opts: {
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
   if (reloaded) log("engine", "reloaded");
   // Once for each start. In the background, because the check runs srt. Where the user can do nothing about it, only doctor says so.
-  else if (!opts.demo) void sandboxLine(reviewerAgents(rolesOf(workflow, settings)), withoutSandbox)
+  else if (!opts.demo) void sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any")
     .then((s) => { if (s?.ok === "warn") note(`Sandbox ${s.detail}. ${s.fix}`, "bad"); })
     .catch((e) => logError("engine", "check_sandbox", e));
   if (!opts.demo && !host) void engine.resume();

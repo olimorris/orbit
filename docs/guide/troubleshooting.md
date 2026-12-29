@@ -98,9 +98,9 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 ## The sandbox is off
 
-> Sandbox off · srt's files are missing. Claude reviewers still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
+> Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
-**Why.** The [sandbox around reviewers](agents.md#sandbox-for-reviewers) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that a reviewer sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
+**Why.** The [sandbox](agents.md#sandbox) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that one of those agents sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
 **What to do.** It depends on what the message names:
 
@@ -114,7 +114,9 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `srt didn't run a write it should allow` | If Orbit is itself inside a sandbox, start it outside: one can't run inside another. Otherwise reinstall Orbit |
 | `srt let through a write it should refuse`, or `srt couldn't be checked` | Reinstall Orbit. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) |
 
-Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next review is then in the sandbox, with no restart, unless the fix changed your PATH.
+Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next session is then in the sandbox, with no restart, unless the fix changed your PATH.
+
+If the message says `on`, but that no session can open other sites or GitHub, the sandbox still holds every write. Only the part that opens the web is broken. Reinstall Orbit.
 
 To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo).
 
@@ -122,7 +124,7 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 
 > The sandbox doesn't work on this machine: srt didn't run a write it should allow: the system refused it a user namespace.
 
-**Why.** Something on this Linux machine still stops the sandbox. Your reviews aren't affected: on Linux, reviewers run outside it for now. Setup hasn't been run on a real Linux machine yet, so there may be causes that aren't listed here.
+**Why.** Something on this Linux machine still stops the sandbox. Your tasks aren't affected: on Linux, every agent runs outside it for now. Setup hasn't been run on a real Linux machine yet, so there may be causes that aren't listed here.
 
 **What to do.** It depends on what setup says:
 
@@ -193,6 +195,7 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 | `workers.maxAcrossReposWhenQuiet` | No extra tasks |
 | `holdNewWorkWhenMachineBusy` | Off |
 | `reposWithoutSandbox` | The folders that are written in full. The sandbox stays on everywhere else |
+| `allowedSitesForSpecReportAndHelperAgents` | The entries that are host names. With none, those agents reach only their own sites |
 
 ## A setting has a new name
 
