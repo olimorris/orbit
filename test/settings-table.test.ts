@@ -92,11 +92,12 @@ test("a bad allowedSitesForSpecReportAndHelperAgents never opens more than it na
   expect((await report({}))[name]).toBe("any | the default");
 });
 
-test("unset and null add no warning for any setting, and neither does a personal-only one in the repo's file", async () => {
+test("unset and null add no warning for any setting but workers.maxAcrossRepos, and neither does a personal-only one in the repo's file", async () => {
   expect(await skipped({})).toEqual([]);
   for (const name of settingNames) {
     const { files } = SETTINGS[name] as Setting<unknown>;
-    for (const layer of files) expect(await skipped({ [layer]: only(name, null) }), name).toEqual([]);
+    const says = name === "workers.maxAcrossRepos" ? [`${FILES.mine}: workers.maxAcrossRepos is null. It must be a whole number above 0, so it's skipped.`] : [];
+    for (const layer of files) expect(await skipped({ [layer]: only(name, null) }), name).toEqual(says);
     if (!files.includes("team")) expect(await skipped({ team: only(name, { bad: 1 }) }), name).toEqual([]);
   }
 });
@@ -107,6 +108,21 @@ test("a bad personal value hands over to the repo's for some settings, and stops
     expect((await report(both(name, {}, good)))[label(name)], name).toBe(`${shown} | .orbit/config.json`);
   for (const [name, good, row] of [["workers.max", 5, "3 | the default"], ["orchestrator.pickSkillsForTasks", true, "off | the default"], ["orchestrator.useAgentsOwnMcpServers", true, "off | the default"], ["orchestrator.foundIssues", "task", "roadmap | used for a bad value"], ["orchestrator.reviewNits", "task", "roadmap | used for a bad value"]] as const)
     expect((await report(both(name, {}, good)))[name], name).toBe(row);
+});
+
+test("a null workers.maxAcrossRepos still counts as unset", async () => {
+  expect(await on({ mine: only("workers.maxAcrossRepos", null) }, settings((s) => s.workers.maxAcrossRepos))).toBeUndefined();
+});
+
+test("a bad workers.max in the repo's file names the number Orbit uses", async () => {
+  const says = (file: string, so: string) => `${file}: workers.max is "four". It must be a whole number of 1 or more, so ${so}.`;
+  const max = (team: unknown, mine: unknown) => ({ team: only("workers.max", team), mine: only("workers.max", mine) });
+  expect(await skipped(max("four", 5))).toEqual([says(FILES.team, `the 5 in ${FILES.mine} applies`)]);
+  expect(await on(max("four", 5), settings((s) => s.workers.max))).toBe(5);
+  expect(await skipped(max("four", null))).toEqual([says(FILES.team, "the default 3 applies")]);
+  expect((await skipped(max("four", "four"))).sort()).toEqual([says(FILES.team, "the default 3 applies"), says(FILES.mine, "the default 3 applies")].sort());
+  // A bad personal value stops there, so the repo's good one isn't used.
+  expect(await skipped(max(5, "four"))).toEqual([says(FILES.mine, "the default 3 applies")]);
 });
 
 test("a bad foundIssues or reviewNits is roadmap at every level, and an unset one is the level's", async () => {

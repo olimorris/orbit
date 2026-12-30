@@ -19,8 +19,8 @@ export type Layers = Partial<Record<Layer, unknown>>;
 /** What a default can come from, besides the table itself. No level is balanced. */
 export type Given = { level?: Level; editor?: string };
 
-/** name: the setting's full name. used: the value a bad one gives. decides: whether this bad value picks what Orbit uses, which it doesn't when another file's value wins. */
-type At = { name: string; used: unknown; decides: boolean };
+/** name: the setting's full name. used: the value a bad one gives. decides: whether this bad value picks what Orbit uses, which it doesn't when another file's value wins. instead: that other file's value. */
+type At = { name: string; used: unknown; decides: boolean; instead?: { value: unknown; from: Layer } };
 /** A written value as Orbit reads it. No value means it's bad as a whole. problems: one plain line each. */
 type Read<T> = { value?: T; problems: string[] };
 
@@ -33,8 +33,10 @@ export type Setting<T> = {
   defaultFrom?: "level" | "$EDITOR";
   /** What a bad value gives. Unset, it's as if the file didn't set it. Set, no other file is read: it's the default, or this value. */
   ifBad?: "default" | { value: T };
-  /** null counts as a bad value, though it's never reported. Unset, null is as good as not written. */
+  /** null counts as a bad value, though it isn't reported. Unset, null is as good as not written. */
   nullIsBad?: true;
+  /** null is reported as a bad value is, though it still counts as not written. */
+  reportNull?: true;
   /** now: Orbit reads it again as it runs. reload: after /reload or a restart. */
   changeCounts: "now" | "reload";
   /** How `orbit config` shows the value, when the plain way doesn't say enough. */
@@ -54,6 +56,8 @@ type So = (at: At) => string;
 const skipped: So = () => "it's skipped";
 const off: So = () => "it's off";
 const defaultApplies: So = ({ used }) => `the default ${JSON.stringify(used)} applies`;
+/** As defaultApplies, unless another file's value wins. */
+const winnerApplies: So = (at) => (at.instead ? `the ${JSON.stringify(at.instead.value)} in ${FILES[at.instead.from]} applies` : defaultApplies(at));
 
 /** Reads a value with `parse`, which gives undefined for a bad one. The problem shows the value and says what it must be. */
 const mustBe = <T>(parse: (raw: unknown) => T | undefined, what: string, so: So) => (raw: unknown, at: At): Read<T> => {
@@ -139,9 +143,9 @@ export const SETTINGS = {
   "orchestrator.pickSkillsForTasks": setting({ files: EITHER, read: orElse(onOff, "true or false", off), default: () => false, ifBad: "default", nullIsBad: true, changeCounts: "reload" }),
   "orchestrator.useAgentsOwnMcpServers": setting({ files: EITHER, read: orElse(onOff, "true or false", off), default: () => false, ifBad: "default", nullIsBad: true, changeCounts: "reload" }),
   "orchestrator.editableFolders": setting<string[]>({ files: PERSONAL, read: folders("Orbit can write in no folder outside the repo"), default: () => [], changeCounts: "now" }),
-  "workers.max": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number of 1 or more", defaultApplies), default: () => 3, ifBad: "default", changeCounts: "reload" }),
+  "workers.max": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number of 1 or more", winnerApplies), default: () => 3, ifBad: "default", changeCounts: "reload" }),
   "workers.startOverlappingTasks": setting({ files: EITHER, read: mustBe(onOff, "true or false", skipped), default: () => true, changeCounts: "reload" }),
-  "workers.maxAcrossRepos": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, changeCounts: "reload", show: (v) => String(v ?? "no limit") }),
+  "workers.maxAcrossRepos": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, reportNull: true, changeCounts: "reload", show: (v) => String(v ?? "no limit") }),
   "workers.maxAcrossReposWhenQuiet": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, changeCounts: "reload", show: (v) => String(v ?? "off") }),
   "holdNewWorkWhenMachineBusy": setting({ files: PERSONAL, read: mustBe(onOff, "true or false", off), default: () => false, changeCounts: "reload" }),
   "reposWithoutSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
@@ -209,12 +213,14 @@ export function resolve<N extends SettingName>(name: N, layers: Layers, given: G
   return byDefault;
 }
 
-/** What's wrong with a setting in one file, each as one plain line. Unset, null and a file that can't set it are fine. */
+/** What's wrong with a setting in one file, each as one plain line. Unset and a file that can't set it are fine, and so is null unless the setting reports it. */
 export function settingProblems(name: SettingName, layer: Layer, layers: Layers, given: Given = {}): string[] {
   const s = entry(name);
   const raw = written(layers[layer], name);
-  if (!s.files.includes(layer) || raw === undefined || raw === null) return [];
-  return s.read(raw, { name, used: badValue(name, given), decides: resolve(name, layers, given).stoppedBy === layer }).problems;
+  if (!s.files.includes(layer) || raw === undefined || (raw === null && !s.reportNull)) return [];
+  const { value, from, stoppedBy } = resolve(name, layers, given);
+  const instead = s.files.find((l) => l === from && l !== layer);
+  return s.read(raw, { name, used: badValue(name, given), decides: stoppedBy === layer, ...(instead ? { instead: { value, from: instead } } : {}) }).problems;
 }
 
 /** The settings that count as soon as a file changes, of those the file may set. */

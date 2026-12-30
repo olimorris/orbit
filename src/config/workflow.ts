@@ -848,6 +848,8 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   renamed(file, "merge", y.merge);
   const small = y.stages?.spec?.useBriefForSmallTasks;
   if (small !== undefined && small !== null && typeof small !== "boolean") found.lifecycle.push({ file, message: `${file}: stage "spec": useBriefForSmallTasks must be true or false.` });
+  const advance = y.stages?.spec?.advance;
+  if (advance !== undefined && advance !== null && !["auto", "approve", "delegate"].includes(advance)) found.lifecycle.push({ file, message: `${file}: stage "spec": advance must be auto, approve or delegate.` });
   named(file, "spec", y.stages?.spec?.agent);
   named(file, "research", build?.research?.agent);
   named(file, "design", build?.design?.agent);
