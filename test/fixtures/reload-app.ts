@@ -2,6 +2,9 @@
 // terminal. Run as a process of its own: bun reload-app.ts <repo>. While the repo has a file named broken, a new child
 // fails to start. While it has one named slow, a new child takes a second longer. restart has it ask for a full restart, and
 // old has it start as it would under a supervisor from before this one could look after a screen.
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionOptions } from "../../src/acp/session.ts";
 import { supervise } from "../../src/supervisor/main.ts";
@@ -29,10 +32,21 @@ const child = [
   'if [ -e broken ]; then echo "SyntaxError: the new code is broken" >&2; exit 1; fi',
   'exec "$0" "$@"',
 ].join("; ");
+// Git finds no repo where Orbit's own source is, as in an npm install. In a clone that's behind origin, as CI's is, Orbit
+// would say so in the chat at any moment, and it would fetch over the network to find out.
+const bin = mkdtempSync(join(tmpdir(), "rg-"));
+writeFileSync(join(bin, "git"), `#!/bin/sh
+[ "$(pwd -P)" = "$ORBIT_TEST_SOURCE" ] && { echo "fatal: not a git repository" >&2; exit 128; }
+exec "$ORBIT_TEST_GIT" "$@"
+`, { mode: 0o755 });
+const env = {
+  HOME: repo, PATH: `${bin}:${process.env.PATH}`, ORBIT_TEST_GIT: Bun.which("git")!,
+  ORBIT_TEST_SOURCE: realpathSync(file("../..")),
+};
 // As src/cli.ts does: the agent sessions' own handler would exit before the supervisor's.
 for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
 const code = await supervise({
-  repo, args: [], start: start as never, tty: true, env: { HOME: repo },
+  repo, args: [], start: start as never, tty: true, env,
   command: ["sh", "-c", child, process.execPath, "--preload", file("../no-npm.ts"), file("../../src/cli.ts")],
 });
 console.log(`\nSUPERVISOR EXIT ${code}`);
