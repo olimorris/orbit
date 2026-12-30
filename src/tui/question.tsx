@@ -30,12 +30,25 @@ export function askedOf(text: string): Asked | undefined {
   const all = text.split("\n");
   const line = all.find((l, i) => !lines.has(i) && /recommend/i.test(l));
   const letters = rows.map(([k]) => k);
-  const hit = line && [...line.matchAll(/(?<![\w'-])\(?([a-z])(?:\)|:)?(?![\w'-])/g)].map((x) => x[1]!).find((k) => letters.includes(k));
-  return { rows, recommended: hit, body: all.filter((_, i) => !lines.has(i)).join("\n").trim() };
+  const hit =
+    line &&
+    [...line.matchAll(/(?<![\w'-])\(?([a-z])(?:\)|:)?(?![\w'-])/g)].map((x) => x[1]!).find((k) => letters.includes(k));
+  return {
+    rows,
+    recommended: hit,
+    body: all
+      .filter((_, i) => !lines.has(i))
+      .join("\n")
+      .trim(),
+  };
 }
 
 /** The row the picker starts on: the recommended option, else the first. */
-export const startRow = (a: Asked) => Math.max(0, a.rows.findIndex(([k]) => k === a.recommended));
+export const startRow = (a: Asked) =>
+  Math.max(
+    0,
+    a.rows.findIndex(([k]) => k === a.recommended),
+  );
 
 /** The letter of the row at `at`. Undefined past z. */
 const letterAt = (at: number) => (at < 26 ? String.fromCharCode(97 + at) : undefined);
@@ -51,7 +64,10 @@ function chunks(text: string, width: number): string[] {
   const out: string[] = [];
   let line = "";
   for (const ch of text) {
-    if (line && Bun.stringWidth(line + ch) > width) { out.push(line); line = ""; }
+    if (line && Bun.stringWidth(line + ch) > width) {
+      out.push(line);
+      line = "";
+    }
     line += ch;
   }
   out.push(line);
@@ -59,7 +75,12 @@ function chunks(text: string, width: number): string[] {
 }
 
 /** The picker's rows as lines that fit `width`: an option's text wraps under itself, with its marker on the first line only. dismiss: it ends with the Dismiss question row. */
-export function pickLines(a: Pick<Asked, "rows" | "recommended">, view: PickView, width: number, dismiss = false): PickLine[] {
+export function pickLines(
+  a: Pick<Asked, "rows" | "recommended">,
+  view: PickView,
+  width: number,
+  dismiss = false,
+): PickLine[] {
   const out: PickLine[] = [];
   const room = Math.max(1, width - MARK - LETTER);
   a.rows.forEach(([letter, text], i) => {
@@ -74,11 +95,21 @@ export function pickLines(a: Pick<Asked, "rows" | "recommended">, view: PickView
     }
   });
   const on = view.live && view.at === a.rows.length;
-  const leadAt = (at: number) => { const letter = letterAt(at); return letter ? letter + ") " : "   "; };
+  const leadAt = (at: number) => {
+    const letter = letterAt(at);
+    return letter ? letter + ") " : "   ";
+  };
   const lead = leadAt(a.rows.length);
   if (on) {
     const lines = chunks(view.own, room - 1);
-    lines.forEach((l, j) => out.push({ mark: j ? "  " : "› ", text: (j ? "   " : lead) + l + (j === lines.length - 1 ? "▏" : ""), tail: !view.own && j === 0 ? OWN : undefined, on }));
+    lines.forEach((l, j) =>
+      out.push({
+        mark: j ? "  " : "› ",
+        text: (j ? "   " : lead) + l + (j === lines.length - 1 ? "▏" : ""),
+        tail: !view.own && j === 0 ? OWN : undefined,
+        on,
+      }),
+    );
   } else out.push({ mark: "  ", text: lead + OWN, on });
   if (dismiss) {
     const at = a.rows.length + 1;

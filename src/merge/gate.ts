@@ -32,7 +32,14 @@ export type MergeConfig = {
   problem?: string;
 };
 
-export const defaultMerge: MergeConfig = { maxRisk: "none", protect: [], cooldown: 0, withoutChecks: false, withoutReview: false, checkRetries: 1 };
+export const defaultMerge: MergeConfig = {
+  maxRisk: "none",
+  protect: [],
+  cooldown: 0,
+  withoutChecks: false,
+  withoutReview: false,
+  checkRetries: 1,
+};
 
 /**
  * Reads the `merge:` block. A key left unset is filled from base, the autonomy level's policy. A bad value turns merging
@@ -44,12 +51,15 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
   if (typeof raw !== "object" || Array.isArray(raw)) return bad("merge: must be a block of settings");
   const m = raw as Record<string, unknown>;
   // A maxRisk written empty is "none", never the level's.
-  const maxRisk = m.maxRisk === undefined ? base.maxRisk : m.maxRisk ?? "none";
-  if (maxRisk !== "none" && !RISKS.includes(maxRisk as Risk)) return bad(`merge.maxRisk must be none, low, medium or high, not ${JSON.stringify(maxRisk)}`);
+  const maxRisk = m.maxRisk === undefined ? base.maxRisk : (m.maxRisk ?? "none");
+  if (maxRisk !== "none" && !RISKS.includes(maxRisk as Risk))
+    return bad(`merge.maxRisk must be none, low, medium or high, not ${JSON.stringify(maxRisk)}`);
   const count = (key: string, min: number): number | undefined | Error => {
     const v = m[key];
     if (v === undefined) return undefined;
-    return typeof v === "number" && Number.isInteger(v) && v >= min ? v : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
+    return typeof v === "number" && Number.isInteger(v) && v >= min
+      ? v
+      : new Error(`merge.${key} must be a whole number${min ? " above 0" : ", 0 or more"}`);
   };
   /** A size limit: the level's when unset, and undefined, which is no limit, when written as none. */
   const limit = (key: "maxLines" | "maxFiles"): number | undefined | Error => {
@@ -58,19 +68,26 @@ export function parseMerge(raw: unknown, base: MergeConfig = defaultMerge): Merg
     const n = count(key, 1);
     return n instanceof Error ? new Error(`${n.message}, or none for no limit`) : n;
   };
-  const maxLines = limit("maxLines"), maxFiles = limit("maxFiles"), checkRetries = count("checkRetries", 0);
+  const maxLines = limit("maxLines"),
+    maxFiles = limit("maxFiles"),
+    checkRetries = count("checkRetries", 0);
   const cooldown = m.cooldownMinutes === undefined ? base.cooldown : m.cooldownMinutes;
   for (const v of [maxLines, maxFiles, checkRetries]) if (v instanceof Error) return bad(v.message);
-  if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0) return bad("merge.cooldownMinutes must be a number of minutes, 0 or more");
+  if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0)
+    return bad("merge.cooldownMinutes must be a number of minutes, 0 or more");
   const list = (key: string): string[] | undefined | Error => {
     const v = m[key];
     if (v === undefined) return undefined;
-    return Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : new Error(`merge.${key} must be a list of text`);
+    return Array.isArray(v) && v.every((x) => typeof x === "string")
+      ? (v as string[])
+      : new Error(`merge.${key} must be a list of text`);
   };
-  if (m.withoutReview !== undefined && typeof m.withoutReview !== "boolean") return bad("merge.withoutReview must be true or false");
+  if (m.withoutReview !== undefined && typeof m.withoutReview !== "boolean")
+    return bad("merge.withoutReview must be true or false");
   const reviewBot = m.reviewBot === undefined ? undefined : parseReviewBot(m.reviewBot);
   if (typeof reviewBot === "string") return bad(reviewBot);
-  const protect = list("protect"), required = list("requiredChecks");
+  const protect = list("protect"),
+    required = list("requiredChecks");
   for (const v of [protect, required]) if (v instanceof Error) return bad(v.message);
   return {
     ...base,
@@ -91,12 +108,14 @@ export const BOT_ROUNDS = 3;
 
 /** The reviewBot block, or what's wrong with it. */
 function parseReviewBot(raw: unknown): ReviewBot | string {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "merge.reviewBot must be a block with check and login";
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return "merge.reviewBot must be a block with check and login";
   const { check, login, rounds = BOT_ROUNDS } = raw as Record<string, unknown>;
   const text = (v: unknown): v is string => typeof v === "string" && !!v.trim();
   if (!text(check)) return "merge.reviewBot.check must be the name of the bot's check";
   if (!text(login)) return "merge.reviewBot.login must be the bot's GitHub login";
-  if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1) return "merge.reviewBot.rounds must be a whole number above 0";
+  if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1)
+    return "merge.reviewBot.rounds must be a whole number above 0";
   return { check: check.trim(), login: login.trim(), rounds };
 }
 
@@ -166,7 +185,8 @@ export type GateInput = {
 const above = (risk: Risk | undefined, max: Risk) => RISKS.indexOf(risk ?? "medium") > RISKS.indexOf(max);
 
 /** Whether a changed file matches a protect glob. */
-export const isProtected = (file: string, globs: string[]) => globs.some((g) => new Bun.Glob(g).match(file) || new Bun.Glob(g.replace(/\/+$/, "") + "/**").match(file));
+export const isProtected = (file: string, globs: string[]) =>
+  globs.some((g) => new Bun.Glob(g).match(file) || new Bun.Glob(g.replace(/\/+$/, "") + "/**").match(file));
 
 /** Every rule a PR breaks, so the hold names each one. Anything Orbit can't tell holds the PR. */
 export function mergeGate(i: GateInput): Gate {
@@ -178,7 +198,8 @@ export function mergeGate(i: GateInput): Gate {
 }
 
 /** Whether the PR is held for want of a reviewer's verdict. merge.withoutReview excuses a lifecycle with no review stage. */
-export const needsReview = (merge: MergeConfig, reviewed: boolean, hasReviewStage = true) => !reviewed && !(merge.withoutReview && !hasReviewStage);
+export const needsReview = (merge: MergeConfig, reviewed: boolean, hasReviewStage = true) =>
+  !reviewed && !(merge.withoutReview && !hasReviewStage);
 
 function configReasons({ merge, risk, overruled, reviewed, hasReviewStage, halted }: GateInput): Reason[] {
   return [
@@ -187,14 +208,19 @@ function configReasons({ merge, risk, overruled, reviewed, hasReviewStage, halte
     ...(merge.maxRisk === "none" ? [{ why: "user-merges" as const }] : []),
     ...(overruled ? [{ why: "overruled" as const, note: overruled }] : []),
     ...(needsReview(merge, reviewed, hasReviewStage) ? [{ why: "no-review" as const }] : []),
-    ...(merge.maxRisk !== "none" && above(risk, merge.maxRisk) ? [{ why: "max-risk" as const, risk: risk ?? "medium", max: merge.maxRisk }] : []),
+    ...(merge.maxRisk !== "none" && above(risk, merge.maxRisk)
+      ? [{ why: "max-risk" as const, risk: risk ?? "medium", max: merge.maxRisk }]
+      : []),
   ];
 }
 
 function checkReasons({ merge, required, checks, bot }: GateInput): Reason[] {
   const need = merge.required ?? required;
-  const named = (state: Check["state"]) => [...new Set(checks.filter((c) => c.state === state && c.name !== bot?.check).map((c) => c.name))];
-  const failed = named("fail"), pending = named("pending");
+  const named = (state: Check["state"]) => [
+    ...new Set(checks.filter((c) => c.state === state && c.name !== bot?.check).map((c) => c.name)),
+  ];
+  const failed = named("fail"),
+    pending = named("pending");
   const missing = (need ?? []).filter((n) => n !== bot?.check && !checks.some((c) => c.name === n));
   const none = need && !need.length && !(merge.withoutChecks && !checks.length);
   return [
@@ -225,8 +251,12 @@ function changeReasons({ merge, changes }: GateInput): Reason[] {
   return [
     ...(hits.length ? [{ why: "protect" as const, files: hits }] : []),
     ...(maxLines !== undefined && lines > maxLines ? [{ why: "max-lines" as const, lines, max: maxLines }] : []),
-    ...(maxLines !== undefined && uncounted.length ? [{ why: "lines-uncounted" as const, files: uncounted, max: maxLines }] : []),
-    ...(maxFiles !== undefined && changes.length > maxFiles ? [{ why: "max-files" as const, files: changes.length, max: maxFiles }] : []),
+    ...(maxLines !== undefined && uncounted.length
+      ? [{ why: "lines-uncounted" as const, files: uncounted, max: maxLines }]
+      : []),
+    ...(maxFiles !== undefined && changes.length > maxFiles
+      ? [{ why: "max-files" as const, files: changes.length, max: maxFiles }]
+      : []),
   ];
 }
 
@@ -234,79 +264,133 @@ function paceReasons({ merge, merges, now }: GateInput): Reason[] {
   if (!merges) return [{ why: "merges-unreadable" }];
   const waitMs = Math.max(0, ...merges) + merge.cooldown * 60_000 - now;
   return [
-    ...(merge.cooldown > 0 && merges.length && waitMs > 0 ? [{ why: "cooldown" as const, minutes: merge.cooldown, waitMs }] : []),
+    ...(merge.cooldown > 0 && merges.length && waitMs > 0
+      ? [{ why: "cooldown" as const, minutes: merge.cooldown, waitMs }]
+      : []),
   ];
 }
 
-const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : xs[0] ?? "");
+const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
 const some = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} and ${xs.length - 3} more` : andList(xs));
-const checkList = (names: string[], one: string, many: string) => `${names.length > 1 ? "checks" : "check"} ${andList(names)} ${names.length > 1 ? many : one}`;
+const checkList = (names: string[], one: string, many: string) =>
+  `${names.length > 1 ? "checks" : "check"} ${andList(names)} ${names.length > 1 ? many : one}`;
 
 /** One rule that held a PR, in words. */
 export function reasonText(r: Reason): string {
   switch (r.why) {
-    case "halted": return `orbit halt turned merging off (${r.since}), and only orbit halt --lift turns it back on`;
-    case "bad-config": return `${r.problem}, so merging is off until it's fixed`;
-    case "no-lifecycle": return r.name === undefined
-      ? "the task names no lifecycle and the repo now has lifecycles:, so there's no merge policy for it"
-      : `its lifecycle "${r.name}" isn't in .orbit/workflow.yaml, so there's no merge policy for it`;
-    case "user-merges": return 'merge.maxRisk is "none", so you merge every PR';
+    case "halted":
+      return `orbit halt turned merging off (${r.since}), and only orbit halt --lift turns it back on`;
+    case "bad-config":
+      return `${r.problem}, so merging is off until it's fixed`;
+    case "no-lifecycle":
+      return r.name === undefined
+        ? "the task names no lifecycle and the repo now has lifecycles:, so there's no merge policy for it"
+        : `its lifecycle "${r.name}" isn't in .orbit/workflow.yaml, so there's no merge policy for it`;
+    case "user-merges":
+      return 'merge.maxRisk is "none", so you merge every PR';
     // The note says why itself: an overrule, the review cap or you opening it.
-    case "overruled": return r.note;
-    case "no-review": return "no reviewer gave a verdict on it";
-    case "max-risk": return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
-    case "required-unreadable": return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.requiredChecks to name the checks)";
-    case "no-required-checks": return "the base branch has no required checks on GitHub (set merge.requiredChecks, or require one in the repo's rules)";
-    case "missing-checks": return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
-    case "pending-checks": return checkList(r.checks, "is still pending", "are still pending");
-    case "failed-checks": return checkList(r.checks, "failed", "failed");
-    case "bot-failed": return `the review bot's check ${r.check} failed, and ` + {
-      "same-head": "this commit already went back to the worker for it",
-      rounds: `the task has had its ${r.rounds} ${r.rounds === 1 ? "round" : "rounds"} for the bot (merge.reviewBot.rounds)`,
-      unreadable: "its comments couldn't be read from GitHub",
-      "no-comments": "it left no unresolved review comments",
-    }[r.because];
-    case "bot-silent": return `the review bot's check ${r.check} never ${r.state === "missing" ? "arrived" : "finished"}`;
-    case "proof": return r.state === "missing" ? "no red-green proof of its tests was saved (proof: is on)"
-      : r.state === "failed" ? `its red-green proof failed${r.note ? `: ${r.note}` : ""}`
-      : `its red-green proof covers ${r.note || "an older commit"}, not the PR's head`;
-    case "changes-unreadable": return "its changes couldn't be listed to check them against the merge rules";
-    case "protect": return `it touches protected ${r.files.length > 1 ? "paths" : "path"} ${some(r.files)} (merge.protect)`;
-    case "max-lines": return `it changes ${r.lines} lines (merge.maxLines is ${r.max})`;
-    case "lines-uncounted": return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;
-    case "max-files": return `it changes ${r.files} files (merge.maxFiles is ${r.max})`;
-    case "merges-unreadable": return "the record of Orbit's merges (.orbit/state/merges.jsonl) couldn't be read";
-    case "cooldown": return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldownMinutes is ${r.minutes})`;
+    case "overruled":
+      return r.note;
+    case "no-review":
+      return "no reviewer gave a verdict on it";
+    case "max-risk":
+      return `its risk is ${r.risk} (merge.maxRisk is "${r.max}")`;
+    case "required-unreadable":
+      return "couldn't read the base branch's required checks from GitHub (your gh token may lack permission to read the repo's rules, or the repo's plan may not offer rulesets or branch protection: set merge.requiredChecks to name the checks)";
+    case "no-required-checks":
+      return "the base branch has no required checks on GitHub (set merge.requiredChecks, or require one in the repo's rules)";
+    case "missing-checks":
+      return `required ${checkList(r.checks, "hasn't run", "haven't run")} on it`;
+    case "pending-checks":
+      return checkList(r.checks, "is still pending", "are still pending");
+    case "failed-checks":
+      return checkList(r.checks, "failed", "failed");
+    case "bot-failed":
+      return (
+        `the review bot's check ${r.check} failed, and ` +
+        {
+          "same-head": "this commit already went back to the worker for it",
+          rounds: `the task has had its ${r.rounds} ${r.rounds === 1 ? "round" : "rounds"} for the bot (merge.reviewBot.rounds)`,
+          unreadable: "its comments couldn't be read from GitHub",
+          "no-comments": "it left no unresolved review comments",
+        }[r.because]
+      );
+    case "bot-silent":
+      return `the review bot's check ${r.check} never ${r.state === "missing" ? "arrived" : "finished"}`;
+    case "proof":
+      return r.state === "missing"
+        ? "no red-green proof of its tests was saved (proof: is on)"
+        : r.state === "failed"
+          ? `its red-green proof failed${r.note ? `: ${r.note}` : ""}`
+          : `its red-green proof covers ${r.note || "an older commit"}, not the PR's head`;
+    case "changes-unreadable":
+      return "its changes couldn't be listed to check them against the merge rules";
+    case "protect":
+      return `it touches protected ${r.files.length > 1 ? "paths" : "path"} ${some(r.files)} (merge.protect)`;
+    case "max-lines":
+      return `it changes ${r.lines} lines (merge.maxLines is ${r.max})`;
+    case "lines-uncounted":
+      return `the lines it changes in ${some(r.files)} couldn't be counted (merge.maxLines is ${r.max})`;
+    case "max-files":
+      return `it changes ${r.files} files (merge.maxFiles is ${r.max})`;
+    case "merges-unreadable":
+      return "the record of Orbit's merges (.orbit/state/merges.jsonl) couldn't be read";
+    case "cooldown":
+      return `cooldown: it waits ${Math.ceil(r.waitMs / 60_000)} more minute${Math.ceil(r.waitMs / 60_000) === 1 ? "" : "s"} after the last merge (merge.cooldownMinutes is ${r.minutes})`;
   }
 }
 
 /** What you can do about one rule that held a PR. */
 export function tryText(r: Reason): string {
   switch (r.why) {
-    case "halted": return "Run `orbit halt --lift`, then merge it. Nothing merges while halted.";
-    case "bad-config": return "Fix the `merge:` block in .orbit/workflow.yaml. Read this PR and merge it yourself.";
-    case "no-lifecycle": return r.name === undefined
-      ? "Merge it yourself, or put `lifecycle:` back in place of `lifecycles:` in .orbit/workflow.yaml."
-      : `Merge it yourself, or put the lifecycle "${r.name}" back under \`lifecycles:\` in .orbit/workflow.yaml.`;
-    case "user-merges": return "Read the PR, then merge it.";
-    case "overruled": return "Read the PR and anything under Not re-reviewed before you merge it.";
-    case "no-review": return "Review the PR yourself before you merge it.";
-    case "max-risk": return "Read the PR closely before you merge it.";
-    case "required-unreadable": return "Look at the PR's checks on GitHub yourself, or set merge.requiredChecks to name them.";
-    case "no-required-checks": return "Test the PR yourself, or set merge.requiredChecks so later PRs are checked.";
-    case "missing-checks": return `See on GitHub why ${andList(r.checks)} didn't run, or reply to have the task sent back.`;
-    case "pending-checks": return `Wait for ${andList(r.checks)} to finish on GitHub, then merge it.`;
-    case "failed-checks": return `Rerun ${andList(r.checks)} on GitHub, or reply to have the task sent back.`;
-    case "bot-failed": return "Read what's under Review bot and the bot's review on GitHub, then merge it or reply to have the task sent back.";
-    case "bot-silent": return "Check that the bot reviews draft PRs and every new push, and that merge.reviewBot.check is its check's exact name.";
-    case "proof": return r.state === "failed" ? "Read the PR's tests yourself, or reply to have the task send them back." : "Check the PR's tests yourself, or retry the task so the proof runs on its latest commit.";
-    case "changes-unreadable": return "Read the PR's changed files on GitHub before you merge it.";
-    case "protect": return `Read ${andList(r.files)} in the PR.`;
-    case "max-lines": return "Read the whole diff, or reply to have the task made smaller.";
-    case "lines-uncounted": return `Look at ${andList(r.files)} in the PR.`;
-    case "max-files": return "Read every changed file, or reply to have the task made smaller.";
-    case "merges-unreadable": return "Check .orbit/state/merges.jsonl. You can still merge this PR.";
-    case "cooldown": return "Wait out the cooldown, or merge it now.";
+    case "halted":
+      return "Run `orbit halt --lift`, then merge it. Nothing merges while halted.";
+    case "bad-config":
+      return "Fix the `merge:` block in .orbit/workflow.yaml. Read this PR and merge it yourself.";
+    case "no-lifecycle":
+      return r.name === undefined
+        ? "Merge it yourself, or put `lifecycle:` back in place of `lifecycles:` in .orbit/workflow.yaml."
+        : `Merge it yourself, or put the lifecycle "${r.name}" back under \`lifecycles:\` in .orbit/workflow.yaml.`;
+    case "user-merges":
+      return "Read the PR, then merge it.";
+    case "overruled":
+      return "Read the PR and anything under Not re-reviewed before you merge it.";
+    case "no-review":
+      return "Review the PR yourself before you merge it.";
+    case "max-risk":
+      return "Read the PR closely before you merge it.";
+    case "required-unreadable":
+      return "Look at the PR's checks on GitHub yourself, or set merge.requiredChecks to name them.";
+    case "no-required-checks":
+      return "Test the PR yourself, or set merge.requiredChecks so later PRs are checked.";
+    case "missing-checks":
+      return `See on GitHub why ${andList(r.checks)} didn't run, or reply to have the task sent back.`;
+    case "pending-checks":
+      return `Wait for ${andList(r.checks)} to finish on GitHub, then merge it.`;
+    case "failed-checks":
+      return `Rerun ${andList(r.checks)} on GitHub, or reply to have the task sent back.`;
+    case "bot-failed":
+      return "Read what's under Review bot and the bot's review on GitHub, then merge it or reply to have the task sent back.";
+    case "bot-silent":
+      return "Check that the bot reviews draft PRs and every new push, and that merge.reviewBot.check is its check's exact name.";
+    case "proof":
+      return r.state === "failed"
+        ? "Read the PR's tests yourself, or reply to have the task send them back."
+        : "Check the PR's tests yourself, or retry the task so the proof runs on its latest commit.";
+    case "changes-unreadable":
+      return "Read the PR's changed files on GitHub before you merge it.";
+    case "protect":
+      return `Read ${andList(r.files)} in the PR.`;
+    case "max-lines":
+      return "Read the whole diff, or reply to have the task made smaller.";
+    case "lines-uncounted":
+      return `Look at ${andList(r.files)} in the PR.`;
+    case "max-files":
+      return "Read every changed file, or reply to have the task made smaller.";
+    case "merges-unreadable":
+      return "Check .orbit/state/merges.jsonl. You can still merge this PR.";
+    case "cooldown":
+      return "Wait out the cooldown, or merge it now.";
   }
 }
 
@@ -332,7 +416,9 @@ export type Held = {
  */
 export function heldText({ reasons, checks, verdicts, overruled, waivers, commits, bot, messages = [] }: Held): string {
   const list = (xs: string[]) => xs.map((x) => "- " + x.replace(/\n/g, "\n  ")).join("\n");
-  const unreviewed = overruled ? verdicts.filter((v) => v.verdict === "changes").flatMap((v) => v.findings.map((f) => `${v.reviewer}: ${f}`)) : [];
+  const unreviewed = overruled
+    ? verdicts.filter((v) => v.verdict === "changes").flatMap((v) => v.findings.map((f) => `${v.reviewer}: ${f}`))
+    : [];
   const sections: [string, string][] = [
     ["Held because", list(reasons.map(reasonText)) || "None on record."],
     ["Not re-reviewed", list(unreviewed) || "None."],

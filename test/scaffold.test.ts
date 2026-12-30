@@ -4,16 +4,23 @@ import { join } from "node:path";
 import { scaffold, scaffoldNew } from "../scripts/scaffold.ts";
 import { tempDir } from "./temp.ts";
 
-const sh = (cwd: string, cmd: string) => Bun.spawnSync(["sh", "-c", cmd], { cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+const sh = (cwd: string, cmd: string) =>
+  Bun.spawnSync(["sh", "-c", cmd], { cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 
 test("resets a used test repo and never touches the remote", async () => {
   const base = tempDir("orbit-scaffold-");
   const remote = join(base, "remote.git");
   const repo = join(base, "repo");
   sh(base, `git init -q --bare -b main remote.git && git clone -q remote.git repo`);
-  sh(repo, 'git config user.email a@b.c && git config user.name t && git checkout -q -b main 2>/dev/null; echo hi > a.txt && git add . && git commit -qm init && git push -q -u origin main');
+  sh(
+    repo,
+    "git config user.email a@b.c && git config user.name t && git checkout -q -b main 2>/dev/null; echo hi > a.txt && git add . && git commit -qm init && git push -q -u origin main",
+  );
   // A used repo: a task worktree and branch (also pushed), state files, and an old config.
-  sh(repo, 'git worktree add -q -b orbit/t1-a .orbit/state/worktrees/T1 && git push -q origin orbit/t1-a && git branch other');
+  sh(
+    repo,
+    "git worktree add -q -b orbit/t1-a .orbit/state/worktrees/T1 && git push -q origin orbit/t1-a && git branch other",
+  );
   writeFileSync(join(repo, ".orbit/state/run.json"), "{}");
   writeFileSync(join(repo, ".orbit/workflow.yaml"), "old");
   const remoteBefore = sh(remote, "git for-each-ref");
@@ -25,7 +32,10 @@ test("resets a used test repo and never touches the remote", async () => {
   expect(sh(repo, "git branch --format='%(refname:short)'").split("\n").sort()).toEqual(["main", "other"]);
   expect(sh(repo, "git branch --show-current")).toBe("main");
   expect(await Bun.file(join(repo, ".orbit/workflow.yaml")).text()).toContain("agent: codex");
-  expect(JSON.parse(await Bun.file(join(repo, ".orbit/config.json")).text())).toMatchObject({ budget: { tokensPerTask: 500000, totalTokens: 2000000 }, workers: { max: 3 } });
+  expect(JSON.parse(await Bun.file(join(repo, ".orbit/config.json")).text())).toMatchObject({
+    budget: { tokensPerTask: 500000, totalTokens: 2000000 },
+    workers: { max: 3 },
+  });
   expect(sh(remote, "git for-each-ref")).toBe(remoteBefore);
   expect(lines.join("\n")).toContain("deleted branch orbit/t1-a");
 });
@@ -55,7 +65,11 @@ test("--new builds a repo and a bare origin beside it, and refuses an existing p
 test("without ORBIT_TEST_DIR it exits non-zero with one line saying to set it", () => {
   const env = { ...process.env };
   delete env.ORBIT_TEST_DIR;
-  const p = Bun.spawnSync([process.execPath, join(import.meta.dir, "../scripts/scaffold.ts")], { env, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawnSync([process.execPath, join(import.meta.dir, "../scripts/scaffold.ts")], {
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   expect(p.exitCode).not.toBe(0);
   expect(p.stdout.toString()).toBe("");
   expect(p.stderr.toString()).toBe("Set ORBIT_TEST_DIR to a test repo, or use `bun run scaffold --new <dir>`.\n");

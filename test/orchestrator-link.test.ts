@@ -11,7 +11,9 @@ import { initRepo } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 async function serve() {
   const repo = tempDir("orbit-link-");
@@ -45,12 +47,24 @@ test("only the open token reaches the tools: a wrong, replaced or closed one, or
   expect(second.token).not.toBe(first.token);
   const grant = stages.open("T1", "implement", "worker");
   const refused = async (url: string) => {
-    for (const [method, params] of [["tools/list", {}], ["tools/call", { name: "list_tasks", arguments: {} }]] as const) {
+    for (const [method, params] of [
+      ["tools/list", {}],
+      ["tools/call", { name: "list_tasks", arguments: {} }],
+    ] as const) {
       const r = await post(url, method, params);
       expect([url, r.status, r.body.result]).toEqual([url, 404, undefined]);
     }
   };
-  for (const path of ["/mcp", "/mcp/", "/mcp/wrong", `/mcp/${grant.token}`, `/stage/${second.token}`, "/", `/mcp/${second.token}/x`]) await refused(base + path);
+  for (const path of [
+    "/mcp",
+    "/mcp/",
+    "/mcp/wrong",
+    `/mcp/${grant.token}`,
+    `/stage/${second.token}`,
+    "/",
+    `/mcp/${second.token}/x`,
+  ])
+    await refused(base + path);
   await refused(first.url);
   // A kept session's token opens the same link again.
   expect(mcp.link.open(second.token)).toEqual(second);

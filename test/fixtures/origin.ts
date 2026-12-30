@@ -14,13 +14,19 @@ export async function githubOrigin(dir: string, bare: string) {
  */
 export function skipOriginCheck() {
   let spy: { mockRestore(): void };
-  const skip = () => { spy = spyOn(git, "originProblem").mockResolvedValue(undefined); };
+  const skip = () => {
+    spy = spyOn(git, "originProblem").mockResolvedValue(undefined);
+  };
   beforeAll(skip);
   afterAll(() => spy.mockRestore());
   return {
     async real(f: () => Promise<void>) {
       spy.mockRestore();
-      try { await f(); } finally { skip(); }
+      try {
+        await f();
+      } finally {
+        skip();
+      }
     },
   };
 }

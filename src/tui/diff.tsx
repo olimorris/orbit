@@ -1,7 +1,14 @@
 // A walkthrough's diff lines: line number, sign, a green or red background, syntax colours and the changed words.
 // Orbit draws them itself, one row a line, so the walkthrough and the line picker draw a line the same way.
 // The syntax colours are shared with the chat's code blocks, which CodeBlock in app.tsx draws.
-import { getTreeSitterClient, infoStringToFiletype, pathToFiletype, TextAttributes, type SimpleHighlight, type TextRenderable } from "@opentui/core";
+import {
+  getTreeSitterClient,
+  infoStringToFiletype,
+  pathToFiletype,
+  TextAttributes,
+  type SimpleHighlight,
+  type TextRenderable,
+} from "@opentui/core";
 import { createMemo, createSignal, For, Index, type Accessor } from "solid-js";
 import { log } from "../log.ts";
 import type { WalkthroughBlock } from "../tasks/walkthrough.ts";
@@ -14,7 +21,9 @@ const BUILT_IN = new Set(["typescript", "typescriptreact", "javascript", "javasc
 
 /** The parsers Orbit downloads. Undefined while tui.downloadParsers is off. */
 let downloaded: Parsers | undefined;
-export function setParsers(parsers: Parsers | undefined) { downloaded = parsers; }
+export function setParsers(parsers: Parsers | undefined) {
+  downloaded = parsers;
+}
 
 /** What highlights a filetype, once its parser is ready. Undefined for one with no parser. */
 const highlighterFor = async (filetype: string): Promise<Highlighter | undefined> =>
@@ -32,17 +41,23 @@ const inked = (s: string) => s.replace(/\s/g, "").length;
 
 /** The words two lines don't share, as ranges in each. Undefined when they share too little for one to replace the other. */
 function wordDiff(a: string, b: string): [Range[], Range[]] | undefined {
-  const x = tokens(a), y = tokens(b);
+  const x = tokens(a),
+    y = tokens(b);
   if (x.length * y.length > 250_000) return undefined;
   // The longest common run of tokens, filled from the end.
   const best = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));
   for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--) best[i]![j] = x[i] === y[j] ? best[i + 1]![j + 1]! + 1 : Math.max(best[i + 1]![j]!, best[i]![j + 1]!);
-  const keptX = new Set<number>(), keptY = new Set<number>();
+    for (let j = y.length - 1; j >= 0; j--)
+      best[i]![j] = x[i] === y[j] ? best[i + 1]![j + 1]! + 1 : Math.max(best[i + 1]![j]!, best[i]![j + 1]!);
+  const keptX = new Set<number>(),
+    keptY = new Set<number>();
   let same = 0;
-  for (let i = 0, j = 0; i < x.length && j < y.length;) {
-    if (x[i] === y[j]) { same += inked(x[i]!); keptX.add(i++); keptY.add(j++); }
-    else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
+  for (let i = 0, j = 0; i < x.length && j < y.length; ) {
+    if (x[i] === y[j]) {
+      same += inked(x[i]!);
+      keptX.add(i++);
+      keptY.add(j++);
+    } else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
     else j++;
   }
   if ((2 * same) / (inked(a) + inked(b) || 1) < 0.4) return undefined;
@@ -68,8 +83,11 @@ function wordDiff(a: string, b: string): [Range[], Range[]] | undefined {
  */
 export function changedWords(lines: string[]): Map<number, Range[]> {
   const out = new Map<number, Range[]>();
-  for (let i = 0; i < lines.length;) {
-    if (!lines[i]!.startsWith("-")) { i++; continue; }
+  for (let i = 0; i < lines.length; ) {
+    if (!lines[i]!.startsWith("-")) {
+      i++;
+      continue;
+    }
     let added = i;
     while (lines[added]?.startsWith("-")) added++;
     let end = added;
@@ -105,14 +123,23 @@ async function highlightCode(code: string[], filetype: string): Promise<Mark[][]
   const found: SimpleHighlight[] = [...r.highlights].sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
   const starts: number[] = [];
   let at = 0;
-  for (const line of code) { starts.push(at); at += line.length + 1; }
+  for (const line of code) {
+    starts.push(at);
+    at += line.length + 1;
+  }
   const out: Mark[][] = code.map(() => []);
   for (const [from, to, group] of found) {
     // The last line that starts at or before the part.
-    let lo = 0, hi = starts.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid]! <= from) lo = mid; else hi = mid - 1; }
+    let lo = 0,
+      hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid]! <= from) lo = mid;
+      else hi = mid - 1;
+    }
     for (let i = lo; i < starts.length && starts[i]! < to; i++) {
-      const start = Math.max(0, from - starts[i]!), end = Math.min(code[i]!.length, to - starts[i]!);
+      const start = Math.max(0, from - starts[i]!),
+        end = Math.min(code[i]!.length, to - starts[i]!);
       if (start < end) out[i]!.push([start, end, group]);
     }
   }
@@ -128,9 +155,14 @@ async function highlight(lines: string[], filetype: string): Promise<Mark[][]> {
   // Context lines are on both sides, and take the new side's colours.
   for (const sign of ["-", "+"]) {
     const side = lines.flatMap((l, i) => (l.startsWith(sign) || l.startsWith(" ") ? [i] : []));
-    const marks = await highlightCode(side.map((i) => codeOf(lines[i]!)), filetype);
+    const marks = await highlightCode(
+      side.map((i) => codeOf(lines[i]!)),
+      filetype,
+    );
     if (!marks) continue;
-    side.forEach((i, k) => { if (sign === "+" || lines[i]!.startsWith("-")) out[i] = marks[k]!; });
+    side.forEach((i, k) => {
+      if (sign === "+" || lines[i]!.startsWith("-")) out[i] = marks[k]!;
+    });
   }
   return out;
 }
@@ -172,10 +204,17 @@ function analyse(block: WalkthroughBlock): Block {
   const known = seen.get(key);
   if (known) return known;
   const [syntax, setSyntax] = createSignal<Mark[][]>();
-  const made = { words: changedWords(block.lines), syntax, digits: block.numbers?.length ? String(Math.max(...block.numbers)).length : 0 };
+  const made = {
+    words: changedWords(block.lines),
+    syntax,
+    digits: block.numbers?.length ? String(Math.max(...block.numbers)).length : 0,
+  };
   if (seen.size > 500) seen.clear();
   seen.set(key, made);
-  if (filetype) highlight(block.lines, filetype).then(setSyntax, (e) => log("tui", "highlight_failed", { filetype, error: String(e) }));
+  if (filetype)
+    highlight(block.lines, filetype).then(setSyntax, (e) =>
+      log("tui", "highlight_failed", { filetype, error: String(e) }),
+    );
   return made;
 }
 
@@ -251,21 +290,34 @@ export function DiffLine(props: { block: WalkthroughBlock; index: number; width:
       const changed = i > 0 && !cut && word[i - 1];
       const next: Part = {
         text: shown[i]!,
-        fg: i === 0 ? (tone() ?? colour.dim) : cut ? colour.dim : changed && colour.background ? strong().fg : fg[i - 1],
+        fg:
+          i === 0 ? (tone() ?? colour.dim) : cut ? colour.dim : changed && colour.background ? strong().fg : fg[i - 1],
         bg: changed ? strong().bg : "transparent",
         attributes: changed && !colour.background ? TextAttributes.UNDERLINE : 0,
       };
       const last = out.at(-1);
-      if (last && last.fg === next.fg && last.bg === next.bg && last.attributes === next.attributes) last.text += next.text;
+      if (last && last.fg === next.fg && last.bg === next.bg && last.attributes === next.attributes)
+        last.text += next.text;
       else out.push(next);
     }
     return out;
   });
   return (
     <box flexDirection="row" flexShrink={0} backgroundColor={background()}>
-      <text ref={(el: TextRenderable) => { el.getSelectedText = () => ""; }} fg={tone() ?? colour.dim} wrapMode="none" flexShrink={0}>{gutter()}</text>
+      <text
+        ref={(el: TextRenderable) => {
+          el.getSelectedText = () => "";
+        }}
+        fg={tone() ?? colour.dim}
+        wrapMode="none"
+        flexShrink={0}
+      >
+        {gutter()}
+      </text>
       <text fg={colour.text} wrapMode="none" flexGrow={1}>
-        <For each={parts()}>{(p) => <span style={{ fg: p.fg, bg: p.bg, attributes: p.attributes }}>{p.text}</span>}</For>
+        <For each={parts()}>
+          {(p) => <span style={{ fg: p.fg, bg: p.bg, attributes: p.attributes }}>{p.text}</span>}
+        </For>
       </text>
     </box>
   );

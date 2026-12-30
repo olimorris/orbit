@@ -18,10 +18,14 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 const TEXT = "Every change needs a haiku.";
-const refuse = async () => { throw new Error("The tests' forge is offline."); };
+const refuse = async () => {
+  throw new Error("The tests' forge is offline.");
+};
 const offline: Forge = { open: refuse, view: refuse, required: refuse, merge: refuse, close: refuse };
 
 async function folder(files: string[]) {
@@ -33,7 +37,9 @@ async function folder(files: string[]) {
 /** Runs one task through its reviews. Returns each role's instructions, and everything its agents were sent. */
 async function run(files: string[]) {
   const repo = await folder(["README.md", ...files]);
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && git add . && git commit -qm init`.cwd(repo);
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && git add . && git commit -qm init`.cwd(
+    repo,
+  );
   const got: Record<string, string> = {};
   const prompts: string[] = [];
   const reviewed = Promise.withResolvers<void>();
@@ -44,16 +50,30 @@ async function run(files: string[]) {
       async prompt(text: string) {
         prompts.push(text);
         if (role === "spec agent") await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-        else if (role === "reviewer") { await callTool(o, "submit_verdict", verdictArgs()); reviewed.resolve(); }
-        else { await Bun.write(join(o.cwd, "a.txt"), "x"); await callTool(o, "submit_build", { summary: "Done." }); }
+        else if (role === "reviewer") {
+          await callTool(o, "submit_verdict", verdictArgs());
+          reviewed.resolve();
+        } else {
+          await Bun.write(join(o.cwd, "a.txt"), "x");
+          await callTool(o, "submit_build", { summary: "Done." });
+        }
         o.onEvent({ kind: "done", stopReason: "end_turn" });
       },
-      async cancel() {}, close() {},
+      async cancel() {},
+      close() {},
     };
   };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }), store, agents,
-    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }),
+    store,
+    agents,
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    undefined,
+    offline,
+  );
   servers.push(serveMcp(engine, store));
   await engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await reviewed.promise;
@@ -108,7 +128,11 @@ test("the spec agent, worker and reviewer are each told the path and their own p
 
 test("with no file, every role's instructions are unchanged", async () => {
   const { spec, worker, reviewer } = await run([]);
-  expect({ spec, worker, reviewer }).toEqual({ spec: "You are a spec agent", worker: "You are a worker", reviewer: "You are a reviewer" });
+  expect({ spec, worker, reviewer }).toEqual({
+    spec: "You are a spec agent",
+    worker: "You are a worker",
+    reviewer: "You are a reviewer",
+  });
   const bare = await folder([]);
   expect(contributingRule("orchestrator", bare)).toBeUndefined();
   const without = await orchestrator(bare);
@@ -122,7 +146,9 @@ test("a reviewer is told the path of the root AGENTS.md, and no other role is", 
   const got = await run(["AGENTS.md"]);
   expect(got.reviewer).toContain("`AGENTS.md`");
   expect(got.reviewer).toContain("Read it before you review, and check the change against it.");
-  expect(got.reviewer).toContain("Don't ask for changes over steps Orbit does itself, such as commits and opening the PR.");
+  expect(got.reviewer).toContain(
+    "Don't ask for changes over steps Orbit does itself, such as commits and opening the PR.",
+  );
   expect(got.reviewer).toEndWith(WINS);
   expect({ spec: got.spec, worker: got.worker }).toEqual({ spec: "You are a spec agent", worker: "You are a worker" });
   for (const text of [got.reviewer, ...got.prompts]) expect(text).not.toContain(TEXT);

@@ -1,6 +1,14 @@
 // The TUI's icons, which tui.icons in the personal config can swap. One may be one or two cells wide, so measure it.
 
-export const DEFAULT_ICONS = { link: "↗", needsYou: "◆", blocked: "■", working: "▸", queued: "◌", done: "✓", dropped: "✗" };
+export const DEFAULT_ICONS = {
+  link: "↗",
+  needsYou: "◆",
+  blocked: "■",
+  working: "▸",
+  queued: "◌",
+  done: "✓",
+  dropped: "✗",
+};
 export type IconName = keyof typeof DEFAULT_ICONS;
 export type Icons = Record<IconName, string>;
 
@@ -11,7 +19,8 @@ export const icons: Icons = { ...DEFAULT_ICONS };
 export const setIcons = (own: Partial<Icons> = {}) => void Object.assign(icons, DEFAULT_ICONS, own);
 
 /** Text wide enough for a tui.icons entry: one or two cells, with no control characters. */
-export const isIcon = (v: unknown): v is string => typeof v === "string" && !/\p{Cc}/u.test(v) && [1, 2].includes(Bun.stringWidth(v));
+export const isIcon = (v: unknown): v is string =>
+  typeof v === "string" && !/\p{Cc}/u.test(v) && [1, 2].includes(Bun.stringWidth(v));
 
 export const iconWidth = (icon: string) => Bun.stringWidth(icon);
 

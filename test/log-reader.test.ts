@@ -8,13 +8,33 @@ import { tempDir } from "./temp.ts";
 
 /** A log that runs until it's stopped, and says which process it is. */
 function fakeLog() {
-  const dir = realpathSync(tempDir("orbit-reader-")), log = join(dir, "log"), file = join(dir, "pid");
+  const dir = realpathSync(tempDir("orbit-reader-")),
+    log = join(dir, "log"),
+    file = join(dir, "pid");
   writeFileSync(log, `#!/bin/sh\necho $$ > '${file}'\nexec sleep 60\n`);
   chmodSync(log, 0o755);
   const pid = () => (existsSync(file) ? Number(readFileSync(file, "utf8")) : 0);
-  const alive = () => { try { process.kill(pid(), 0); return true; } catch { return false; } };
-  onTestFinished(() => { if (pid() && alive()) process.kill(pid(), "SIGKILL"); rmSync(dir, { recursive: true, force: true }); });
-  return { log, pid, started: () => pollUntil(() => pid() > 0), gone: async () => { await pollUntil(() => !alive()); expect(alive()).toBe(false); } };
+  const alive = () => {
+    try {
+      process.kill(pid(), 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  onTestFinished(() => {
+    if (pid() && alive()) process.kill(pid(), "SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    log,
+    pid,
+    started: () => pollUntil(() => pid() > 0),
+    gone: async () => {
+      await pollUntil(() => !alive());
+      expect(alive()).toBe(false);
+    },
+  };
 }
 
 test("the log reader goes when its session or check ends", async () => {
@@ -37,9 +57,12 @@ test("a log reader that reaches its own time limit is started again, until its s
   const { log, pid, started, gone } = fakeLog();
   const refusals = watchRefusals({ id: "a".repeat(24), log });
   await started();
-  const first = pid(), { now } = performance;
+  const first = pid(),
+    { now } = performance;
   const later = spyOn(performance, "now").mockImplementation(() => now.call(performance) + 86_400_000);
-  onTestFinished(() => { later.mockRestore(); });
+  onTestFinished(() => {
+    later.mockRestore();
+  });
   process.kill(first, "SIGKILL");
   await pollUntil(() => pid() > 0 && pid() !== first);
   refusals.stop();
@@ -50,18 +73,29 @@ test("a log reader that reaches its own time limit is started again, until its s
 for (const [how, end] of [
   ["quits straight after its last check ends", "refusals.stop(); process.exit(0);"],
   // A check runs in a session of its own, so it can outlive Orbit. It mustn't hold the reader open.
-  ["is killed, though a check it started runs on", `Bun.spawn(["sleep", "20"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref(); process.kill(process.pid, "SIGKILL");`],
-] as const) test(`the log reader goes when Orbit ${how}`, async () => {
-  const { log, started, gone } = fakeLog();
-  const orbit = Bun.spawn([process.execPath, "-e", `
+  [
+    "is killed, though a check it started runs on",
+    `Bun.spawn(["sleep", "20"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref(); process.kill(process.pid, "SIGKILL");`,
+  ],
+] as const)
+  test(`the log reader goes when Orbit ${how}`, async () => {
+    const { log, started, gone } = fakeLog();
+    const orbit = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `
     import { watchRefusals } from ${JSON.stringify(join(import.meta.dir, "../src/guard/refusals.ts"))};
     const refusals = watchRefusals({ id: "a".repeat(24), log: ${JSON.stringify(log)} });
     for await (const _ of process.stdin) break;
     ${end}
-  `], { stdin: "pipe", stdout: "ignore", stderr: "inherit" });
-  await started();
-  orbit.stdin.write("end\n");
-  await orbit.stdin.flush();
-  await orbit.exited;
-  await gone();
-});
+  `,
+      ],
+      { stdin: "pipe", stdout: "ignore", stderr: "inherit" },
+    );
+    await started();
+    orbit.stdin.write("end\n");
+    await orbit.stdin.flush();
+    await orbit.exited;
+    await gone();
+  });

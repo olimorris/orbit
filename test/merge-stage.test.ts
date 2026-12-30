@@ -43,17 +43,34 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
   expect(t.gate?.reasons).toEqual([{ why: "user-merges" }]);
   expect(mergeCards(h.cards)).toHaveLength(1);
   const message = [
-    "### Held because", '- merge.maxRisk is "none", so you merge every PR', "",
-    "### Not re-reviewed", "None.", "",
-    "### Messages to the worker", "None.", "",
-    "### Commits since review", "None on record.", "",
-    "### Checks", "None read by the gate.", "",
-    "### Waivers", "None.", "",
-    "### What to try", "- Read the PR, then merge it.",
+    "### Held because",
+    '- merge.maxRisk is "none", so you merge every PR',
+    "",
+    "### Not re-reviewed",
+    "None.",
+    "",
+    "### Messages to the worker",
+    "None.",
+    "",
+    "### Commits since review",
+    "None on record.",
+    "",
+    "### Checks",
+    "None read by the gate.",
+    "",
+    "### Waivers",
+    "None.",
+    "",
+    "### What to try",
+    "- Read the PR, then merge it.",
   ].join("\n");
-  expect(mergeCards(h.cards)[0]!.summary).toBe(`${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`);
+  expect(mergeCards(h.cards)[0]!.summary).toBe(
+    `${PR}\n\n${message}\n\nApprove to merge it now, or leave it open to merge yourself.`,
+  );
   // The orchestrator hears only that it's held: no held text and no verdicts.
-  expect(h.news).toEqual([`T1 passed review and its PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Say one line only about this PR: merge, or don't and why.`]);
+  expect(h.news).toEqual([
+    `T1 passed review and its PR is open: ${PR}. Orbit's merge gate held it for the user. The task's thread shows them why. Say one line only about this PR: merge, or don't and why.`,
+  ]);
   expect(h.calls.merged).toEqual([]);
   expect(h.calls.ready).toEqual([PR]);
   expect(h.asked).toContain("release T1");
@@ -61,7 +78,12 @@ test("a PR the gate holds waits for you with its evidence, and gives up its work
 
 for (const [how, ready] of [
   ["GitHub refuses", async () => "no permission"],
-  ["the call throws", async () => { throw new Error("no permission"); }],
+  [
+    "the call throws",
+    async () => {
+      throw new Error("no permission");
+    },
+  ],
 ] as const) {
   test(`a held PR waits for you as usual when marking it ready fails: ${how}`, async () => {
     const fine = await setup({ merge: { maxRisk: "none" } });
@@ -69,7 +91,11 @@ for (const [how, ready] of [
     const h = await setup({ merge: { maxRisk: "none" }, ready });
     const file = join(h.repo, ".orbit/state/log.jsonl");
     initLog(h.repo, {}, file);
-    try { await h.stage.run(h.task); } finally { stopLog(); }
+    try {
+      await h.stage.run(h.task);
+    } finally {
+      stopLog();
+    }
     expect(h.calls).toMatchObject({ ready: [PR], merged: [] });
     const t = await h.load();
     expect(t).toMatchObject({ stage: "merge", status: "needs-you" });
@@ -85,7 +111,8 @@ for (const [how, ready] of [
 
 /** Runs a shell script in the repo, as someone changing the task's branch or main would. */
 const sh = (repo: string, script: string) => $`sh -ec ${script}`.cwd(repo).quiet().text();
-const save = (message: string, file: string, text = file) => `echo ${text} > ${file} && git add ${file} && git commit -qm '${message}'`;
+const save = (message: string, file: string, text = file) =>
+  `echo ${text} > ${file} && git add ${file} && git commit -qm '${message}'`;
 
 test("a held PR lists the commits after the reviewed one, leaving out the base's and unchanged rebased copies", async () => {
   const h = await setup({ merge: { maxRisk: "none" } });
@@ -95,22 +122,36 @@ test("a held PR lists the commits after the reviewed one, leaving out the base's
 
   // main moves, the branch is rebased onto it, gets two commits nobody reviewed, then merges a newer main.
   await sh(h.repo, `git checkout -q main && ${save("main: m", "m.txt")} && git push -q origin main`);
-  await sh(h.repo, `git checkout -q orbit/t1 && git rebase -q main && ${save("feat: add b", "b.txt")} && ${save("fix: add c", "c.txt")}`);
+  await sh(
+    h.repo,
+    `git checkout -q orbit/t1 && git rebase -q main && ${save("feat: add b", "b.txt")} && ${save("fix: add c", "c.txt")}`,
+  );
   await sh(h.repo, `git checkout -q main && ${save("main: n", "n.txt")} && git push -q origin main`);
   await sh(h.repo, "git checkout -q orbit/t1 && git merge -q --no-edit main && git push -q -f origin orbit/t1");
   const [c, b] = (await sh(h.repo, "git log --no-merges --format=%h -2 orbit/t1 ^main")).trim().split("\n");
   await h.stage.run(await h.load());
-  expect(mergeCards(h.cards).at(-1)!.summary).toContain(`### Commits since review\n- ${b} feat: add b\n- ${c} fix: add c\n\n`);
+  expect(mergeCards(h.cards).at(-1)!.summary).toContain(
+    `### Commits since review\n- ${b} feat: add b\n- ${c} fix: add c\n\n`,
+  );
 });
 
 test("a held PR lists a commit that changed in a rebase, and one only on origin's branch", async () => {
   const h = await setup({ merge: { maxRisk: "none" } });
   await h.store.save({ ...h.task, reviewedHead: (await sh(h.repo, "git rev-parse HEAD")).trim() });
   // The reviewed commit's patch changes, and someone else pushes on top of it.
-  await sh(h.repo, "echo resolved > a.txt && git commit -qa --amend -m 'feat: add a, resolved' && git push -q -f origin orbit/t1");
-  await sh(h.repo, `git checkout -qb theirs && ${save("docs: theirs", "t.txt")} && git push -q origin theirs:orbit/t1 && git checkout -q orbit/t1`);
+  await sh(
+    h.repo,
+    "echo resolved > a.txt && git commit -qa --amend -m 'feat: add a, resolved' && git push -q -f origin orbit/t1",
+  );
+  await sh(
+    h.repo,
+    `git checkout -qb theirs && ${save("docs: theirs", "t.txt")} && git push -q origin theirs:orbit/t1 && git checkout -q orbit/t1`,
+  );
   await h.stage.run(await h.load());
-  expect((await h.load()).gate?.commits?.map((x) => x.slice(x.indexOf(" ") + 1))).toEqual(["feat: add a, resolved", "docs: theirs"]);
+  expect((await h.load()).gate?.commits?.map((x) => x.slice(x.indexOf(" ") + 1))).toEqual([
+    "feat: add a, resolved",
+    "docs: theirs",
+  ]);
 });
 
 test("a held PR you approve merges without the gate", async () => {
@@ -152,7 +193,11 @@ test("a check that also fails on main creates a fix task and holds the PR for it
   const fix = await h.load("T2");
   expect(fix).toMatchObject({ mainFix: true, owned: [], title: "Fix the broken main: ci" });
   expect(await h.store.read("T2", "brief.md")).toContain("mainsha");
-  expect(await h.load()).toMatchObject({ status: "working", heldBy: "T2", note: "Waiting for T2, which fixes the broken main" });
+  expect(await h.load()).toMatchObject({
+    status: "working",
+    heldBy: "T2",
+    note: "Waiting for T2, which fixes the broken main",
+  });
   expect(h.asked.some((a) => a.startsWith("sendBack"))).toBe(false);
   expect(h.cards).toEqual([]);
   // It waits for the fix task, not for you.
@@ -189,8 +234,12 @@ test("a PR that conflicts at the gate is rebased by the engine once, then merged
   let looks = 0;
   const h = await setup({
     // The PR is fine when it's updated, and conflicts by the time the gate looks.
-    view: () => (looks++ === 0 ? {} : rebased ? { sha: "def456", mergeable: "MERGEABLE" } : { mergeable: "CONFLICTING" }),
-    unconflict: async () => { rebased = true; return "def456"; },
+    view: () =>
+      looks++ === 0 ? {} : rebased ? { sha: "def456", mergeable: "MERGEABLE" } : { mergeable: "CONFLICTING" },
+    unconflict: async () => {
+      rebased = true;
+      return "def456";
+    },
   });
   await h.stage.run(h.task);
   expect(h.asked.filter((a) => a.startsWith("unconflict"))).toEqual(["unconflict T1 main"]);
@@ -244,19 +293,37 @@ for (const [what, o, name] of [
 }
 
 test("failed checks are rerun as often as the task's lifecycle says", async () => {
-  const h = await setup({ lifecycles: { bugfix: { checkRetries: 0 }, feature: { checkRetries: 2 } }, lifecycleName: "feature", ci: () => "fail" });
+  const h = await setup({
+    lifecycles: { bugfix: { checkRetries: 0 }, feature: { checkRetries: 2 } },
+    lifecycleName: "feature",
+    ci: () => "fail",
+  });
   await h.stage.run(h.task);
   expect(h.calls.reruns).toBe(2);
 });
 
 test("the cooldown counts the gate's merges from every lifecycle together", async () => {
-  const h = await setup({ lifecycles: { bugfix: { cooldown: 60 }, feature: { cooldown: 60 } }, lifecycleName: "bugfix" });
+  const h = await setup({
+    lifecycles: { bugfix: { cooldown: 60 }, feature: { cooldown: 60 } },
+    lifecycleName: "bugfix",
+  });
   await h.stage.run(h.task);
   expect(h.calls.merged).toEqual([PR]);
 
-  const other: Task = { ...h.task, id: "T2", stage: "merge", status: "working", pr: "https://example.test/pr/2", lifecycleName: "feature" };
+  const other: Task = {
+    ...h.task,
+    id: "T2",
+    stage: "merge",
+    status: "working",
+    pr: "https://example.test/pr/2",
+    lifecycleName: "feature",
+  };
   await h.store.save(other);
-  await h.store.write("T2", "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
+  await h.store.write(
+    "T2",
+    "review.json",
+    JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]),
+  );
   await h.stage.run(other);
   expect(h.calls.merged).toEqual([PR]);
   expect((await h.load("T2")).gate?.reasons).toMatchObject([{ why: "cooldown", minutes: 60 }]);
@@ -275,7 +342,11 @@ test("a PR already merged on GitHub finishes the task through work.merged, with 
 
 test("a PR already merged finishes a task held for a fix when the fix task releases it", async () => {
   let broken = true;
-  const h = await setup({ ci: () => (broken ? "fail" : "pass"), main: () => (broken ? "fail" : "pass"), view: () => (broken ? {} : { state: "MERGED" }) });
+  const h = await setup({
+    ci: () => (broken ? "fail" : "pass"),
+    main: () => (broken ? "fail" : "pass"),
+    view: () => (broken ? {} : { state: "MERGED" }),
+  });
   await h.stage.run(h.task);
   expect((await h.load()).heldBy).toBe("T2");
   broken = false;
@@ -303,7 +374,11 @@ test("withoutReview doesn't merge a task whose saved stages have a review, even 
   expect(h.calls.merged).toEqual([]);
   expect((await h.load()).gate?.reasons).toEqual([{ why: "no-review" }]);
   // With no review stage saved either, withoutReview applies.
-  const free = await setup({ lifecycles: { bugfix: { withoutReview: true } }, lifecycleName: "bugfix", dropReview: true });
+  const free = await setup({
+    lifecycles: { bugfix: { withoutReview: true } },
+    lifecycleName: "bugfix",
+    dropReview: true,
+  });
   await rm(join(free.store.dir("T1"), "review.json"));
   const bare = { ...free.task, lifecycle: defaultWorkflow.lifecycle.filter((s) => s.kind !== "review") };
   await free.store.save(bare);
@@ -322,7 +397,9 @@ test("a PR already merged keeps its body: no Screenshots update", async () => {
 test("two checks of a held PR that was merged on GitHub finish the task once", async () => {
   const h = await setup({ view: () => ({ state: "MERGED" }) });
   await h.store.save({ ...h.task, status: "needs-you" });
-  const rebaseHeld = (h.stage as unknown as { rebaseHeld(c: { moved: Map<string, string> }): Promise<void> }).rebaseHeld.bind(h.stage);
+  const rebaseHeld = (
+    h.stage as unknown as { rebaseHeld(c: { moved: Map<string, string> }): Promise<void> }
+  ).rebaseHeld.bind(h.stage);
   const moved = new Map([["main", "abc"]]);
   await Promise.all([rebaseHeld({ moved }), rebaseHeld({ moved })]);
   expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
@@ -333,11 +410,17 @@ test("two checks of a held PR that was merged on GitHub finish the task once", a
 test("an approval that lands while a held-PR check finishes a merged PR doesn't finish the task twice", async () => {
   const h = await setup({ view: () => ({ state: "MERGED" }) });
   await h.store.save({ ...h.task, status: "needs-you" });
-  const inner = h.stage as unknown as { rebaseHeld(c: { moved: Map<string, string> }): Promise<void>; claimed: Set<string> };
+  const inner = h.stage as unknown as {
+    rebaseHeld(c: { moved: Map<string, string> }): Promise<void>;
+    claimed: Set<string>;
+  };
   // Wait on the claim itself: a poll can miss a claim that's taken and released between two looks.
   const claim = new Promise<void>((resolve) => {
     const add = inner.claimed.add.bind(inner.claimed);
-    inner.claimed.add = (id) => { resolve(); return add(id); };
+    inner.claimed.add = (id) => {
+      resolve();
+      return add(id);
+    };
   });
   const check = inner.rebaseHeld({ moved: new Map([["main", "abc"]]) });
   await claim;
@@ -356,12 +439,17 @@ const WAITS = "Orbit is rebasing T1's PR. It merges once that's done, as you ask
  */
 async function conflictingHeld(o: { kept?: boolean; rebase?: () => string | undefined } = {}) {
   const gate = () => ({ reached: Promise.withResolvers<void>(), go: Promise.withResolvers<void>() });
-  const kept = gate(), rebase = gate();
+  const kept = gate(),
+    rebase = gate();
   let clean = false;
   const h = await setup({
     merge: { maxRisk: "none" },
     view: () => (clean ? { sha: "def456", mergeable: "MERGEABLE" } : { mergeable: "CONFLICTING" }),
-    originKept: async () => { kept.reached.resolve(); await kept.go.promise; return o.kept ?? true; },
+    originKept: async () => {
+      kept.reached.resolve();
+      await kept.go.promise;
+      return o.kept ?? true;
+    },
     unconflict: async () => {
       rebase.reached.resolve();
       await rebase.go.promise;
@@ -416,7 +504,8 @@ test("an approval that lands during the rebase waits for it, and a second one ch
 
 test("an approval that lands while the rebase's own change is being saved merges the PR once, and a second one changes nothing", async () => {
   const h = await conflictingHeld();
-  const saving = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>(),
+    go = Promise.withResolvers<void>();
   const change = h.store.change.bind(h.store);
   let held = false;
   h.store.change = async (id, make) => {
@@ -426,7 +515,11 @@ test("an approval that lands while the rebase's own change is being saved merges
       hold = !held && !!fields && "gate" in fields && fields.gate === undefined;
       return fields;
     });
-    if (hold) { held = true; saving.resolve(); await go.promise; }
+    if (hold) {
+      held = true;
+      saving.resolve();
+      await go.promise;
+    }
     return now;
   };
   h.kept.go.resolve();
@@ -459,8 +552,13 @@ test("a state check that began before the rebase leaves it alone, so an approval
   const h = await conflictingHeld();
   await h.kept.reached.promise;
   // The state check lists T1 while it's held, and GitHub answers once the rebase is under way.
-  const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
-  h.forge.states = async () => { asked.resolve(); await answer.promise; return new Map([[PR, { state: "MERGED" }]]); };
+  const asked = Promise.withResolvers<void>(),
+    answer = Promise.withResolvers<void>();
+  h.forge.states = async () => {
+    asked.resolve();
+    await answer.promise;
+    return new Map([[PR, { state: "MERGED" }]]);
+  };
   const states = (h.stage as unknown as { finishMerged(): Promise<unknown> }).finishMerged();
   await asked.promise;
   h.kept.go.resolve();
@@ -508,7 +606,11 @@ test("an approval of a PR that Orbit couldn't rebase is tried once, and the card
 
 for (const when of ["while a check has the PR", "during the rebase"]) {
   test(`a failed rebase spends an approval that landed ${when}, and the card says why`, async () => {
-    const h = await conflictingHeld({ rebase: () => { throw new Error("conflict markers in a.txt"); } });
+    const h = await conflictingHeld({
+      rebase: () => {
+        throw new Error("conflict markers in a.txt");
+      },
+    });
     if (when === "during the rebase") h.kept.go.resolve();
     await (when === "during the rebase" ? h.rebase : h.kept).reached.promise;
     await h.approve();
@@ -528,16 +630,22 @@ for (const when of ["while a check has the PR", "during the rebase"]) {
 test("a held PR keeps its walkthrough through a clean rebase, and loses it when the change differs", async () => {
   let head = "";
   const h = await setup({ merge: { maxRisk: "none" }, view: () => ({ sha: head }) });
-  const push = async (script: string) => { head = (await sh(h.repo, `${script} && git push -qf origin orbit/t1 && git rev-parse HEAD`)).trim(); };
+  const push = async (script: string) => {
+    head = (await sh(h.repo, `${script} && git push -qf origin orbit/t1 && git rev-parse HEAD`)).trim();
+  };
   await push("true");
-  await takeWalkthrough(h.store, h.task, { walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }] });
+  await takeWalkthrough(h.store, h.task, {
+    walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }],
+  });
   const shown = [{ title: "Add a", why: "It was missing.", blocks: [{ path: "a.txt", lines: ["+a"], numbers: [1] }] }];
   await h.stage.run(h.task);
   expect((await h.load()).walkthrough).toEqual(shown);
 
   // main moves, and the branch is rebased onto it: a new head, the same change.
   const before = head;
-  await push(`git checkout -q main && ${save("other", "other.txt")} && git push -q origin main && git checkout -q orbit/t1 && git rebase -q main`);
+  await push(
+    `git checkout -q main && ${save("other", "other.txt")} && git push -q origin main && git checkout -q orbit/t1 && git rebase -q main`,
+  );
   expect(head).not.toBe(before);
   await h.stage.run(await h.load());
   expect((await h.load()).walkthrough).toEqual(shown);
@@ -550,20 +658,31 @@ test("a held PR keeps its walkthrough through a clean rebase, and loses it when 
 
 test("a PR whose head Orbit can't read shows no walkthrough", async () => {
   const h = await setup({ merge: { maxRisk: "none" }, view: () => ({ sha: undefined }) });
-  await takeWalkthrough(h.store, h.task, { walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }] });
+  await takeWalkthrough(h.store, h.task, {
+    walkthrough: [{ title: "Add a", why: "It was missing.", refs: ["a.txt:1"] }],
+  });
   await h.stage.run(h.task);
   expect((await h.load()).status).toBe("needs-you");
   expect((await h.load()).walkthrough).toBeUndefined();
 });
 
 const prOf = (n: number) => `https://example.test/pr/${n}`;
-const settle = async (f: () => boolean | Promise<boolean>) => { const end = Date.now() + 10_000; while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(5); } };
+const settle = async (f: () => boolean | Promise<boolean>) => {
+  const end = Date.now() + 10_000;
+  while (!(await f())) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await Bun.sleep(5);
+  }
+};
 type Held = { rebaseHeld(c: { merged: Task } | { moved: Map<string, string> }): Promise<void> };
 
 /** A harness whose forge answers for the PRs' states: those in `merged` read MERGED. */
 async function watched(merged: number[], o: Setup = {}) {
   const mergedUrls = new Set(merged.map(prOf));
-  const h = await setup({ ...o, view: (pr) => (mergedUrls.has(pr) ? { state: "MERGED", mergeable: "UNKNOWN" } : { mergeable: "CONFLICTING" }) });
+  const h = await setup({
+    ...o,
+    view: (pr) => (mergedUrls.has(pr) ? { state: "MERGED", mergeable: "UNKNOWN" } : { mergeable: "CONFLICTING" }),
+  });
   const asks: string[][] = [];
   let down = false;
   h.forge.states = async (_c, prs) => {
@@ -572,16 +691,32 @@ async function watched(merged: number[], o: Setup = {}) {
   };
   /** A task waiting at merge. T1 is the harness's own. */
   const wait = async (n: number, status: Task["status"] = "needs-you", more: Partial<Task> = {}) => {
-    const t: Task = n === 1 ? { ...h.task, status, ...more } : { id: `T${n}`, title: `Task ${n}`, stage: "merge", status, owned: [], pr: prOf(n), prBase: "main", ...more };
+    const t: Task =
+      n === 1
+        ? { ...h.task, status, ...more }
+        : { id: `T${n}`, title: `Task ${n}`, stage: "merge", status, owned: [], pr: prOf(n), prBase: "main", ...more };
     await h.store.save(t);
   };
   /** Runs state checks every 5ms until `f` holds. */
   const check = async (f: () => boolean | Promise<boolean>, allowed = () => true) => {
     const stop = h.stage.watchStates(5, allowed);
-    try { await settle(f); } finally { stop(); }
+    try {
+      await settle(f);
+    } finally {
+      stop();
+    }
   };
   const done = async (id: string) => (await h.load(id)).status === "done";
-  return { ...h, asks, wait, check, done, down: (d: boolean) => { down = d; } };
+  return {
+    ...h,
+    asks,
+    wait,
+    check,
+    done,
+    down: (d: boolean) => {
+      down = d;
+    },
+  };
 }
 
 test("a state check finishes merged PRs of held and blocked tasks in one call, and leaves a blocked open one alone", async () => {
@@ -613,7 +748,11 @@ test("no second state check starts while one runs", async () => {
   await h.wait(1);
   let calls = 0;
   const answer = Promise.withResolvers<void>();
-  h.forge.states = async (_c, prs) => { calls++; await answer.promise; return new Map(prs.map((pr) => [pr, { state: "OPEN" }])); };
+  h.forge.states = async (_c, prs) => {
+    calls++;
+    await answer.promise;
+    return new Map(prs.map((pr) => [pr, { state: "OPEN" }]));
+  };
   const stop = h.stage.watchStates(5, () => true);
   await settle(() => calls === 1);
   await Bun.sleep(100);
@@ -632,7 +771,11 @@ test("a state check asks nothing with no PR waiting, under a halt or while drain
   const draining = await watched([1]);
   await draining.wait(1);
   void draining.reload.drain();
-  const stops = [none.stage.watchStates(5, () => true), halted.stage.watchStates(5, () => false), draining.stage.watchStates(5, () => true)];
+  const stops = [
+    none.stage.watchStates(5, () => true),
+    halted.stage.watchStates(5, () => false),
+    draining.stage.watchStates(5, () => true),
+  ];
   await Bun.sleep(100);
   for (const stop of stops) stop();
   expect([none.asks, halted.asks, draining.asks]).toEqual([[], [], []]);
@@ -648,8 +791,11 @@ for (const how of ["a state check", "Orbit's own merge"]) {
     const rebased = () => h.asked.includes("unconflict T1 main");
     if (how === "a state check") await h.check(rebased);
     else await (h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } });
-    expect(h.asked.filter((a) => a.startsWith("merged") || a.startsWith("unconflict")).map((a) => a.split(" ").slice(0, 2).join(" ")))
-      .toEqual(["merged T2", "merged T3", "unconflict T1"]);
+    expect(
+      h.asked
+        .filter((a) => a.startsWith("merged") || a.startsWith("unconflict"))
+        .map((a) => a.split(" ").slice(0, 2).join(" ")),
+    ).toEqual(["merged T2", "merged T3", "unconflict T1"]);
   });
 }
 
@@ -658,7 +804,10 @@ test("a state check, a base check and your approval that overlap finish a merged
   await h.wait(1);
   const stale = await h.load();
   const stop = h.stage.watchStates(5, () => true);
-  await Promise.all([(h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } }), h.stage.run(stale, { why: "approved" })]);
+  await Promise.all([
+    (h.stage as unknown as Held).rebaseHeld({ merged: { ...h.task, id: "T9" } }),
+    h.stage.run(stale, { why: "approved" }),
+  ]);
   await settle(() => h.done("T1"));
   stop();
   expect(h.asked.filter((a) => a.startsWith("merged T1"))).toHaveLength(1);
@@ -677,7 +826,11 @@ test("a held-PR check finishes a merged PR without waiting for mergeable", async
 
 test("a merged PR whose cleanup fails is finished by the next state check", async () => {
   let fails = 1;
-  const h = await watched([1], { tidy: async () => { if (fails-- > 0) throw new Error("disk full"); } });
+  const h = await watched([1], {
+    tidy: async () => {
+      if (fails-- > 0) throw new Error("disk full");
+    },
+  });
   await h.wait(1);
   const finishes = () => h.asked.filter((a) => a.startsWith("merged T1")).length;
   await h.check(async () => finishes() === 2 && (await h.done("T1")));
@@ -686,7 +839,11 @@ test("a merged PR whose cleanup fails is finished by the next state check", asyn
 
 test("a merged PR whose cleanup keeps failing stops being tried by the state check, and your retry finishes it", async () => {
   let broken = true;
-  const h = await watched([1], { tidy: async () => { if (broken) throw new Error("disk full"); } });
+  const h = await watched([1], {
+    tidy: async () => {
+      if (broken) throw new Error("disk full");
+    },
+  });
   await h.wait(1);
   const finishes = () => h.asked.filter((a) => a.startsWith("merged T1")).length;
   const blocks = () => h.asked.filter((a) => a === "block T1").length;
@@ -714,13 +871,26 @@ test("a base check that finishes a merged PR on another base checks the held PRs
 
 const ci = (...states: Check["state"][]): Check[] => states.map((state, i) => ({ name: `c${i}`, state }));
 /** The checks each task sent to the screen had, without repeats. */
-const shownChecks = (shown: Task[]) => shown.map((t) => (t.prChecks ? `${t.prChecks.passed}/${t.prChecks.total}${t.prChecks.failed ? " failed" : ""}` : "none")).filter((c, i, all) => c !== all[i - 1]);
+const shownChecks = (shown: Task[]) =>
+  shown
+    .map((t) => (t.prChecks ? `${t.prChecks.passed}/${t.prChecks.total}${t.prChecks.failed ? " failed" : ""}` : "none"))
+    .filter((c, i, all) => c !== all[i - 1]);
 
 test("each reading while the gate waits for checks reaches the screen, and is saved", async () => {
   // The update before the gate reads the PR too, so the first answer comes more than once.
-  const views = [ci("pending", "pending"), ci("pending", "pending"), ci("pending", "pending"), ci("pass", "pending"), ci("pass", "pass")];
+  const views = [
+    ci("pending", "pending"),
+    ci("pending", "pending"),
+    ci("pending", "pending"),
+    ci("pass", "pending"),
+    ci("pass", "pass"),
+  ];
   let n = 0;
-  const h = await setup({ merge: { required: ["c0", "c1"] }, checkWait: { total: 1000, every: 1 }, view: () => ({ checks: views[Math.min(n++, views.length - 1)]! }) });
+  const h = await setup({
+    merge: { required: ["c0", "c1"] },
+    checkWait: { total: 1000, every: 1 },
+    view: () => ({ checks: views[Math.min(n++, views.length - 1)]! }),
+  });
   await h.stage.run(h.task, { why: "deliver" });
   expect(await h.load()).toMatchObject({ status: "done", prChecks: { passed: 2, failed: 0, total: 2 } });
   expect(shownChecks(h.shown)).toEqual(["none", "0/2", "1/2", "2/2"]);
@@ -728,7 +898,9 @@ test("each reading while the gate waits for checks reaches the screen, and is sa
 
 test("a reading that can't be saved or shown changes nothing about the merge", async () => {
   const h = await setup();
-  h.store.patchPrChecks = () => { throw new Error("disk full"); };
+  h.store.patchPrChecks = () => {
+    throw new Error("disk full");
+  };
   await h.stage.run(h.task);
   expect(await h.load()).toMatchObject({ status: "done" });
   expect(h.calls.merged).toEqual([PR]);
@@ -739,11 +911,22 @@ test("waiting PRs' checks come from the one state request, and a PR merged with 
   await h.wait(1);
   await h.wait(2, "blocked");
   await h.wait(3);
-  const answers: Record<number, PrState> = { 1: { state: "OPEN", sha: "a", checks: ci("pass", "fail", "pending") }, 2: { state: "OPEN", sha: "b", checks: ci("pass", "pending") }, 3: { state: "MERGED", sha: "c" } };
-  let views = 0, asks = 0;
+  const answers: Record<number, PrState> = {
+    1: { state: "OPEN", sha: "a", checks: ci("pass", "fail", "pending") },
+    2: { state: "OPEN", sha: "b", checks: ci("pass", "pending") },
+    3: { state: "MERGED", sha: "c" },
+  };
+  let views = 0,
+    asks = 0;
   const view = h.forge.view;
-  h.forge.view = async (c, pr) => { views++; return pr === prOf(3) ? { state: "MERGED", sha: "c", base: "main", checks: [] } : view(c, pr); };
-  h.forge.states = async (_c, prs) => { asks++; return new Map(prs.map((pr) => [pr, answers[[1, 2, 3].find((n) => prOf(n) === pr)!]!])); };
+  h.forge.view = async (c, pr) => {
+    views++;
+    return pr === prOf(3) ? { state: "MERGED", sha: "c", base: "main", checks: [] } : view(c, pr);
+  };
+  h.forge.states = async (_c, prs) => {
+    asks++;
+    return new Map(prs.map((pr) => [pr, answers[[1, 2, 3].find((n) => prOf(n) === pr)!]!]));
+  };
   const read = async () => !!(await h.load("T1")).prChecks && !!(await h.load("T2")).prChecks;
   // The answer for T3 is held back, so no merge makes its own calls yet.
   const merged = answers[3]!;
@@ -763,8 +946,14 @@ test("a new head whose checks can't be read clears the last result on screen, an
   await h.wait(1);
   let answer: PrState | undefined = { state: "OPEN", sha: "a", checks: ci("pass") };
   let asks = 0;
-  h.forge.states = async () => { asks++; return answer && new Map([[PR, answer]]); };
-  const again = () => { const from = asks; return h.check(() => asks >= from + 2); };
+  h.forge.states = async () => {
+    asks++;
+    return answer && new Map([[PR, answer]]);
+  };
+  const again = () => {
+    const from = asks;
+    return h.check(() => asks >= from + 2);
+  };
   await h.check(async () => !!(await h.load()).prChecks);
   for (answer of [{ state: "OPEN", sha: "a" }, undefined]) {
     await again();
@@ -779,8 +968,12 @@ test("a new head whose checks can't be read clears the last result on screen, an
 for (const how of ["at merge", "during the build"]) {
   test(`a push ${how} takes the old commit's checks off, and they stay off while GitHub answers with the old head`, async () => {
     // Held, so it's still at merge after the gate. GitHub answers with the old head until `caughtUp`.
-    let caughtUp = false, fresh = "";
-    const h = await setup({ merge: { maxRisk: "none" }, view: () => ({ sha: caughtUp ? fresh : old, checks: caughtUp ? ci("pending") : ci("fail") }) });
+    let caughtUp = false,
+      fresh = "";
+    const h = await setup({
+      merge: { maxRisk: "none" },
+      view: () => ({ sha: caughtUp ? fresh : old, checks: caughtUp ? ci("pending") : ci("fail") }),
+    });
     const old = (await sh(h.repo, "git rev-parse HEAD")).trim();
     await h.stage.run(h.task);
     expect((await h.load()).prChecks).toEqual({ passed: 0, failed: 1, total: 1 });
@@ -797,8 +990,20 @@ for (const how of ["at merge", "during the build"]) {
 
     // The state check hears of the old head too, then of the new one.
     let asks = 0;
-    h.forge.states = async () => { asks++; return new Map([[PR, { state: "OPEN", ...(caughtUp ? { sha: fresh, checks: ci("pass") } : { sha: old, checks: ci("fail") }) }]]); };
-    const until = async (f: () => boolean | Promise<boolean>) => { const stop = h.stage.watchStates(5, () => true); try { await settle(f); } finally { stop(); } };
+    h.forge.states = async () => {
+      asks++;
+      return new Map([
+        [PR, { state: "OPEN", ...(caughtUp ? { sha: fresh, checks: ci("pass") } : { sha: old, checks: ci("fail") }) }],
+      ]);
+    };
+    const until = async (f: () => boolean | Promise<boolean>) => {
+      const stop = h.stage.watchStates(5, () => true);
+      try {
+        await settle(f);
+      } finally {
+        stop();
+      }
+    };
     await until(() => asks >= 2);
     expect((await h.load()).prChecks).toBeUndefined();
     caughtUp = true;
@@ -812,7 +1017,10 @@ test("a merge keeps what another flow saved on the task while its PR was opening
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
   const task = await h.load();
   const open = h.forge.open;
-  h.forge.open = async (...a) => { await h.store.change("T1", () => ({ priority: 7, owned: ["b.txt"] })); return open(...a); };
+  h.forge.open = async (...a) => {
+    await h.store.change("T1", () => ({ priority: 7, owned: ["b.txt"] }));
+    return open(...a);
+  };
   await h.stage.run(task);
   expect(await h.load()).toMatchObject({ status: "needs-you", pr: PR, prBase: "main", priority: 7, owned: ["b.txt"] });
   expect(task).toMatchObject({ priority: 7, owned: ["b.txt"] });
@@ -822,10 +1030,15 @@ test("a held PR that stopped being held while origin was asked isn't rebased", a
   let h: Awaited<ReturnType<typeof setup>>;
   h = await setup({
     view: () => ({ mergeable: "CONFLICTING" }),
-    originKept: async () => { await h.store.change("T1", () => ({ stage: "build", status: "queued" })); return true; },
+    originKept: async () => {
+      await h.store.change("T1", () => ({ stage: "build", status: "queued" }));
+      return true;
+    },
   });
   await h.store.save({ ...h.task, status: "needs-you" });
-  await (h.stage as unknown as { rebaseHeld(c: { merged: Task }): Promise<void> }).rebaseHeld({ merged: { ...h.task, id: "T9" } });
+  await (h.stage as unknown as { rebaseHeld(c: { merged: Task }): Promise<void> }).rebaseHeld({
+    merged: { ...h.task, id: "T9" },
+  });
   expect(await h.load()).toMatchObject({ stage: "build", status: "queued" });
   expect(h.asked).toEqual([]);
 });

@@ -13,7 +13,12 @@ type Kept = Extract<SupervisorMessage, { kind: "event" | "turn.end" }>;
 function client(store: Store, protocol = PROTOCOL) {
   const got: SupervisorMessage[] = [];
   const state = { closed: false };
-  const link = store.connect({ send: (m) => got.push(m), close: () => { state.closed = true; } });
+  const link = store.connect({
+    send: (m) => got.push(m),
+    close: () => {
+      state.closed = true;
+    },
+  });
   link.receive({ kind: "hello", protocol });
   return {
     got,
@@ -29,8 +34,20 @@ async function until(check: () => unknown) {
   expect(check()).toBeTruthy();
 }
 
-const startMessage = (session = "a", options: Partial<SessionOptions> = {}): ClientMessage => ({ kind: "session.start", req: 1, session, options: { cwd: process.cwd(), command: fake, lean: false, ...options }, meta });
-const promptMessage = (text: string, turn = "t1", session = "a"): ClientMessage => ({ kind: "session.prompt", req: 2, session, turn, text });
+const startMessage = (session = "a", options: Partial<SessionOptions> = {}): ClientMessage => ({
+  kind: "session.start",
+  req: 1,
+  session,
+  options: { cwd: process.cwd(), command: fake, lean: false, ...options },
+  meta,
+});
+const promptMessage = (text: string, turn = "t1", session = "a"): ClientMessage => ({
+  kind: "session.prompt",
+  req: 2,
+  session,
+  turn,
+  text,
+});
 
 /** Agents the test drives by hand: it says events through them and ends their turns. */
 function scripted(limit?: number) {
@@ -42,9 +59,14 @@ function scripted(limit?: number) {
       agents.push(agent);
       return {
         images: true,
-        prompt: () => new Promise<void>((resolve) => { agent.end = resolve; }),
+        prompt: () =>
+          new Promise<void>((resolve) => {
+            agent.end = resolve;
+          }),
         cancel: async () => {},
-        close: () => { agent.closed = true; },
+        close: () => {
+          agent.closed = true;
+        },
       };
     },
   });
@@ -116,7 +138,13 @@ test("a reconnect gets welcome, the buffer with acked messages marked seen, then
   agent.say(text("two"));
 
   const mid = client(store);
-  expect(mid.got[0]).toMatchObject({ kind: "welcome", protocol: PROTOCOL, mcp: "", changed: [], sessions: [{ session: "a", meta, turn: "t1", images: true, commands: [{ name: "x", desc: "does x" }] }] });
+  expect(mid.got[0]).toMatchObject({
+    kind: "welcome",
+    protocol: PROTOCOL,
+    mcp: "",
+    changed: [],
+    sessions: [{ session: "a", meta, turn: "t1", images: true, commands: [{ name: "x", desc: "does x" }] }],
+  });
   mid.disconnect();
   agent.end();
   await tick();
@@ -198,7 +226,11 @@ test("stop closes every session", async () => {
 });
 
 test("a failed start and an unknown session get failed", async () => {
-  const store = sessionStore({ start: async () => { throw new Error("no agent"); } });
+  const store = sessionStore({
+    start: async () => {
+      throw new Error("no agent");
+    },
+  });
   const c = client(store);
   c.send(startMessage());
   c.send(promptMessage("go", "t1", "nope"));
@@ -209,7 +241,13 @@ test("a failed start and an unknown session get failed", async () => {
 });
 
 test("a start refused by its guard check says so in a field, beside the text", async () => {
-  const c = client(sessionStore({ start: async () => { throw new GuardError("no proof"); } }));
+  const c = client(
+    sessionStore({
+      start: async () => {
+        throw new GuardError("no proof");
+      },
+    }),
+  );
   c.send(startMessage());
   await until(() => c.got.some((m) => m.kind === "failed"));
   expect(c.got).toContainEqual({ kind: "failed", req: 1, error: "no proof", guard: true });
@@ -220,15 +258,26 @@ test("session.config sets the model or effort on the agent and answers with its 
   const store = sessionStore({
     start: async (options): Promise<AgentSession> => ({
       options: options.role === "fixed" ? undefined : [{ id: "model", current: "opus", values: ["opus", "sonnet"] }],
-      ...(options.role === "fixed" ? {} : { async setOption(what, value) { calls.push(`${what}=${value}`); if (value === "bad") throw new Error("not offered"); } }),
-      prompt: async () => {}, cancel: async () => {}, close: () => {},
+      ...(options.role === "fixed"
+        ? {}
+        : {
+            async setOption(what, value) {
+              calls.push(`${what}=${value}`);
+              if (value === "bad") throw new Error("not offered");
+            },
+          }),
+      prompt: async () => {},
+      cancel: async () => {},
+      close: () => {},
     }),
   });
   const c = client(store);
   c.send(startMessage("a"));
   c.send({ ...(startMessage("b", { role: "fixed" }) as Extract<ClientMessage, { kind: "session.start" }>), req: 2 });
   await until(() => c.got.filter((m) => m.kind === "ok").length === 2);
-  expect(c.got.find((m) => m.kind === "ok" && m.req === 1)).toMatchObject({ options: [{ id: "model", current: "opus" }] });
+  expect(c.got.find((m) => m.kind === "ok" && m.req === 1)).toMatchObject({
+    options: [{ id: "model", current: "opus" }],
+  });
   c.send({ kind: "session.config", req: 3, session: "a", what: "model", value: "sonnet" });
   c.send({ kind: "session.config", req: 4, session: "a", what: "effort", value: "bad" });
   c.send({ kind: "session.config", req: 5, session: "b", what: "model", value: "sonnet" });
@@ -236,12 +285,20 @@ test("session.config sets the model or effort on the agent and answers with its 
   expect(calls).toEqual(["model=sonnet", "effort=bad"]);
   expect(c.got.find((m) => m.kind === "ok" && m.req === 3)).toMatchObject({ options: expect.any(Array) });
   expect(c.got.find((m) => m.kind === "failed" && m.req === 4)).toMatchObject({ error: "not offered" });
-  expect(c.got.find((m) => m.kind === "failed" && m.req === 5)).toMatchObject({ error: expect.stringContaining("can't change its model or effort") });
+  expect(c.got.find((m) => m.kind === "failed" && m.req === 5)).toMatchObject({
+    error: expect.stringContaining("can't change its model or effort"),
+  });
 });
 
 test("session.meta with a new grant is what a reconnect's welcome carries", async () => {
   const { store, first } = await running();
-  const grant = { token: "tok", task: "T1", role: "implement" as const, context: { template: "## What" }, waiting: true };
+  const grant = {
+    token: "tok",
+    task: "T1",
+    role: "implement" as const,
+    context: { template: "## What" },
+    waiting: true,
+  };
   const next: SessionMeta = { ...meta, role: "implement", label: "worker", grant };
   first.send({ kind: "session.meta", req: 9, session: "a", meta: next });
   await until(() => first.got.some((m) => m.kind === "ok" && m.req === 9));

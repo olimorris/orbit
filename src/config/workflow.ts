@@ -2,9 +2,24 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
-import { addedAgentsRead, agentList, agentNames, DEFAULT_AGENT, isAgent, useAddedAgents, type AgentKind } from "../acp/agents.ts";
+import {
+  addedAgentsRead,
+  agentList,
+  agentNames,
+  DEFAULT_AGENT,
+  isAgent,
+  useAddedAgents,
+  type AgentKind,
+} from "../acp/agents.ts";
 import { ADDED_AGENTS, readAddedAgents } from "./added-agents.ts";
-import { checkPlugins, isPluginSkill, pluginIdOf, pluginProblems, pluginSkillProblem, type PluginExec } from "../acp/plugins.ts";
+import {
+  checkPlugins,
+  isPluginSkill,
+  pluginIdOf,
+  pluginProblems,
+  pluginSkillProblem,
+  type PluginExec,
+} from "../acp/plugins.ts";
 import type { McpServer } from "../acp/session.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
@@ -83,7 +98,16 @@ export type RoleServer = McpServer & { roles?: McpRole[] };
 
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAtTokens: number; instructions?: string; mcpServers?: McpServer[]; useAgentsOwnMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ pickSkillsForTasks?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits; /** What the sandbox opens for the tools it starts, from the personal config only (ADR 0081). Unset: nothing more. */ sandboxAllows?: SandboxAllows };
+  orchestrator: AgentRef & {
+    /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAtTokens: number;
+    instructions?: string;
+    mcpServers?: McpServer[];
+    useAgentsOwnMcpServers?: boolean /** The orchestrator also picks skills for a task itself. Unset is false. */;
+    pickSkillsForTasks?: boolean;
+    foundIssues?: FoundIssues;
+    reviewNits?: ReviewNits /** What the sandbox opens for the tools it starts, from the personal config only (ADR 0081). Unset: nothing more. */;
+    sandboxAllows?: SandboxAllows;
+  };
   /** Which agent runs the orchestrator's helpers (ADR 0045). */
   helper: AgentRef;
   /** max: how many tasks run at once. startOverlappingTasks: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. maxAcrossReposWhenQuiet: how many tasks across every open Orbit a quiet machine may go up to, past both limits, from the personal config only (ADR 0062). Unset, none start past them. */
@@ -137,13 +161,21 @@ export function taskSkills(raw: unknown): TaskSkill[] {
   const byName = new Map<string, TaskSkill>();
   raw.forEach((e, i) => {
     const name = e?.name;
-    if (typeof name !== "string" || !name.trim()) throw new Error(`skills[${i}] has no name. Send each skill as { name, roles? }.`);
+    if (typeof name !== "string" || !name.trim())
+      throw new Error(`skills[${i}] has no name. Send each skill as { name, roles? }.`);
     // The name goes into a comma-separated line of the agent's instructions, and names a folder.
-    if (/[\s,/\\]/.test(name)) throw new Error(`The skill name ${JSON.stringify(name)} isn't one: it has a space, a comma or a slash. Send the skill's name alone, like "pdf", with one entry for each skill.`);
+    if (/[\s,/\\]/.test(name))
+      throw new Error(
+        `The skill name ${JSON.stringify(name)} isn't one: it has a space, a comma or a slash. Send the skill's name alone, like "pdf", with one entry for each skill.`,
+      );
     const roles = e.roles ?? [];
-    if (!Array.isArray(roles)) throw new Error(`The skill "${name}" has roles that aren't a list. Roles are ${TASK_SKILL_ROLES.join(", ")}.`);
+    if (!Array.isArray(roles))
+      throw new Error(`The skill "${name}" has roles that aren't a list. Roles are ${TASK_SKILL_ROLES.join(", ")}.`);
     const unknown = roles.filter((r) => !(TASK_SKILL_ROLES as readonly unknown[]).includes(r));
-    if (unknown.length) throw new Error(`The skill "${name}" names ${unknown.map((r) => JSON.stringify(r)).join(", ")}, which a task's skill can't go to. Roles are ${TASK_SKILL_ROLES.join(", ")}.`);
+    if (unknown.length)
+      throw new Error(
+        `The skill "${name}" names ${unknown.map((r) => JSON.stringify(r)).join(", ")}, which a task's skill can't go to. Roles are ${TASK_SKILL_ROLES.join(", ")}.`,
+      );
     const had = byName.get(name)?.roles ?? [];
     byName.set(name, { name, roles: [...new Set([...had, ...(roles.length ? roles : ["worker" as const])])] });
   });
@@ -154,7 +186,11 @@ export function taskSkills(raw: unknown): TaskSkill[] {
 export type PluginRule = { name: string; roles?: TaskSkillRole[] };
 
 /** The skills or plugins entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
-function readRoleEntries<R extends string>(layer: any, key: "skills" | "plugins", known: readonly R[]): { rules: { name: string; roles?: R[] }[]; problems: string[] } {
+function readRoleEntries<R extends string>(
+  layer: any,
+  key: "skills" | "plugins",
+  known: readonly R[],
+): { rules: { name: string; roles?: R[] }[]; problems: string[] } {
   const isKnown = (r: unknown): r is R => (known as readonly unknown[]).includes(r);
   const list = layer?.[key];
   if (list === undefined || list === null) return { rules: [], problems: [] };
@@ -166,7 +202,10 @@ function readRoleEntries<R extends string>(layer: any, key: "skills" | "plugins"
     if (e.roles === undefined || e.roles === null) return void rules.push({ name: e.name });
     if (!Array.isArray(e.roles)) return void problems.push(`${key}[${i}] (${e.name}) is skipped: roles isn't a list.`);
     const unknown = e.roles.filter((r: unknown) => !isKnown(r));
-    if (unknown.length) problems.push(`${key}[${i}] (${e.name}) names ${unknown.map((r: unknown) => JSON.stringify(r)).join(", ")}, which ${unknown.length === 1 ? "isn't a role" : "aren't roles"}, so ${unknown.length === 1 ? "it's" : "they're"} ignored. Roles are ${known.join(", ")}.`);
+    if (unknown.length)
+      problems.push(
+        `${key}[${i}] (${e.name}) names ${unknown.map((r: unknown) => JSON.stringify(r)).join(", ")}, which ${unknown.length === 1 ? "isn't a role" : "aren't roles"}, so ${unknown.length === 1 ? "it's" : "they're"} ignored. Roles are ${known.join(", ")}.`,
+      );
     rules.push({ name: e.name, roles: e.roles.filter(isKnown) });
   });
   return { rules, problems };
@@ -197,12 +236,20 @@ export function skillsFor(rules: SkillRule[] | undefined, role: SkillRole, extra
 
 /** The merged skills entries of both config files, read now. The engine uses it each time it starts a session, so a change applies to the next one. */
 export function loadSkillRules(repo: string, home = homedir()): SkillRule[] {
-  try { return mergeSkills(teamSettings(repo), mySettings(home)); } catch { return []; }
+  try {
+    return mergeSkills(teamSettings(repo), mySettings(home));
+  } catch {
+    return [];
+  }
 }
 
 /** The merged plugins entries of both config files, read now, as loadSkillRules reads skills. */
 export function loadPluginRules(repo: string, home = homedir()): PluginRule[] {
-  try { return mergePlugins(teamSettings(repo), mySettings(home)); } catch { return []; }
+  try {
+    return mergePlugins(teamSettings(repo), mySettings(home));
+  } catch {
+    return [];
+  }
 }
 
 /** The IDs of the plugins a stage role turns on. */
@@ -213,7 +260,13 @@ export const pluginsFor = (rules: PluginRule[] | undefined, role: TaskSkillRole)
  * Why a role's session can't use one of these skills, for the first that's a plugin's and can't be: its plugin is off for
  * the role, can't be turned on, or has no such skill. Undefined when they all can, or none is a plugin's.
  */
-export async function pluginSkillRefusal(names: string[], role: TaskSkillRole, rules: PluginRule[], cwd: string, exec?: PluginExec): Promise<{ name: string; why: string } | undefined> {
+export async function pluginSkillRefusal(
+  names: string[],
+  role: TaskSkillRole,
+  rules: PluginRule[],
+  cwd: string,
+  exec?: PluginExec,
+): Promise<{ name: string; why: string } | undefined> {
   const named = names.filter(isPluginSkill);
   if (!named.length) return undefined;
   const { plugins, problems } = await checkPlugins(pluginsFor(rules, role), cwd, exec);
@@ -224,9 +277,13 @@ export async function pluginSkillRefusal(names: string[], role: TaskSkillRole, r
     // One that's on but won't load looks off too, and its own reason says more.
     const broken = problems.filter((p) => p.id.split("@")[0] === name.split(":")[0]);
     if (broken.length) return { name, why: pluginProblems(broken).slice(0, -1) };
-    const id = rules.find((r) => r.name.split("@")[0] === name.split(":")[0])?.name ?? (await pluginIdOf(name, cwd, exec));
+    const id =
+      rules.find((r) => r.name.split("@")[0] === name.split(":")[0])?.name ?? (await pluginIdOf(name, cwd, exec));
     const roles = [...(rules.find((r) => r.name === id)?.roles ?? []), role];
-    return { name, why: `it comes from a plugin that's off for the ${role}. This entry in \`plugins\` in config.json turns it on: ${JSON.stringify({ name: id, roles })}` };
+    return {
+      name,
+      why: `it comes from a plugin that's off for the ${role}. This entry in \`plugins\` in config.json turns it on: ${JSON.stringify({ name: id, roles })}`,
+    };
   }
   return undefined;
 }
@@ -235,7 +292,10 @@ export async function pluginSkillRefusal(names: string[], role: TaskSkillRole, r
 export type ModelRule = { agent: AgentKind; model: string; skills: string[] };
 
 /** The modelSkills entries of a config file as written, each with what's wrong with it. Wrong entries are left out of rules. */
-function readModels(layer: any, known: (agent: string) => boolean = isAgent): { rules: ModelRule[]; problems: string[] } {
+function readModels(
+  layer: any,
+  known: (agent: string) => boolean = isAgent,
+): { rules: ModelRule[]; problems: string[] } {
   const list = layer?.modelSkills;
   if (list === undefined || list === null) return { rules: [], problems: [] };
   if (!Array.isArray(list)) return { rules: [], problems: ["modelSkills isn't a list, so it's skipped."] };
@@ -243,7 +303,10 @@ function readModels(layer: any, known: (agent: string) => boolean = isAgent): { 
   const problems: string[] = [];
   list.forEach((e, i) => {
     if (!filled(e?.agent)) return void problems.push(`modelSkills[${i}] is skipped: it has no agent.`);
-    if (!known(e.agent)) return void problems.push(`modelSkills[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`);
+    if (!known(e.agent))
+      return void problems.push(
+        `modelSkills[${i}] is skipped: Orbit doesn't run the agent ${JSON.stringify(e.agent)}.`,
+      );
     if (!filled(e.model)) return void problems.push(`modelSkills[${i}] (${e.agent}) is skipped: it has no model.`);
     const shown = `modelSkills[${i}] (${e.agent}/${e.model})`;
     if (!Array.isArray(e.skills)) return void problems.push(`${shown} is skipped: skills isn't a list.`);
@@ -268,12 +331,21 @@ export function modelSkills(rules: ModelRule[] | undefined, ref: { agent: string
 
 /** The merged modelSkills entries of both config files, read now, as loadSkillRules reads skills. */
 export function loadModelRules(repo: string, home = homedir()): ModelRule[] {
-  try { return mergeModels(teamSettings(repo), mySettings(home)); } catch { return []; }
+  try {
+    return mergeModels(teamSettings(repo), mySettings(home));
+  } catch {
+    return [];
+  }
 }
 
 /** Defaults: every role is Claude, on the agent's own default model. defaultAgent in config.json picks Codex instead, and any role can name its own. */
 const defaults: Omit<Workflow, "lifecycle"> = {
-  done: { checks: [], criteria: defaultOf("done.criteria"), docsToKeepCurrent: defaultOf("done.docsToKeepCurrent"), checkRetries: defaultOf("done.checkRetries") },
+  done: {
+    checks: [],
+    criteria: defaultOf("done.criteria"),
+    docsToKeepCurrent: defaultOf("done.docsToKeepCurrent"),
+    checkRetries: defaultOf("done.checkRetries"),
+  },
   spec: { agent: DEFAULT_AGENT, advance: "approve", checks: [] },
   implement: { agent: DEFAULT_AGENT },
   reviewers: [{ agent: DEFAULT_AGENT }, { agent: DEFAULT_AGENT }],
@@ -287,7 +359,12 @@ const defaults: Omit<Workflow, "lifecycle"> = {
 };
 export const defaultWorkflow: Workflow = { ...defaults, lifecycle: builtInLifecycle(defaults) };
 export const defaultSettings: Settings = {
-  orchestrator: { agent: DEFAULT_AGENT, compactAtTokens: defaultOf("orchestrator.compactAtTokens"), foundIssues: defaultOf("orchestrator.foundIssues"), reviewNits: defaultOf("orchestrator.reviewNits") },
+  orchestrator: {
+    agent: DEFAULT_AGENT,
+    compactAtTokens: defaultOf("orchestrator.compactAtTokens"),
+    foundIssues: defaultOf("orchestrator.foundIssues"),
+    reviewNits: defaultOf("orchestrator.reviewNits"),
+  },
   helper: { agent: DEFAULT_AGENT },
   workers: { max: defaultOf("workers.max"), startOverlappingTasks: defaultOf("workers.startOverlappingTasks") },
   budget: {},
@@ -308,7 +385,8 @@ const SKILLS_LINE = "Use these skills: ";
 /** The line that tells an agent to use these skills. */
 export const skillsLine = (names: string[]) => SKILLS_LINE + names.join(", ") + ".";
 /** The line for the skills that come with a session's model. It doesn't start as skillsLine does, so instructionSkills never reads it back. */
-export const modelSkillsLine = (names: string[]) => `These skills come with your model: ${names.join(", ")}. Use each one when it fits the work. They aren't always needed, but always use one that a "Use these skills" line names.`;
+export const modelSkillsLine = (names: string[]) =>
+  `These skills come with your model: ${names.join(", ")}. Use each one when it fits the work. They aren't always needed, but always use one that a "Use these skills" line names.`;
 /** The skills a stage's instructions name (its instructions.skills), read back from the text instructionsText wrote. */
 export function instructionSkills(text?: string): string[] {
   const found: string[] = [];
@@ -320,7 +398,8 @@ export function instructionSkills(text?: string): string[] {
 }
 
 /** The keys under instructions.rules that aren't always or never. They're left out of the prompt, and checkConfig reports them. */
-const unknownRules = (raw: any): string[] => (isMap(raw?.rules) ? Object.keys(raw.rules).filter((k) => k !== "always" && k !== "never") : []);
+const unknownRules = (raw: any): string[] =>
+  isMap(raw?.rules) ? Object.keys(raw.rules).filter((k) => k !== "always" && k !== "never") : [];
 
 function instructionsText(raw: any): string | undefined {
   if (!raw) return undefined;
@@ -328,7 +407,8 @@ function instructionsText(raw: any): string | undefined {
   const lines: string[] = [];
   if (raw.skills?.length) lines.push(skillsLine(raw.skills));
   const unknown = unknownRules(raw);
-  for (const [kind, rules] of Object.entries(raw.rules ?? {}).filter(([k]) => !unknown.includes(k))) for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
+  for (const [kind, rules] of Object.entries(raw.rules ?? {}).filter(([k]) => !unknown.includes(k)))
+    for (const r of rules as string[]) lines.push(`${kind === "never" ? "Never" : "Always"}: ${r}`);
   if (raw.prompt) lines.push(raw.prompt);
   return lines.join("\n") || undefined;
 }
@@ -341,9 +421,15 @@ export { isAgent };
  */
 const agentOf = (raw: unknown, fallback: Agent): Agent => (raw ?? fallback) as Agent;
 const effortOf = (raw: unknown): string | undefined => (typeof raw === "string" && raw ? raw : undefined);
-const refOf = (raw: any, fallback: Agent): AgentRef => ({ agent: agentOf(raw?.agent, fallback), model: raw?.model, effort: effortOf(raw?.effort) });
-const optionalRef = (raw: unknown, fallback: Agent): AgentRef | undefined => (raw && typeof raw === "object" ? refOf(raw, fallback) : undefined);
-const reviewersOf = (raw: any, fallback: Agent): AgentRef[] => (raw ?? defaults.reviewers.map(() => ({}))).map((r: unknown) => refOf(r, fallback));
+const refOf = (raw: any, fallback: Agent): AgentRef => ({
+  agent: agentOf(raw?.agent, fallback),
+  model: raw?.model,
+  effort: effortOf(raw?.effort),
+});
+const optionalRef = (raw: unknown, fallback: Agent): AgentRef | undefined =>
+  raw && typeof raw === "object" ? refOf(raw, fallback) : undefined;
+const reviewersOf = (raw: any, fallback: Agent): AgentRef[] =>
+  (raw ?? defaults.reviewers.map(() => ({}))).map((r: unknown) => refOf(r, fallback));
 const maxReviewsOf = (raw: unknown): number => (positive(raw) ? raw : defaults.maxReviews);
 
 function loadStep(raw: any, fallback: Agent): Step | undefined {
@@ -353,13 +439,22 @@ function loadStep(raw: any, fallback: Agent): Step | undefined {
 
 /** Today's lifecycle, as a stage list. research and design are there only when set. */
 function builtInLifecycle(w: Omit<Workflow, "lifecycle">, { advance }: Level = autonomyTable.balanced): Stage[] {
-  const report = (name: string, step?: Step): Stage[] => (step ? [{ kind: "report", name, ...step, advance: advance.report }] : []);
+  const report = (name: string, step?: Step): Stage[] =>
+    step ? [{ kind: "report", name, ...step, advance: advance.report }] : [];
   return [
     { kind: "spec", name: "spec", ...w.spec },
     ...report("research", w.research),
     ...report("design", w.design),
     { kind: "build", name: "build", ...w.implement, checks: [], advance: advance.build },
-    { kind: "review", name: "review", reviewers: w.reviewers, fallback: w.reviewFallback, maxReviews: w.maxReviews, checks: [], advance: advance.review },
+    {
+      kind: "review",
+      name: "review",
+      reviewers: w.reviewers,
+      fallback: w.reviewFallback,
+      maxReviews: w.maxReviews,
+      checks: [],
+      advance: advance.review,
+    },
     { kind: "merge", name: "merge", policy: w.merge },
   ];
 }
@@ -375,15 +470,32 @@ function writtenLifecycle(raw: unknown, fallback: Agent, level: Level = autonomy
       return [{ kind, name, policy: parseMerge(policy, level.merge) }];
     }
     const runs = {
-      name, instructions: instructionsText(s.instructions), checks: s.checks ?? [],
+      name,
+      instructions: instructionsText(s.instructions),
+      checks: s.checks ?? [],
       advance: s.advance ?? level.advance[kind],
     };
-    if (kind === "review") return [{
-      kind, ...runs, reviewers: reviewersOf(s.reviewers, fallback),
-      fallback: optionalRef(s.fallback, fallback), maxReviews: maxReviewsOf(s.maxReviews),
-    }];
-    if (kind === "build") return [{ kind, ...runs, ...refOf(s, fallback), escalate: optionalRef(s.escalate, fallback) }];
-    if (kind === "spec") return [{ kind, ...runs, ...refOf(s, fallback), ...(typeof s.useBriefForSmallTasks === "boolean" ? { smallTasks: s.useBriefForSmallTasks } : {}) }];
+    if (kind === "review")
+      return [
+        {
+          kind,
+          ...runs,
+          reviewers: reviewersOf(s.reviewers, fallback),
+          fallback: optionalRef(s.fallback, fallback),
+          maxReviews: maxReviewsOf(s.maxReviews),
+        },
+      ];
+    if (kind === "build")
+      return [{ kind, ...runs, ...refOf(s, fallback), escalate: optionalRef(s.escalate, fallback) }];
+    if (kind === "spec")
+      return [
+        {
+          kind,
+          ...runs,
+          ...refOf(s, fallback),
+          ...(typeof s.useBriefForSmallTasks === "boolean" ? { smallTasks: s.useBriefForSmallTasks } : {}),
+        },
+      ];
     return [{ kind, ...runs, ...refOf(s, fallback) }];
   });
 }
@@ -395,9 +507,13 @@ function writtenLifecycle(raw: unknown, fallback: Agent, level: Level = autonomy
 function fromLifecycle(w: Omit<Workflow, "lifecycle">, lifecycle: Stage[]): Workflow {
   const of = <K extends Stage["kind"]>(kind: K) => lifecycle.filter((s): s is Stage & { kind: K } => s.kind === kind);
   const step = (name: string): Step | undefined => of("report").find((s) => s.name === name) as Step | undefined;
-  const [spec] = of("spec"), [build] = of("build"), reviews = of("review"), [merge] = of("merge");
+  const [spec] = of("spec"),
+    [build] = of("build"),
+    reviews = of("review"),
+    [merge] = of("merge");
   return {
-    ...w, lifecycle,
+    ...w,
+    lifecycle,
     spec: (spec as Workflow["spec"] | undefined) ?? w.spec,
     research: step("research"),
     design: step("design"),
@@ -432,21 +548,27 @@ export function taskLifecycle(w: Workflow, name: string | undefined): TaskLifecy
 /** The lifecycles: block, by name. What breaks a rule is left to namedLifecycleProblems to report. */
 function namedLifecycles(raw: unknown, fallback: Agent, level: Level): Record<string, NamedLifecycle> {
   if (!isMap(raw)) return {};
-  return Object.fromEntries(Object.entries(raw).map(([name, l]) =>
-    [name, { when: typeof l?.when === "string" ? l.when : "", stages: writtenLifecycle(l?.stages, fallback, level) }]));
+  return Object.fromEntries(
+    Object.entries(raw).map(([name, l]) => [
+      name,
+      { when: typeof l?.when === "string" ? l.when : "", stages: writtenLifecycle(l?.stages, fallback, level) },
+    ]),
+  );
 }
 
 /** The workflows: block, by name. What breaks a rule is left to workflowProblems to report. */
 function namedWorkflows(raw: unknown, fallback: Agent): Record<string, NamedWorkflow> {
   if (!isMap(raw)) return {};
-  return Object.fromEntries(Object.entries(raw).map(([name, w]) => {
-    const steps = writtenLifecycle(w?.steps, fallback).flatMap((s): WorkflowStep[] => {
-      if (s.kind !== "report" && s.kind !== "review") return [];
-      const { advance: _advance, ...step } = s;
-      return [step as WorkflowStep];
-    });
-    return [name, { target: "pr", post: w?.post === "comment" ? "comment" : undefined, steps }];
-  }));
+  return Object.fromEntries(
+    Object.entries(raw).map(([name, w]) => {
+      const steps = writtenLifecycle(w?.steps, fallback).flatMap((s): WorkflowStep[] => {
+        if (s.kind !== "report" && s.kind !== "review") return [];
+        const { advance: _advance, ...step } = s;
+        return [step as WorkflowStep];
+      });
+      return [name, { target: "pr", post: w?.post === "comment" ? "comment" : undefined, steps }];
+    }),
+  );
 }
 
 /** A step's name, which defaults to its kind. */
@@ -466,12 +588,16 @@ function workflowProblems(raw: unknown): string[] {
     for (const r of old) broke(`${renamedLine(r)}.`);
     if (w?.target !== "pr" && !(old.length && w.target === undefined)) broke("target must be pr.");
     if (w?.post !== undefined && w.post !== null && w.post !== "comment") broke("post must be comment, or unset.");
-    if (!Array.isArray(w?.steps) || !w.steps.length) { broke("steps must be a list with at least one step."); continue; }
+    if (!Array.isArray(w?.steps) || !w.steps.length) {
+      broke("steps must be a list with at least one step.");
+      continue;
+    }
     const seen = new Set<string>();
     w.steps.forEach((s: any, i: number) => {
       const own = stepName(s);
       const at = own ? ` step "${own}"` : ` step ${i + 1}`;
-      if (s?.kind === "build" || s?.kind === "merge") broke("a named workflow edits and merges nothing, so only report and review steps are allowed.", at);
+      if (s?.kind === "build" || s?.kind === "merge")
+        broke("a named workflow edits and merges nothing, so only report and review steps are allowed.", at);
       else if (s?.kind !== "report" && s?.kind !== "review") broke("kind must be report or review.", at);
       if (own && seen.has(own)) broke("step names must be unique within a workflow.", at);
       if (own) seen.add(own);
@@ -499,7 +625,11 @@ export const defaultSpecTemplate = `# <Task title>
 
 /** The spec template: the project's .orbit/spec.md, else the user's ~/.config/orbit/spec.md, else the built-in one. */
 export async function loadSpecTemplate(repo: string, home = homedir()): Promise<string> {
-  return (await readIf(join(repo, ".orbit/spec.md"))) ?? (await readIf(join(home, ".config/orbit/spec.md"))) ?? defaultSpecTemplate;
+  return (
+    (await readIf(join(repo, ".orbit/spec.md"))) ??
+    (await readIf(join(home, ".config/orbit/spec.md"))) ??
+    defaultSpecTemplate
+  );
 }
 
 /** The paths that never make two tasks wait on each other: the shared docs, and the docs every task keeps in step. */
@@ -511,7 +641,8 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   needAddedAgents(home);
   const text = await readIf(join(repo, ".orbit/workflow.yaml"));
   const y = (text ? parse(text) : undefined) ?? {};
-  const team = teamSettings(repo), mine = mySettings(home);
+  const team = teamSettings(repo),
+    mine = mySettings(home);
   const fallback = defaultAgentOf(team, mine);
   // Fills every switch the files leave unset.
   const level = autonomyTable[autonomyOf(team, mine)];
@@ -520,18 +651,26 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
   const ref = (raw: unknown) => refOf(raw, fallback);
   const implement = y.stages?.build?.implement ?? {};
   const workflow: Omit<Workflow, "lifecycle"> = {
-    done: { checks: y.done?.checks ?? [], criteria: get("done.criteria"), docsToKeepCurrent: get("done.docsToKeepCurrent"), checkRetries: get("done.checkRetries") },
+    done: {
+      checks: y.done?.checks ?? [],
+      criteria: get("done.criteria"),
+      docsToKeepCurrent: get("done.docsToKeepCurrent"),
+      checkRetries: get("done.checkRetries"),
+    },
     spec: {
       ...ref(y.stages?.spec),
       advance: y.stages?.spec?.advance ?? level.advance.spec,
       instructions: instructionsText(y.stages?.spec?.instructions),
       checks: y.stages?.spec?.checks ?? [],
-      ...(typeof y.stages?.spec?.useBriefForSmallTasks === "boolean" ? { smallTasks: y.stages.spec.useBriefForSmallTasks } : {}),
+      ...(typeof y.stages?.spec?.useBriefForSmallTasks === "boolean"
+        ? { smallTasks: y.stages.spec.useBriefForSmallTasks }
+        : {}),
     },
     research: loadStep(y.stages?.build?.research, fallback),
     design: loadStep(y.stages?.build?.design, fallback),
     implement: {
-      ...ref(implement), instructions: instructionsText(implement.instructions),
+      ...ref(implement),
+      instructions: instructionsText(implement.instructions),
       escalate: optionalRef(implement.escalate, fallback),
     },
     reviewers: reviewersOf(y.stages?.review?.reviewers, fallback),
@@ -541,19 +680,28 @@ export async function loadWorkflow(repo: string, home = homedir()): Promise<Work
     merge: parseMerge(y.stages?.merge ?? y.merge, level.merge),
     sharedDocs: get("sharedDocs"),
     owned: { alsoEditable: get("owned.alsoEditable") },
-    hooks: { postMerge: get("hooks.postMerge"), taskDone: get("hooks.taskDone"), taskBlocked: get("hooks.taskBlocked"), worktreeSetup: get("hooks.worktreeSetup") },
+    hooks: {
+      postMerge: get("hooks.postMerge"),
+      taskDone: get("hooks.taskDone"),
+      taskBlocked: get("hooks.taskBlocked"),
+      worktreeSetup: get("hooks.worktreeSetup"),
+    },
     commits: commitsOf(y.commits),
     ...(proofOf(y.proof) ? { proof: proofOf(y.proof)! } : {}),
     workflows: namedWorkflows(y.workflows, fallback),
   };
-  const one = () => y.lifecycle === undefined
-    ? { ...workflow, lifecycle: builtInLifecycle(workflow, level) }
-    : fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback, level));
+  const one = () =>
+    y.lifecycle === undefined
+      ? { ...workflow, lifecycle: builtInLifecycle(workflow, level) }
+      : fromLifecycle(workflow, writtenLifecycle(y.lifecycle, fallback, level));
   if (y.lifecycles === undefined) return one();
   const lifecycles = namedLifecycles(y.lifecycles, fallback, level);
   const byDefault = typeof y.defaultLifecycle === "string" ? y.defaultLifecycle : undefined;
   // A default that names none is reported by checkConfig. Until it's fixed, the rest reads as without lifecycles:.
-  const picked = byDefault !== undefined && Object.hasOwn(lifecycles, byDefault) ? fromLifecycle(workflow, lifecycles[byDefault]!.stages) : one();
+  const picked =
+    byDefault !== undefined && Object.hasOwn(lifecycles, byDefault)
+      ? fromLifecycle(workflow, lifecycles[byDefault]!.stages)
+      : one();
   return { ...picked, lifecycles, defaultLifecycle: byDefault };
 }
 
@@ -562,15 +710,24 @@ const personalConfig = (home: string) => join(home, ".config/orbit/config.json")
 /** A config file's JSON, or {} when there's none. One that doesn't parse throws an error that names it, so the engine can tell the user which one to fix. */
 function readConfig(path: string, shown: string): any {
   const t = existsSync(path) ? readFileSync(path, "utf8") : "";
-  try { return t ? (JSON.parse(t) ?? {}) : {}; } catch (e) { throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`); }
+  try {
+    return t ? (JSON.parse(t) ?? {}) : {};
+  } catch (e) {
+    throw new Error(`${shown}: ${e instanceof Error ? e.message : e}`);
+  }
 }
 const teamSettings = (repo: string) => readConfig(join(repo, FILES.team), FILES.team);
 const mySettings = (home: string) => readConfig(personalConfig(home), FILES.mine);
 /** A simple setting from the personal config alone. One that doesn't parse throws. */
-const personal = <N extends SettingName>(name: N, home: string, editor?: string) => resolve(name, { mine: mySettings(home) }, { editor }).value;
+const personal = <N extends SettingName>(name: N, home: string, editor?: string) =>
+  resolve(name, { mine: mySettings(home) }, { editor }).value;
 /** As personal, and a config that doesn't parse gives the default. */
 const personalOrDefault = <N extends SettingName>(name: N, home: string, editor?: string) => {
-  try { return personal(name, home, editor); } catch { return defaultOf(name, { editor }); }
+  try {
+    return personal(name, home, editor);
+  } catch {
+    return defaultOf(name, { editor });
+  }
 };
 
 /**
@@ -579,11 +736,15 @@ const personalOrDefault = <N extends SettingName>(name: N, home: string, editor?
  */
 export function loadAddedAgents(home = homedir()) {
   let mine: unknown;
-  try { mine = mySettings(home); } catch {}
+  try {
+    mine = mySettings(home);
+  } catch {}
   useAddedAgents(readAddedAgents(mine).agents);
 }
 /** For a command that starts agents and calls only the loaders below. */
-const needAddedAgents = (home: string) => { if (!addedAgentsRead()) loadAddedAgents(home); };
+const needAddedAgents = (home: string) => {
+  if (!addedAgentsRead()) loadAddedAgents(home);
+};
 
 /** defaultAgent from the config files, the personal one winning. Unset, claude. */
 const defaultAgentOf = (team: any, mine: any): Agent => agentOf(mine.defaultAgent ?? team.defaultAgent, DEFAULT_AGENT);
@@ -606,7 +767,8 @@ export const tuiIcons = (home = homedir()): Partial<Icons> => personalOrDefault(
 export const tuiKeys = (home = homedir()): Partial<Keys> => personalOrDefault("tui.keys", home);
 
 /** The command that opens a task's files, else $EDITOR. Read on each press, so a change counts at once. */
-export const editorCommand = (home = homedir(), fallback = process.env.EDITOR): string[] | undefined => personalOrDefault("editor", home, fallback);
+export const editorCommand = (home = homedir(), fallback = process.env.EDITOR): string[] | undefined =>
+  personalOrDefault("editor", home, fallback);
 
 /**
  * The folders outside the repo where the orchestrator may propose file changes, which Orbit writes after a yes
@@ -619,17 +781,27 @@ export const editableFolders = (home = homedir()): string[] => personalOrDefault
 export const pruneTasksAfterDays = (home = homedir()): number => personal("pruneTasksAfterDays", home);
 
 /** workers.maxAcrossRepos (ADR 0060) and workers.maxAcrossReposWhenQuiet (ADR 0062). */
-export const sharedLimits = (home = homedir()): { maxAcrossRepos?: number; maxAcrossReposWhenQuiet?: number } =>
-  ({ maxAcrossRepos: personal("workers.maxAcrossRepos", home), maxAcrossReposWhenQuiet: personal("workers.maxAcrossReposWhenQuiet", home) });
+export const sharedLimits = (home = homedir()): { maxAcrossRepos?: number; maxAcrossReposWhenQuiet?: number } => ({
+  maxAcrossRepos: personal("workers.maxAcrossRepos", home),
+  maxAcrossReposWhenQuiet: personal("workers.maxAcrossReposWhenQuiet", home),
+});
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 /** An entry needs a name and a url or a command. "orbit" is Orbit's own server, so no entry may take its name. */
-const isMcpServer = (s: any): s is McpServer => filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
+const isMcpServer = (s: any): s is McpServer =>
+  filled(s?.name) && s.name.toLowerCase() !== "orbit" && (filled(s.url) || filled(s.command));
 
 /** The roles in an entry's roles: that are known. Undefined when it has none, so every role gets it. */
 const rolesBad = (s: any) => s?.roles !== undefined && s.roles !== null && !Array.isArray(s.roles);
-const rolesOf = (s: any): McpRole[] | undefined => Array.isArray(s?.roles) ? s.roles.filter((r: unknown): r is McpRole => (MCP_ROLES as readonly unknown[]).includes(r)) : undefined;
-const toServer = (s: any): RoleServer => { const { roles: _r, ...rest } = s; const roles = rolesOf(s); return roles ? { ...rest, roles } : rest; };
+const rolesOf = (s: any): McpRole[] | undefined =>
+  Array.isArray(s?.roles)
+    ? s.roles.filter((r: unknown): r is McpRole => (MCP_ROLES as readonly unknown[]).includes(r))
+    : undefined;
+const toServer = (s: any): RoleServer => {
+  const { roles: _r, ...rest } = s;
+  const roles = rolesOf(s);
+  return roles ? { ...rest, roles } : rest;
+};
 
 /** The config files' orchestrator.mcpServers, merged by name. A later layer wins. */
 export function mergeServers(...layers: any[]): McpServer[] {
@@ -645,15 +817,23 @@ export function mergeServers(...layers: any[]): McpServer[] {
 export function mergeRoleServers(layers: any[], orchestrator: boolean): RoleServer[] {
   const byName = new Map<string, RoleServer>();
   for (const l of layers) {
-    if (orchestrator) for (const s of Array.isArray(l?.orchestrator?.mcpServers) ? l.orchestrator.mcpServers : []) if (isMcpServer(s)) byName.set(s.name, { ...toServer(s), roles: ["orchestrator"] });
-    for (const s of Array.isArray(l?.mcpServers) ? l.mcpServers : []) if (isMcpServer(s) && !rolesBad(s)) byName.set(s.name, toServer(s));
+    if (orchestrator)
+      for (const s of Array.isArray(l?.orchestrator?.mcpServers) ? l.orchestrator.mcpServers : [])
+        if (isMcpServer(s)) byName.set(s.name, { ...toServer(s), roles: ["orchestrator"] });
+    for (const s of Array.isArray(l?.mcpServers) ? l.mcpServers : [])
+      if (isMcpServer(s) && !rolesBad(s)) byName.set(s.name, toServer(s));
   }
   return [...byName.values()];
 }
 
 /** The servers a role gets: those with no roles, and those naming it. Orbit's own server is added by the caller. Only the orchestrator's say which Orbit runs. */
 export function serversFor(servers: RoleServer[] | undefined, role: McpRole): McpServer[] {
-  return (servers ?? []).filter((s) => !s.roles || s.roles.includes(role)).map(({ roles: _r, ...s }) => { if (role !== "orchestrator" && "runByOrbit" in s) delete s.runByOrbit; return s as McpServer; });
+  return (servers ?? [])
+    .filter((s) => !s.roles || s.roles.includes(role))
+    .map(({ roles: _r, ...s }) => {
+      if (role !== "orchestrator" && "runByOrbit" in s) delete s.runByOrbit;
+      return s as McpServer;
+    });
 }
 
 /**
@@ -711,25 +891,37 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   /** A simple setting's value, by its full name. */
   const get = <N extends SettingName>(name: N) => resolve(name, { team, mine }, { level }).value;
   // A layer that changes the agent without a model drops the model before it: Claude's "opus" means nothing to Codex.
-  const merged = (layers: any[], start: Record<string, any>) => layers.reduce((acc, layer) => {
-    if (!layer || typeof layer !== "object") return acc;
-    const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
-    return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
-  }, start);
+  const merged = (layers: any[], start: Record<string, any>) =>
+    layers.reduce((acc, layer) => {
+      if (!layer || typeof layer !== "object") return acc;
+      const switched = layer.agent !== undefined && layer.agent !== acc.agent && layer.model === undefined;
+      return { ...acc, ...(switched ? { model: undefined } : {}), ...layer };
+    }, start);
   const orchestrator = merged([team.orchestrator, mine.orchestrator], { agent: defaultAgentOf(team, mine) });
   return {
     orchestrator: {
-      ...orchestrator, agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)), effort: effortOf(orchestrator.effort),
-      instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined,
-      compactAtTokens: get("orchestrator.compactAtTokens"), foundIssues: get("orchestrator.foundIssues"), reviewNits: get("orchestrator.reviewNits"),
-      useAgentsOwnMcpServers: get("orchestrator.useAgentsOwnMcpServers") || undefined, pickSkillsForTasks: get("orchestrator.pickSkillsForTasks") || undefined,
+      ...orchestrator,
+      agent: agentOf(orchestrator.agent, defaultAgentOf(team, mine)),
+      effort: effortOf(orchestrator.effort),
+      instructions: instructionsText(orchestrator.instructions),
+      mcpServers: servers.length ? servers : undefined,
+      compactAtTokens: get("orchestrator.compactAtTokens"),
+      foundIssues: get("orchestrator.foundIssues"),
+      reviewNits: get("orchestrator.reviewNits"),
+      useAgentsOwnMcpServers: get("orchestrator.useAgentsOwnMcpServers") || undefined,
+      pickSkillsForTasks: get("orchestrator.pickSkillsForTasks") || undefined,
       // Always said here, or a repo's own value would come through with the rest of its block.
       sandboxAllows: get(SANDBOX_ALLOWS),
     },
-    helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
+    helper: refOf(
+      merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }),
+      defaultAgentOf(team, mine),
+    ),
     workers: {
-      max: get("workers.max"), startOverlappingTasks: get("workers.startOverlappingTasks"),
-      maxAcrossRepos: get("workers.maxAcrossRepos"), maxAcrossReposWhenQuiet: get("workers.maxAcrossReposWhenQuiet"),
+      max: get("workers.max"),
+      startOverlappingTasks: get("workers.startOverlappingTasks"),
+      maxAcrossRepos: get("workers.maxAcrossRepos"),
+      maxAcrossReposWhenQuiet: get("workers.maxAcrossReposWhenQuiet"),
     },
     mcpServers: topServers.length ? topServers : undefined,
     allServers: allServers.length ? allServers : undefined,
@@ -750,7 +942,8 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
 
 export type ConfigProblem = { file: string; message: string };
 const unwritten = (v: unknown) => v === undefined || v === null;
-const wordList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
+const wordList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
 
 /** commits: as a format. What commitsProblems reports is read as its default, so a broken one never reaches a commit. */
 export function commitsOf(raw: unknown): CommitFormat {
@@ -768,52 +961,91 @@ export function commitsOf(raw: unknown): CommitFormat {
 export function proofOf(raw: unknown): ProofConfig | undefined {
   if (raw === undefined || raw === null || proofProblems(raw).length) return undefined;
   const o = raw as Record<string, unknown>;
-  return { command: (o.command as string).trim(), testFiles: (o.testFiles as string[]).map((t) => t.trim()), exemptCommitTypes: unwritten(o.exemptCommitTypes) ? [] : (o.exemptCommitTypes as string[]).map((t) => t.trim()) };
+  return {
+    command: (o.command as string).trim(),
+    testFiles: (o.testFiles as string[]).map((t) => t.trim()),
+    exemptCommitTypes: unwritten(o.exemptCommitTypes) ? [] : (o.exemptCommitTypes as string[]).map((t) => t.trim()),
+  };
 }
 
 /** What's wrong with proof:, each as one plain line. */
 export function proofProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
-  if (!isMap(raw)) return [`proof is ${JSON.stringify(raw)}. It must be a block with command, testFiles and exemptCommitTypes.`];
+  if (!isMap(raw))
+    return [`proof is ${JSON.stringify(raw)}. It must be a block with command, testFiles and exemptCommitTypes.`];
   const o = raw as Record<string, unknown>;
   const old = oldNames("workflow.yaml", "proof", raw);
   const out = old.map((r) => `${renamedLine(r, "proof")}.`);
   /** A key still under its old name is reported once, not as missing too. */
   const waits = (key: string) => unwritten(o[key]) && old.some((r) => r.now === key);
-  if (!waits("command") && (typeof o.command !== "string" || !o.command.trim())) out.push("proof.command must be the command that runs one test file, like \"bun test {file}\".");
-  else if (typeof o.command === "string" && !o.command.includes("{file}")) out.push("proof.command must hold {file}, where Orbit puts each test file's path, like \"bun test {file}\".");
-  if (!waits("testFiles") && !(wordList(o.testFiles) && o.testFiles.length)) out.push("proof.testFiles must be a list of one or more globs that match the test files, like [\"test/**/*.test.ts\"].");
-  if (!unwritten(o.exemptCommitTypes) && !wordList(o.exemptCommitTypes)) out.push("proof.exemptCommitTypes must be a list of commit types, like [docs].");
-  const unknown = Object.keys(o).filter((k) => !["command", "testFiles", "exemptCommitTypes"].includes(k) && !old.some((r) => r.old === k));
-  if (unknown.length) out.push(`proof has the unknown key ${unknown.join(", ")}. It takes command, testFiles and exemptCommitTypes.`);
+  if (!waits("command") && (typeof o.command !== "string" || !o.command.trim()))
+    out.push('proof.command must be the command that runs one test file, like "bun test {file}".');
+  else if (typeof o.command === "string" && !o.command.includes("{file}"))
+    out.push('proof.command must hold {file}, where Orbit puts each test file\'s path, like "bun test {file}".');
+  if (!waits("testFiles") && !(wordList(o.testFiles) && o.testFiles.length))
+    out.push(
+      'proof.testFiles must be a list of one or more globs that match the test files, like ["test/**/*.test.ts"].',
+    );
+  if (!unwritten(o.exemptCommitTypes) && !wordList(o.exemptCommitTypes))
+    out.push("proof.exemptCommitTypes must be a list of commit types, like [docs].");
+  const unknown = Object.keys(o).filter(
+    (k) => !["command", "testFiles", "exemptCommitTypes"].includes(k) && !old.some((r) => r.old === k),
+  );
+  if (unknown.length)
+    out.push(`proof has the unknown key ${unknown.join(", ")}. It takes command, testFiles and exemptCommitTypes.`);
   return out;
 }
 
 /** What's wrong with commits:, each as one plain line. */
 export function commitsProblems(raw: unknown): string[] {
   if (raw === undefined || raw === null || raw === "conventional" || raw === "plain") return [];
-  if (!isMap(raw)) return [`commits is ${JSON.stringify(raw)}. It must be conventional, plain, or a block with format, types and scopes.`];
+  if (!isMap(raw))
+    return [
+      `commits is ${JSON.stringify(raw)}. It must be conventional, plain, or a block with format, types and scopes.`,
+    ];
   const o = raw as Record<string, unknown>;
   const out: string[] = [];
   if (o.format !== undefined) {
-    if (typeof o.format !== "string" || !o.format.trim()) out.push("commits.format must be a line of text, like \"{type}({scope}): {subject}\".");
+    if (typeof o.format !== "string" || !o.format.trim())
+      out.push('commits.format must be a line of text, like "{type}({scope}): {subject}".');
     else {
-      const unknown = [...new Set([...o.format.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!).filter((n) => !PLACEHOLDERS.includes(n)))];
-      if (unknown.length) out.push(`commits.format has the unknown placeholder ${unknown.map((n) => `{${n}}`).join(", ")}. Use ${PLACEHOLDERS.map((n) => `{${n}}`).join(", ").replace(/, (?=[^,]*$)/, " or ")}.`);
+      const unknown = [
+        ...new Set([...o.format.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!).filter((n) => !PLACEHOLDERS.includes(n))),
+      ];
+      if (unknown.length)
+        out.push(
+          `commits.format has the unknown placeholder ${unknown.map((n) => `{${n}}`).join(", ")}. Use ${PLACEHOLDERS.map(
+            (n) => `{${n}}`,
+          )
+            .join(", ")
+            .replace(/, (?=[^,]*$)/, " or ")}.`,
+        );
     }
   }
-  if (o.types !== undefined && !(wordList(o.types) && o.types.length)) out.push("commits.types must be a list of one or more words, like [feat, fix].");
-  if (o.scopes !== undefined && !wordList(o.scopes)) out.push("commits.scopes must be a list of words, like [tui, engine].");
+  if (o.types !== undefined && !(wordList(o.types) && o.types.length))
+    out.push("commits.types must be a list of one or more words, like [feat, fix].");
+  if (o.scopes !== undefined && !wordList(o.scopes))
+    out.push("commits.scopes must be a list of words, like [tui, engine].");
   return out;
 }
 
 /** unknownAgents and lifecycle, which also holds the lifecycles:, workflows: and autonomy problems, stop Orbit launching. skipped entries are only reported: Orbit runs without them. */
-export type ConfigProblems = { unknownAgents: (ConfigProblem & { agent: string })[]; lifecycle: ConfigProblem[]; skipped: ConfigProblem[] };
+export type ConfigProblems = {
+  unknownAgents: (ConfigProblem & { agent: string })[];
+  lifecycle: ConfigProblem[];
+  skipped: ConfigProblem[];
+};
 
 /** What's wrong in the config files, for doctor and for launch. A file that doesn't parse is left to the loaders to report. */
 export async function checkConfig(repo: string, home = homedir()): Promise<ConfigProblems> {
   const found: ConfigProblems = { unknownAgents: [], lifecycle: [], skipped: [] };
-  const saved = (read: () => any) => { try { return read(); } catch { return {}; } };
+  const saved = (read: () => any) => {
+    try {
+      return read();
+    } catch {
+      return {};
+    }
+  };
   const mine = saved(() => mySettings(home));
   // From this home's file, not from what this process runs: the check also reads a change that's only proposed.
   const added = readAddedAgents(mine);
@@ -823,11 +1055,16 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     if (raw === undefined || raw === null || (typeof raw === "string" && isKnown(raw))) return;
     const agent = typeof raw === "string" ? raw : JSON.stringify(raw);
     const why = added.skipped.find((s) => s.name === agent)?.message;
-    found.unknownAgents.push({ file, agent, message: `${file}: ${role} names the agent "${agent}". Orbit runs ${agentList(known)}.${why ? ` ${FILES.mine}: ${why}` : ""}` });
+    found.unknownAgents.push({
+      file,
+      agent,
+      message: `${file}: ${role} names the agent "${agent}". Orbit runs ${agentList(known)}.${why ? ` ${FILES.mine}: ${why}` : ""}`,
+    });
   };
   const skip = (file: string, message: string) => found.skipped.push({ file, message: `${file}: ${message}` });
   const ruleKeys = (file: string, at: string, raw: unknown) => {
-    for (const key of unknownRules(raw)) skip(file, `${at}.rules.${key} isn't a key Orbit knows, so it's skipped. The keys are always and never.`);
+    for (const key of unknownRules(raw))
+      skip(file, `${at}.rules.${key} isn't a key Orbit knows, so it's skipped. The keys are always and never.`);
   };
 
   /** Reports each old name in one block of a file. */
@@ -840,7 +1077,9 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
 
   const file = FILES.workflow;
   let y: any = {};
-  try { y = parse((await readIf(join(repo, file))) ?? "") ?? {}; } catch {}
+  try {
+    y = parse((await readIf(join(repo, file))) ?? "") ?? {};
+  } catch {}
   const broken: string[] = [];
   const clashes = (own: string, others: string[]) => {
     for (const key of others) if (y[key] !== undefined) broken.push(`has both ${own}: and ${key}:. Keep only one.`);
@@ -866,9 +1105,11 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   renamed(file, "merge", y.stages?.merge, "stages.merge");
   renamed(file, "merge", y.merge);
   const small = y.stages?.spec?.useBriefForSmallTasks;
-  if (small !== undefined && small !== null && typeof small !== "boolean") found.lifecycle.push({ file, message: `${file}: stage "spec": useBriefForSmallTasks must be true or false.` });
+  if (small !== undefined && small !== null && typeof small !== "boolean")
+    found.lifecycle.push({ file, message: `${file}: stage "spec": useBriefForSmallTasks must be true or false.` });
   const advance = y.stages?.spec?.advance;
-  if (advance !== undefined && advance !== null && !["auto", "approve", "delegate"].includes(advance)) found.lifecycle.push({ file, message: `${file}: stage "spec": advance must be auto, approve or delegate.` });
+  if (advance !== undefined && advance !== null && !["auto", "approve", "delegate"].includes(advance))
+    found.lifecycle.push({ file, message: `${file}: stage "spec": advance must be auto, approve or delegate.` });
   named(file, "spec", y.stages?.spec?.agent);
   named(file, "research", build?.research?.agent);
   named(file, "design", build?.design?.agent);
@@ -877,61 +1118,82 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
   if (Array.isArray(reviewers)) reviewers.forEach((r, i) => named(file, `reviewer ${i + 1}`, r?.agent));
   named(file, "review.fallback", y.stages?.review?.fallback?.agent);
   ruleKeys(file, "stages.spec.instructions", y.stages?.spec?.instructions);
-  for (const step of ["research", "design", "implement"]) ruleKeys(file, `stages.build.${step}.instructions`, build?.[step]?.instructions);
+  for (const step of ["research", "design", "implement"])
+    ruleKeys(file, `stages.build.${step}.instructions`, build?.[step]?.instructions);
   /** The agents a lifecycle stage or a named workflow's step names. */
   const namedStage = (role: string, s: any) => {
     named(file, role, s?.agent);
     // A merge stage takes no instructions.
     if (isKind(s?.kind) && s.kind !== "merge") ruleKeys(file, `${role}.instructions`, s.instructions);
-    if (Array.isArray(s?.reviewers)) s.reviewers.forEach((r: any, n: number) => named(file, `${role} reviewer ${n + 1}`, r?.agent));
+    if (Array.isArray(s?.reviewers))
+      s.reviewers.forEach((r: any, n: number) => named(file, `${role} reviewer ${n + 1}`, r?.agent));
     named(file, `${role} fallback`, s?.fallback?.agent);
     named(file, `${role} escalate`, s?.escalate?.agent);
   };
-  const lifecycleStages = (prefix: string, stages: unknown) => (Array.isArray(stages) ? stages : []).forEach((s: any, i: number) => {
-    const role = `${prefix}.${stepName(s) ?? i + 1}`;
-    namedStage(role, s);
-    if (s?.kind === "review" && s.maxReviews !== undefined && s.maxReviews !== null && !positive(s.maxReviews))
-      skip(file, `${role}.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
-  });
+  const lifecycleStages = (prefix: string, stages: unknown) =>
+    (Array.isArray(stages) ? stages : []).forEach((s: any, i: number) => {
+      const role = `${prefix}.${stepName(s) ?? i + 1}`;
+      namedStage(role, s);
+      if (s?.kind === "review" && s.maxReviews !== undefined && s.maxReviews !== null && !positive(s.maxReviews))
+        skip(file, `${role}.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
+    });
   lifecycleStages("lifecycle", y.lifecycle);
-  for (const [name, l] of Object.entries(isMap(y.lifecycles) ? y.lifecycles : {})) lifecycleStages(`lifecycles.${name}`, (l as any)?.stages);
+  for (const [name, l] of Object.entries(isMap(y.lifecycles) ? y.lifecycles : {}))
+    lifecycleStages(`lifecycles.${name}`, (l as any)?.stages);
   for (const [name, w] of Object.entries(isMap(y.workflows) ? y.workflows : {})) {
     const steps = (w as any)?.steps;
-    if (Array.isArray(steps)) steps.forEach((s: any, i: number) => namedStage(`workflows.${name}.${stepName(s) ?? i + 1}`, s));
+    if (Array.isArray(steps))
+      steps.forEach((s: any, i: number) => namedStage(`workflows.${name}.${stepName(s) ?? i + 1}`, s));
   }
   const layers = { workflow: y, team: saved(() => teamSettings(repo)), mine };
   const level = autonomyTable[autonomyOf(layers.team, layers.mine)];
   /** Reports the simple settings one file has wrong. */
   const simple = (layer: Layer, names: SettingName[]) => {
-    for (const name of names) for (const why of settingProblems(name, layer, layers, { level })) skip(FILES[layer], why);
+    for (const name of names)
+      for (const why of settingProblems(name, layer, layers, { level })) skip(FILES[layer], why);
   };
   const isHook = (name: SettingName) => name.startsWith("hooks.");
   simple("workflow", settingNames.filter(isHook));
   const maxReviews = y.stages?.review?.maxReviews;
   if (maxReviews !== undefined && maxReviews !== null && !positive(maxReviews))
     skip(file, `stages.review.maxReviews isn't a whole number above 0, so it's ${defaultWorkflow.maxReviews}.`);
-  simple("workflow", settingNames.filter((name) => !isHook(name)));
+  simple(
+    "workflow",
+    settingNames.filter((name) => !isHook(name)),
+  );
 
   for (const layer of ["workflow", "team"] as const) {
-    if (!unwritten(layers[layer]?.[ADDED_AGENTS])) skip(FILES[layer], `${ADDED_AGENTS} is skipped. Orbit reads it only from ${FILES.mine}.`);
+    if (!unwritten(layers[layer]?.[ADDED_AGENTS]))
+      skip(FILES[layer], `${ADDED_AGENTS} is skipped. Orbit reads it only from ${FILES.mine}.`);
   }
   for (const s of added.skipped) skip(FILES.mine, s.message);
 
   for (const layer of ["team", "mine"] as const) {
-    const shown = FILES[layer], c = layers[layer];
+    const shown = FILES[layer],
+      c = layers[layer];
     renamed(shown, "", c);
     for (const block of ["budget", "checks", "workers", "orchestrator"] as const) renamed(shown, block, c[block]);
     if (c.autonomy !== undefined && c.autonomy !== null && !isAutonomy(c.autonomy))
-      found.lifecycle.push({ file: shown, message: `${shown}: autonomy is ${JSON.stringify(c.autonomy)}. It must be ${autonomyLevels.join(", ").replace(/, (?=[^,]*$)/, " or ")}.` });
+      found.lifecycle.push({
+        file: shown,
+        message: `${shown}: autonomy is ${JSON.stringify(c.autonomy)}. It must be ${autonomyLevels.join(", ").replace(/, (?=[^,]*$)/, " or ")}.`,
+      });
     const b = c.budget;
     if (b !== undefined && b !== null) {
       if (typeof b !== "object" || Array.isArray(b))
-        found.lifecycle.push({ file: shown, message: `${shown}: budget is ${JSON.stringify(b)}. It must be an object with tokensPerTask and totalTokens, each a number of 0 or more.` });
-      else for (const k of ["tokensPerTask", "totalTokens"] as const) {
-        const v = b[k];
-        if (v !== undefined && v !== null && !(typeof v === "number" && Number.isFinite(v) && v >= 0))
-          found.lifecycle.push({ file: shown, message: `${shown}: budget.${k} is ${JSON.stringify(v)}. It must be a number of 0 or more.` });
-      }
+        found.lifecycle.push({
+          file: shown,
+          message: `${shown}: budget is ${JSON.stringify(b)}. It must be an object with tokensPerTask and totalTokens, each a number of 0 or more.`,
+        });
+      else
+        for (const k of ["tokensPerTask", "totalTokens"] as const) {
+          const v = b[k];
+          if (v !== undefined && v !== null && !(typeof v === "number" && Number.isFinite(v) && v >= 0))
+            found.lifecycle.push({
+              file: shown,
+              message: `${shown}: budget.${k} is ${JSON.stringify(v)}. It must be a number of 0 or more.`,
+            });
+        }
     }
     named(shown, "defaultAgent", c.defaultAgent);
     named(shown, "orchestrator", c.orchestrator?.agent);
@@ -941,21 +1203,35 @@ export async function checkConfig(repo: string, home = homedir()): Promise<Confi
     for (const key of ["orchestrator.mcpServers", "mcpServers"]) {
       const list = key === "mcpServers" ? c.mcpServers : c.orchestrator?.mcpServers;
       if (list === undefined || list === null) continue;
-      if (!Array.isArray(list)) { skip(shown, `${key} isn't a list, so it's skipped.`); continue; }
+      if (!Array.isArray(list)) {
+        skip(shown, `${key} isn't a list, so it's skipped.`);
+        continue;
+      }
       list.forEach((s, i) => {
         if (!isMcpServer(s)) {
-          const why = !filled(s?.name) ? "it has no name" : s.name.toLowerCase() === "orbit" ? "the name orbit is Orbit's own" : "it has neither url nor command";
+          const why = !filled(s?.name)
+            ? "it has no name"
+            : s.name.toLowerCase() === "orbit"
+              ? "the name orbit is Orbit's own"
+              : "it has neither url nor command";
           skip(shown, `${key}[${i}] is skipped: ${why}.`);
           return;
         }
         if (key === "mcpServers" && (s as any).roles !== undefined && (s as any).roles !== null) {
-          const bad = Array.isArray((s as any).roles) ? (s as any).roles.filter((r: unknown) => !(MCP_ROLES as readonly unknown[]).includes(r)) : undefined;
+          const bad = Array.isArray((s as any).roles)
+            ? (s as any).roles.filter((r: unknown) => !(MCP_ROLES as readonly unknown[]).includes(r))
+            : undefined;
           if (!bad) skip(shown, `${key}[${i}] (${s.name}) is skipped: roles isn't a list.`);
-          else if (bad.length) skip(shown, `${key}[${i}] (${s.name}) names unknown roles ${bad.map((r: unknown) => JSON.stringify(r)).join(", ")}, which are ignored. Roles are ${MCP_ROLES.join(", ")}.`);
+          else if (bad.length)
+            skip(
+              shown,
+              `${key}[${i}] (${s.name}) names unknown roles ${bad.map((r: unknown) => JSON.stringify(r)).join(", ")}, which are ignored. Roles are ${MCP_ROLES.join(", ")}.`,
+            );
         }
       });
     }
-    for (const why of [...readSkills(c).problems, ...readModels(c, isKnown).problems, ...readPlugins(c).problems]) skip(shown, why);
+    for (const why of [...readSkills(c).problems, ...readModels(c, isKnown).problems, ...readPlugins(c).problems])
+      skip(shown, why);
   }
   return found;
 }

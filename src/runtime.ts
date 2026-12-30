@@ -6,7 +6,18 @@ import { sandboxLine } from "./acp/capability.ts";
 import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
-import { checkConfig, loadAddedAgents, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import {
+  checkConfig,
+  loadAddedAgents,
+  loadSettings,
+  skillsFor,
+  loadSpecTemplate,
+  loadWorkflow,
+  pruneTasksAfterDays,
+  sharedLimits,
+  taskLifecycle,
+  UnknownAgentError,
+} from "./config/workflow.ts";
 import { takeOutWorkers } from "./config/change.ts";
 import { isListed, offBy } from "./config/without-sandbox.ts";
 import { checkSandbox, isSandboxed, reachOf } from "./guard/sandbox.ts";
@@ -47,7 +58,11 @@ import pkg from "../package.json";
 const prompt = (name: string) => Bun.file(new URL(`../prompts/${name}.md`, import.meta.url)).text();
 
 /** Whether a spec stage in the config has the orchestrator read the draft first. */
-const delegates = (w: Workflow) => w.spec.advance === "delegate" || Object.values(w.lifecycles ?? {}).some((l) => (l.stages[0] as { advance?: string } | undefined)?.advance === "delegate");
+const delegates = (w: Workflow) =>
+  w.spec.advance === "delegate" ||
+  Object.values(w.lifecycles ?? {}).some(
+    (l) => (l.stages[0] as { advance?: string } | undefined)?.advance === "delegate",
+  );
 
 /** What the orchestrator is told about specs when a spec stage has advance: delegate. */
 const delegatedSpecRule = `The user talks to the spec agent about a spec still waiting, so you never see those replies. A routine spec comes to you first, as an update with the whole draft and its owned paths. Read it, then do one of three things:
@@ -58,45 +73,66 @@ const delegatedSpecRule = `The user talks to the spec agent about a spec still w
 
 const foundIssuesRule: Record<FoundIssues, string> = {
   ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task. Name the issue in the question, and explain it in your reply. Do neither until they answer.",
-  roadmap: "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
+  roadmap:
+    "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
   task: "Create a fix task for it with `create_task` and tell the user in a line.",
 };
 
 const reviewNitsRule: Record<ReviewNits, string> = {
   ignore: "Leave them alone. Don't add them to the roadmap, a task or a send-back.",
-  roadmap: "Add them to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task or add them to a send-back for them.",
+  roadmap:
+    "Add them to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task or add them to a send-back for them.",
   task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 
 /** Whether the orchestrator picks skills for a task or a helper itself (orchestrator.pickSkillsForTasks). */
-const relevantSkillsRule = (on: boolean) => on
-  ? "Pick one yourself, unasked, only when it clearly fits the work. Most tasks and helpers need few or none, because each skill costs tokens."
-  : "Pass on only the skills the user names. Don't pick any yourself, however well one fits.";
+const relevantSkillsRule = (on: boolean) =>
+  on
+    ? "Pick one yourself, unasked, only when it clearly fits the work. Most tasks and helpers need few or none, because each skill costs tokens."
+    : "Pass on only the skills the user names. Don't pick any yourself, however well one fits.";
 
 /** Fills in the orchestrator prompt for this repo: its shared docs, and what's only true in Orbit's own repo. */
 async function fitRepo(text: string, cwd: string, shared: string[]) {
   // Orbit's own repo is the one whose package.json has Orbit's package name.
-  const own = await Bun.file(join(cwd, "package.json")).json().then((p) => p?.name === pkg.name, () => false);
-  const docs = shared.length ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Orbit sorts out their merge conflicts.` : "";
+  const own = await Bun.file(join(cwd, "package.json"))
+    .json()
+    .then(
+      (p) => p?.name === pkg.name,
+      () => false,
+    );
+  const docs = shared.length
+    ? ` Shared docs, ${shared.join(", ")}, never make tasks wait: any task can own them, and Orbit sorts out their merge conflicts.`
+    : "";
   return text.replace("{{shared}}", () => docs).replace(/^\{\{orbit-repo\}\}(.*\n)/m, own ? "$1" : "");
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-const agentName = (r: AgentRef, live?: string) => { if (live) r = { ...r, model: live }; return agentLabel(r); };
-const agentLabel = (r: AgentRef) => r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
+const agentName = (r: AgentRef, live?: string) => {
+  if (live) r = { ...r, model: live };
+  return agentLabel(r);
+};
+const agentLabel = (r: AgentRef) =>
+  r.agent + (r.model ? ` (${r.model}${r.effort ? ", " + r.effort : ""})` : r.effort ? ` (${r.effort})` : "");
 
 /**
  * The agent and model on a task now, for its thread's header. Nothing once the task's lifecycle has gone. A seat whose
  * session has opened shows what it really runs (`task.running`, and `task.live` for the model's name). Before that it shows
  * your pick for it, else the label of the stage the task started with, else the config's.
  */
-export function taskAgent(t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pick<Task, "live" | "step" | "lifecycle" | "picks" | "running">>, workflow: Workflow, settings: Settings): string | undefined {
+export function taskAgent(
+  t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pick<Task, "live" | "step" | "lifecycle" | "picks" | "running">>,
+  workflow: Workflow,
+  settings: Settings,
+): string | undefined {
   if (t.stage === "plan") return agentName(settings.orchestrator);
   const own = taskLifecycle(workflow, t.lifecycleName);
   if (!own) return undefined;
   const stages = t.lifecycle ?? own.stages;
-  const at = Math.max(1, stages.findIndex((s) => s.name === t.step));
+  const at = Math.max(
+    1,
+    stages.findIndex((s) => s.name === t.step),
+  );
   const seat = (r: AgentRef, label: string, stage: string, key?: string) => {
     const running = t.running?.[label];
     if (running?.stage === stage) return agentName(running, running.name);
@@ -106,7 +142,8 @@ export function taskAgent(t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pic
     const live = running ? undefined : t.live?.[label];
     return agentName(r, live?.agent === r.agent ? live.name : undefined);
   };
-  if (t.stage === "spec") return seat(t.lifecycle?.[0]?.kind === "spec" ? t.lifecycle[0] : own.spec, "spec agent", stages[0]!.name);
+  if (t.stage === "spec")
+    return seat(t.lifecycle?.[0]?.kind === "spec" ? t.lifecycle[0] : own.spec, "spec agent", stages[0]!.name);
   if (t.stage === "build") {
     const build = buildStageAt(stages, at);
     return seat(t.lifecycle ? build : own.implement, "worker", build.name, workerKey(build.name));
@@ -114,14 +151,21 @@ export function taskAgent(t: Pick<Task, "stage" | "lifecycleName"> & Partial<Pic
   if (t.stage !== "review") return undefined;
   const reviews = stages.filter((s) => s.kind === "review");
   const review = reviews.find((s) => s.name === t.step) ?? reviews[0];
-  return review && reviewerSeats(stages, review).map(({ name, ref }) => seat(ref, name, review.name, reviewerKey(review.name, name))).join(", ");
+  return (
+    review &&
+    reviewerSeats(stages, review)
+      .map(({ name, ref }) => seat(ref, name, review.name, reviewerKey(review.name, name)))
+      .join(", ")
+  );
 }
 
 /** The orchestrator's list of the repo's lifecycles to pick from. Empty in a repo without lifecycles:. */
 function lifecycleSection({ lifecycles, defaultLifecycle }: Workflow) {
   if (!lifecycles) return "";
-  const lines = Object.entries(lifecycles).map(([name, l]) =>
-    `- \`${name}\`${name === defaultLifecycle ? " (default)" : ""}: ${l.when.trim()} Stages: ${l.stages.map((s) => s.name).join(", ")}.`);
+  const lines = Object.entries(lifecycles).map(
+    ([name, l]) =>
+      `- \`${name}\`${name === defaultLifecycle ? " (default)" : ""}: ${l.when.trim()} Stages: ${l.stages.map((s) => s.name).join(", ")}.`,
+  );
   return `\n## Lifecycles\n\nEach task runs one of this repo's lifecycles. Pick it with \`create_task\`'s \`lifecycle\`, going by what each is for. Leave it out for the default. The user can name one in the chat.\n\n${lines.join("\n")}\n`;
 }
 
@@ -139,7 +183,11 @@ export async function fillOrchestratorPrompt(text: string, cwd: string, workflow
     .replace("{{small-tasks}}\n", () => smallTasksSection(workflow, template))
     .replaceAll("{{roadmap}}", () => settings.roadmap)
     .replaceAll("{{relevant-skills}}", () => relevantSkillsRule(settings.orchestrator.pickSkillsForTasks === true))
-    .replaceAll("{{spec-approval}}", () => (delegates(workflow) ? delegatedSpecRule : "Only the user approves a spec. You see a spec only once it's approved."))
+    .replaceAll("{{spec-approval}}", () =>
+      delegates(workflow)
+        ? delegatedSpecRule
+        : "Only the user approves a spec. You see a spec only once it's approved.",
+    )
     .replaceAll("{{found-issues}}", () => foundIssuesRule[settings.orchestrator.foundIssues ?? "roadmap"])
     .replaceAll("{{review-nits}}", () => reviewNitsRule[settings.orchestrator.reviewNits ?? "roadmap"]);
   const contributing = contributingRule("orchestrator", cwd);
@@ -147,7 +195,8 @@ export async function fillOrchestratorPrompt(text: string, cwd: string, workflow
 }
 
 /** A hash of the orchestrator's prompt and its Orbit tools, as tools/list returns them. */
-export const fingerprint = (instructions: string, tools: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify([instructions, tools])).digest("hex");
+export const fingerprint = (instructions: string, tools: unknown) =>
+  new Bun.CryptoHasher("sha256").update(JSON.stringify([instructions, tools])).digest("hex");
 
 /** What to say when the supervisor's own files changed since it started: a reload doesn't load them. */
 const restartNotice = (files: string[]) =>
@@ -177,7 +226,8 @@ export async function startRuntime(opts: {
   probe?: (agent: AgentKind) => Promise<Probed>;
   /** Replaces steps of the adapter updates: the npm lookup, the install and the ACP test. Tests pass fakes. */
   adapters?: Partial<AdapterSteps>;
-  supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> & Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
+  supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> &
+    Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
 }) {
   const home = opts.home ?? homedir();
   const supervisor = opts.demo ? undefined : opts.supervisor;
@@ -191,9 +241,18 @@ export async function startRuntime(opts: {
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
-  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec, helperPrompt, setupPrompt] = await Promise.all([
-    loadWorkflow(opts.cwd, home), loadSettings(opts.cwd, home), prompt("orchestrator"), prompt("worker"), prompt("reviewer"), prompt("spec"), prompt("helper"), prompt("setup"),
-  ]);
+  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec, helperPrompt, setupPrompt] = await Promise.all(
+    [
+      loadWorkflow(opts.cwd, home),
+      loadSettings(opts.cwd, home),
+      prompt("orchestrator"),
+      prompt("worker"),
+      prompt("reviewer"),
+      prompt("spec"),
+      prompt("helper"),
+      prompt("setup"),
+    ],
+  );
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
   const orchestratorInstructions = [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n");
   // Streamed text is applied in groups, so many small chunks don't each re-run what the chat and threads show.
@@ -213,17 +272,37 @@ export async function startRuntime(opts: {
   const link = opts.demo ? undefined : new OrchestratorLink();
   // The engine, the helpers and the MCP server start later, so what it needs of them is looked up at each call. It makes none before conversation.open().
   const conversation: Conversation = new Conversation({
-    repo: opts.cwd, home, demo: opts.demo, model, chunks, settings: settings.orchestrator, store, supervisor, inFlight,
-    start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({ ...withDefinition(o), ...sandboxOptions("orchestrator"), sandboxAllows: settings.orchestrator.sandboxAllows }),
+    repo: opts.cwd,
+    home,
+    demo: opts.demo,
+    model,
+    chunks,
+    settings: settings.orchestrator,
+    store,
+    supervisor,
+    inFlight,
+    start: (o) =>
+      (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({
+        ...withDefinition(o),
+        ...sandboxOptions("orchestrator"),
+        sandboxAllows: settings.orchestrator.sandboxAllows,
+      }),
     instructions: orchestratorInstructions,
     // The same check, with the same inputs, that the session's own start makes.
     async sandbox() {
       try {
         const needs = agentSpec(settings.orchestrator.agent as AgentKind).guard.sandbox;
         if (!needs) return undefined;
-        const check = await checkSandbox(process.env, withoutSandbox ? offBy("reposWithoutSandbox") : undefined, reachOf(needs, allowedSites));
+        const check = await checkSandbox(
+          process.env,
+          withoutSandbox ? offBy("reposWithoutSandbox") : undefined,
+          reachOf(needs, allowedSites),
+        );
         return check.works ? "inside" : check.reason === "platform" ? undefined : "outside";
-      } catch (e) { logError("engine", "check_orchestrator_sandbox", e); return undefined; }
+      } catch (e) {
+        logError("engine", "check_orchestrator_sandbox", e);
+        return undefined;
+      }
     },
     link,
     access: (url) => ({
@@ -247,7 +326,11 @@ export async function startRuntime(opts: {
   if (!opts.demo && conversation.restorePick()) model.setAgent(agentName(settings.orchestrator));
   /** The empty chat points to /setup until the repo is set up. Read again for each new conversation. */
   const showSetupHint = () => {
-    try { model.setSetupHint(!opts.demo && !isSetUp(opts.cwd, home)); } catch (e) { logError("engine", "read_setup", e); }
+    try {
+      model.setSetupHint(!opts.demo && !isSetUp(opts.cwd, home));
+    } catch (e) {
+      logError("engine", "read_setup", e);
+    }
   };
   showSetupHint();
   let stopStalls = () => {};
@@ -257,11 +340,23 @@ export async function startRuntime(opts: {
   ] as const;
   // Old done and dropped tasks go on start, with no prompt. It never stops a start.
   if (!opts.demo) {
-    try { await autoPrune(opts.cwd, pruneTasksAfterDays(home)); } catch (e) { logError("engine", "auto_prune", e); }
+    try {
+      await autoPrune(opts.cwd, pruneTasksAfterDays(home));
+    } catch (e) {
+      logError("engine", "auto_prune", e);
+    }
   }
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
-    initLog(opts.cwd, { version: pkg.version, cwd: opts.cwd, config: { ...settings, orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) } }, workflow });
+    initLog(opts.cwd, {
+      version: pkg.version,
+      cwd: opts.cwd,
+      config: {
+        ...settings,
+        orchestrator: { ...settings.orchestrator, mcpServers: settings.orchestrator.mcpServers?.map((s) => s.name) },
+      },
+      workflow,
+    });
     for (const [event, fn] of onCrash) process.on(event, fn);
     stopStalls = watchStalls();
   }
@@ -279,78 +374,182 @@ export async function startRuntime(opts: {
     model.loadThreads(await store.threads());
     model.loadSeen(await store.seen());
     model.onSeen((id, at) => void store.saveSeen(id, at).catch((err) => logError("engine", "save_seen", err, id)));
-    model.onThread((id, e) => void store.thread(id, e).catch((err) => logError("engine", "save_thread_event", err, id)));
+    model.onThread(
+      (id, e) => void store.thread(id, e).catch((err) => logError("engine", "save_thread_event", err, id)),
+    );
   }
 
   // The places shared with other open Orbits (ADR 0060). A reload replaces this process, so they go by the supervisor, its parent.
   const { maxAcrossRepos: max, maxAcrossReposWhenQuiet } = opts.demo ? {} : settings.workers;
-  const places = max || maxAcrossReposWhenQuiet ? await Places.open({ home, repo: opts.cwd, max, maxAcrossReposWhenQuiet, owner: supervisor ? process.ppid : process.pid }) : undefined;
+  const places =
+    max || maxAcrossReposWhenQuiet
+      ? await Places.open({
+          home,
+          repo: opts.cwd,
+          max,
+          maxAcrossReposWhenQuiet,
+          owner: supervisor ? process.ppid : process.pid,
+        })
+      : undefined;
 
   for (const p of problems.skipped) model.notice(p.message, "bad");
 
   /** Every write that can follow streamed text goes through a flush, so the text lands first. */
-  const note = (text: string, tone?: Parameters<typeof model.notice>[1]) => { chunks.flush(); model.notice(text, tone); };
+  const note = (text: string, tone?: Parameters<typeof model.notice>[1]) => {
+    chunks.flush();
+    model.notice(text, tone);
+  };
   // Before the engine, which can have news as it resumes: what the last runtime left goes first.
   conversation.restoreTurns();
   // Every agent but the orchestrator gets Orbit's knowledge tools. A stage agent's own link already has them, along with its submit tool. The server starts after the engine, so read its URL when a session starts.
   let knowledgeUrl: string | undefined;
   /** Starts a stage agent in the supervisor, with the meta that lets the next runtime take it over. */
-  const startHeld: StartAgent | undefined = supervisor && (async (o: StageSessionOptions) => {
-    const session = (await supervisor.start(o)) as ClientSession;
-    const setMeta = (meta: SessionInfo["meta"]) => supervisor.setMeta(session.id, meta).catch((e) => logError("acp", "set_meta", e, o.task));
-    if (o.meta) await setMeta(o.meta);
-    return wrapSession(session, { setMeta });
-  });
+  const startHeld: StartAgent | undefined =
+    supervisor &&
+    (async (o: StageSessionOptions) => {
+      const session = (await supervisor.start(o)) as ClientSession;
+      const setMeta = (meta: SessionInfo["meta"]) =>
+        supervisor.setMeta(session.id, meta).catch((e) => logError("acp", "set_meta", e, o.task));
+      if (o.meta) await setMeta(o.meta);
+      return wrapSession(session, { setMeta });
+    });
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
   // Read once, so a change counts after a reload, or for the workers' one, after a yes to the engine's question about it. The session can be in the supervisor, which reads no settings.
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
   const withoutWorkerSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutWorkerSandbox, home);
   const allowedSites = settings.allowedSitesForAllButWorkersAndReviewers ?? "any";
-  const sandboxOptions = (role?: string) => role === "implement" ? { withoutSandbox: engine.workersOutside } : isSandboxed(role) ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) } : {};
-  const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...sandboxOptions(o.role), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
+  const sandboxOptions = (role?: string) =>
+    role === "implement"
+      ? { withoutSandbox: engine.workersOutside }
+      : isSandboxed(role)
+        ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) }
+        : {};
+  const startWithKnowledge: StartAgent = (o) =>
+    launch({
+      ...withDefinition(o),
+      ...sandboxOptions(o.role),
+      mcp: o.mcp?.some((s) => s.name === "orbit")
+        ? o.mcp
+        : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])],
+    });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
   let reloadWanted = false;
   // The demo runs nothing, so it never holds the machine awake.
   const awake = createAwake({ on: !opts.demo && settings.keepAwake });
   // With both settings off, the machine is never read. The demo runs nothing, so it never waits.
-  const machine = !opts.demo && (settings.holdNewWorkWhenMachineBusy || maxAcrossReposWhenQuiet) ? new Machine() : undefined;
+  const machine =
+    !opts.demo && (settings.holdNewWorkWhenMachineBusy || maxAcrossReposWhenQuiet) ? new Machine() : undefined;
   machine?.start();
-  const engine = new Engine(opts.cwd, workflow, store, startWithKnowledge, {
-    task: (t) => { model.upsertTask(t); awake.update(model.state.tasks); },
-    card: (c) => model.message(c),
-    plan: (q) => model.setPlan(q),
-    planClosed: (reason) => { chunks.flush(); model.closePlan(); note(`The orchestrator closed its plan question: ${oneLine(reason)}`); },
-    brief: (id, text, skills) => { chunks.flush(); model.addThread(id, { kind: "brief", text, ...(skills ? { skills } : {}) }); },
-    thread: (id, text, stage, what) => { chunks.flush(); model.addThread(id, { kind: "move", stage, text, ...(what ?? { what: "note" }) }); },
-    report: (id, event) => { chunks.flush(); model.addThread(id, event); },
-    said: (id, text) => { chunks.flush(); model.addThread(id, { kind: "say", from: "worker", text }); },
-    answered: (taskId, text, by, chat, what) => model.handled(taskId, by ? text : "the orchestrator " + text, chat, what),
-    feed: (id, item) => { if (item.kind === "text") chunks.add("feed:" + id, item.text, (text) => model.feed(id, { kind: "text", text })); else { chunks.flush(); model.feed(id, item); } },
-    notice: (text, tone) => { chunks.flush(); model.notice(text, tone); },
-    reload: () => { reloadWanted = true; reloader?.(); },
-    delegated: (id, on) => model.delegate(id, on),
-    update: (text, wake, taskId, hold, stopped) => conversation.news({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }, !!wake),
-    idle: () => conversation.runMayBeIdle(),
-  }, { worker, reviewer, spec, adr: settings.adr }, { workers: settings.workers.max, startOverlappingTasks: settings.workers.startOverlappingTasks, checkMinutes: settings.checks.timeoutMinutes, checkSlots: settings.checks.concurrency, withoutWorkerSandbox, places, machine: settings.holdNewWorkWhenMachineBusy ? machine : undefined, quiet: maxAcrossReposWhenQuiet ? machine : undefined, mcpServers: settings.allServers }, undefined, undefined, inFlight);
+  const engine = new Engine(
+    opts.cwd,
+    workflow,
+    store,
+    startWithKnowledge,
+    {
+      task: (t) => {
+        model.upsertTask(t);
+        awake.update(model.state.tasks);
+      },
+      card: (c) => model.message(c),
+      plan: (q) => model.setPlan(q),
+      planClosed: (reason) => {
+        chunks.flush();
+        model.closePlan();
+        note(`The orchestrator closed its plan question: ${oneLine(reason)}`);
+      },
+      brief: (id, text, skills) => {
+        chunks.flush();
+        model.addThread(id, { kind: "brief", text, ...(skills ? { skills } : {}) });
+      },
+      thread: (id, text, stage, what) => {
+        chunks.flush();
+        model.addThread(id, { kind: "move", stage, text, ...(what ?? { what: "note" }) });
+      },
+      report: (id, event) => {
+        chunks.flush();
+        model.addThread(id, event);
+      },
+      said: (id, text) => {
+        chunks.flush();
+        model.addThread(id, { kind: "say", from: "worker", text });
+      },
+      answered: (taskId, text, by, chat, what) =>
+        model.handled(taskId, by ? text : "the orchestrator " + text, chat, what),
+      feed: (id, item) => {
+        if (item.kind === "text") chunks.add("feed:" + id, item.text, (text) => model.feed(id, { kind: "text", text }));
+        else {
+          chunks.flush();
+          model.feed(id, item);
+        }
+      },
+      notice: (text, tone) => {
+        chunks.flush();
+        model.notice(text, tone);
+      },
+      reload: () => {
+        reloadWanted = true;
+        reloader?.();
+      },
+      delegated: (id, on) => model.delegate(id, on),
+      update: (text, wake, taskId, hold, stopped) =>
+        conversation.news({ text, task: taskId, ...(hold ? { hold } : {}), ...(stopped ? { stopped } : {}) }, !!wake),
+      idle: () => conversation.runMayBeIdle(),
+    },
+    { worker, reviewer, spec, adr: settings.adr },
+    {
+      workers: settings.workers.max,
+      startOverlappingTasks: settings.workers.startOverlappingTasks,
+      checkMinutes: settings.checks.timeoutMinutes,
+      checkSlots: settings.checks.concurrency,
+      withoutWorkerSandbox,
+      places,
+      machine: settings.holdNewWorkWhenMachineBusy ? machine : undefined,
+      quiet: maxAcrossReposWhenQuiet ? machine : undefined,
+      mcpServers: settings.allServers,
+    },
+    undefined,
+    undefined,
+    inFlight,
+  );
   // The level is read from the config each time, so turning it down stops handing stopped tasks to the orchestrator.
   const autonomyNow = (): Autonomy => {
-    const read = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; } };
+    const read = (path: string) => {
+      try {
+        return JSON.parse(readFileSync(path, "utf8")) ?? {};
+      } catch {
+        return {};
+      }
+    };
     return autonomyOf(read(join(opts.cwd, ".orbit/config.json")), read(join(home, ".config/orbit/config.json")));
   };
-  engine.autonomy = () => { try { return autonomyNow(); } catch { return "balanced"; } };
+  engine.autonomy = () => {
+    try {
+      return autonomyNow();
+    } catch {
+      return "balanced";
+    }
+  };
   engine.offers = (agent, options) => agentOffers(agent, opts.cwd, options, opts.probe);
   if (!opts.demo) engine.takeOutWorkers = () => takeOutWorkers(opts.cwd, home);
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);
-  const helpers = opts.demo ? undefined : new Helpers({
-    repo: opts.cwd, store, reload: inFlight, links: engine.stages, start: startWithKnowledge,
-    agent: settings.helper, servers: settings.allServers, prompt: helperPrompt,
-    usage: () => engine.usage(),
-    unmetered: (agent) => engine.unmetered(agent, "run"),
-    news: ({ text, helper, wake }) => conversation.news({ text, helper }, !!wake),
-    changed: (running) => model.setHelpers(running),
-  });
+  const helpers = opts.demo
+    ? undefined
+    : new Helpers({
+        repo: opts.cwd,
+        store,
+        reload: inFlight,
+        links: engine.stages,
+        start: startWithKnowledge,
+        agent: settings.helper,
+        servers: settings.allServers,
+        prompt: helperPrompt,
+        usage: () => engine.usage(),
+        unmetered: (agent) => engine.unmetered(agent, "run"),
+        news: ({ text, helper, wake }) => conversation.news({ text, helper }, !!wake),
+        changed: (running) => model.setHelpers(running),
+      });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
   // With a supervisor its listener takes the calls and passes them here, so every URL an agent has stays good.
   // MCP calls the supervisor delivered and Orbit hasn't answered yet.
@@ -367,21 +566,34 @@ export async function startRuntime(opts: {
     host!.onMcpCall(async (path, message) => {
       const call = router.handle(path, message);
       calls.add(call);
-      try { return (await call).body; }
-      finally { calls.delete(call); }
+      try {
+        return (await call).body;
+      } finally {
+        calls.delete(call);
+      }
     });
     return { agentUrl: base + "/knowledge", stop: () => {} };
   };
-  const mcp = opts.demo ? undefined : host ? hosted() : serveMcp(engine, store, link, settings.roadmap, home, note, helpers);
+  const mcp = opts.demo
+    ? undefined
+    : host
+      ? hosted()
+      : serveMcp(engine, store, link, settings.roadmap, home, note, helpers);
   // An Orbit from before ADR 0066 opened /mcp, and its supervisor would still serve it.
   const opened = host && Promise.all([closePath("/mcp"), openPath("/knowledge")]);
   knowledgeUrl = mcp?.agentUrl;
   const reloaded = !opts.demo && takeReloaded(opts.cwd);
   if (reloaded) log("engine", "reloaded");
   // Once for each start. In the background, because the check runs srt. Where the user can do nothing about it, only doctor says so.
-  else if (!opts.demo) void sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any", undefined, { workers: workerAgents(rolesOf(workflow, settings)), off: withoutWorkerSandbox })
-    .then((s) => { if (s?.ok === "warn") note(`Sandbox ${s.detail}. ${s.fix}`, "bad"); })
-    .catch((e) => logError("engine", "check_sandbox", e));
+  else if (!opts.demo)
+    void sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any", undefined, {
+      workers: workerAgents(rolesOf(workflow, settings)),
+      off: withoutWorkerSandbox,
+    })
+      .then((s) => {
+        if (s?.ok === "warn") note(`Sandbox ${s.detail}. ${s.fix}`, "bad");
+      })
+      .catch((e) => logError("engine", "check_sandbox", e));
   if (!opts.demo && !host) void engine.resume();
   // orbit halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
@@ -390,7 +602,13 @@ export async function startRuntime(opts: {
   // After the real states are set, so the demo's one wins.
   if (opts.demo && opts.state) setDemoState(model, opts.state);
   // The header shows the run's tokens against its budget.
-  const showUsage = () => { if (!opts.demo) void engine.usage().then((u) => model.setRun(u.tokens, u.budget)).catch(() => {}); };
+  const showUsage = () => {
+    if (!opts.demo)
+      void engine
+        .usage()
+        .then((u) => model.setRun(u.tokens, u.budget))
+        .catch(() => {});
+  };
   showUsage();
   // orbit budget reset runs in another process too. A new baseline can free queued tasks, and nothing else would check.
   let baseline = store.baseline();
@@ -398,31 +616,54 @@ export async function startRuntime(opts: {
   const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => note(text) });
   // Installs newer agent adapters. In the background too, and it says nothing in the chat.
   const adapters = opts.demo ? undefined : watchAdapters({ home, cwd: opts.cwd, steps: opts.adapters });
-  const watcher = opts.demo ? undefined : setInterval(() => timed("watcher", () => {
-    showUsage();
-    const saved = store.baseline();
-    if (saved !== baseline) {
-      baseline = saved;
-      log("engine", "budget_reset", { baseline });
-      void engine.pump();
-    }
-    const now = haltRefusal(opts.cwd) !== undefined;
-    if (now === halted) {
-      // A raised budget.totalTokens is only seen by looking. Not as a halt lifts: lifted() restores the tasks it stopped before the queue starts.
-      if (!now) void engine.carryOnIfFree().catch((e) => logError("engine", "carry_on_if_free", e));
-      return;
-    }
-    halted = now;
-    model.setHalted(now);
-    log("tui", now ? "halted" : "halt_lifted");
-    if (now) { engine.halt(); helpers?.halt(); note("Halted by orbit halt: agents stopped, nothing starts or merges. Run orbit halt --lift to carry on."); }
-    else void engine.lifted();
-  }), opts.watchMs ?? 2000);
+  const watcher = opts.demo
+    ? undefined
+    : setInterval(
+        () =>
+          timed("watcher", () => {
+            showUsage();
+            const saved = store.baseline();
+            if (saved !== baseline) {
+              baseline = saved;
+              log("engine", "budget_reset", { baseline });
+              void engine.pump();
+            }
+            const now = haltRefusal(opts.cwd) !== undefined;
+            if (now === halted) {
+              // A raised budget.totalTokens is only seen by looking. Not as a halt lifts: lifted() restores the tasks it stopped before the queue starts.
+              if (!now) void engine.carryOnIfFree().catch((e) => logError("engine", "carry_on_if_free", e));
+              return;
+            }
+            halted = now;
+            model.setHalted(now);
+            log("tui", now ? "halted" : "halt_lifted");
+            if (now) {
+              engine.halt();
+              helpers?.halt();
+              note(
+                "Halted by orbit halt: agents stopped, nothing starts or merges. Run orbit halt --lift to carry on.",
+              );
+            } else void engine.lifted();
+          }),
+        opts.watchMs ?? 2000,
+      );
 
-  const commands = chatCommands({ repo: opts.cwd, home, model, conversation, settings: settings.orchestrator, allServers: settings.allServers, showSetupHint, note });
+  const commands = chatCommands({
+    repo: opts.cwd,
+    home,
+    model,
+    conversation,
+    settings: settings.orchestrator,
+    allServers: settings.allServers,
+    showSetupHint,
+    note,
+  });
   // What a session started now would get. Only a session the supervisor keeps can fall behind it.
-  const current = supervisor && createServer(engine, store, "all", settings.roadmap).respond({ id: 0, method: "tools/list" })
-    .then((r) => fingerprint(orchestratorInstructions, (r as { result: { tools: unknown } }).result.tools));
+  const current =
+    supervisor &&
+    createServer(engine, store, "all", settings.roadmap)
+      .respond({ id: 0, method: "tools/list" })
+      .then((r) => fingerprint(orchestratorInstructions, (r as { result: { tools: unknown } }).result.tools));
   conversation.open();
 
   /** A stage session the supervisor kept, for the engine to take over. */
@@ -438,7 +679,10 @@ export async function startRuntime(opts: {
         else turn.reject(new Error(error));
       });
       return {
-        session: wrapSession(session, { setMeta: (next: SessionInfo["meta"]) => host!.setMeta(id, next).catch((e) => logError("acp", "set_meta", e, next.task)) }),
+        session: wrapSession(session, {
+          setMeta: (next: SessionInfo["meta"]) =>
+            host!.setMeta(id, next).catch((e) => logError("acp", "set_meta", e, next.task)),
+        }),
         turn: running !== undefined || ended ? turn.promise : undefined,
       };
     },
@@ -449,22 +693,51 @@ export async function startRuntime(opts: {
     // Its answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has arrived.
     await opened;
     const kept = host.welcome.sessions.filter((s) => s.meta.role !== "orchestrator").map(liveSession);
-    helpers?.resume(kept.filter((s) => s.meta.role === "helper"), toldNext);
+    helpers?.resume(
+      kept.filter((s) => s.meta.role === "helper"),
+      toldNext,
+    );
     await engine.resume(kept.filter((s) => s.meta.role !== "helper"));
     host.ready();
   } else helpers?.resume([], toldNext);
 
   // The TUI names lifecycles and offers a switch only when the repo has them. The demo loads its own.
-  if (!opts.demo && workflow.lifecycles) model.setLifecycles(Object.entries(workflow.lifecycles).map(([name, l]) => ({ name, when: l.when })));
+  if (!opts.demo && workflow.lifecycles)
+    model.setLifecycles(Object.entries(workflow.lifecycles).map(([name, l]) => ({ name, when: l.when })));
 
   const orchestratorName = agentName(settings.orchestrator);
   const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
-  const messages = userMessages({ repo: opts.cwd, home, demo: opts.demo, model, chunks, conversation, engine, setupPrompt, autonomy: autonomyNow, configReload: (what) => configReload.request(what), note });
-  const models = modelCommands({ repo: opts.cwd, demo: opts.demo, model, conversation, engine, settings: settings.orchestrator, agentMcp: commands.agentMcp, probe: opts.probe, showAgent, note });
+  const messages = userMessages({
+    repo: opts.cwd,
+    home,
+    demo: opts.demo,
+    model,
+    chunks,
+    conversation,
+    engine,
+    setupPrompt,
+    autonomy: autonomyNow,
+    configReload: (what) => configReload.request(what),
+    note,
+  });
+  const models = modelCommands({
+    repo: opts.cwd,
+    demo: opts.demo,
+    model,
+    conversation,
+    engine,
+    settings: settings.orchestrator,
+    agentMcp: commands.agentMcp,
+    probe: opts.probe,
+    showAgent,
+    note,
+  });
 
   /** A decision on a message. Without a screen, userDecide does what the keys do around it. */
-  const decide = async (id: string, choice: Choice) => { if (!opts.demo) await engine.decide(id, choice); };
+  const decide = async (id: string, choice: Choice) => {
+    if (!opts.demo) await engine.decide(id, choice);
+  };
 
   return {
     model,
@@ -486,14 +759,24 @@ export async function startRuntime(opts: {
     /** What the latest check found: the running Orbit or local main behind origin. */
     behind: () => behind?.latest() ?? {},
     /** Sets what runs when a merge changes Orbit's own source: the same path as /reload. */
-    onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
+    onReload(fn: () => void) {
+      reloader = fn;
+      if (reloadWanted) fn();
+    },
     /** Sets how a confirmed config change reloads Orbit, once running checks have finished and the user isn't typing. */
-    onConfigReload(front: ReloadFront) { configReload.attach(front); },
+    onConfigReload(front: ReloadFront) {
+      configReload.attach(front);
+    },
     /** The input changed, or an editor closed: a reload that waits for the user looks again. */
-    userChanged() { configReload.userChanged(); },
+    userChanged() {
+      configReload.userChanged();
+    },
     say: messages.say,
     /** Text still on its way goes above the question, so it lands before the question settles. */
-    dismissQuestion() { chunks.flush(); messages.dismissQuestion(); },
+    dismissQuestion() {
+      chunks.flush();
+      messages.dismissQuestion();
+    },
     /** Switches a task at spec to another lifecycle, for the s key and for `orbit lifecycle` alike. Throws with why when it can't. */
     async switchLifecycle(taskId: string, name: string) {
       if (opts.demo) throw new Error("The demo can't switch a lifecycle.");
@@ -503,7 +786,9 @@ export async function startRuntime(opts: {
     idle: () => conversation.idle(),
     isIdle: () => conversation.isIdle(),
     /** Resolves when the orchestrator session has started, or failed to. */
-    get ready() { return conversation.ready; },
+    get ready() {
+      return conversation.ready;
+    },
     /**
      * Answers a waiting message, for the a, r and e keys and for `orbit decide` alike: the thread and the chat record it,
      * then the engine acts. The recording happens before the first await, so the TUI can move on at once.
@@ -542,7 +827,10 @@ export async function startRuntime(opts: {
       } else {
         const drained = engine.drain();
         const what = [...inFlight.waitingFor, ...(conversation.answering ? ["the orchestrator"] : [])];
-        if (what.length) note(`Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`);
+        if (what.length)
+          note(
+            `Reloading once ${what.join(", ")} finish${what.length === 1 ? "es" : ""} the step in hand. Nothing new starts.`,
+          );
         // The orchestrator's turn is counted too.
         await drained;
         // A merge that reloads has just queued taskDone, so give hooks a moment to finish.
@@ -564,9 +852,13 @@ export async function startRuntime(opts: {
       log("engine", "reload_ready");
     },
     /** True while a restart waits for running turns to end. */
-    get restarting() { return !!conversation.restarting; },
+    get restarting() {
+      return !!conversation.restarting;
+    },
     /** True once a restart is past cancelling: every turn has ended and it's parking. */
-    get restartCommitted() { return !!conversation.restarting?.committed; },
+    get restartCommitted() {
+      return !!conversation.restarting?.committed;
+    },
     /**
      * Asks for a restart in full. From now on no task, session or prompt starts, and running turns finish. Resolves
      * `done` to true once every turn has ended, tasks are parked and the chat has said so: the caller exits with
@@ -582,7 +874,10 @@ export async function startRuntime(opts: {
       configReload.restartBegins();
       const drained = engine.drain();
       const n = inFlight.count("turn");
-      if (n) note(`Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.`);
+      if (n)
+        note(
+          `Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.`,
+        );
       const done = (async () => {
         await Promise.race([drained, wait.cancel.promise]);
         // Hooks a merge queued.
@@ -617,10 +912,23 @@ export async function startRuntime(opts: {
       awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
-      if (!handsOver) { engine.closeAll(); helpers?.closeAll(); }
-      killAgents(); stopChecks(); machine?.stop(); mcp?.stop();
+      if (!handsOver) {
+        engine.closeAll();
+        helpers?.closeAll();
+      }
+      killAgents();
+      stopChecks();
+      machine?.stop();
+      mcp?.stop();
       // A reload keeps its tasks' places for the next runtime, unless that one won't share: nobody would give them back.
-      const shares = () => { try { const next = sharedLimits(home); return !!(next.maxAcrossRepos || next.maxAcrossReposWhenQuiet); } catch { return true; } };
+      const shares = () => {
+        try {
+          const next = sharedLimits(home);
+          return !!(next.maxAcrossRepos || next.maxAcrossReposWhenQuiet);
+        } catch {
+          return true;
+        }
+      };
       places?.close(handsOver && shares());
       log("engine", "exit");
       flushLog();

@@ -42,7 +42,9 @@ test("the sender queues what write doesn't take and sends it on drain", () => {
 test("the sender keeps everything while write takes nothing or the socket is closed", () => {
   let result = 0;
   const taken: number[] = [];
-  const out = sender<ClientMessage>({ write: (chunk) => (result === 1 ? (taken.push(...chunk), chunk.length) : result) });
+  const out = sender<ClientMessage>({
+    write: (chunk) => (result === 1 ? (taken.push(...chunk), chunk.length) : result),
+  });
   out.send(messages[0]!);
   result = -1;
   out.send(messages[1]!);

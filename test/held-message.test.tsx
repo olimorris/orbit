@@ -6,7 +6,10 @@ import { createModel } from "../src/tui/model.ts";
 import { colour } from "../src/tui/theme.ts";
 import { settle, testRender } from "./fixtures/tui.tsx";
 
-const SIZES = [[80, 24], [130, 36]] as const;
+const SIZES = [
+  [80, 24],
+  [130, 36],
+] as const;
 const LONG = Array.from({ length: 30 }, (_, i) => `queued ${i + 1}`).join("\n");
 const PLAN = "Ship export as one feature?\na) one feature\nb) two features";
 
@@ -17,10 +20,18 @@ async function replying(width: number, height: number) {
   model.say("Plan the export.");
   model.setBusy(true);
   model.stream(Array.from({ length: 60 }, (_, i) => `reply ${i + 1}`).join("\n\n"));
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, { width, height });
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, {
+    width,
+    height,
+  });
   await settle(t);
   /** The screen's rows, less the rail beside the chat. */
-  const rows = () => t.captureCharFrame().split("\n").slice(0, height).map((l) => l.slice(0, width - railWidth(width)).trimEnd());
+  const rows = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .slice(0, height)
+      .map((l) => l.slice(0, width - railWidth(width)).trimEnd());
   const at = (text: string) => rows().findIndex((l) => l.includes(text));
   /** The input's rule: the last row that's drawn as a line. */
   const rule = () => rows().findLastIndex((l) => l.includes("───"));
@@ -34,7 +45,10 @@ test("the queued area shows the last 3 drawn lines, and counts the wrapped lines
   // 6 lines at 10 columns, and 3 at 20.
   const text = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll";
   expect(queuedView([text], 10)).toEqual({ lines: ["gggg hhhh", "iiii jjjj", "kkkk llll"], hidden: 3 });
-  expect(queuedView([text], 20)).toEqual({ lines: ["aaaa bbbb cccc dddd", "eeee ffff gggg hhhh", "iiii jjjj kkkk llll"], hidden: 0 });
+  expect(queuedView([text], 20)).toEqual({
+    lines: ["aaaa bbbb cccc dddd", "eeee ffff gggg hhhh", "iiii jjjj kkkk llll"],
+    hidden: 0,
+  });
 });
 
 test("a queued message is dim, sits between the chat and the rule, and leaves when it enters the chat", async () => {
@@ -44,7 +58,10 @@ test("a queued message is dim, sits between the chat and the rule, and leaves wh
   expect(t.at("and add CSV")).toBe(t.rule() - 1);
   expect(t.at("reply 60")).toBeGreaterThan(0);
   expect(t.at("reply 60")).toBeLessThan(t.at("and add CSV"));
-  const span = t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes("and add CSV"))!;
+  const span = t
+    .captureSpans()
+    .lines.flatMap((l) => l.spans)
+    .find((x) => x.text.includes("and add CSV"))!;
   expect(span.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
   // It's the Chat tab's.
   t.model.openTab("orbit");
@@ -60,12 +77,18 @@ test("a queued message is dim, sits between the chat and the rule, and leaves wh
 });
 
 /** Seven lines in the input, which shows six. A paste, since a pasted line break sends nothing. */
-const fill = (t: Awaited<ReturnType<typeof replying>>) => t.mockInput.pasteBracketedText(Array.from({ length: 7 }, (_, i) => `typed ${i + 1}`).join("\n") + " ");
+const fill = (t: Awaited<ReturnType<typeof replying>>) =>
+  t.mockInput.pasteBracketedText(Array.from({ length: 7 }, (_, i) => `typed ${i + 1}`).join("\n") + " ");
 
 for (const [width, height] of SIZES) {
   /** The queued area is whole: its count, then its last 3 lines, with the chat above and the rule below. */
   const whole = (t: Awaited<ReturnType<typeof replying>>, below = t.rule()) => {
-    expect(t.rows().slice(below - 4, below).map((l) => l.trim())).toEqual(["↑ 27 more lines", "queued 28", "queued 29", "queued 30"]);
+    expect(
+      t
+        .rows()
+        .slice(below - 4, below)
+        .map((l) => l.trim()),
+    ).toEqual(["↑ 27 more lines", "queued 28", "queued 29", "queued 30"]);
     // The header, and some of the chat.
     expect(t.rows()[0]).toContain("Chat");
     expect(below - 4 - 1).toBeGreaterThanOrEqual(4);
@@ -111,11 +134,17 @@ for (const [width, height] of SIZES) {
     await settle(t);
     await settle(t);
     whole(t);
-    for (const row of question()) { expect(row).toBeGreaterThan(0); expect(row).toBeLessThan(t.rule() - 4); }
+    for (const row of question()) {
+      expect(row).toBeGreaterThan(0);
+      expect(row).toBeLessThan(t.rule() - 4);
+    }
 
     // Scrolled away, it's the pin on the chat's top row.
     t.mockInput.pressKey("HOME", { ctrl: true });
-    for (let i = 0; i < 12 && !t.rows()[1]!.includes("◆ Ship export"); i++) { t.mockInput.pressKey("\x1b[5~"); await settle(t); }
+    for (let i = 0; i < 12 && !t.rows()[1]!.includes("◆ Ship export"); i++) {
+      t.mockInput.pressKey("\x1b[5~");
+      await settle(t);
+    }
     await settle(t);
     expect(t.rows()[1]).toContain("◆ Ship export as one feature?");
     whole(t);

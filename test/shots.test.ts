@@ -19,10 +19,21 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const dirs: string[] = [];
-afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); for (const s of servers) s.stop(); });
+afterAll(async () => {
+  for (const d of dirs) await rm(d, { recursive: true, force: true });
+  for (const s of servers) s.stop();
+});
 const servers: { stop(): void }[] = [];
-const tmp = async (name = "orbit-shots-") => { const d = tempDir(name); dirs.push(d); return d; };
-const until = async (f: () => boolean) => { const end = Date.now() + 25_000; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+const tmp = async (name = "orbit-shots-") => {
+  const d = tempDir(name);
+  dirs.push(d);
+  return d;
+};
+const until = async (f: () => boolean) => {
+  const end = Date.now() + 25_000;
+  while (!f() && Date.now() < end) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
 
 /** A PNG on disk with a sidecar, as `bun run shot --name ... --out ...` leaves them. */
 async function shot(dir: string, file: string, meta?: object) {
@@ -44,7 +55,9 @@ test("submit_build takes a screenshots array, and names a path that is missing, 
   expect((a as { error: string }).error).toContain(missing);
   const b = validate("submit_build", { summary: "Done.", screenshots: [join(dir, "notes.txt")] });
   expect((b as { error: string }).error).toContain(join(dir, "notes.txt"));
-  expect((validate("submit_build", { summary: "Done.", screenshots: ["rel.png"] }) as { error: string }).error).toContain("rel.png");
+  expect(
+    (validate("submit_build", { summary: "Done.", screenshots: ["rel.png"] }) as { error: string }).error,
+  ).toContain("rel.png");
 });
 
 test("saveShots copies each PNG with its sidecar, replaces earlier ones, and names a shot with no sidecar by its file", async () => {
@@ -53,7 +66,10 @@ test("saveShots copies each PNG with its sidecar, replaces earlier ones, and nam
   const a = await shot(dir, "a.png", { name: "thread folded", size: "130x36" });
   const b = await shot(dir, "b.png");
   const got = saveShots(to, [a, b]);
-  expect(got.map(({ name, size }) => ({ name, size }))).toEqual([{ name: "thread folded", size: "130x36" }, { name: "b", size: undefined }]);
+  expect(got.map(({ name, size }) => ({ name, size }))).toEqual([
+    { name: "thread folded", size: "130x36" },
+    { name: "b", size: undefined },
+  ]);
   expect(got.map((s) => s.path)).toEqual([join(to, "a.png"), join(to, "b.png")]);
   expect(JSON.parse(readFileSync(join(to, "a.png.json"), "utf8"))).toEqual({ name: "thread folded", size: "130x36" });
   expect(readShots(to)).toEqual(got);
@@ -76,9 +92,12 @@ async function built(owned: string[], screenshots?: (dir: string) => Promise<str
   let builds = 0;
   const agents: StartAgent = async (o) => ({
     async prompt(text: string) {
-      if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-      else if (o.instructions?.includes("You are a reviewer")) { reviewed ||= text; await callTool(o, "submit_verdict", verdictArgs()); }
-      else {
+      if (o.instructions?.includes("You are a spec agent"))
+        await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
+      else if (o.instructions?.includes("You are a reviewer")) {
+        reviewed ||= text;
+        await callTool(o, "submit_verdict", verdictArgs());
+      } else {
         builds++;
         const file = join(o.cwd, owned[0]!, "a.ts");
         await mkdir(join(o.cwd, owned[0]!), { recursive: true });
@@ -94,24 +113,55 @@ async function built(owned: string[], screenshots?: (dir: string) => Promise<str
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, reviewers: [{ agent: "claude" }] }), store, agents,
-    { report: (_id, e) => reports.push(e), task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1 }, undefined as any);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, reviewers: [{ agent: "claude" }] }),
+    store,
+    agents,
+    {
+      report: (_id, e) => reports.push(e),
+      task: (t) => tasks.set(t.id, t),
+      card: (c) => cards.push(c),
+      feed: () => {},
+      notice: () => {},
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 1 },
+    undefined as any,
+  );
   servers.push(serveMcp(engine, store));
   await engine.createTask({ title: "Add a", brief: "x", owned });
   await until(() => cards.some((c) => c.id.includes("-spec-")));
   await engine.decide(cards.findLast((c) => c.id.includes("-spec-"))!.id, "approve");
   await until(() => tasks.get("T1")?.status === "done");
-  return { repo, store, reports, reviewed, builds, build: reports.find((r) => r.kind === "result" && r.role === "implement") as Extract<StageEvent, { kind: "result" }> };
+  return {
+    repo,
+    store,
+    reports,
+    reviewed,
+    builds,
+    build: reports.find((r) => r.kind === "result" && r.role === "implement") as Extract<
+      StageEvent,
+      { kind: "result" }
+    >,
+  };
 }
 
 test("a build's screenshots are copied into the task's state folder, shown on its result, and listed for the reviewers", async () => {
-  const r = await built(["src/tui"], async (dir) => [await shot(dir, "x.png", { name: "thread folded", size: "130x36" }), await shot(dir, "y.png")]);
+  const r = await built(["src/tui"], async (dir) => [
+    await shot(dir, "x.png", { name: "thread folded", size: "130x36" }),
+    await shot(dir, "y.png"),
+  ]);
   const folder = join(r.repo, ".orbit/state/tasks/T1/shots");
   expect((await readdir(folder)).sort()).toEqual(["x.png", "x.png.json", "y.png"]);
-  expect(r.build.shots).toEqual([{ name: "thread folded", size: "130x36", path: join(folder, "x.png") }, { name: "y", path: join(folder, "y.png") }]);
+  expect(r.build.shots).toEqual([
+    { name: "thread folded", size: "130x36", path: join(folder, "x.png") },
+    { name: "y", path: join(folder, "y.png") },
+  ]);
   expect(r.build.text).toBe("Done.");
-  expect(r.reviewed).toContain(`## Screenshots\n- thread folded · 130x36: ${join(folder, "x.png")}\n- y: ${join(folder, "y.png")}\n\n## Diff`);
+  expect(r.reviewed).toContain(
+    `## Screenshots\n- thread folded · 130x36: ${join(folder, "x.png")}\n- y: ${join(folder, "y.png")}\n\n## Diff`,
+  );
 });
 
 test("a TUI task that hands in no screenshots says so, and its reviewers are told none came", async () => {
@@ -129,7 +179,13 @@ test("a task that doesn't change the TUI gets no such line", async () => {
 });
 
 test("githubSlug reads owner/repo from GitHub remotes only", () => {
-  for (const url of ["https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r", "https://github.com/o/r"]) expect(githubSlug(url)).toBe("o/r");
+  for (const url of [
+    "https://github.com/o/r.git",
+    "git@github.com:o/r.git",
+    "ssh://git@github.com/o/r",
+    "https://github.com/o/r",
+  ])
+    expect(githubSlug(url)).toBe("o/r");
   expect(githubSlug("/tmp/origin.git")).toBeUndefined();
   expect(githubSlug("https://gitlab.com/o/r.git")).toBeUndefined();
 });
@@ -145,14 +201,21 @@ async function repoWithOrigin() {
 test("shots go to orbit/shots under the task's folder, other tasks' shots stay, and main and the worktree gain nothing", async () => {
   const { repo, bare } = await repoWithOrigin();
   const dir = await tmp();
-  const t1 = saveShots(join(await tmp(), "shots"), [await shot(dir, "a.png", { name: "thread folded", size: "130x36" })]);
+  const t1 = saveShots(join(await tmp(), "shots"), [
+    await shot(dir, "a.png", { name: "thread folded", size: "130x36" }),
+  ]);
   const t2 = saveShots(join(await tmp(), "shots"), [await shot(dir, "b.png", { name: "dock", size: "80x24" })]);
   const body = await shotsSection(repo, "T1", t1, "o/r");
   const sha = (await $`git rev-parse refs/heads/${SHOTS_BRANCH}`.cwd(bare).text()).trim();
-  expect(body).toBe(`## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/${sha}/T1/a.png?raw=true)`);
+  expect(body).toBe(
+    `## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/${sha}/T1/a.png?raw=true)`,
+  );
   expect((await $`git ls-tree -r --name-only ${sha}`.cwd(bare).text()).trim()).toBe("T1/a.png");
   await shotsSection(repo, "T2", t2, "o/r");
-  expect((await $`git ls-tree -r --name-only ${SHOTS_BRANCH}`.cwd(bare).text()).trim().split("\n")).toEqual(["T1/a.png", "T2/b.png"]);
+  expect((await $`git ls-tree -r --name-only ${SHOTS_BRANCH}`.cwd(bare).text()).trim().split("\n")).toEqual([
+    "T1/a.png",
+    "T2/b.png",
+  ]);
   // The same shots again make no new commit.
   const before = (await $`git rev-parse ${SHOTS_BRANCH}`.cwd(bare).text()).trim();
   await shotsSection(repo, "T2", t2, "o/r");
@@ -165,7 +228,10 @@ test("shots go to orbit/shots under the task's folder, other tasks' shots stay, 
 test("with no GitHub remote, or a push that fails, the body lists the names without images", async () => {
   const { repo } = await repoWithOrigin();
   const dir = await tmp();
-  const shots = saveShots(join(await tmp(), "shots"), [await shot(dir, "a.png", { name: "thread folded", size: "130x36" }), await shot(dir, "b.png", { name: "dock" })]);
+  const shots = saveShots(join(await tmp(), "shots"), [
+    await shot(dir, "a.png", { name: "thread folded", size: "130x36" }),
+    await shot(dir, "b.png", { name: "dock" }),
+  ]);
   const names = "## Screenshots\n\n- thread folded · 130x36\n- dock";
   expect(await shotsSection(repo, "T1", shots, undefined)).toBe(names);
   await $`git remote set-url --push origin ${join(await tmp(), "missing.git")}`.cwd(repo).quiet();
@@ -176,17 +242,23 @@ test("with no GitHub remote, or a push that fails, the body lists the names with
 test("a shot named with ] and a newline is valid image markdown with the name intact as alt text", async () => {
   const { repo } = await repoWithOrigin();
   const dir = await tmp();
-  const shots = saveShots(join(await tmp(), "shots"), [await shot(dir, "a.png", { name: "list[0]\nback\\slash]", size: "80x24" })]);
+  const shots = saveShots(join(await tmp(), "shots"), [
+    await shot(dir, "a.png", { name: "list[0]\nback\\slash]", size: "80x24" }),
+  ]);
   const body = await shotsSection(repo, "T1", shots, "o/r");
   // One line, with the ] and the backslash escaped, so the alt text ends only at the real closing bracket.
-  expect(body).toMatch(/^## Screenshots\n\n!\[list\[0\\\] back\\\\slash\\\] · 80x24\]\(https:\/\/github\.com\/o\/r\/blob\/[0-9a-f]+\/T1\/a\.png\?raw=true\)$/);
+  expect(body).toMatch(
+    /^## Screenshots\n\n!\[list\[0\\\] back\\\\slash\\\] · 80x24\]\(https:\/\/github\.com\/o\/r\/blob\/[0-9a-f]+\/T1\/a\.png\?raw=true\)$/,
+  );
   // The names list stays one line a shot too.
   expect(await shotsSection(repo, "T1", shots, undefined)).toBe("## Screenshots\n\n- list[0] back\\slash] · 80x24");
 });
 
 test("withShotsSection replaces only the Screenshots section, or adds one", () => {
   const section = "## Screenshots\n\nNEW";
-  expect(withShotsSection("Intro\n\n## Screenshots\n\nOLD\n\n## Plan\nkeep", section)).toBe("Intro\n\n## Screenshots\n\nNEW\n\n## Plan\nkeep");
+  expect(withShotsSection("Intro\n\n## Screenshots\n\nOLD\n\n## Plan\nkeep", section)).toBe(
+    "Intro\n\n## Screenshots\n\nNEW\n\n## Plan\nkeep",
+  );
   expect(withShotsSection("Intro\n\n## Screenshots\n\nOLD", section)).toBe("Intro\n\n## Screenshots\n\nNEW");
   expect(withShotsSection("## Screenshots\nOLD\n## Plan", section)).toBe("## Screenshots\n\nNEW\n## Plan");
   expect(withShotsSection("Intro\n", section)).toBe("Intro\n\n## Screenshots\n\nNEW");

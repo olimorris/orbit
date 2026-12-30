@@ -73,11 +73,21 @@ function parseKey(text: string): string | undefined {
   }
   if (/^(tab|space|home|end|pageup|pagedown|f([1-9]|1[0-2]))$/i.test(rest)) rest = rest.toLowerCase();
   else if ([...rest].length !== 1 || /[\p{C}\p{Z}]/u.test(rest)) return undefined;
-  else if (rest !== rest.toLowerCase()) { mods.add("shift"); rest = rest.toLowerCase(); }
-  return ["ctrl", "alt", "shift"].filter((m) => mods.has(m)).map((m) => m + "+").join("") + rest;
+  else if (rest !== rest.toLowerCase()) {
+    mods.add("shift");
+    rest = rest.toLowerCase();
+  }
+  return (
+    ["ctrl", "alt", "shift"]
+      .filter((m) => mods.has(m))
+      .map((m) => m + "+")
+      .join("") + rest
+  );
 }
 
-const isFixed = (text: string) => /^((ctrl|alt|shift|cmd|super|meta)\+)*(enter|return|esc|escape|up|down|left|right)$/i.test(text) || ["ctrl+j", "ctrl+c"].includes(parseKey(text) ?? "");
+const isFixed = (text: string) =>
+  /^((ctrl|alt|shift|cmd|super|meta)\+)*(enter|return|esc|escape|up|down|left|right)$/i.test(text) ||
+  ["ctrl+j", "ctrl+c"].includes(parseKey(text) ?? "");
 
 /** The one press that a key written twice, such as `gg`, counts. Undefined for any other. */
 const doubled = (text: string) => (/^(\p{L})\1$/u.test(text) ? parseKey([...text][0]!) : undefined);
@@ -105,8 +115,9 @@ function readKey(name: ActionName, v: unknown): { key: string } | { why: string 
   if (name === "showKeys") {
     const symbol = /^[\p{P}\p{S}]$/u.test(key) && key !== "/" && key !== "!";
     if (types(key) && !symbol) return { why: "starts a message, so it needs a symbol or a key that types nothing" };
-  // toggleDone may have one: it then works only while you're not typing.
-  } else if (name !== "toggleDone" && share(ACTIONS[name].places, INPUTS) && types(key)) return { why: "types into an input, so it needs a key that types nothing" };
+    // toggleDone may have one: it then works only while you're not typing.
+  } else if (name !== "toggleDone" && share(ACTIONS[name].places, INPUTS) && types(key))
+    return { why: "types into an input, so it needs a key that types nothing" };
   return { key };
 }
 
@@ -142,23 +153,41 @@ function defaultOf(name: ActionName): string {
  */
 export function readKeys(raw: unknown): { own: Partial<Keys>; problems: string[] } {
   if (raw === undefined || raw === null) return { own: {}, problems: [] };
-  if (typeof raw !== "object" || Array.isArray(raw)) return { own: {}, problems: [`tui.keys is ${JSON.stringify(raw)}. It must be an object of action names and keys, so the default keys are used.`] };
+  if (typeof raw !== "object" || Array.isArray(raw))
+    return {
+      own: {},
+      problems: [
+        `tui.keys is ${JSON.stringify(raw)}. It must be an object of action names and keys, so the default keys are used.`,
+      ],
+    };
   const own: Partial<Keys> = {};
   const written: Partial<Record<ActionName, unknown>> = {};
   const problems: string[] = [];
-  const kept = (name: ActionName, v: unknown, why: string) => problems.push(`tui.keys.${name} is ${JSON.stringify(v)}, which ${why}. The default ${configText(defaultOf(name))} is used.`);
+  const kept = (name: ActionName, v: unknown, why: string) =>
+    problems.push(
+      `tui.keys.${name} is ${JSON.stringify(v)}, which ${why}. The default ${configText(defaultOf(name))} is used.`,
+    );
   for (const [name, v] of Object.entries(raw)) {
-    if (!isAction(name)) { problems.push(`tui.keys.${name} isn't an action name, so it's skipped. The names are ${NAMES.join(", ")}.`); continue; }
+    if (!isAction(name)) {
+      problems.push(`tui.keys.${name} isn't an action name, so it's skipped. The names are ${NAMES.join(", ")}.`);
+      continue;
+    }
     const got = readKey(name, v);
     if ("why" in got) kept(name, v, got.why);
-    else if (got.key !== defaultOf(name)) { own[name] = got.key; written[name] = v; }
+    else if (got.key !== defaultOf(name)) {
+      own[name] = got.key;
+      written[name] = v;
+    }
   }
   for (;;) {
     const now = (name: ActionName) => held(own[name] ?? defaultOf(name));
     const clashes = (Object.keys(own) as ActionName[]).flatMap((name) => {
       const { places } = ACTIONS[name];
-      const by: string[] = NAMES.filter((other) => other !== name && now(other) === now(name) && share(places, ACTIONS[other].places));
-      for (const f of FIXED_USES) if (f.key === now(name) && share(places, f.places)) by.push("the fixed key that " + f.job);
+      const by: string[] = NAMES.filter(
+        (other) => other !== name && now(other) === now(name) && share(places, ACTIONS[other].places),
+      );
+      for (const f of FIXED_USES)
+        if (f.key === now(name) && share(places, f.places)) by.push("the fixed key that " + f.job);
       return by.length ? [{ name, by }] : [];
     });
     if (!clashes.length) return { own, problems };
@@ -188,5 +217,7 @@ export function jumpKey(): { key: string; twice: boolean } {
 }
 
 /** Whether a key press is this letter's key, with no more and no less held. */
-export const isLetterPress = (e: { name: string; shift?: boolean; ctrl?: boolean; meta?: boolean; super?: boolean }, key: string) =>
-  !e.ctrl && !e.meta && !e.super && (e.shift ? "shift+" : "") + e.name === key;
+export const isLetterPress = (
+  e: { name: string; shift?: boolean; ctrl?: boolean; meta?: boolean; super?: boolean },
+  key: string,
+) => !e.ctrl && !e.meta && !e.super && (e.shift ? "shift+" : "") + e.name === key;

@@ -5,7 +5,8 @@ import { isMap } from "./lifecycle.ts";
  * (ADR 0063). The block is where the key sits, and "" is the top of the file. spec and merge are stages, wherever they're
  * written.
  */
-export type Block = "" | "budget" | "checks" | "workers" | "orchestrator" | "done" | "proof" | "workflow" | "spec" | "merge";
+export type Block =
+  "" | "budget" | "checks" | "workers" | "orchestrator" | "done" | "proof" | "workflow" | "spec" | "merge";
 export type Renamed = {
   file: "config.json" | "workflow.yaml";
   block: Block;
@@ -45,7 +46,10 @@ export const RENAMED: Renamed[] = [
 /** The old names written in one block of a file. A path ending in .json is a config.json, and one starting with ~ is the personal one. */
 export function oldNames(path: string, block: Block, raw: unknown): Renamed[] {
   if (!isMap(raw)) return [];
-  return RENAMED.filter((r) => path.endsWith(r.file) && r.block === block && (!r.personal || path.startsWith("~")) && Object.hasOwn(raw, r.old));
+  return RENAMED.filter(
+    (r) =>
+      path.endsWith(r.file) && r.block === block && (!r.personal || path.startsWith("~")) && Object.hasOwn(raw, r.old),
+  );
 }
 
 /** One line for an old name. at is where its block is written, such as "stages.merge", or "" to name the keys alone. */

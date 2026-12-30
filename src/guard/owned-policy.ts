@@ -24,8 +24,20 @@ const MOST_BRANCHES = 64;
  * later, outside the sandbox. `.git` is Orbit's own: a worktree's is a file that says where its repo is.
  */
 export const ALWAYS_SHUT = [
-  ".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".profile", ".ripgreprc", ".mcp.json",
-  ".vscode", ".idea", ".claude/commands", ".claude/agents", ".git",
+  ".gitconfig",
+  ".gitmodules",
+  ".bashrc",
+  ".bash_profile",
+  ".zshrc",
+  ".zprofile",
+  ".profile",
+  ".ripgreprc",
+  ".mcp.json",
+  ".vscode",
+  ".idea",
+  ".claude/commands",
+  ".claude/agents",
+  ".git",
 ];
 
 const isGlob = (p: string) => p.includes("*");
@@ -52,17 +64,33 @@ const SEAM = "\0";
 /** A pattern with its braces written out, one for each branch. Undefined when there are too many. */
 function branches(p: string): string[] | undefined {
   for (let i = 0; i < p.length; i++) {
-    if (p[i] === "\\") { i++; continue; }
-    if (p[i] === "[") { const end = setEnd(p, i); if (end > 0) i = end; continue; }
+    if (p[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (p[i] === "[") {
+      const end = setEnd(p, i);
+      if (end > 0) i = end;
+      continue;
+    }
     if (p[i] !== "{") continue;
     const parts: string[] = [];
-    let depth = 0, from = i + 1, end = -1;
+    let depth = 0,
+      from = i + 1,
+      end = -1;
     for (let j = i; j < p.length && end < 0; j++) {
       if (p[j] === "\\") j++;
-      else if (p[j] === "[") { const close = setEnd(p, j); if (close > 0) j = close; }
-      else if (p[j] === "{") depth++;
-      else if (p[j] === "}" && --depth === 0) { parts.push(p.slice(from, j)); end = j; }
-      else if (p[j] === "," && depth === 1) { parts.push(p.slice(from, j)); from = j + 1; }
+      else if (p[j] === "[") {
+        const close = setEnd(p, j);
+        if (close > 0) j = close;
+      } else if (p[j] === "{") depth++;
+      else if (p[j] === "}" && --depth === 0) {
+        parts.push(p.slice(from, j));
+        end = j;
+      } else if (p[j] === "," && depth === 1) {
+        parts.push(p.slice(from, j));
+        from = j + 1;
+      }
     }
     if (end < 0) continue;
     const all: string[] = [];
@@ -87,7 +115,10 @@ function setOf(body: string): string | undefined {
     if (body[i] === "\\") i++;
     const from = body.charCodeAt(i);
     let to = from;
-    if (body[i + 1] === "-" && i + 2 < body.length) { i += body[i + 2] === "\\" ? 3 : 2; to = body.charCodeAt(i); }
+    if (body[i + 1] === "-" && i + 2 < body.length) {
+      i += body[i + 2] === "\\" ? 3 : 2;
+      to = body.charCodeAt(i);
+    }
     for (let c = from; c <= to && c < 128; c++) said.add(c);
   }
   const small = (c: number) => (c >= 65 && c <= 90 ? c + 32 : c);
@@ -104,7 +135,8 @@ function setOf(body: string): string | undefined {
     // srt ends a set at its first `]`, so that one can only be inside a range.
     if (from === 93) from++;
     if (to === 93) to--;
-    if (from <= to) text += to - from > 1 ? `${char(from)}-${char(to)}` : from === to ? char(from) : char(from) + char(to);
+    if (from <= to)
+      text += to - from > 1 ? `${char(from)}-${char(to)}` : from === to ? char(from) : char(from) + char(to);
     from = next;
   }
   return text === "" ? undefined : `[${text}]`;
@@ -112,17 +144,31 @@ function setOf(body: string): string | undefined {
 
 /** One segment of a pattern, for srt and as a regular expression. Undefined when it can match nothing. */
 function segment(s: string): { glob: string; regex: string } | undefined {
-  let glob = "", regex = "";
+  let glob = "",
+    regex = "";
   let star = false;
-  const literal = (text: string) => { star = false; glob += inGlob(text); regex += inRegex(text); };
+  const literal = (text: string) => {
+    star = false;
+    glob += inGlob(text);
+    regex += inRegex(text);
+  };
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
     if (c === SEAM) continue;
     if (c === "\\" && i + 1 < s.length) literal(s[++i]!);
-    else if (c === "*") { if (!star) { glob += "*"; regex += "[^/]*"; } star = true; }
-    else if (c === "?") { star = false; glob += "?"; regex += "[^/]"; }
-    else if (c === "[" && setEnd(s, i) > 0) {
-      const end = setEnd(s, i), set = setOf(s.slice(i + 1, end));
+    else if (c === "*") {
+      if (!star) {
+        glob += "*";
+        regex += "[^/]*";
+      }
+      star = true;
+    } else if (c === "?") {
+      star = false;
+      glob += "?";
+      regex += "[^/]";
+    } else if (c === "[" && setEnd(s, i) > 0) {
+      const end = setEnd(s, i),
+        set = setOf(s.slice(i + 1, end));
       if (!set) return undefined;
       star = false;
       glob += set;
@@ -138,8 +184,10 @@ function split(p: string): string[] {
   const parts = [""];
   for (let i = 0; i < p.length; i++) {
     const end = p[i] === "[" ? setEnd(p, i) : p[i] === "\\" ? Math.min(i + 1, p.length - 1) : i;
-    if (end > i) { parts[parts.length - 1] += p.slice(i, end + 1); i = end; }
-    else if (p[i] === "/") parts.push("");
+    if (end > i) {
+      parts[parts.length - 1] += p.slice(i, end + 1);
+      i = end;
+    } else if (p[i] === "/") parts.push("");
     else parts[parts.length - 1] += p[i]!;
   }
   return parts;
@@ -147,7 +195,8 @@ function split(p: string): string[] {
 
 /** The owned paths as a policy for this folder, which is given by its real path. */
 export function ownedPolicy(cwd: string, owned: string[]): OwnedPolicy {
-  const write = new Map<string, string | Exactly>(), folders = new Set<string>();
+  const write = new Map<string, string | Exactly>(),
+    folders = new Set<string>();
   const root = inRegex(cwd);
   for (const p of owned) {
     if (!isGlob(p)) {
@@ -155,7 +204,14 @@ export function ownedPolicy(cwd: string, owned: string[]): OwnedPolicy {
       if (!names.every(isName)) continue;
       const path = join(cwd, ...names);
       write.set(`=${path}`, { path, literal: true });
-      names.slice(0, -1).forEach((_, i) => folders.add(`^${root}/${names.slice(0, i + 1).map(inRegex).join("/")}$`));
+      names.slice(0, -1).forEach((_, i) =>
+        folders.add(
+          `^${root}/${names
+            .slice(0, i + 1)
+            .map(inRegex)
+            .join("/")}$`,
+        ),
+      );
       continue;
     }
     if (p.startsWith("!")) continue;
@@ -169,8 +225,13 @@ export function ownedPolicy(cwd: string, owned: string[]): OwnedPolicy {
       write.set(glob, `${inGlob(cwd)}/${glob}`);
       let before = `^${root}/`;
       for (const n of known.slice(0, -1)) {
-        if (n === "**") { folders.add(`${before}.*$`); before += "(.*/)?"; }
-        else { folders.add(`${before}${n.regex}$`); before += `${n.regex}/`; }
+        if (n === "**") {
+          folders.add(`${before}.*$`);
+          before += "(.*/)?";
+        } else {
+          folders.add(`${before}${n.regex}$`);
+          before += `${n.regex}/`;
+        }
       }
     }
   }

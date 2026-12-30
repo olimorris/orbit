@@ -7,7 +7,36 @@ import { basename, dirname, join } from "node:path";
 import { chmodSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { initLog, stopLog } from "../src/log.ts";
 import { deleteTrackingRef, reason } from "../src/tasks/git.ts";
-import { ignoreOrbitFiles, commitPartProblem, plain, taskMessage, addWorktree, changedFiles, commitFiles, commitMessage, diff, dirtyFiles, freeBranch, hasRemote, headAndDirty, remoteHead, sameCommit, sitsOn, defaultBranch, headSha, openPr, originProblem, rebaseAbort, rebaseOnto, rebasing, removeWorktree, runCheck, setCheckSlots, slug, stopChecks } from "../src/tasks/git.ts";
+import {
+  ignoreOrbitFiles,
+  commitPartProblem,
+  plain,
+  taskMessage,
+  addWorktree,
+  changedFiles,
+  commitFiles,
+  commitMessage,
+  diff,
+  dirtyFiles,
+  freeBranch,
+  hasRemote,
+  headAndDirty,
+  remoteHead,
+  sameCommit,
+  sitsOn,
+  defaultBranch,
+  headSha,
+  openPr,
+  originProblem,
+  rebaseAbort,
+  rebaseOnto,
+  rebasing,
+  removeWorktree,
+  runCheck,
+  setCheckSlots,
+  slug,
+  stopChecks,
+} from "../src/tasks/git.ts";
 import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
 import { pollUntil } from "./poll.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
@@ -22,7 +51,9 @@ async function repo(commit = true) {
   return dir;
 }
 const path = process.env.PATH;
-afterEach(() => { process.env.PATH = path; });
+afterEach(() => {
+  process.env.PATH = path;
+});
 
 test("slugs and conventional commit messages", () => {
   expect(slug("  Add a --json flag!! ")).toBe("add-a-json-flag");
@@ -44,7 +75,9 @@ test("a series prefix is dropped from the subject", () => {
 
 test("a format renders all five placeholders and drops empty ones with their brackets", () => {
   const f = { format: "[{id}] {type}({scope}): {subject} - {title}", types: ["feat"], scopes: [] };
-  expect(commitMessage("Series 2: Add x", f, { type: "feat", scope: "tui", id: "T9" })).toBe("[T9] feat(tui): add x - Series 2: Add x");
+  expect(commitMessage("Series 2: Add x", f, { type: "feat", scope: "tui", id: "T9" })).toBe(
+    "[T9] feat(tui): add x - Series 2: Add x",
+  );
   expect(commitMessage("Add x", f, { type: "feat" })).toBe("feat: add x - Add x");
   const c = { format: "{type}({scope}): {subject}", types: ["feat"], scopes: [] };
   expect(commitMessage("Add x", c, { type: "feat" })).toBe("feat: add x");
@@ -88,7 +121,10 @@ test("tasks starting and finishing at once in one repo each get their own worktr
   const [bad, ...rest] = await Promise.all<Promise<boolean>[]>([
     removeWorktree(dir, join(dir, "nowhere")),
     ...made.map((w) => removeWorktree(dir, w.path)),
-    addWorktree(dir, "T9", "Task", ["no-such-ref"]).then(() => false, () => true),
+    addWorktree(dir, "T9", "Task", ["no-such-ref"]).then(
+      () => false,
+      () => true,
+    ),
     addWorktree(dir, "T10", "Task").then(() => true),
   ]);
   expect(bad).toBe(false);
@@ -96,7 +132,8 @@ test("tasks starting and finishing at once in one repo each get their own worktr
 });
 
 test("a failed git command's error names the command and git's reason, not the hints", () => {
-  const out = "To https://github.com/o/r.git\n ! [rejected]        a -> a (non-fast-forward)\nerror: failed to push some refs\nhint: use git pull\n";
+  const out =
+    "To https://github.com/o/r.git\n ! [rejected]        a -> a (non-fast-forward)\nerror: failed to push some refs\nhint: use git pull\n";
   expect(reason(out)).toBe("! [rejected]        a -> a (non-fast-forward)");
   expect(reason("fatal: no remote\n")).toBe("fatal: no remote");
   expect(reason("")).toBe("no output");
@@ -112,7 +149,7 @@ test("a worktree starts from HEAD, or from the first branch with the others merg
   const dir = await repo();
   const a = await addWorktree(dir, "T1", "Task A");
   expect(a.branch).toBe("orbit/t1-task-a");
-  expect(a.base).toBe(await headSha(dir) as string);
+  expect(a.base).toBe((await headSha(dir)) as string);
   // State stays out of git, and asking twice doesn't repeat the exclude line.
   expect((await $`git status --porcelain`.cwd(dir).text()).trim()).toBe("");
   await writeFile(join(a.path, "a.txt"), "a");
@@ -123,7 +160,7 @@ test("a worktree starts from HEAD, or from the first branch with the others merg
   const c = await addWorktree(dir, "T3", "Task C", [a.branch, b.branch]);
   expect(await Bun.file(join(c.path, "a.txt")).exists()).toBe(true);
   expect(await Bun.file(join(c.path, "b.txt")).exists()).toBe(true);
-  expect(c.base).toBe(await headSha(c.path) as string);
+  expect(c.base).toBe((await headSha(c.path)) as string);
   expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.orbit\/state\//g)).toHaveLength(1);
   expect((await Bun.file(join(dir, ".git/info/exclude")).text()).match(/\.orbit\/config\.json/g)).toHaveLength(1);
 });
@@ -134,7 +171,12 @@ test("ignoreOrbitFiles adds each line once and keeps existing ones", async () =>
   await writeFile(path, "mine\n.orbit/state/");
   expect(await ignoreOrbitFiles(dir)).toBe(true);
   expect(await ignoreOrbitFiles(dir)).toBe(true);
-  expect((await Bun.file(path).text()).split("\n").filter(Boolean)).toEqual(["mine", ".orbit/state/", ".orbit/config.json", ".orbit/memory.md"]);
+  expect((await Bun.file(path).text()).split("\n").filter(Boolean)).toEqual([
+    "mine",
+    ".orbit/state/",
+    ".orbit/config.json",
+    ".orbit/memory.md",
+  ]);
 });
 
 test("branches that conflict stop the worktree, and the merge is aborted", async () => {
@@ -145,14 +187,18 @@ test("branches that conflict stop the worktree, and the merge is aborted", async
   await commitFiles(a.path, ["README.md"], "feat: a");
   await writeFile(join(b.path, "README.md"), "from b");
   await commitFiles(b.path, ["README.md"], "feat: b");
-  await expect(addWorktree(dir, "T3", "C", [a.branch, b.branch])).rejects.toThrow(`conflict: ${a.branch} and ${b.branch}`);
+  await expect(addWorktree(dir, "T3", "C", [a.branch, b.branch])).rejects.toThrow(
+    `conflict: ${a.branch} and ${b.branch}`,
+  );
   expect((await $`git status --porcelain`.cwd(join(dir, ".orbit/state/worktrees/T3")).text()).trim()).toBe("");
 });
 
 test("rebasing is true while a rebase is stopped, and false once it's aborted", async () => {
   const dir = await repo();
   await $`git checkout -qb side && echo side > README.md && git commit -qam side`.cwd(dir).quiet();
-  await $`git checkout -q main && echo main > README.md && git commit -qam main && git checkout -q side`.cwd(dir).quiet();
+  await $`git checkout -q main && echo main > README.md && git commit -qam main && git checkout -q side`
+    .cwd(dir)
+    .quiet();
   expect(await rebasing(dir)).toBe(false);
   expect((await rebaseOnto(dir, "main", "main~1")).conflicts).toEqual(["README.md"]);
   expect(await rebasing(dir)).toBe(true);
@@ -165,9 +211,16 @@ test("a git command that fails is logged and still throws", async () => {
   const file = join(dir, "log.jsonl");
   await addWorktree(dir, "T1", "A");
   initLog(dir, {}, file);
-  try { await expect(addWorktree(dir, "T1", "A")).rejects.toThrow(/worktree/); }
-  finally { stopLog(); }
-  const failed = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.src === "git" && l.event === "cmd" && l.cwd === dir && l.exit !== 0);
+  try {
+    await expect(addWorktree(dir, "T1", "A")).rejects.toThrow(/worktree/);
+  } finally {
+    stopLog();
+  }
+  const failed = (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.src === "git" && l.event === "cmd" && l.cwd === dir && l.exit !== 0);
   expect(failed.length).toBeGreaterThan(0);
   expect(failed[0].cmd).toContain("worktree");
 });
@@ -209,7 +262,18 @@ test("headAndDirty reads a rename as both paths, a new file in a new folder by n
   await writeFile(join(dir, "new folder/deep/a b.txt"), "a");
   await writeFile(join(dir, "# branch.oid 123"), "not a header");
   await writeFile(join(dir, "2 lines\nlong.txt"), "a newline in a name");
-  expect(await looked(dir)).toEqual({ head, dirty: ["# branch.oid 123", "2 lines\nlong.txt", "README.md", "gone.txt", "new  name.txt", "new folder/deep/a b.txt", "old name.txt"] });
+  expect(await looked(dir)).toEqual({
+    head,
+    dirty: [
+      "# branch.oid 123",
+      "2 lines\nlong.txt",
+      "README.md",
+      "gone.txt",
+      "new  name.txt",
+      "new folder/deep/a b.txt",
+      "old name.txt",
+    ],
+  });
 });
 
 test("headAndDirty in a repo with no commits has files and no head", async () => {
@@ -224,14 +288,20 @@ test("headAndDirty in a repo with no commits has files and no head", async () =>
 test("headAndDirty lists a conflicted file while a rebase is stopped, with the commit it stopped on", async () => {
   const dir = await repo();
   await $`git checkout -qb side && echo side > README.md && git commit -qam side`.cwd(dir).quiet();
-  await $`git checkout -q main && echo main > README.md && git commit -qam main && git checkout -q side`.cwd(dir).quiet();
+  await $`git checkout -q main && echo main > README.md && git commit -qam main && git checkout -q side`
+    .cwd(dir)
+    .quiet();
   await rebaseOnto(dir, "main", "main~1");
-  expect(await looked(dir)).toEqual({ head: (await $`git rev-parse main`.cwd(dir).text()).trim(), dirty: ["README.md"] });
+  expect(await looked(dir)).toEqual({
+    head: (await $`git rev-parse main`.cwd(dir).text()).trim(),
+    dirty: ["README.md"],
+  });
 });
 
 test("remoteHead gives origin's commit, nothing for a branch it lacks, and undefined with no remote or an unreachable one", async () => {
   expect(await remoteHead(await repo(), "main")).toBeUndefined();
-  const dir = tempDir("orbit-git-"), origin = tempDir("orbit-git-");
+  const dir = tempDir("orbit-git-"),
+    origin = tempDir("orbit-git-");
   await initWithOrigin(dir, origin);
   expect(await remoteHead(dir, "main")).toBe((await headSha(dir))!);
   expect(await remoteHead(dir, "other")).toBe("");
@@ -261,7 +331,8 @@ test("a branch sits on a commit only when it has all of it and no merge since, w
   await $`git checkout -qb side`.cwd(dir).quiet();
   /** What sitsOn says, once it's checked against what a real rebase then does. */
   const sits = async () => {
-    const before = await headSha(dir), said = await sitsOn(dir, "main");
+    const before = await headSha(dir),
+      said = await sitsOn(dir, "main");
     await rebaseOnto(dir, "main", "main");
     expect((await headSha(dir)) === before).toBe(said);
     return said;
@@ -270,16 +341,21 @@ test("a branch sits on a commit only when it has all of it and no merge since, w
   await $`echo a > a.txt && git add . && git commit -qm a`.cwd(dir).quiet();
   expect(await sits()).toBe(true);
   // A merge since: git would flatten it.
-  await $`git checkout -qb other main && echo b > b.txt && git add . && git commit -qm b && git checkout -q side && git merge -q --no-edit other`.cwd(dir).quiet();
+  await $`git checkout -qb other main && echo b > b.txt && git add . && git commit -qm b && git checkout -q side && git merge -q --no-edit other`
+    .cwd(dir)
+    .quiet();
   expect(await sits()).toBe(false);
   // main moved on.
-  await $`git checkout -q main && echo c > c.txt && git add . && git commit -qm c && git checkout -q side`.cwd(dir).quiet();
+  await $`git checkout -q main && echo c > c.txt && git add . && git commit -qm c && git checkout -q side`
+    .cwd(dir)
+    .quiet();
   expect(await sits()).toBe(false);
   expect(await sitsOn(dir, "none")).toBe(false);
 });
 
 test("a repo that's gone, or replaced by another's worktree, isn't taken for the one that was there", async () => {
-  const dir = await repo(), other = await repo();
+  const dir = await repo(),
+    other = await repo();
   expect(await ignoreOrbitFiles(dir)).toBe(true);
   await rm(join(dir, ".git"), { recursive: true });
   expect(await ignoreOrbitFiles(dir)).toBe(false);
@@ -298,7 +374,14 @@ test("runCheck reports success and failure with the output's tail", async () => 
   expect((await runCheck(dir, "yes x | head -c 9000")).output).toHaveLength(4000);
 });
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 test("a check that runs past its time is stopped with all it started, and fails saying so", async () => {
   const dir = await repo();
@@ -313,10 +396,18 @@ test("a check that runs past its time is stopped with all it started, and fails 
   let r: Awaited<ReturnType<typeof runCheck>>;
   try {
     const run = runCheck(dir, "echo started; sleep 30 & echo $! > child; wait", undefined, 0.05);
-    await pollUntil(async () => (await Bun.file(join(dir, "child")).text().catch(() => "")).endsWith("\n"));
+    await pollUntil(async () =>
+      (
+        await Bun.file(join(dir, "child"))
+          .text()
+          .catch(() => "")
+      ).endsWith("\n"),
+    );
     runOut!();
     r = await run;
-  } finally { timers.mockRestore(); }
+  } finally {
+    timers.mockRestore();
+  }
   expect(r.ok).toBe(false);
   expect(r.output).toContain("started");
   expect(r.output).toContain("Timed out after 0.05 minutes, so Orbit stopped it.");
@@ -337,12 +428,23 @@ test("a check runs in a session of its own, and a passing one leaves nothing run
 /** Marks its start and end in a file, so a test can see which checks overlapped. */
 const marked = (name: string) => `echo "+${name}" >> order; sleep 0.2; echo "-${name}" >> order`;
 const order = async (dir: string) => (await Bun.file(join(dir, "order")).text()).trim().split("\n");
-const mostAtOnce = (lines: string[]) => lines.reduce((a, l) => { const now = a.now + (l[0] === "+" ? 1 : -1); return { now, most: Math.max(a.most, now) }; }, { now: 0, most: 0 }).most;
+const mostAtOnce = (lines: string[]) =>
+  lines.reduce(
+    (a, l) => {
+      const now = a.now + (l[0] === "+" ? 1 : -1);
+      return { now, most: Math.max(a.most, now) };
+    },
+    { now: 0, most: 0 },
+  ).most;
 
 test("with one check slot, checks from different tasks run one after the other, in the order they asked", async () => {
   const dir = await repo();
   setCheckSlots(1);
-  await Promise.all([runCheck(dir, marked("a"), "T1"), runCheck(dir, marked("b"), "T2"), runCheck(dir, marked("c"), "T3")]);
+  await Promise.all([
+    runCheck(dir, marked("a"), "T1"),
+    runCheck(dir, marked("b"), "T2"),
+    runCheck(dir, marked("c"), "T3"),
+  ]);
   expect(await order(dir)).toEqual(["+a", "-a", "+b", "-b", "+c", "-c"]);
 });
 
@@ -352,7 +454,9 @@ test("at most as many checks as there are slots run at once", async () => {
   try {
     await Promise.all(["a", "b", "c", "d", "e"].map((n) => runCheck(dir, marked(n))));
     expect(mostAtOnce(await order(dir))).toBe(2);
-  } finally { setCheckSlots(1); }
+  } finally {
+    setCheckSlots(1);
+  }
 });
 
 test("a slot is freed after a pass, a fail, a timeout and a check that can't start", async () => {
@@ -382,8 +486,14 @@ test("only a check that waits for a slot logs that it waits", async () => {
   initLog(dir, {}, file);
   try {
     await Promise.all([runCheck(dir, "sleep 0.1", "T1"), runCheck(dir, "true", "T2")]);
-  } finally { stopLog(); }
-  const waits = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.src === "check" && l.event === "wait");
+  } finally {
+    stopLog();
+  }
+  const waits = (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.src === "check" && l.event === "wait");
   expect(waits).toMatchObject([{ task: "T2", command: "true", cwd: dir }]);
 });
 
@@ -404,7 +514,9 @@ test("stopChecks kills every running check, and a waiting one never starts", asy
     expect((await Promise.all(running)).map((r) => r.ok)).toEqual([false, false]);
     expect((await runCheck(dir, "true")).ok).toBe(true);
     expect(await Bun.file(join(dir, "started")).exists()).toBe(false);
-  } finally { setCheckSlots(1); }
+  } finally {
+    setCheckSlots(1);
+  }
 });
 
 test("a stopped check is killed with all it started, a waiting one never starts, and none starts after", async () => {
@@ -415,9 +527,13 @@ test("a stopped check is killed with all it started, a waiting one never starts,
   const running = runCheck(dir, "sleep 30 & echo $! > child; wait", undefined, undefined, stop.signal);
   const waiting = runCheck(dir, "touch waited", undefined, undefined, stop.signal);
   const results = Promise.allSettled([running, waiting]);
-  while (!(await Bun.file(join(dir, "child")).exists()) || !(await Bun.file(join(dir, "child")).text())) await Bun.sleep(20);
+  while (!(await Bun.file(join(dir, "child")).exists()) || !(await Bun.file(join(dir, "child")).text()))
+    await Bun.sleep(20);
   stop.abort(reason);
-  expect(await results).toEqual([{ status: "rejected", reason }, { status: "rejected", reason }]);
+  expect(await results).toEqual([
+    { status: "rejected", reason },
+    { status: "rejected", reason },
+  ]);
   await Bun.sleep(50);
   expect(alive(Number(await Bun.file(join(dir, "child")).text()))).toBe(false);
   await expect(runCheck(dir, "touch after", undefined, undefined, stop.signal)).rejects.toBe(reason);
@@ -439,7 +555,8 @@ test("removeWorktree leaves one with uncommitted changes, and removes a clean on
 
 test("deleting a tracking ref removes that one only, and one already gone is fine", async () => {
   const dir = await repo();
-  for (const b of ["orbit/t1-a", "orbit/shots"]) await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(dir).quiet();
+  for (const b of ["orbit/t1-a", "orbit/shots"])
+    await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(dir).quiet();
   expect(await deleteTrackingRef(dir, "orbit/t1-a")).toEqual({ ok: true });
   expect(await deleteTrackingRef(dir, "orbit/t1-a")).toEqual({ ok: true });
   expect((await $`git branch -r`.cwd(dir).text()).trim()).toBe("origin/orbit/shots");
@@ -449,9 +566,13 @@ test("a new task starts from the base branch on origin, and the local branch and
   const dir = await repo();
   const local = (await headSha(dir))!;
   const remote = tempDir("orbit-remote-");
-  await $`git branch -m trunk && git clone -q --bare ${dir} ${remote} && git remote add origin ${remote}`.cwd(dir).quiet();
+  await $`git branch -m trunk && git clone -q --bare ${dir} ${remote} && git remote add origin ${remote}`
+    .cwd(dir)
+    .quiet();
   // Someone else's merge: origin moves on, and this repo hasn't fetched it.
-  const ahead = (await $`git -c user.name=t -c user.email=t@t commit-tree -p trunk -m ahead ${"trunk^{tree}"}`.cwd(remote).text()).trim();
+  const ahead = (
+    await $`git -c user.name=t -c user.email=t@t commit-tree -p trunk -m ahead ${"trunk^{tree}"}`.cwd(remote).text()
+  ).trim();
   await $`git update-ref refs/heads/trunk ${ahead}`.cwd(remote).quiet();
   // The user is on a branch of their own.
   await $`git checkout -qb mine`.cwd(dir).quiet();
@@ -483,7 +604,10 @@ test("with no remote, or an origin that can't be reached, a task starts from loc
   } finally {
     stopLog();
   }
-  const lines = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l));
+  const lines = (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
   const fallbacks = lines.filter((l) => l.event === "base_fallback");
   expect(fallbacks.map((l) => l.why)).toEqual(["no remote", "fetch failed"]);
   expect(fallbacks[1].branch).toBe("main");
@@ -520,7 +644,9 @@ test("restoreStash keeps the changes when only the staged patch no longer fits",
 test("midOperation sees a merge you haven't finished", async () => {
   const dir = await repo();
   expect(await midOperation(dir)).toBe(false);
-  await $`git checkout -qb side && echo s > s && git add s && git commit -qm s && git checkout -q main && git merge -q --no-ff --no-commit side`.cwd(dir).quiet();
+  await $`git checkout -qb side && echo s > s && git add s && git commit -qm s && git checkout -q main && git merge -q --no-ff --no-commit side`
+    .cwd(dir)
+    .quiet();
   expect(await midOperation(dir)).toBe(true);
 });
 
@@ -547,7 +673,10 @@ test("openPr pushes the branch and returns the PR url gh prints", async () => {
 /** A stand-in gh that records each call, and refuses --draft with the given words. */
 async function ghRefusing(words: string) {
   const bin = tempDir("orbit-gh-");
-  await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in *--draft*) echo "${words}" >&2; exit 1;; esac\necho https://example.test/pr/2\n`);
+  await writeFile(
+    join(bin, "gh"),
+    `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in *--draft*) echo "${words}" >&2; exit 1;; esac\necho https://example.test/pr/2\n`,
+  );
   await chmod(join(bin, "gh"), 0o755);
   process.env.PATH = `${bin}:${path}`;
   return async () => (await Bun.file(join(bin, "gh.args")).text()).split("\n").filter((l) => l.startsWith("pr create"));
@@ -563,11 +692,16 @@ async function pushable() {
 
 test("openPr tries once more without --draft when GitHub refuses a draft, and logs both", async () => {
   const dir = await pushable();
-  const calls = await ghRefusing("pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)");
+  const calls = await ghRefusing(
+    "pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)",
+  );
   const file = join(dir, ".orbit/state/log.jsonl");
   initLog(dir, {}, file);
-  try { expect(await openPr(dir, "main", "Title", "Body")).toBe("https://example.test/pr/2"); }
-  finally { stopLog(); }
+  try {
+    expect(await openPr(dir, "main", "Title", "Body")).toBe("https://example.test/pr/2");
+  } finally {
+    stopLog();
+  }
   const made = await calls();
   expect(made).toHaveLength(2);
   expect(made[1]).not.toContain("--draft");
@@ -585,7 +719,10 @@ test("the default branch comes from origin/HEAD or gh when origin can't be asked
   const dir = await repo();
   await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
   const bin = tempDir("orbit-gh-");
-  const gh = async (script: string) => { await writeFile(join(bin, "gh"), `#!/bin/sh\n${script}\n`); await chmod(join(bin, "gh"), 0o755); };
+  const gh = async (script: string) => {
+    await writeFile(join(bin, "gh"), `#!/bin/sh\n${script}\n`);
+    await chmod(join(bin, "gh"), 0o755);
+  };
   process.env.PATH = `${bin}:${path}`;
   await gh("exit 1");
   await expect(defaultBranch(dir)).rejects.toThrow("default branch");
@@ -601,7 +738,12 @@ test("origin must exist and be on GitHub", async () => {
   await $`git remote add upstream https://github.com/o/r.git`.cwd(dir).quiet();
   expect((await originProblem(dir))?.fix).toContain("git remote add origin");
   await $`git remote add origin https://gitlab.com/o/r.git`.cwd(dir).quiet();
-  for (const url of ["https://gitlab.com/o/r.git", "git@gitlab.com:o/r.git", "https://github.com.example.com/o/r", "/srv/github.com/r.git"]) {
+  for (const url of [
+    "https://gitlab.com/o/r.git",
+    "git@gitlab.com:o/r.git",
+    "https://github.com.example.com/o/r",
+    "/srv/github.com/r.git",
+  ]) {
     await $`git remote set-url origin ${url}`.cwd(dir).quiet();
     expect((await originProblem(dir))?.problem).toContain("isn't on GitHub");
   }
@@ -613,7 +755,9 @@ test("origin must exist and be on GitHub", async () => {
 
 test("worktreeTree counts untracked and edited files, not ignored ones or commits, and leaves the index alone", async () => {
   const dir = await repo();
-  await $`echo '*.log' > .gitignore && echo kept > kept.log && git add .gitignore && git add -f kept.log && git commit -qm ignore`.cwd(dir);
+  await $`echo '*.log' > .gitignore && echo kept > kept.log && git add .gitignore && git add -f kept.log && git commit -qm ignore`.cwd(
+    dir,
+  );
   const start = await worktreeTree(dir);
   await $`echo x > new.log`.cwd(dir);
   expect(await worktreeTree(dir)).toBe(start);
@@ -632,20 +776,28 @@ test("a local origin counts only in a task temp folder, and only when it points 
   const tmp = tempDir("/tmp/orbit-abcdef12-t");
   const elsewhere = tempDir("/tmp/not-orbit-");
   const dir = join(tmp, "t");
-  await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git remote add origin ${join(tmp, "t.origin.git")}`.cwd(tmp).quiet();
+  await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git remote add origin ${join(tmp, "t.origin.git")}`
+    .cwd(tmp)
+    .quiet();
   expect(await originProblem(dir)).toBeUndefined();
   await $`git remote set-url origin ${join(elsewhere, "o.git")}`.cwd(dir).quiet();
   expect((await originProblem(dir))?.problem).toContain("isn't on GitHub");
   const plain = join(elsewhere, "r");
-  await $`mkdir ${plain} && cd ${plain} && git init -q -b main && git remote add origin ${join(elsewhere, "r.origin.git")}`.cwd(elsewhere).quiet();
+  await $`mkdir ${plain} && cd ${plain} && git init -q -b main && git remote add origin ${join(elsewhere, "r.origin.git")}`
+    .cwd(elsewhere)
+    .quiet();
   expect((await originProblem(plain))?.problem).toContain("isn't on GitHub");
 });
 
 test("commitFiles commits staged and plain deletions, and leaves out files it wasn't given", async () => {
   const dir = await repo();
-  await $`mkdir test && echo t > test/bench.test.ts && echo x > other.txt && echo y > gone.txt && git add . && git -c core.hooksPath=/dev/null commit -qm base`.cwd(dir).quiet();
+  await $`mkdir test && echo t > test/bench.test.ts && echo x > other.txt && echo y > gone.txt && git add . && git -c core.hooksPath=/dev/null commit -qm base`
+    .cwd(dir)
+    .quiet();
   // T231: moved, untracked and ignored.
-  await $`mkdir bench && git mv test/bench.test.ts bench/bench.test.ts && git rm -r -q --cached bench && echo bench/ >> .gitignore`.cwd(dir).quiet();
+  await $`mkdir bench && git mv test/bench.test.ts bench/bench.test.ts && git rm -r -q --cached bench && echo bench/ >> .gitignore`
+    .cwd(dir)
+    .quiet();
   await $`rm gone.txt && echo z > other.txt && git add other.txt`.cwd(dir).quiet();
   const files = (await dirtyFiles(dir)).filter((f) => f !== "gone.txt" && f !== "other.txt");
   expect(files.sort()).toEqual([".gitignore", "test/bench.test.ts"]);
@@ -663,8 +815,12 @@ test("commitFiles commits staged and plain deletions, and leaves out files it wa
 
 test("commitFiles commits the deletions of an untracked, ignored folder given by name", async () => {
   const dir = await repo();
-  await $`mkdir bench && echo a > bench/answers.ts && echo b > bench/run.ts && echo o > other.txt && git add . && git -c core.hooksPath=/dev/null commit -qm base`.cwd(dir).quiet();
-  await $`git rm -r -q --cached bench && echo bench/ >> .gitignore && echo z > other.txt && git add other.txt`.cwd(dir).quiet();
+  await $`mkdir bench && echo a > bench/answers.ts && echo b > bench/run.ts && echo o > other.txt && git add . && git -c core.hooksPath=/dev/null commit -qm base`
+    .cwd(dir)
+    .quiet();
+  await $`git rm -r -q --cached bench && echo bench/ >> .gitignore && echo z > other.txt && git add other.txt`
+    .cwd(dir)
+    .quiet();
   expect(await commitFiles(dir, ["bench", ".gitignore"], "chore: untrack bench")).toBe(true);
   const changed = (await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).trim().split("\n").sort();
   expect(changed).toEqual(["A\t.gitignore", "D\tbench/answers.ts", "D\tbench/run.ts"]);
@@ -675,7 +831,9 @@ test("commitFiles commits the deletions of an untracked, ignored folder given by
 
 test("commitFiles counts a staged file under a listed folder as the task's, not a name prefix", async () => {
   const dir = await repo();
-  await $`mkdir bench && echo a > bench/a.ts && echo n > benchmark.ts && git add . && git -c core.hooksPath=/dev/null commit -qm base`.cwd(dir).quiet();
+  await $`mkdir bench && echo a > bench/a.ts && echo n > benchmark.ts && git add . && git -c core.hooksPath=/dev/null commit -qm base`
+    .cwd(dir)
+    .quiet();
   await $`echo a2 > bench/a.ts && echo n2 > benchmark.ts && git add -A`.cwd(dir).quiet();
   expect(await commitFiles(dir, ["bench"], "feat: bench")).toBe(true);
   expect((await $`git show --name-status --format= HEAD`.cwd(dir).quiet().text()).trim()).toBe("M\tbench/a.ts");
@@ -728,7 +886,9 @@ test("restoreStash marks the roadmap and holds another clashing file", async () 
 
 test("restoreStash keeps an edited file the incoming commit deleted on disk, unstaged and with its mode", async () => {
   const dir = await repo();
-  await $`mkdir d && echo a > d/conf && chmod +x d/conf && echo b > b && git add . && git commit -qm ab`.cwd(dir).quiet();
+  await $`mkdir d && echo a > d/conf && chmod +x d/conf && echo b > b && git add . && git commit -qm ab`
+    .cwd(dir)
+    .quiet();
   await $`echo mine >> d/conf && echo mine >> b && git add d/conf`.cwd(dir).quiet();
   const { sha } = await stashTracked(dir, "orbit: gone");
   await $`git rm -q d/conf && git commit -qm gone`.cwd(dir).quiet();
@@ -783,19 +943,30 @@ async function scratch() {
   onTestFinished(() => removeTaskTmp(dir, "T1"));
   return { repo: dir, tmp: makeTaskTmp(dir, "T1") };
 }
-const renamed = (tmp: string) => readdirSync(dirname(tmp)).filter((n) => n.startsWith(`${basename(tmp)}.old-`)).map((n) => join(dirname(tmp), n));
+const renamed = (tmp: string) =>
+  readdirSync(dirname(tmp))
+    .filter((n) => n.startsWith(`${basename(tmp)}.old-`))
+    .map((n) => join(dirname(tmp), n));
 
 test("the event loop keeps running while a temp folder is deleted", async () => {
   const { repo, tmp } = await scratch();
   writeFileSync(join(tmp, "a"), "");
   // The delete is held until the loop has turned, so this never races it. A blocking delete never comes through here, so
   // the folder would be gone with no turn seen.
-  const { rm: real } = fs, turns: string[][] = [];
+  const { rm: real } = fs,
+    turns: string[][] = [];
   const held = spyOn(fs, "rm").mockImplementation(async (path, options) => {
-    await new Promise<void>((turned) => setImmediate(() => { turns.push(renamed(tmp)); turned(); }));
+    await new Promise<void>((turned) =>
+      setImmediate(() => {
+        turns.push(renamed(tmp));
+        turned();
+      }),
+    );
     return real(path, options);
   });
-  onTestFinished(() => { held.mockRestore(); });
+  onTestFinished(() => {
+    held.mockRestore();
+  });
   await removeTaskTmp(repo, "T1");
   // The loop turned once during the delete, with the renamed folder still there.
   expect(turns).toEqual([[expect.stringContaining(`${basename(tmp)}.old-`)]]);
@@ -836,10 +1007,15 @@ test("a renamed temp folder that can't be deleted doesn't keep the others", asyn
   writeFileSync(join(stuck, "kept"), "x");
   chmodSync(stuck, 0o500);
   try {
-    const e = await removeTaskTmp(repo, "T1").then(() => undefined, (e) => e);
+    const e = await removeTaskTmp(repo, "T1").then(
+      () => undefined,
+      (e) => e,
+    );
     expect(e).toBeInstanceOf(Error);
     expect(renamed(tmp)).toEqual([stuck]);
-  } finally { chmodSync(stuck, 0o700); }
+  } finally {
+    chmodSync(stuck, 0o700);
+  }
   await removeTaskTmp(repo, "T1");
   expect(renamed(tmp)).toEqual([]);
 });

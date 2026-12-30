@@ -6,7 +6,11 @@ import { tempDir } from "./temp.ts";
 
 afterEach(() => stopLog());
 
-const lines = (file: string) => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const lines = (file: string) =>
+  readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
 
 test("writes the launch line first, then one JSON object per line", () => {
   const dir = tempDir("orbit-log-");
@@ -28,8 +32,14 @@ test("appends in the background without a flush", async () => {
   initLog(dir, {}, file);
   log("tui", "send", { text: "x" });
   // The append lands on its own, with no flush. Wait for it rather than a fixed time: a busy CI runner is slow.
-  const read = () => { try { return lines(file).map((l) => l.event); } catch { return []; } };
-  for (const end = Date.now() + 10_000; !read().includes("send") && Date.now() < end;) await Bun.sleep(20);
+  const read = () => {
+    try {
+      return lines(file).map((l) => l.event);
+    } catch {
+      return [];
+    }
+  };
+  for (const end = Date.now() + 10_000; !read().includes("send") && Date.now() < end; ) await Bun.sleep(20);
   // The log is one sink for the whole process, so a git command still finishing from an earlier test file can add its own line.
   const events = read();
   expect(events[0]).toBe("launch");
@@ -79,10 +89,16 @@ test("a blocked event loop logs a stall with its length and what was running", a
   initLog(dir, {}, file);
   const stop = watchStalls();
   await Bun.sleep(30);
-  timed("busy step", () => { const end = performance.now() + 150; while (performance.now() < end); });
+  timed("busy step", () => {
+    const end = performance.now() + 150;
+    while (performance.now() < end);
+  });
   // Under load, the sleep timer can fire before the watcher's next tick, so wait for the busy step's stall line
   // instead of a fixed time. Stalls that name no step come from load outside the step, so they are ignored.
-  const named = () => { flushLog(); return lines(file).filter((l) => l.event === "stall" && l.during === "busy step"); };
+  const named = () => {
+    flushLog();
+    return lines(file).filter((l) => l.event === "stall" && l.during === "busy step");
+  };
   for (let i = 0; i < 100 && !named().length; i++) await Bun.sleep(20);
   await Bun.sleep(60); // room for a wrongly repeated line to show up
   stop();
@@ -102,10 +118,16 @@ test("an idle loop logs no stall", async () => {
   let clock = 0;
   let tick: () => void = () => {};
   performance.now = () => clock;
-  globalThis.setInterval = ((fn: () => void) => { tick = fn; return 0; }) as unknown as typeof setInterval;
+  globalThis.setInterval = ((fn: () => void) => {
+    tick = fn;
+    return 0;
+  }) as unknown as typeof setInterval;
   try {
     const stop = watchStalls();
-    for (let i = 0; i < 20; i++) { clock += 20; tick(); }
+    for (let i = 0; i < 20; i++) {
+      clock += 20;
+      tick();
+    }
     stop();
   } finally {
     performance.now = realNow;

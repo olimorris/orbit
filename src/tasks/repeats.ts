@@ -11,7 +11,11 @@ const EDITS = new Set(["edit", "delete", "move"]);
 /** JSON with object keys sorted, so the same input always reads the same. */
 export function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
-  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  if (v && typeof v === "object")
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
   return JSON.stringify(v) ?? "null";
 }
 
@@ -27,7 +31,10 @@ export class RepeatWatch {
   private counts = new Map<string, number>();
   private nudged = new Set<string>();
 
-  constructor(private noResult: (title: string) => boolean = () => false, private changed: (title: string) => boolean = () => false) {}
+  constructor(
+    private noResult: (title: string) => boolean = () => false,
+    private changed: (title: string) => boolean = () => false,
+  ) {}
 
   /** Takes one event. Returns what Orbit should do about it, when a count reaches a threshold. */
   feed(e: AgentEvent): Repeat | undefined {
@@ -48,11 +55,17 @@ export class RepeatWatch {
     }
     if (!now.title || this.noResult(now.title)) return undefined;
     const key = now.input === undefined ? now.title : `${now.title} ${stable(now.input)}`;
-    if (this.changed(now.title)) { this.counts.delete(key); this.nudged.delete(key); }
+    if (this.changed(now.title)) {
+      this.counts.delete(key);
+      this.nudged.delete(key);
+    }
     const count = (this.counts.get(key) ?? 0) + 1;
     this.counts.set(key, count);
     if (count >= STOP_AT) return { act: "stop", title: now.title, count };
-    if (count >= NUDGE_AT && !this.nudged.has(key)) { this.nudged.add(key); return { act: "nudge", title: now.title, count }; }
+    if (count >= NUDGE_AT && !this.nudged.has(key)) {
+      this.nudged.add(key);
+      return { act: "nudge", title: now.title, count };
+    }
     return undefined;
   }
 }

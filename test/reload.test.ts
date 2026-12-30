@@ -4,7 +4,10 @@ import { ConfigReload, Paused, Reload, RELOAD_QUIET_MS } from "../src/tasks/relo
 /** Whether the promise has settled, a few ticks on. */
 async function settled(p: Promise<unknown>): Promise<boolean> {
   let done = false;
-  void p.then(() => (done = true), () => (done = true));
+  void p.then(
+    () => (done = true),
+    () => (done = true),
+  );
   for (let i = 0; i < 5; i++) await Promise.resolve();
   return done;
 }
@@ -26,7 +29,9 @@ test("drain waits for running turns and Orbit's own work", async () => {
   expect(r.draining).toBe(true);
   expect(r.handingOver).toBe(false);
   expect(r.waitingFor).toEqual(["T1", "T2"]);
-  flow(); opening(); tidy();
+  flow();
+  opening();
+  tidy();
   expect(await settled(drained)).toBe(false);
   a.end();
   await turn;
@@ -103,7 +108,11 @@ test("work is released when it throws", async () => {
   a.fail(new Error("agent crashed"));
   await expect(turn).rejects.toThrow("agent crashed");
   expect(r.count()).toBe(0);
-  await expect(r.around("tidy", "T1", async () => { throw new Error("git failed"); })).rejects.toThrow("git failed");
+  await expect(
+    r.around("tidy", "T1", async () => {
+      throw new Error("git failed");
+    }),
+  ).rejects.toThrow("git failed");
   expect(r.count()).toBe(0);
   expect(await settled(r.drain())).toBe(true);
 });
@@ -112,7 +121,8 @@ test("ending work twice ends it once", async () => {
   const r = new Reload();
   const first = r.begin("opening", "T1");
   const second = r.begin("opening", "T1");
-  first(); first();
+  first();
+  first();
   expect(r.count("opening")).toBe(1);
   second();
   expect(r.count()).toBe(0);
@@ -170,13 +180,32 @@ function owed() {
   let timer: { at: number; fn: () => void } | undefined;
   const r = new Reload();
   const state = { user: 0, starts: 0 };
-  const own = new ConfigReload(r, { now: () => t, setTimer: (fn, ms) => (timer = { at: t + ms, fn }), clearTimer: () => { timer = undefined; } });
-  own.attach({ start: () => { state.starts++; }, userWait: () => state.user });
+  const own = new ConfigReload(r, {
+    now: () => t,
+    setTimer: (fn, ms) => (timer = { at: t + ms, fn }),
+    clearTimer: () => {
+      timer = undefined;
+    },
+  });
+  own.attach({
+    start: () => {
+      state.starts++;
+    },
+    userWait: () => state.user,
+  });
   const pass = (ms: number) => {
     t += ms;
-    if (timer && timer.at <= t) { const { fn } = timer; timer = undefined; fn(); }
+    if (timer && timer.at <= t) {
+      const { fn } = timer;
+      timer = undefined;
+      fn();
+    }
   };
-  const run = (id: string) => { const set = r.checkSet(id); set.start(); return set; };
+  const run = (id: string) => {
+    const set = r.checkSet(id);
+    set.start();
+    return set;
+  };
   return { r, own, state, pass, run, held: () => !!r.released, waits: () => !!timer };
 }
 
@@ -202,7 +231,8 @@ test("the reload waits for every set that has started and holds the rest, and a 
   // One that has started carries on to its next command.
   expect(await settled(a.open())).toBe(true);
   t.pass(RELOAD_QUIET_MS * 5);
-  a.end(); b.end();
+  a.end();
+  b.end();
   expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it, once T5's checks finish.");
   t.pass(RELOAD_QUIET_MS);
   expect(t.state.starts).toBe(0);

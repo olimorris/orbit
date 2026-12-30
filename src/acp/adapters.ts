@@ -9,7 +9,16 @@ import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { log, logError } from "../log.ts";
-import { adapterDir, agentNames, installedBin, isNewer, isVersion, pickAdapter, spec, type AgentKind } from "./agents.ts";
+import {
+  adapterDir,
+  agentNames,
+  installedBin,
+  isNewer,
+  isVersion,
+  pickAdapter,
+  spec,
+  type AgentKind,
+} from "./agents.ts";
 import { probeAgent } from "./session.ts";
 
 export const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -30,23 +39,46 @@ export type AdapterSteps = {
 
 const real: AdapterSteps = {
   async latest(pkg, signal) {
-    const res = await fetch(`https://registry.npmjs.org/${pkg}/latest`, { signal: AbortSignal.any([signal, AbortSignal.timeout(LOOKUP_TIMEOUT_MS)]) });
+    const res = await fetch(`https://registry.npmjs.org/${pkg}/latest`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(LOOKUP_TIMEOUT_MS)]),
+    });
     if (!res.ok) throw new Error(`npm answered ${res.status} for ${pkg}.`);
     return ((await res.json()) as { version: string }).version;
   },
   // The bun that runs Orbit, since a user may have no npm.
   async install(dir, pkg, version, signal) {
     await Bun.write(join(dir, "package.json"), JSON.stringify({ private: true, dependencies: { [pkg]: version } }));
-    const p = Bun.spawn([process.execPath, "install", "--ignore-scripts"], { cwd: dir, stdin: "ignore", stdout: "ignore", stderr: "pipe", signal, timeout: INSTALL_TIMEOUT_MS });
+    const p = Bun.spawn([process.execPath, "install", "--ignore-scripts"], {
+      cwd: dir,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+      signal,
+      timeout: INSTALL_TIMEOUT_MS,
+    });
     const err = await new Response(p.stderr).text();
     if ((await p.exited) !== 0) throw new Error(`bun install of ${pkg}@${version} failed: ${err.trim().slice(-1000)}`);
   },
   answers: (kind, cwd, command) => probeAgent(kind, cwd, command, ANSWER_TIMEOUT_MS, 0),
 };
 
-type Update = { home?: string; /** The folder a PATH copy's version is read in. */ cwd: string; steps?: Partial<AdapterSteps>; signal?: AbortSignal; path?: string; root?: string };
+type Update = {
+  home?: string /** The folder a PATH copy's version is read in. */;
+  cwd: string;
+  steps?: Partial<AdapterSteps>;
+  signal?: AbortSignal;
+  path?: string;
+  root?: string;
+};
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
 
 /** Removes installs that an Orbit which has since exited left half done. */
 async function sweep(dir: string) {
@@ -63,7 +95,10 @@ async function sweep(dir: string) {
  * It's installed and tested in a folder of its own, and takes its version's name only once it has answered. So a half-done
  * or broken install is never picked, and two Orbits can install the same version at once.
  */
-export async function updateAdapter(kind: AgentKind, { home = homedir(), cwd, steps, signal = new AbortController().signal, path, root }: Update): Promise<string | undefined> {
+export async function updateAdapter(
+  kind: AgentKind,
+  { home = homedir(), cwd, steps, signal = new AbortController().signal, path, root }: Update,
+): Promise<string | undefined> {
   const pkg = spec(kind).package;
   if (!pkg) return undefined;
   const { latest, install, answers } = { ...real, ...steps };
@@ -83,7 +118,9 @@ export async function updateAdapter(kind: AgentKind, { home = homedir(), cwd, st
     await answers(kind, fresh, [installedBin(kind, fresh), ...spec(kind).command.slice(1)]);
     signal.throwIfAborted();
     // It fails when another Orbit got there first, which is as good.
-    await rename(fresh, final).catch((e) => { if (!existsSync(installedBin(kind, final))) throw e; });
+    await rename(fresh, final).catch((e) => {
+      if (!existsSync(installedBin(kind, final))) throw e;
+    });
   } finally {
     await rm(fresh, { recursive: true, force: true });
   }
@@ -114,6 +151,9 @@ export function watchAdapters(opts: Omit<Update, "signal"> & { every?: number })
   return {
     /** Resolves when the first check is done. */
     ready,
-    stop() { stop.abort(); clearInterval(timer); },
+    stop() {
+      stop.abort();
+      clearInterval(timer);
+    },
   };
 }

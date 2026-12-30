@@ -18,7 +18,9 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 const feature = defaultWorkflow.lifecycle;
 const bugfix: Stage[] = feature.filter((s) => s.kind !== "review");
@@ -26,7 +28,10 @@ const named: Workflow = {
   ...defaultWorkflow,
   lifecycle: feature,
   defaultLifecycle: "feature",
-  lifecycles: { feature: { when: "New behaviour.", stages: feature }, bugfix: { when: "A fix for something broken.", stages: bugfix } },
+  lifecycles: {
+    feature: { when: "New behaviour.", stages: feature },
+    bugfix: { when: "A fix for something broken.", stages: bugfix },
+  },
 };
 
 // The spec agent never finishes, so a task stays where it was created.
@@ -36,8 +41,16 @@ async function setup(workflow: Workflow = named) {
   const repo = tempDir();
   await initRepo(repo);
   const store = new TaskStore(repo);
-  const engineOn = (w: Workflow) => new Engine(repo, w, store, hangs, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
-    { worker: "w", reviewer: "r", spec: "s" }, { workers: 3 });
+  const engineOn = (w: Workflow) =>
+    new Engine(
+      repo,
+      w,
+      store,
+      hangs,
+      { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+      { worker: "w", reviewer: "r", spec: "s" },
+      { workers: 3 },
+    );
   const engine = engineOn(workflow);
   const server = serveMcp(engine, store);
   servers.push(server);
@@ -46,7 +59,8 @@ async function setup(workflow: Workflow = named) {
     const res = await callTool({ mcp: [{ name: "orbit", url }] } as never, name, args as never);
     return JSON.stringify(res);
   };
-  const make = (lifecycle?: string) => engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });
+  const make = (lifecycle?: string) =>
+    engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });
   return { repo, store, engine, engineOn, make, call };
 }
 const args = { title: "Add a", brief: "Make a", owned: ["a.txt"], summary: "Adds a." };
@@ -56,8 +70,14 @@ test("a task saves the lifecycle it was given, or the default", async () => {
   const h = await setup();
   await h.make();
   await h.make("bugfix");
-  expect(await h.store.load("T1")).toMatchObject({ lifecycleName: "feature", lifecycle: JSON.parse(JSON.stringify(feature)) });
-  expect(await h.store.load("T2")).toMatchObject({ lifecycleName: "bugfix", lifecycle: JSON.parse(JSON.stringify(bugfix)) });
+  expect(await h.store.load("T1")).toMatchObject({
+    lifecycleName: "feature",
+    lifecycle: JSON.parse(JSON.stringify(feature)),
+  });
+  expect(await h.store.load("T2")).toMatchObject({
+    lifecycleName: "bugfix",
+    lifecycle: JSON.parse(JSON.stringify(bugfix)),
+  });
 });
 
 test("create_task refuses a name that isn't there, and makes nothing", async () => {
@@ -86,20 +106,29 @@ test("recreate_task keeps the old name with the config's stages now, or takes a 
   const h = await setup();
   await h.make("bugfix");
   const changed = bugfix.filter((s) => s.kind !== "merge");
-  const later = h.engineOn({ ...named, lifecycles: { ...named.lifecycles, bugfix: { when: "A fix.", stages: changed } } });
+  const later = h.engineOn({
+    ...named,
+    lifecycles: { ...named.lifecycles, bugfix: { when: "A fix.", stages: changed } },
+  });
   const { copy } = await later.recreateTask("T1", "again");
   expect(copy.lifecycleName).toBe("bugfix");
   expect(copy.lifecycle).toEqual(changed);
-  expect(await h.call("recreate_task", { id: copy.id, reason: "bigger", lifecycle: "feature" })).toContain("Recreated T2 as T3");
+  expect(await h.call("recreate_task", { id: copy.id, reason: "bigger", lifecycle: "feature" })).toContain(
+    "Recreated T2 as T3",
+  );
   expect((await h.store.load("T3"))!.lifecycleName).toBe("feature");
 });
 
 test("recreate_task is refused, and drops nothing, when the name has gone or is wrong", async () => {
   const h = await setup();
   await h.make("bugfix");
-  expect(await h.call("recreate_task", { id: "T1", reason: "x", lifecycle: "chore" })).toContain("The lifecycles are: feature, bugfix.");
+  expect(await h.call("recreate_task", { id: "T1", reason: "x", lifecycle: "chore" })).toContain(
+    "The lifecycles are: feature, bugfix.",
+  );
   const later = h.engineOn({ ...named, lifecycles: { feature: named.lifecycles!.feature! } });
-  await expect(later.recreateTask("T1", "x")).rejects.toThrow(`There's no lifecycle "bugfix". The lifecycles are: feature.`);
+  await expect(later.recreateTask("T1", "x")).rejects.toThrow(
+    `There's no lifecycle "bugfix". The lifecycles are: feature.`,
+  );
   expect((await h.store.list()).map((t) => [t.id, t.status])).toEqual([["T1", "working"]]);
   expect((await later.recreateTask("T1", "x", { lifecycle: "feature" })).copy.lifecycleName).toBe("feature");
 });
@@ -123,7 +152,9 @@ test("list_tasks and orbit status show the task's lifecycle name", async () => {
   const seen = status({ model, isIdle: () => true, behind: () => ({}) } as unknown as Runtime);
   expect(seen.tasks[0]!.lifecycleName).toBe("bugfix");
   expect(formatStatus(seen)).toContain("PR -, lifecycle bugfix");
-  expect(formatStatus({ ...seen, tasks: [{ ...seen.tasks[0]!, lifecycleName: undefined }] })).not.toContain("lifecycle");
+  expect(formatStatus({ ...seen, tasks: [{ ...seen.tasks[0]!, lifecycleName: undefined }] })).not.toContain(
+    "lifecycle",
+  );
 });
 
 test("the orchestrator's prompt lists the lifecycles only in a repo that has them", async () => {
@@ -133,17 +164,24 @@ test("the orchestrator's prompt lists the lifecycles only in a repo that has the
   expect(withNames).toContain("## Lifecycles");
   expect(withNames).toContain("`create_task`'s `lifecycle`");
   expect(withNames).toContain("The user can name one in the chat.");
-  expect(withNames).toContain("- `feature` (default): New behaviour. Stages: spec, build, review, merge.\n- `bugfix`: A fix for something broken. Stages: spec, build, merge.\n\n\n## What's known");
+  expect(withNames).toContain(
+    "- `feature` (default): New behaviour. Stages: spec, build, review, merge.\n- `bugfix`: A fix for something broken. Stages: spec, build, merge.\n\n\n## What's known",
+  );
   const without = await fillOrchestratorPrompt(text, repo, defaultWorkflow, defaultSettings);
   expect(without).not.toMatch(/lifecycle|\{\{/i);
   expect(without).toContain("then bullets.\n\n\n## What's known");
 });
 
 // Two lifecycles whose agents and merge policies differ.
-const roles = (agent: "claude" | "codex", model: string, maxRisk: "none" | "low") => feature.map((s): Stage =>
-  s.kind === "merge" ? { ...s, policy: { ...s.policy, maxRisk } }
-  : s.kind === "review" ? { ...s, reviewers: [{ agent, model: model + "-review" }] }
-  : { ...s, agent, model: `${model}-${s.kind}` });
+const roles = (agent: "claude" | "codex", model: string, maxRisk: "none" | "low") =>
+  feature.map(
+    (s): Stage =>
+      s.kind === "merge"
+        ? { ...s, policy: { ...s.policy, maxRisk } }
+        : s.kind === "review"
+          ? { ...s, reviewers: [{ agent, model: model + "-review" }] }
+          : { ...s, agent, model: `${model}-${s.kind}` },
+  );
 const differ: Workflow = {
   ...named,
   lifecycles: {
@@ -160,7 +198,10 @@ test("taskLifecycle gives the named lifecycle's stages, merge policy and roles",
     implement: { agent: "codex", model: "small-build" },
     reviewers: [{ agent: "codex", model: "small-review" }],
   });
-  expect(taskLifecycle(differ, "feature")).toMatchObject({ merge: { maxRisk: "none" }, implement: { model: "big-build" } });
+  expect(taskLifecycle(differ, "feature")).toMatchObject({
+    merge: { maxRisk: "none" },
+    implement: { model: "big-build" },
+  });
 });
 
 test("taskLifecycle gives a repo without lifecycles: its one lifecycle, to a task with no name", () => {
@@ -184,19 +225,68 @@ test("the thread header names the agents of the task's lifecycle, and none once 
 });
 
 test("the thread header shows the model a stage session really runs, per seat, and falls back without one", () => {
-  const live = { worker: { agent: "claude", name: "sonnet-5.5" }, "claude/big-review": { agent: "claude", name: "opus-5.5" } };
-  expect(taskAgent({ stage: "build", lifecycleName: "feature", live }, differ, defaultSettings)).toBe("claude (sonnet-5.5)");
+  const live = {
+    worker: { agent: "claude", name: "sonnet-5.5" },
+    "claude/big-review": { agent: "claude", name: "opus-5.5" },
+  };
+  expect(taskAgent({ stage: "build", lifecycleName: "feature", live }, differ, defaultSettings)).toBe(
+    "claude (sonnet-5.5)",
+  );
   // Before the session started, or with no usable name: today's label.
   expect(taskAgent({ stage: "build", lifecycleName: "feature" }, differ, defaultSettings)).toBe("claude (big-build)");
-  expect(taskAgent({ stage: "spec", lifecycleName: "feature", live }, differ, defaultSettings)).toBe("claude (big-spec)");
+  expect(taskAgent({ stage: "spec", lifecycleName: "feature", live }, differ, defaultSettings)).toBe(
+    "claude (big-spec)",
+  );
   // A different agent ran the seat (a fallback): its name isn't used.
-  expect(taskAgent({ stage: "build", lifecycleName: "feature", live: { worker: { agent: "codex", name: "x-1" } } }, differ, defaultSettings)).toBe("claude (big-build)");
+  expect(
+    taskAgent(
+      { stage: "build", lifecycleName: "feature", live: { worker: { agent: "codex", name: "x-1" } } },
+      differ,
+      defaultSettings,
+    ),
+  ).toBe("claude (big-build)");
   // Your pick shows before the seat's session has opened. After that, what really runs does.
   const picks = { build: { agent: "codex" as const, model: "gpt-5", effort: "high" } };
-  expect(taskAgent({ stage: "build", lifecycleName: "feature", picks }, differ, defaultSettings)).toBe("codex (gpt-5, high)");
-  expect(taskAgent({ stage: "build", lifecycleName: "feature", picks, running: { worker: { stage: "build", agent: "claude", model: "big-build", name: "sonnet-5.5" } } }, differ, defaultSettings)).toBe("claude (sonnet-5.5)");
+  expect(taskAgent({ stage: "build", lifecycleName: "feature", picks }, differ, defaultSettings)).toBe(
+    "codex (gpt-5, high)",
+  );
+  expect(
+    taskAgent(
+      {
+        stage: "build",
+        lifecycleName: "feature",
+        picks,
+        running: { worker: { stage: "build", agent: "claude", model: "big-build", name: "sonnet-5.5" } },
+      },
+      differ,
+      defaultSettings,
+    ),
+  ).toBe("claude (sonnet-5.5)");
   // Each reviewer falls back on its own.
-  const two: Workflow = { ...differ, lifecycles: { feature: { when: "x", stages: differ.lifecycles!.feature!.stages.map((st): Stage => st.kind === "review" ? { ...st, reviewers: [{ agent: "claude", model: "a" }, { agent: "claude", model: "b" }] } : st) } } };
-  const header = taskAgent({ stage: "review", lifecycleName: "feature", live: { "claude/a": { agent: "claude", name: "opus-5.5" } } }, two, defaultSettings);
+  const two: Workflow = {
+    ...differ,
+    lifecycles: {
+      feature: {
+        when: "x",
+        stages: differ.lifecycles!.feature!.stages.map(
+          (st): Stage =>
+            st.kind === "review"
+              ? {
+                  ...st,
+                  reviewers: [
+                    { agent: "claude", model: "a" },
+                    { agent: "claude", model: "b" },
+                  ],
+                }
+              : st,
+        ),
+      },
+    },
+  };
+  const header = taskAgent(
+    { stage: "review", lifecycleName: "feature", live: { "claude/a": { agent: "claude", name: "opus-5.5" } } },
+    two,
+    defaultSettings,
+  );
   expect(header).toBe("claude (opus-5.5), claude (b)");
 });

@@ -16,7 +16,17 @@ import { setIcons } from "../src/tui/icons.ts";
 import { Rail, RAIL_MIN_COLUMNS } from "../src/tui/panel.tsx";
 import { setKeys } from "../src/tui/keys.ts";
 import { stageColour } from "../src/tui/theme.ts";
-import { closeRenders, darkTerminal, testRender, setup, type Setup, toTasks, settle, headerOf, railApp } from "./fixtures/tui.tsx";
+import {
+  closeRenders,
+  darkTerminal,
+  testRender,
+  setup,
+  type Setup,
+  toTasks,
+  settle,
+  headerOf,
+  railApp,
+} from "./fixtures/tui.tsx";
 
 closeRenders();
 darkTerminal();
@@ -24,7 +34,10 @@ darkTerminal();
 test("the rail groups tasks, each with a cell per stage", async () => {
   const t = await setup(130, 40);
   const f = t.captureCharFrame();
-  const rail = f.split("\n").map((l) => l.slice(96)).join("\n");
+  const rail = f
+    .split("\n")
+    .map((l) => l.slice(96))
+    .join("\n");
   // Groups in order: Needs you, Running, Done folded to its count.
   expect(rail.indexOf("◆ Needs you  3")).toBeGreaterThan(-1);
   expect(rail.indexOf("◆ Needs you")).toBeLessThan(rail.indexOf("Running  4"));
@@ -45,13 +58,27 @@ test("the rail groups tasks, each with a cell per stage", async () => {
 
 test("Queued tasks say what they wait on, and a tall rail shows every row", async () => {
   const t = await setup(130, 60);
-  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [], ...extra });
+  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({
+    id,
+    title: "Title " + id,
+    stage: "build",
+    status,
+    owned: [],
+    ...extra,
+  });
   t.model.setTasks([
     ...[21, 22, 23, 24, 25, 26, 27, 28].map((n) => mk("T" + n, "working")),
-    mk("T31", "queued", { after: ["T21", "T20"] }), mk("T32", "queued"), mk("T33", "queued"), mk("T12", "done"),
+    mk("T31", "queued", { after: ["T21", "T20"] }),
+    mk("T32", "queued"),
+    mk("T33", "queued"),
+    mk("T12", "done"),
   ]);
   await settle(t);
-  const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  const rail = t
+    .captureCharFrame()
+    .split("\n")
+    .map((l) => l.slice(96))
+    .join("\n");
   expect(rail).toContain("Running  8");
   expect(rail).toContain("Title T28");
   expect(rail).toContain("Queued  3");
@@ -63,13 +90,29 @@ test("Queued tasks say what they wait on, and a tall rail shows every row", asyn
 
 test("the third line says when a task or its check waits for the machine, and shows no other note", async () => {
   const t = await setup(130, 60);
-  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [], ...extra });
-  const rail = () => t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({
+    id,
+    title: "Title " + id,
+    stage: "build",
+    status,
+    owned: [],
+    ...extra,
+  });
+  const rail = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.slice(96))
+      .join("\n");
   const [memory, cpu] = ["Waiting for memory.", "Waiting for CPU."];
   t.model.setTasks([
-    mk("T21", "working", { step: "build", note: cpu }), mk("T22", "working", { step: "review", note: memory }), mk("T23", "working", { step: "research", note: cpu }),
-    mk("T24", "working", { stage: "merge", step: "review", note: cpu, prChecks: { passed: 3, failed: 0, total: 5 } }), mk("T25", "working", { note: "The orchestrator is reading the spec." }),
-    mk("T31", "queued", { note: memory }), mk("T32", "queued", { note: "Waiting for a free worker. 3 are busy." }),
+    mk("T21", "working", { step: "build", note: cpu }),
+    mk("T22", "working", { step: "review", note: memory }),
+    mk("T23", "working", { step: "research", note: cpu }),
+    mk("T24", "working", { stage: "merge", step: "review", note: cpu, prChecks: { passed: 3, failed: 0, total: 5 } }),
+    mk("T25", "working", { note: "The orchestrator is reading the spec." }),
+    mk("T31", "queued", { note: memory }),
+    mk("T32", "queued", { note: "Waiting for a free worker. 3 are busy." }),
   ]);
   await settle(t);
   expect(rail()).toMatch(/Title T21 *\n  build · waiting for CPU *\n/);
@@ -86,38 +129,104 @@ test("the third line says when a task or its check waits for the machine, and sh
 });
 
 test("a task on its own named stage says that stage's name while its check waits", () => {
-  const lifecycle = [{ name: "spec", kind: "spec" }, { name: "threat-model", kind: "report" }, { name: "build", kind: "build" }, { name: "merge", kind: "merge" }] as unknown as Task["lifecycle"];
-  expect(stageLine({ id: "T1", title: "a", stage: "build", step: "threat-model", status: "working", owned: [], lifecycle, note: "Waiting for CPU." })).toBe("threat-model · waiting for CPU");
+  const lifecycle = [
+    { name: "spec", kind: "spec" },
+    { name: "threat-model", kind: "report" },
+    { name: "build", kind: "build" },
+    { name: "merge", kind: "merge" },
+  ] as unknown as Task["lifecycle"];
+  expect(
+    stageLine({
+      id: "T1",
+      title: "a",
+      stage: "build",
+      step: "threat-model",
+      status: "working",
+      owned: [],
+      lifecycle,
+      note: "Waiting for CPU.",
+    }),
+  ).toBe("threat-model · waiting for CPU");
 });
 
 test("a short rail folds into + N more, Queued first", async () => {
   const t = await setup(130, 24);
-  const mk = (id: string, status: Task["status"]): Task => ({ id, title: "Title " + id, stage: "build", status, owned: [] });
+  const mk = (id: string, status: Task["status"]): Task => ({
+    id,
+    title: "Title " + id,
+    stage: "build",
+    status,
+    owned: [],
+  });
   t.model.setTasks([
     ...[21, 22, 23, 24, 25, 26, 27, 28].map((n) => mk("T" + n, "working")),
-    mk("T31", "queued"), mk("T32", "queued"), mk("T33", "queued"), mk("T12", "done"),
+    mk("T31", "queued"),
+    mk("T32", "queued"),
+    mk("T33", "queued"),
+    mk("T12", "done"),
   ]);
   await settle(t);
-  const rail = t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
+  const rail = t
+    .captureCharFrame()
+    .split("\n")
+    .map((l) => l.slice(96))
+    .join("\n");
   expect(rail).toMatch(/\+ \d+ more T\d+/);
   expect(rail).toContain("Done  1");
 });
 
 test("a task's PR number follows its ID in the rail, and its third line has only the stage or the ask", async () => {
   const model = createModel();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 40,
+  });
   const pr = (n: number) => "https://github.com/o/r/pull/" + n;
-  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title: "Title " + id, stage: "review", status, owned: [], ...extra });
-  const rail = () => t.captureCharFrame().split("\n").map((l) => l.slice(96)).join("\n");
-  model.setTasks([mk("T2", "working", { pr: pr(147) }), mk("T3", "needs-you", { pr: pr(148) }), mk("T4", "working", { pr: "https://github.com/o/r/pulls" })]);
-  model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Reviewers", title: "T3 Title T3 - review ready", summary: "", actions: ["approve", "reject"], at: Date.now() });
+  const mk = (id: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({
+    id,
+    title: "Title " + id,
+    stage: "review",
+    status,
+    owned: [],
+    ...extra,
+  });
+  const rail = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.slice(96))
+      .join("\n");
+  model.setTasks([
+    mk("T2", "working", { pr: pr(147) }),
+    mk("T3", "needs-you", { pr: pr(148) }),
+    mk("T4", "working", { pr: "https://github.com/o/r/pulls" }),
+  ]);
+  model.message({
+    id: "T3-review",
+    taskId: "T3",
+    stage: "review",
+    from: "Reviewers",
+    title: "T3 Title T3 - review ready",
+    summary: "",
+    actions: ["approve", "reject"],
+    at: Date.now(),
+  });
   await settle(t);
   expect(rail()).toMatch(/T2 \(#147\) .*\n.*\n  review *\n/);
   expect(rail()).toMatch(/T3 \(#148\) .*\n.*\n  review ready *\n/);
   // No number to read, no suffix.
   expect(rail()).toMatch(/T4 +━.*\n.*\n  review *\n/);
 
-  model.message({ id: "T3-review", taskId: "T3", stage: "review", from: "Orbit", title: "T3 Title T3 - a question far too long for the rail to hold", summary: "", actions: ["approve", "reject"], at: Date.now() });
+  model.message({
+    id: "T3-review",
+    taskId: "T3",
+    stage: "review",
+    from: "Orbit",
+    title: "T3 Title T3 - a question far too long for the rail to hold",
+    summary: "",
+    actions: ["approve", "reject"],
+    at: Date.now(),
+  });
   await settle(t);
   expect(rail()).toMatch(/T3 \(#148\) .*\n.*\n  a question far too[^\n]*… *\n/);
 });
@@ -125,7 +234,10 @@ test("a task's PR number follows its ID in the rail, and its third line has only
 test("clicking the PR number in the rail opens the PR, and the rest of the row opens the task", async () => {
   const model = createModel();
   const urls: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} onCopy={() => {}} />, { width: 130, height: 40 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} onCopy={() => {}} />,
+    { width: 130, height: 40 },
+  );
   const pr = "https://github.com/o/r/pull/147";
   model.setTasks([{ id: "T2", title: "Title T2", stage: "review", status: "working", owned: [], pr }]);
   await settle(t);
@@ -147,7 +259,11 @@ test("clicking the PR number in the rail opens the PR, and the rest of the row o
   expect(model.state.thread).toBe("T2");
   expect(model.state.screen).toBe("tasks");
   // The rest of the row is the task's: the name either side of the number, and the third line.
-  for (const [text, offset] of [["T2 (#", 0], ["(#147)", 0], ["(#147)", 5]] as const) {
+  for (const [text, offset] of [
+    ["T2 (#", 0],
+    ["(#147)", 0],
+    ["(#147)", 5],
+  ] as const) {
     model.openTab("chat");
     await settle(t);
     await click(text, offset);
@@ -158,10 +274,19 @@ test("clicking the PR number in the rail opens the PR, and the rest of the row o
 
 test("the task list groups waiting, running, queued and done under their own titles", async () => {
   const model = createModel();
-  const T = (id: string, status: Task["status"]): Task => ({ id, title: "task " + id, stage: "build", status, owned: [] });
+  const T = (id: string, status: Task["status"]): Task => ({
+    id,
+    title: "task " + id,
+    stage: "build",
+    status,
+    owned: [],
+  });
   model.setTasks([T("T1", "done"), T("T2", "working"), T("T3", "queued"), T("T4", "dropped")]);
   model.toggleScreen();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 30,
+  });
   await t.renderOnce();
   const f = t.captureCharFrame();
   for (const g of ["Running  1", "Queued  1", "Done  2"]) expect(f).toContain(g);
@@ -175,7 +300,11 @@ test("a done task's mark is dim in the rail, and a blocked task's mark keeps its
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
   const ints = (hex: string) => RGBA.fromHex(hex).toInts();
-  const find = (t: Setup, text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text));
+  const find = (t: Setup, text: string) =>
+    t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .find((s) => s.text.includes(text));
   const t = await setup(130);
   expect(find(t, "■")!.fg.toInts()).toEqual(ints(colour.blocked));
   expect(find(t, "Done")!.fg.toInts()).toEqual(ints(colour.dim));
@@ -183,7 +312,15 @@ test("a done task's mark is dim in the rail, and a blocked task's mark keeps its
 
 test("a wide-character task title in the Tasks list stays inside its row", async () => {
   const t = await setup(130);
-  t.model.setTasks([{ id: "T1", title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです", owned: [], stage: "build", status: "working" }]);
+  t.model.setTasks([
+    {
+      id: "T1",
+      title: "日本語のとても長いタイトルです日本語のとても長いタイトルです日本語のとても長いタイトルです",
+      owned: [],
+      stage: "build",
+      status: "working",
+    },
+  ]);
   await toTasks(t);
   await settle(t);
   const lines = t.captureCharFrame().split("\n");
@@ -205,12 +342,24 @@ test("clip never splits a grapheme such as a flag or a family emoji", async () =
 
 const doneSetup = async () => {
   const model = createModel();
-  const T = (id: string, status: Task["status"]): Task => ({ id, title: "task " + id, stage: "build", status, owned: [] });
+  const T = (id: string, status: Task["status"]): Task => ({
+    id,
+    title: "task " + id,
+    stage: "build",
+    status,
+    owned: [],
+  });
   model.setTasks([T("T1", "done"), T("T2", "working"), T("T3", "queued"), T("T4", "dropped")]);
   model.toggleScreen();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 30,
+  });
   await t.renderOnce();
-  const press = async (key: string, mods?: { ctrl?: boolean }) => { t.mockInput.pressKey(key, mods); await settle(t); };
+  const press = async (key: string, mods?: { ctrl?: boolean }) => {
+    t.mockInput.pressKey(key, mods);
+    await settle(t);
+  };
   return { model, press, ...t };
 };
 
@@ -236,7 +385,11 @@ test("ctrl+g in a reply or the chat input shows done tasks, and leaves the text 
   const editor = () => t.renderer.currentFocusedEditor!;
   for (const open of ["reply", "chat"] as const) {
     if (open === "reply") await t.press("i");
-    else { t.model.openTab("chat"); t.model.setFocus("input"); await settle(t); }
+    else {
+      t.model.openTab("chat");
+      t.model.setFocus("input");
+      await settle(t);
+    }
     await t.press("h");
     await t.press("i");
     t.mockInput.pressArrow("left");
@@ -246,7 +399,11 @@ test("ctrl+g in a reply or the chat input shows done tasks, and leaves the text 
     expect(t.model.state.showDone).toBe(!shown);
     expect([editor().plainText, editor().cursorOffset]).toEqual(["hi", 1]);
     editor().setText("");
-    if (open === "reply") { t.mockInput.pressEscape(); await Bun.sleep(50); await settle(t); }
+    if (open === "reply") {
+      t.mockInput.pressEscape();
+      await Bun.sleep(50);
+      await settle(t);
+    }
   }
 });
 
@@ -290,7 +447,9 @@ test("a toggleDone key that types works where you're not typing, and types in an
     await t.press("d");
     expect(t.model.state.showDone).toBe(true);
     expect(t.renderer.currentFocusedEditor!.plainText).toBe("d");
-  } finally { setKeys(); }
+  } finally {
+    setKeys();
+  }
 });
 
 test("j and k skip folded tasks, and a folded open thread stays open", async () => {
@@ -331,25 +490,56 @@ test("a task waiting on you shows ◆ in the rail, whatever it's doing, and the 
   const model = createModel();
   loadHeavyDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 80,
+    height: 30,
+  });
   await t.renderOnce();
   const { neededLine } = await import("../src/tui/thread.tsx");
   const task = model.state.tasks.find((x) => x.id === "T7")!;
-  expect(neededLine(task, { id: "T7-spec-b", taskId: "T7", stage: "spec", from: "Spec agent", title: "T7 Queue engine rewrite - approve the spec", summary: "", at: 0 } as Parameters<typeof neededLine>[1], 80)!.text).toBe("◆ Needs you - approve the spec");
+  expect(
+    neededLine(
+      task,
+      {
+        id: "T7-spec-b",
+        taskId: "T7",
+        stage: "spec",
+        from: "Spec agent",
+        title: "T7 Queue engine rewrite - approve the spec",
+        summary: "",
+        at: 0,
+      } as Parameters<typeof neededLine>[1],
+      80,
+    )!.text,
+  ).toBe("◆ Needs you - approve the spec");
 });
 
 test("moving through a long task list works out the task groups once per move, not once per row", async () => {
   const m = createModel({ planning: false });
-  m.setTasks(Array.from({ length: 120 }, (_, i) => ({ id: "T" + (i + 1), title: "Task " + i, stage: "build" as const, status: (i % 3 ? "done" : "working") as "done" | "working", owned: [] })));
+  m.setTasks(
+    Array.from({ length: 120 }, (_, i) => ({
+      id: "T" + (i + 1),
+      title: "Task " + i,
+      stage: "build" as const,
+      status: (i % 3 ? "done" : "working") as "done" | "working",
+      owned: [],
+    })),
+  );
   let reads = 0;
   const real = m.taskGroups;
-  m.taskGroups = () => { reads++; return real(); };
+  m.taskGroups = () => {
+    reads++;
+    return real();
+  };
   const t = await testRender(() => <App model={m} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
   m.toggleDone();
   m.openThread("T1");
   await t.renderOnce();
   reads = 0;
-  for (const id of ["T2", "T3", "T4", "T5"]) { m.openThread(id); await t.renderOnce(); }
+  for (const id of ["T2", "T3", "T4", "T5"]) {
+    m.openThread(id);
+    await t.renderOnce();
+  }
   expect(reads).toBeLessThan(20);
   t.renderer.destroy();
 });
@@ -357,8 +547,18 @@ test("moving through a long task list works out the task groups once per move, n
 test("the rail puts the series prefix beside the track and the rest of the title on its own line", async () => {
   for (const [width, offset] of [[130, 96]] as const) {
     const model = createModel();
-    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
-    const mk = (id: string, title: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({ id, title, stage: "build", status, owned: [], ...extra });
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+      width,
+      height: 40,
+    });
+    const mk = (id: string, title: string, status: Task["status"], extra: Partial<Task> = {}): Task => ({
+      id,
+      title,
+      stage: "build",
+      status,
+      owned: [],
+      ...extra,
+    });
     const long = "x".repeat(80);
     model.setTasks([
       mk("T184", "Lifecycles 5: turn on lifecycles", "working"),
@@ -366,7 +566,10 @@ test("the rail puts the series prefix beside the track and the rest of the title
       mk("T186", "Series 2: " + long, "working", { pr: "https://github.com/o/r/pull/9" }),
     ]);
     await settle(t);
-    const rail = t.captureCharFrame().split("\n").map((l) => l.slice(offset));
+    const rail = t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.slice(offset));
     const at = (id: string) => rail.findIndex((l) => new RegExp("^\\S " + id + " ").test(l));
     // 1: prefix on the ID line beside the track, the rest alone below.
     expect(rail[at("T184")]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] T184 {6}Lifecycles 5 +━▸○○/);
@@ -398,8 +601,10 @@ test("the rail puts the series prefix beside the track and the rest of the title
 test("the rail's stage line reads review fixes in a fix round, by the stage's kind", () => {
   const base: Task = { id: "T1", title: "x", stage: "build", status: "working", owned: [] };
   const lifecycle = [
-    { name: "spec", kind: "spec" }, { name: "implement", kind: "build" },
-    { name: "security", kind: "review" }, { name: "merge", kind: "merge" },
+    { name: "spec", kind: "spec" },
+    { name: "implement", kind: "build" },
+    { name: "security", kind: "review" },
+    { name: "merge", kind: "merge" },
   ] as Task["lifecycle"];
   expect(stageLine({ ...base, lifecycle, step: "security" })).toBe("build · review fixes");
   expect(stageLine({ ...base, step: "review" })).toBe("build · review fixes");
@@ -408,54 +613,86 @@ test("the rail's stage line reads review fixes in a fix round, by the stage's ki
   expect(stageLine({ ...base, lifecycle, stage: "review", step: "review" })).toBe("review");
 });
 
-for (const [width, height] of [[80, 24], [130, 36]] as const) {
-  test("a screenshot line is '  ↗ label' with only the label underlined, and a click opens it at " + width + " columns", async () => {
-    const model = createModel();
-    const label = "thread folded · 130x36 " + "very long ".repeat(12);
-    model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
-    model.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
-    model.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", shots: [{ name: "thread folded", size: "130x36", path: "/s/a.png" }, { name: label, path: "/s/b.png" }] });
-    model.openThread("T1");
-    const opened: string[] = [];
-    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width, height });
-    await settle(t);
-    const rows = t.captureCharFrame().split("\n");
-    const at = rows.findIndex((l) => l.includes("↗ thread folded"));
-    expect(rows[at]).toMatch(/^ *↗ thread folded/);
-    const spans = t.captureSpans().lines[at]!.spans;
-    const link = spans.find((s) => s.text.includes("thread folded"))!;
-    expect(link.attributes & TextAttributes.UNDERLINE).toBeTruthy();
-    expect(link.text).not.toContain("↗");
-    const mark = spans.filter((s) => s.text.includes("↗") || /^ +$/.test(s.text));
-    for (const s of mark) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
-    // A click on the ↗ opens it too.
-    await t.mockMouse.click(rows[at]!.indexOf("↗"), at);
-    await settle(t);
-    expect(opened).toEqual(["/s/a.png"]);
-    // The long label is cut with … and never wraps.
-    const long = rows.findIndex((l, i) => i > at && l.includes("↗"));
-    expect(rows[long]).toContain("…");
-    const edge = rows[long]!.indexOf("│");
-    const line = edge < 0 ? rows[long]!.trimEnd() : rows[long]!.slice(0, edge).trimEnd();
-    expect(line.endsWith("…")).toBe(true);
-    expect(Bun.stringWidth(line)).toBeLessThanOrEqual(edge < 0 ? width : Bun.stringWidth(rows[long]!.slice(0, edge)));
-    t.renderer.destroy();
-  });
+for (const [width, height] of [
+  [80, 24],
+  [130, 36],
+] as const) {
+  test(
+    "a screenshot line is '  ↗ label' with only the label underlined, and a click opens it at " + width + " columns",
+    async () => {
+      const model = createModel();
+      const label = "thread folded · 130x36 " + "very long ".repeat(12);
+      model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
+      model.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
+      model.addThread("T1", {
+        kind: "result",
+        stage: "build",
+        role: "implement",
+        text: "Built it.",
+        shots: [
+          { name: "thread folded", size: "130x36", path: "/s/a.png" },
+          { name: label, path: "/s/b.png" },
+        ],
+      });
+      model.openThread("T1");
+      const opened: string[] = [];
+      const t = await testRender(
+        () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />,
+        { width, height },
+      );
+      await settle(t);
+      const rows = t.captureCharFrame().split("\n");
+      const at = rows.findIndex((l) => l.includes("↗ thread folded"));
+      expect(rows[at]).toMatch(/^ *↗ thread folded/);
+      const spans = t.captureSpans().lines[at]!.spans;
+      const link = spans.find((s) => s.text.includes("thread folded"))!;
+      expect(link.attributes & TextAttributes.UNDERLINE).toBeTruthy();
+      expect(link.text).not.toContain("↗");
+      const mark = spans.filter((s) => s.text.includes("↗") || /^ +$/.test(s.text));
+      for (const s of mark) expect(s.attributes & TextAttributes.UNDERLINE).toBe(0);
+      // A click on the ↗ opens it too.
+      await t.mockMouse.click(rows[at]!.indexOf("↗"), at);
+      await settle(t);
+      expect(opened).toEqual(["/s/a.png"]);
+      // The long label is cut with … and never wraps.
+      const long = rows.findIndex((l, i) => i > at && l.includes("↗"));
+      expect(rows[long]).toContain("…");
+      const edge = rows[long]!.indexOf("│");
+      const line = edge < 0 ? rows[long]!.trimEnd() : rows[long]!.slice(0, edge).trimEnd();
+      expect(line.endsWith("…")).toBe(true);
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(edge < 0 ? width : Bun.stringWidth(rows[long]!.slice(0, edge)));
+      t.renderer.destroy();
+    },
+  );
 }
 
 test("the rail's name is 'T2 (#N)' with only #N underlined, and no row runs past the rail, whatever the status", async () => {
   const model = createModel();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 40 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 40,
+  });
   const pr = "https://github.com/o/r/pull/147";
   model.toggleDone();
   for (const status of ["queued", "working", "needs-you", "blocked", "done", "dropped"] as const) {
     model.setTasks([
-      { id: "T12345", title: "A prefix far too long for the rail: the rest", stage: "review", status, step: "a step far too long to fit the rail at all", owned: [], pr: pr + "890" },
+      {
+        id: "T12345",
+        title: "A prefix far too long for the rail: the rest",
+        stage: "review",
+        status,
+        step: "a step far too long to fit the rail at all",
+        owned: [],
+        pr: pr + "890",
+      },
       { id: "T2", title: "Two: the rest", stage: "review", status, owned: [], pr },
       { id: "T3", title: "Three: the rest", stage: "review", status, owned: [] },
     ] as Task[]);
     await settle(t);
-    const rail = t.captureCharFrame().split("\n").map((l) => l.slice(94));
+    const rail = t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.slice(94));
     const row = (id: string) => rail.findIndex((l) => l.includes(id + " "));
     expect(rail[row("T12345")]).toMatch(/ T12345 \(#147890\) A.*… ━/);
     // Titles line up after the longest name.
@@ -473,26 +710,74 @@ test("the rail's name is 'T2 (#N)' with only #N underlined, and no row runs past
 test("a merging task's rail line ends in how its PR's checks are going, and no other task's does", async () => {
   const model = createModel();
   const urls: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} />, { width: 130, height: 60 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => urls.push(u)} />,
+    { width: 130, height: 60 },
+  );
   const pr = (n: number) => "https://github.com/o/r/pull/" + n;
-  const [passed, failed, running] = [{ passed: 5, failed: 0, total: 5 }, { passed: 1, failed: 1, total: 5 }, { passed: 3, failed: 0, total: 5 }];
-  const mk = (n: number, status: Task["status"], prChecks?: Task["prChecks"], extra: Partial<Task> = {}): Task => ({ id: "T" + n, title: "Title T" + n, stage: "merge", status, owned: [], pr: pr(n), prChecks, ...extra });
-  const line = (n: number) => t.captureCharFrame().split("\n").findIndex((l) => l.slice(96).includes("(#" + n + ")"));
+  const [passed, failed, running] = [
+    { passed: 5, failed: 0, total: 5 },
+    { passed: 1, failed: 1, total: 5 },
+    { passed: 3, failed: 0, total: 5 },
+  ];
+  const mk = (n: number, status: Task["status"], prChecks?: Task["prChecks"], extra: Partial<Task> = {}): Task => ({
+    id: "T" + n,
+    title: "Title T" + n,
+    stage: "merge",
+    status,
+    owned: [],
+    pr: pr(n),
+    prChecks,
+    ...extra,
+  });
+  const line = (n: number) =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .findIndex((l) => l.slice(96).includes("(#" + n + ")"));
   const textOf = (n: number) => t.captureCharFrame().split("\n")[line(n) + 2]!.slice(96).trim();
-  const ask = (n: number, what: string) => model.message({ id: `T${n}-merge`, taskId: "T" + n, stage: "merge", from: "Orbit", title: `T${n} Title T${n} - ${what}`, summary: "", actions: ["approve", "reject"], at: Date.now() });
+  const ask = (n: number, what: string) =>
+    model.message({
+      id: `T${n}-merge`,
+      taskId: "T" + n,
+      stage: "merge",
+      from: "Orbit",
+      title: `T${n} Title T${n} - ${what}`,
+      summary: "",
+      actions: ["approve", "reject"],
+      at: Date.now(),
+    });
   try {
     model.setTasks([
-      mk(41, "working", passed), mk(42, "working", failed), mk(43, "working", running), mk(44, "working"),
-      mk(45, "needs-you", passed), mk(46, "blocked", failed), mk(47, "working", passed, { stage: "build" }), mk(49, "blocked", failed, { halted: true }),
+      mk(41, "working", passed),
+      mk(42, "working", failed),
+      mk(43, "working", running),
+      mk(44, "working"),
+      mk(45, "needs-you", passed),
+      mk(46, "blocked", failed),
+      mk(47, "working", passed, { stage: "build" }),
+      mk(49, "blocked", failed, { halted: true }),
     ]);
     ask(45, "merge held by a rule far too long for the rail");
     ask(46, "blocked");
     await renderUntil(t, () => textOf(41) === "merge · ✓" && textOf(49) === "stopped by the halt");
-    expect([41, 42, 43, 44, 46, 47].map(textOf)).toEqual(["merge · ✓", "merge · ✗", "merge · 3/5", "merge", "blocked · ✗", "build"]);
+    expect([41, 42, 43, 44, 46, 47].map(textOf)).toEqual([
+      "merge · ✓",
+      "merge · ✗",
+      "merge · 3/5",
+      "merge",
+      "blocked · ✗",
+      "build",
+    ]);
     expect(textOf(45)).toMatch(/^merge held[^\n]*… · ✓$/);
     expect(textOf(49)).toBe("stopped by the halt");
-    const span = (n: number, text: string, row = 2) => t.captureSpans().lines[line(n) + row]!.spans.find((s) => s.text.includes(text))!;
-    for (const [n, text, fg] of [[41, "✓", stageColour.merge], [42, "✗", colour.blocked], [43, "3/5", colour.dim]] as const) {
+    const span = (n: number, text: string, row = 2) =>
+      t.captureSpans().lines[line(n) + row]!.spans.find((s) => s.text.includes(text))!;
+    for (const [n, text, fg] of [
+      [41, "✓", stageColour.merge],
+      [42, "✗", colour.blocked],
+      [43, "3/5", colour.dim],
+    ] as const) {
       expect(span(n, text).fg.toInts()).toEqual(RGBA.fromHex(fg).toInts());
       expect(span(n, text).attributes & TextAttributes.UNDERLINE).toBe(0);
       expect(span(n, "#" + n, 0).attributes & TextAttributes.UNDERLINE).toBeTruthy();
@@ -514,7 +799,14 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
     model.upsertTask(mk(42, "dropped", failed));
     await renderUntil(t, (f) => f.includes("Done  2"));
     expect(line(41)).toBeGreaterThan(-1);
-    for (const n of [41, 42]) expect(t.captureCharFrame().split("\n").slice(line(n), line(n) + 2).join("\n")).not.toMatch(/ · [✓✗]/);
+    for (const n of [41, 42])
+      expect(
+        t
+          .captureCharFrame()
+          .split("\n")
+          .slice(line(n), line(n) + 2)
+          .join("\n"),
+      ).not.toMatch(/ · [✓✗]/);
     model.toggleDone();
 
     setIcons({ done: "OK", dropped: "NO", link: "->" });
@@ -522,17 +814,46 @@ test("a merging task's rail line ends in how its PR's checks are going, and no o
     await renderUntil(t, () => textOf(43) === "merge · NO");
     expect(textOf(45)).toMatch(/^merge held[^\n]*… · OK$/);
     expect(textOf(43)).toBe("merge · NO");
-    expect(Bun.stringWidth(t.captureCharFrame().split("\n")[line(45) + 2]!.slice(96).trimEnd())).toBeLessThanOrEqual(36);
-  } finally { setIcons(); t.renderer.destroy(); }
+    expect(Bun.stringWidth(t.captureCharFrame().split("\n")[line(45) + 2]!.slice(96).trimEnd())).toBeLessThanOrEqual(
+      36,
+    );
+  } finally {
+    setIcons();
+    t.renderer.destroy();
+  }
 });
 
 test("a click on the rail's PR number opens the PR where the name fills the row", async () => {
   const model = createModel();
   const pr = "https://github.com/o/r/pull/147";
-  const task = { id: "T2", title: "Title T2", stage: "review", status: "working", step: "a step", owned: [], pr } as Task;
+  const task = {
+    id: "T2",
+    title: "Title T2",
+    stage: "review",
+    status: "working",
+    step: "a step",
+    owned: [],
+    pr,
+  } as Task;
   model.setTasks([task]);
   const opened: string[] = [];
-  const t = await testRender(() => <box width={12}><Rail groups={model.taskGroups()} tasks={[task]} asks={{}} showDone={false} width={12} wide={true} onOpen={() => {}} onOpenUrl={(u) => opened.push(u)} /></box>, { width: 12, height: 10 });
+  const t = await testRender(
+    () => (
+      <box width={12}>
+        <Rail
+          groups={model.taskGroups()}
+          tasks={[task]}
+          asks={{}}
+          showDone={false}
+          width={12}
+          wide={true}
+          onOpen={() => {}}
+          onOpenUrl={(u) => opened.push(u)}
+        />
+      </box>
+    ),
+    { width: 12, height: 10 },
+  );
   try {
     await settle(t);
     const rows = t.captureCharFrame().split("\n");
@@ -541,14 +862,19 @@ test("a click on the rail's PR number opens the PR where the name fills the row"
     await t.mockMouse.click(rows[at]!.indexOf("#147") + 1, at);
     await settle(t);
     expect(opened).toEqual([pr]);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("a rail row in a fix round reads 'build · review fixes' in build's colour", async () => {
   const { stageColour } = await import("../src/tui/theme.ts");
   const model = createModel();
   model.setTasks([{ id: "T3", title: "Title T3", stage: "build", status: "working", step: "review", owned: [] }]);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 30,
+  });
   try {
     await settle(t);
     const rows = t.captureCharFrame().split("\n");
@@ -556,24 +882,40 @@ test("a rail row in a fix round reads 'build · review fixes' in build's colour"
     expect(at).toBeGreaterThan(-1);
     const span = t.captureSpans().lines[at]!.spans.find((s) => s.text.includes("build · review fixes"))!;
     expect(span.fg.toInts()).toEqual(RGBA.fromHex(stageColour.build).toInts());
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 // tui.icons: any icon may be two cells wide.
 const wideIcons = { link: "🌐", needsYou: "🔔", blocked: "⛔", working: "🚧", queued: "💤", done: "✅", dropped: "❌" };
 const column = (row: string, text: string) => Bun.stringWidth(row.slice(0, row.indexOf(text)));
 
-for (const [name, own] of [["one-cell", {}], ["two-cell", wideIcons]] as const) {
+for (const [name, own] of [
+  ["one-cell", {}],
+  ["two-cell", wideIcons],
+] as const) {
   test(`with ${name} icons the rail's IDs line up, tracks end at the edge and a click on #N opens the PR`, async () => {
     setIcons(own);
     const model = createModel();
     const opened: string[] = [];
-    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 130, height: 40 });
+    const t = await testRender(
+      () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />,
+      { width: 130, height: 40 },
+    );
     try {
       const pr = "https://github.com/o/r/pull/147";
       model.setTasks([
         { id: "T1", title: "Waits on you", stage: "review", status: "needs-you", owned: [] },
-        { id: "T2", title: "A prefix far too long to fit the rail: then the rest", stage: "review", status: "working", step: "a step far too long to fit the rail at all", owned: [], pr },
+        {
+          id: "T2",
+          title: "A prefix far too long to fit the rail: then the rest",
+          stage: "review",
+          status: "working",
+          step: "a step far too long to fit the rail at all",
+          owned: [],
+          pr,
+        },
         { id: "T3", title: "Blocked", stage: "build", status: "blocked", owned: [] },
         { id: "T4", title: "Queued", stage: "spec", status: "queued", owned: [] },
       ] as Task[]);
@@ -585,7 +927,10 @@ for (const [name, own] of [["one-cell", {}], ["two-cell", wideIcons]] as const) 
       expect(lines[1]).toContain("…");
       const at = rows.findIndex((r) => r.includes("#147"));
       expect(rows[at]).toContain("T2 (#147) ");
-      const click = async (col: number) => { await t.mockMouse.click(col, at); await settle(t); };
+      const click = async (col: number) => {
+        await t.mockMouse.click(col, at);
+        await settle(t);
+      };
       // The cell just before #147 is the task's.
       await click(column(rows[at]!, "#147") - 1);
       expect(opened).toEqual([]);
@@ -594,19 +939,40 @@ for (const [name, own] of [["one-cell", {}], ["two-cell", wideIcons]] as const) 
       await settle(t);
       await click(column(rows[at]!, "#147"));
       expect(opened).toEqual([pr]);
-    } finally { setIcons(); t.renderer.destroy(); }
+    } finally {
+      setIcons();
+      t.renderer.destroy();
+    }
   });
 }
 
 test("custom two-cell icons show in a thread: the ladder, the third line, a screenshot link and tool calls", async () => {
   setIcons(wideIcons);
   const model = createModel({ quiet: false });
-  model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "blocked", owned: [], note: "a reason " + "far too long ".repeat(20) }]);
+  model.setTasks([
+    {
+      id: "T1",
+      title: "Title T1",
+      stage: "build",
+      status: "blocked",
+      owned: [],
+      note: "a reason " + "far too long ".repeat(20),
+    },
+  ]);
   model.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
   model.addThread("T1", { kind: "say", from: "orchestrator", text: "See [the docs](https://x.y/t)." });
-  model.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", shots: [{ name: "a shot " + "very long ".repeat(20), size: "130x36", path: "/s/a.png" }] });
+  model.addThread("T1", {
+    kind: "result",
+    stage: "build",
+    role: "implement",
+    text: "Built it.",
+    shots: [{ name: "a shot " + "very long ".repeat(20), size: "130x36", path: "/s/a.png" }],
+  });
   model.openThread("T1");
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 80,
+    height: 30,
+  });
   try {
     await settle(t);
     const frame = t.captureCharFrame();
@@ -617,8 +983,18 @@ test("custom two-cell icons show in a thread: the ladder, the third line, a scre
     expect(frame).not.toMatch(/[↗✓■]/);
     const call = { title: "Run " + "x".repeat(100), status: "completed" };
     expect(Bun.stringWidth("✅ " + toolLine(call, 40).text)).toBeLessThanOrEqual(40);
-    for (const width of [12, 20, 40]) expect(Bun.stringWidth(foldSpans([call], width).map((s) => s.text).join(""))).toBeLessThanOrEqual(width);
-  } finally { setIcons(); t.renderer.destroy(); }
+    for (const width of [12, 20, 40])
+      expect(
+        Bun.stringWidth(
+          foldSpans([call], width)
+            .map((s) => s.text)
+            .join(""),
+        ),
+      ).toBeLessThanOrEqual(width);
+  } finally {
+    setIcons();
+    t.renderer.destroy();
+  }
 });
 
 test("a custom link icon marks a Markdown link once, whatever characters it holds", () => {
@@ -626,7 +1002,9 @@ test("a custom link icon marks a Markdown link once, whatever characters it hold
   try {
     expect(markLinks("see [docs](u)")).toBe("see $] [docs](u)");
     expect(markLinks(markLinks("see [docs](u)"))).toBe("see $] [docs](u)");
-  } finally { setIcons(); }
+  } finally {
+    setIcons();
+  }
 });
 
 test("ctrl+r shows the rail on a small screen beside a chat of 60 columns, and hides it again", async () => {
@@ -708,7 +1086,13 @@ test("a click on the space either side of the header's icon counts, and no furth
 
 test("the header's icon shows only from 96 to 125 columns", async () => {
   const t = await railApp(95);
-  for (const [width, shown] of [[95, false], [96, true], [125, true], [126, false], [60, false]] as const) {
+  for (const [width, shown] of [
+    [95, false],
+    [96, true],
+    [125, true],
+    [126, false],
+    [60, false],
+  ] as const) {
     t.resize(width, 30);
     await settle(t);
     expect(headerOf(t.captureCharFrame()).includes("◧"), `${width}`).toBe(shown);
@@ -754,7 +1138,9 @@ test("where the reply label leaves less room, the notice is short", async () => 
 
 test("with the rail shown on a small screen, a task opens beside it and its PR number opens the PR", async () => {
   const t = await railApp(100, { small: true }, 60);
-  t.model.setTasks(t.model.state.tasks.map((x) => (x.id === "T2" ? { ...x, pr: "https://github.com/o/r/pull/147" } : x)));
+  t.model.setTasks(
+    t.model.state.tasks.map((x) => (x.id === "T2" ? { ...x, pr: "https://github.com/o/r/pull/147" } : x)),
+  );
   await settle(t);
   const pr = t.find("#147");
   await t.mockMouse.click(pr.x + 1, pr.y);

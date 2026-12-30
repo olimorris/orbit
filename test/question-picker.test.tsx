@@ -8,7 +8,9 @@ import { renderUntil } from "./poll.ts";
 // The question picker: a thread's open question in its dock, and the plan question in the chat.
 
 const open: { renderer: { destroy(): void } }[] = [];
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+afterEach(() => {
+  for (const t of open.splice(0)) t.renderer.destroy();
+});
 
 const settle = async (t: { renderOnce(): Promise<void>; captureCharFrame(): string }) => {
   await Bun.sleep(10);
@@ -22,20 +24,53 @@ const settle = async (t: { renderOnce(): Promise<void>; captureCharFrame(): stri
 };
 
 const task: Task = { id: "T1", title: "Add a", stage: "build", step: "build", status: "needs-you", owned: [] };
-const summary = "The old flag is still read.\nI recommend b: nothing breaks.\na) remove it\nb) keep it with a warning\nc) keep it silently";
+const summary =
+  "The old flag is still read.\nI recommend b: nothing breaks.\na) remove it\nb) keep it with a warning\nc) keep it silently";
 
 /** A thread open on a question, with the replies sent from it. */
 async function thread(text = summary, size = { width: 130, height: 40 }) {
   const model = createModel();
   model.upsertTask({ ...task });
   model.upsertTask({ ...task, id: "T2", title: "Other" });
-  model.message({ id: "T1-question-a", taskId: "T1", stage: "build", from: "Orchestrator", title: "T1 Add a - question", summary: text });
+  model.message({
+    id: "T1-question-a",
+    taskId: "T1",
+    stage: "build",
+    from: "Orchestrator",
+    title: "T1 Add a - question",
+    summary: text,
+  });
   model.openThread("T1");
   const replies: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(id, text) => { replies.push(id + ": " + text); recordReply(model, id, text); }} />, size);
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+        onReply={(id, text) => {
+          replies.push(id + ": " + text);
+          recordReply(model, id, text);
+        }}
+      />
+    ),
+    size,
+  );
   open.push(t);
   await settle(t);
-  return { model, replies, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); }, type: async (s: string) => { await t.mockInput.typeText(s); await settle(t); } };
+  return {
+    model,
+    replies,
+    ...t,
+    press: async (k: string) => {
+      t.mockInput.pressKey(k);
+      await settle(t);
+    },
+    type: async (s: string) => {
+      await t.mockInput.typeText(s);
+      await settle(t);
+    },
+  };
 }
 
 const planText = "Ship export as one feature?\nI recommend b.\na) one feature\nb) two features";
@@ -47,13 +82,46 @@ async function chat(size = { width: 130, height: 30 }) {
   model.setPlan({ id: "plan-question-a", text: planText, at: Date.now() });
   const sent: string[] = [];
   const dismissed: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onDismissQuestion={() => { dismissed.push(model.state.plan!.id); model.closePlan(); }} onQuit={() => {}} />, size);
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={(text) => {
+          sent.push(text);
+          model.answerPlan(text);
+        }}
+        onDismissQuestion={() => {
+          dismissed.push(model.state.plan!.id);
+          model.closePlan();
+        }}
+        onQuit={() => {}}
+      />
+    ),
+    size,
+  );
   open.push(t);
   await settle(t);
-  return { model, sent, dismissed, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); }, type: async (s: string) => { await t.mockInput.typeText(s); await settle(t); } };
+  return {
+    model,
+    sent,
+    dismissed,
+    ...t,
+    press: async (k: string) => {
+      t.mockInput.pressKey(k);
+      await settle(t);
+    },
+    type: async (s: string) => {
+      await t.mockInput.typeText(s);
+      await settle(t);
+    },
+  };
 }
 
-const marked = (f: string) => f.split("\n").filter((l) => l.includes("› ")).map((l) => l.replace(/^[\s┃│]*/, "").trim());
+const marked = (f: string) =>
+  f
+    .split("\n")
+    .filter((l) => l.includes("› "))
+    .map((l) => l.replace(/^[\s┃│]*/, "").trim());
 
 test("the recommendation is read from the first line that says recommend", () => {
   const rec = (text: string) => askedOf(text)?.recommended;
@@ -146,15 +214,22 @@ test("a thread: i highlights Write your own…, where every key types and enter 
 
 test("the last row has the next letter, on the row, while typing and on its first line only", () => {
   const a = askedOf("Which?\na) one\nb) two\nc) three")!;
-  const own = (view: Parameters<typeof pickLines>[1]) => pickLines(a, view, 20).slice(3).map((l) => l.mark + l.text + (l.tail ?? ""));
+  const own = (view: Parameters<typeof pickLines>[1]) =>
+    pickLines(a, view, 20)
+      .slice(3)
+      .map((l) => l.mark + l.text + (l.tail ?? ""));
   expect(own({ at: 0, own: "", live: true })).toEqual(["  d) Write your own…"]);
   expect(own({ at: 3, own: "", live: true })).toEqual(["› d) ▏Write your own…"]);
-  expect(own({ at: 3, own: "x".repeat(20), live: true })).toEqual(["› d) " + "x".repeat(14), "     " + "x".repeat(6) + "▏"]);
+  expect(own({ at: 3, own: "x".repeat(20), live: true })).toEqual([
+    "› d) " + "x".repeat(14),
+    "     " + "x".repeat(6) + "▏",
+  ]);
   expect(ownLetter({ rows: Array.from({ length: 26 }, (): [string, string] => ["a", "x"]) })).toBeUndefined();
 });
 
 test("an option that already ends with (recommended) gets no second one", () => {
-  const drawn = (option: string) => pickLines(askedOf(`Which?\nI recommend a.\na) ${option}\nb) two`)!, { at: 0, own: "", live: true }, 80)[0]!;
+  const drawn = (option: string) =>
+    pickLines(askedOf(`Which?\nI recommend a.\na) ${option}\nb) two`)!, { at: 0, own: "", live: true }, 80)[0]!;
   expect(drawn("one (recommended)").text).toBe("a) one (recommended)");
   expect(drawn("one (recommended)").tail).toBeUndefined();
   expect(drawn("one (Recommended)").text).toBe("a) one (Recommended)");
@@ -188,7 +263,10 @@ test("a thread: with a spec marked, the last row's letter clears the mark and mo
 });
 
 test("a thread: a last row lettered j or k keeps that key's usual move", async () => {
-  for (const [letters, key, to] of [["abcdefghi", "j", "› b) option b"], ["abcdefghij", "k", "› a) option a"]] as const) {
+  for (const [letters, key, to] of [
+    ["abcdefghi", "j", "› b) option b"],
+    ["abcdefghij", "k", "› a) option a"],
+  ] as const) {
     const t = await thread("Which?\n" + [...letters].map((x) => `${x}) option ${x}`).join("\n"));
     expect(t.captureCharFrame()).toContain(`${key}) Write your own…`);
     await t.press(key);
@@ -215,7 +293,14 @@ test("a thread: j, k, q and space type on the row, up leaves it, and esc leaves 
 });
 
 test("a question with more options than letters shows every row and can pick one by enter", async () => {
-  const t = await thread("Which?\n" + "abcdefghijklmnopq".split("").map((x) => `${x}) option ${x}`).join("\n"), { width: 130, height: 50 });
+  const t = await thread(
+    "Which?\n" +
+      "abcdefghijklmnopq"
+        .split("")
+        .map((x) => `${x}) option ${x}`)
+        .join("\n"),
+    { width: 130, height: 50 },
+  );
   const f = t.captureCharFrame();
   expect(f).toContain("q) option q");
   await t.press("i");
@@ -270,10 +355,18 @@ test("the plan question: Dismiss question comes straight after Write your own…
   const at = rows.findIndex((l) => l.includes("c) Write your own…"));
   expect(rows[at + 1]).toContain("  d) Dismiss question");
   for (let i = 0; i < 2; i++) await t.press("ARROW_DOWN");
-  const span = t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes("Dismiss question"))!;
+  const span = t
+    .captureSpans()
+    .lines.flatMap((l) => l.spans)
+    .find((s) => s.text.includes("Dismiss question"))!;
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA, TextAttributes } = await import("@opentui/core");
-  expect(span.fg.toInts()).toEqual((typeof colour.needsYou === "string" ? RGBA.fromHex(colour.needsYou) : colour.needsYou as InstanceType<typeof RGBA>).toInts());
+  expect(span.fg.toInts()).toEqual(
+    (typeof colour.needsYou === "string"
+      ? RGBA.fromHex(colour.needsYou)
+      : (colour.needsYou as InstanceType<typeof RGBA>)
+    ).toInts(),
+  );
   expect(span.attributes & TextAttributes.BOLD).toBeTruthy();
   t.mockInput.pressEnter();
   await settle(t);
@@ -281,7 +374,8 @@ test("the plan question: Dismiss question comes straight after Write your own…
   expect(t.sent).toEqual([]);
   const after = t.captureCharFrame();
   expect(after).toContain("Ship export as one feature?");
-  for (const gone of ["Dismiss question", "Write your own…", "◆ Plan question", "plan question open"]) expect(after).not.toContain(gone);
+  for (const gone of ["Dismiss question", "Write your own…", "◆ Plan question", "plan question open"])
+    expect(after).not.toContain(gone);
 });
 
 test("the plan question: a letter on Dismiss question types into the input, its own letter too", async () => {
@@ -315,7 +409,6 @@ test("the plan question: enter sends the highlighted letter and text", async () 
   expect(after).toContain("Plan question");
   expect(after).not.toContain("◆ Plan question");
   expect(after).not.toContain("Write your own…");
-
 });
 
 test("the plan question: every letter types into the input, j and k included, and enter sends the line", async () => {
@@ -339,7 +432,18 @@ test("the plan question: the picker's answers say they're picked, and typed line
   const model = createModel();
   model.setPlan({ id: "plan-question-a", text: planText, at: Date.now() });
   const sent: [string, boolean | undefined][] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(text, _images, picked) => { sent.push([text, picked]); }} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={(text, _images, picked) => {
+          sent.push([text, picked]);
+        }}
+        onQuit={() => {}}
+      />
+    ),
+    { width: 130, height: 30 },
+  );
   open.push(t);
   await settle(t);
   await t.mockInput.typeText("hello");
@@ -347,7 +451,10 @@ test("the plan question: the picker's answers say they're picked, and typed line
   await settle(t);
   t.mockInput.pressEnter();
   await settle(t);
-  expect(sent).toEqual([["hello", undefined], ["b) two features", true]]);
+  expect(sent).toEqual([
+    ["hello", undefined],
+    ["b) two features", true],
+  ]);
 });
 
 test("the plan question: you write your own on its last row", async () => {
@@ -365,7 +472,10 @@ test("the plan question: you write your own on its last row", async () => {
 });
 
 test("the plan question: / and ! on an option row go to the chat input", async () => {
-  for (const [char, check] of [["/", (f: string) => f.includes("/keys")], ["!", (f: string) => f.includes("run a shell command") || f.includes("! ")]] as const) {
+  for (const [char, check] of [
+    ["/", (f: string) => f.includes("/keys")],
+    ["!", (f: string) => f.includes("run a shell command") || f.includes("! ")],
+  ] as const) {
     const t = await chat();
     await t.press(char);
     expect(t.sent).toEqual([]);
@@ -382,13 +492,41 @@ async function longChat(size = { width: 130, height: 24 }) {
   const model = createModel();
   model.stream(Array.from({ length: 60 }, (_, i) => `earlier line ${i}`).join("\n\n"));
   const sent: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(text) => { sent.push(text); model.answerPlan(text); }} onQuit={() => {}} />, size);
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={(text) => {
+          sent.push(text);
+          model.answerPlan(text);
+        }}
+        onQuit={() => {}}
+      />
+    ),
+    size,
+  );
   open.push(t);
   await settle(t);
-  return { model, sent, ...t, press: async (k: string) => { t.mockInput.pressKey(k); await settle(t); } };
+  return {
+    model,
+    sent,
+    ...t,
+    press: async (k: string) => {
+      t.mockInput.pressKey(k);
+      await settle(t);
+    },
+  };
 }
 const planQ = { id: "plan-question-late", text: planText, at: Date.now() };
-const showsQuestion = (f: string) => ["Plan question", "Ship export as one feature?", "a) one feature", "b) two features", "Write your own…", "Dismiss question"].every((x) => f.includes(x));
+const showsQuestion = (f: string) =>
+  [
+    "Plan question",
+    "Ship export as one feature?",
+    "a) one feature",
+    "b) two features",
+    "Write your own…",
+    "Dismiss question",
+  ].every((x) => f.includes(x));
 
 test("a new plan question scrolls into view with every option", async () => {
   const t = await longChat();
@@ -400,7 +538,18 @@ test("a new plan question scrolls into view with every option", async () => {
 test("after a message that leaves the question open, the chat follows the reply, on this tab and after coming back", async () => {
   const model = createModel();
   model.stream(Array.from({ length: 60 }, (_, i) => `earlier line ${i}`).join("\n\n"));
-  const t = await testRender(() => <App model={model} onSubmit={(text) => { model.say(text); }} onQuit={() => {}} />, { width: 130, height: 24 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={(text) => {
+          model.say(text);
+        }}
+        onQuit={() => {}}
+      />
+    ),
+    { width: 130, height: 24 },
+  );
   open.push(t);
   await settle(t);
   model.setPlan(planQ);
@@ -458,9 +607,17 @@ test("once answered, the chat follows new output at the bottom again", async () 
   expect(f).toContain("the very latest line");
 });
 
-const header = ["--- .orbit/workflow.yaml", "+++ .orbit/workflow.yaml", "@@ -1,7 +1,7 @@", " one: 1", " two: 2", " three: 3"];
+const header = [
+  "--- .orbit/workflow.yaml",
+  "+++ .orbit/workflow.yaml",
+  "@@ -1,7 +1,7 @@",
+  " one: 1",
+  " two: 2",
+  " three: 3",
+];
 const long = "+notes: " + Array.from({ length: 30 }, (_, i) => "word" + i).join(" ");
-const diffText = (lines: string[]) => ["Change .orbit/workflow.yaml?", "", "```diff", ...lines, "```", "", "a) yes", "b) no"].join("\n");
+const diffText = (lines: string[]) =>
+  ["Change .orbit/workflow.yaml?", "", "```diff", ...lines, "```", "", "a) yes", "b) no"].join("\n");
 
 async function diffQuestion(lines: string[], size = { width: 130, height: 40 }) {
   const t = await chat(size);
@@ -470,12 +627,18 @@ async function diffQuestion(lines: string[], size = { width: 130, height: 40 }) 
 }
 
 /** The colour of the first span holding `text`. */
-const fgOf = (t: Awaited<ReturnType<typeof chat>>, text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))!.fg.toInts();
+const fgOf = (t: Awaited<ReturnType<typeof chat>>, text: string) =>
+  t
+    .captureSpans()
+    .lines.flatMap((l) => l.spans)
+    .find((s) => s.text.includes(text))!
+    .fg.toInts();
 
 test("a plan question's diff shows every line, open and answered, in its colours", async () => {
   const { RGBA } = await import("@opentui/core");
   const { colour, stageColour } = await import("../src/tui/theme.ts");
-  const ints = (c: Parameters<typeof RGBA.fromHex>[0] | InstanceType<typeof RGBA>) => (typeof c === "string" ? RGBA.fromHex(c) : c).toInts();
+  const ints = (c: Parameters<typeof RGBA.fromHex>[0] | InstanceType<typeof RGBA>) =>
+    (typeof c === "string" ? RGBA.fromHex(c) : c).toInts();
   const lines = [...header, "+added: yes", "-removed: no", " four: 4", " five: 5"];
   const t = await diffQuestion(lines);
   const check = () => {

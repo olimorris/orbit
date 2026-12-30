@@ -27,8 +27,18 @@ const filled = (v: unknown): v is string => typeof v === "string" && !!v.trim();
 /** The steps of a walkthrough argument, or undefined when it isn't a list of them. */
 export function parseSteps(raw: unknown): HandedStep[] | undefined {
   if (!Array.isArray(raw) || !raw.length) return undefined;
-  const ok = raw.every((s) => !!s && typeof s === "object" && filled(s.title) && filled(s.why) && Array.isArray(s.refs) && s.refs.every((r: unknown) => typeof r === "string"));
-  return ok ? raw.map((s) => ({ title: s.title.trim().replace(/\s+/g, " "), why: s.why.trim(), refs: s.refs })) : undefined;
+  const ok = raw.every(
+    (s) =>
+      !!s &&
+      typeof s === "object" &&
+      filled(s.title) &&
+      filled(s.why) &&
+      Array.isArray(s.refs) &&
+      s.refs.every((r: unknown) => typeof r === "string"),
+  );
+  return ok
+    ? raw.map((s) => ({ title: s.title.trim().replace(/\s+/g, " "), why: s.why.trim(), refs: s.refs }))
+    : undefined;
 }
 
 async function load<T>(store: TaskStore, id: string, name: string): Promise<T | undefined> {
@@ -45,9 +55,20 @@ export async function takeWalkthrough(store: TaskStore, task: Task, value: Recor
   delete value.walkthrough;
   try {
     const steps = parseSteps(raw);
-    if (raw !== undefined && !steps) log("engine", "walkthrough_ignored", { why: "it isn't a list of steps, each with a title, why and refs" }, task.id);
+    if (raw !== undefined && !steps)
+      log(
+        "engine",
+        "walkthrough_ignored",
+        { why: "it isn't a list of steps, each with a title, why and refs" },
+        task.id,
+      );
     if (!task.worktree) return;
-    if (steps) return await store.write(task.id, PENDING, JSON.stringify({ steps, tree: await git.worktreeTree(task.worktree) } satisfies Pending));
+    if (steps)
+      return await store.write(
+        task.id,
+        PENDING,
+        JSON.stringify({ steps, tree: await git.worktreeTree(task.worktree) } satisfies Pending),
+      );
     const waiting = await load<Pending>(store, task.id, PENDING);
     if (waiting && waiting.tree !== (await git.worktreeTree(task.worktree))) await store.remove(task.id, PENDING);
   } catch (e) {
@@ -60,7 +81,8 @@ export function parseRef(ref: string): { path: string; from?: number; to?: numbe
   const [, path, a, b] = ref.trim().match(/^(.+?)(?::(\d+)(?:-(\d+))?)?$/) ?? [];
   if (!path) return undefined;
   if (a === undefined) return { path };
-  const from = Number(a), to = Number(b ?? a);
+  const from = Number(a),
+    to = Number(b ?? a);
   return from >= 1 && to >= from ? { path, from, to } : undefined;
 }
 
@@ -69,7 +91,11 @@ export function parseRef(ref: string): { path: string; from?: number; to?: numbe
  * new file, with the removed lines next to them. With no range, every line of a deleted file. Each line comes with its
  * number, the old file's for a removed one. Undefined when that holds no changed line.
  */
-export function pickLines(diff: string, from?: number, to?: number): { lines: string[]; numbers: number[] } | undefined {
+export function pickLines(
+  diff: string,
+  from?: number,
+  to?: number,
+): { lines: string[]; numbers: number[] } | undefined {
   const lines = diff.replace(/\n$/, "").split("\n");
   const start = lines.findIndex((l) => l.startsWith("@@"));
   if (start < 0) return undefined;
@@ -80,18 +106,28 @@ export function pickLines(diff: string, from?: number, to?: number): { lines: st
     return { lines: gone, numbers: gone.map((_, i) => old + i) };
   }
   let at = Number(lines[start]!.match(/\+(\d+)/)?.[1] ?? 1);
-  const out: string[] = [], numbers: number[] = [];
+  const out: string[] = [],
+    numbers: number[] = [];
   let changed = false;
-  for (let i = start + 1; i < lines.length;) {
+  for (let i = start + 1; i < lines.length; ) {
     const line = lines[i]!;
     if (line.startsWith(" ")) {
-      if (at >= from && at <= to) { out.push(line); numbers.push(at); }
-      old++; at++; i++;
+      if (at >= from && at <= to) {
+        out.push(line);
+        numbers.push(at);
+      }
+      old++;
+      at++;
+      i++;
       continue;
     }
-    if (!line.startsWith("-") && !line.startsWith("+")) { i++; continue; }
+    if (!line.startsWith("-") && !line.startsWith("+")) {
+      i++;
+      continue;
+    }
     // One change: the lines it removes and the lines it adds in their place.
-    const removed: string[] = [], added: string[] = [];
+    const removed: string[] = [],
+      added: string[] = [];
     for (; i < lines.length && /^[-+\\]/.test(lines[i]!); i++) {
       if (lines[i]!.startsWith("-")) removed.push(lines[i]!);
       else if (lines[i]!.startsWith("+")) added.push(lines[i]!);
@@ -99,8 +135,16 @@ export function pickLines(diff: string, from?: number, to?: number): { lines: st
     // A pure removal sits just before line `at`, so it's next to a range that ends there or starts there.
     const touches = added.length ? from <= at + added.length - 1 && to >= at : from <= at && at <= to + 1;
     if (touches) {
-      removed.forEach((l, n) => { out.push(l); numbers.push(old + n); });
-      added.forEach((l, n) => { if (at + n >= from && at + n <= to) { out.push(l); numbers.push(at + n); } });
+      removed.forEach((l, n) => {
+        out.push(l);
+        numbers.push(old + n);
+      });
+      added.forEach((l, n) => {
+        if (at + n >= from && at + n <= to) {
+          out.push(l);
+          numbers.push(at + n);
+        }
+      });
       changed = true;
     }
     old += removed.length;
@@ -111,7 +155,11 @@ export function pickLines(diff: string, from?: number, to?: number): { lines: st
 
 /** git diff as Orbit reads it, whatever the user's diff settings are. */
 async function gitDiff(cwd: string, args: string[]): Promise<Buffer | undefined> {
-  const r = await $`git -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --no-color --no-renames --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ ${args}`.cwd(cwd).quiet().nothrow();
+  const r =
+    await $`git -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --no-color --no-renames --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ ${args}`
+      .cwd(cwd)
+      .quiet()
+      .nothrow();
   return r.exitCode === 0 ? r.stdout : undefined;
 }
 
@@ -122,11 +170,15 @@ async function gitDiff(cwd: string, args: string[]): Promise<Buffer | undefined>
 export async function changeOf(cwd: string, from: string, to: string): Promise<string | undefined> {
   const out = await gitDiff(cwd, ["-U3", "--full-index", `${from}...${to}`]);
   if (out === undefined) return undefined;
-  const same = out.toString("latin1").split(/^(?=diff --git )/m).map((file) => {
-    // A binary file's blob ids are all that says what's in it.
-    const kept = /^Binary files /m.test(file) ? file : file.replace(/^index .*\n/m, "");
-    return kept.replace(/^@@ .*$/gm, "@@");
-  }).join("");
+  const same = out
+    .toString("latin1")
+    .split(/^(?=diff --git )/m)
+    .map((file) => {
+      // A binary file's blob ids are all that says what's in it.
+      const kept = /^Binary files /m.test(file) ? file : file.replace(/^index .*\n/m, "");
+      return kept.replace(/^@@ .*$/gm, "@@");
+    })
+    .join("");
   return new Bun.CryptoHasher("sha256").update(same, "latin1").digest("hex");
 }
 
@@ -149,7 +201,11 @@ export async function buildWalkthrough(store: TaskStore, task: Task): Promise<vo
       const path = at?.path.replace(wt + "/", "").replace(/^\.\//, "");
       if (!at || !path || !files.has(path)) return undefined;
       // The numbers are from the file as handed in. A later commit, such as one a rebase replays, moves them.
-      if ((await $`git diff --quiet ${waiting.tree} HEAD -- ${`:(literal)${path}`}`.cwd(wt).quiet().nothrow()).exitCode !== 0) return undefined;
+      if (
+        (await $`git diff --quiet ${waiting.tree} HEAD -- ${`:(literal)${path}`}`.cwd(wt).quiet().nothrow())
+          .exitCode !== 0
+      )
+        return undefined;
       const diff = await gitDiff(wt, ["-U1000000", `${base}...HEAD`, "--", `:(literal)${path}`]);
       const picked = diff && pickLines(diff.toString(), at.from, at.to);
       return picked?.lines.length ? { path, ...picked } : undefined;
@@ -175,7 +231,11 @@ export async function buildWalkthrough(store: TaskStore, task: Task): Promise<vo
  * The saved steps, if the PR's change at its head on GitHub is still the one they were made from. head is asked only
  * when there are steps. Undefined when the change differs or Orbit can't tell. It never throws.
  */
-export async function currentWalkthrough(store: TaskStore, task: Task, head: () => Promise<string | undefined>): Promise<WalkthroughStep[] | undefined> {
+export async function currentWalkthrough(
+  store: TaskStore,
+  task: Task,
+  head: () => Promise<string | undefined>,
+): Promise<WalkthroughStep[] | undefined> {
   try {
     // A worker's turn in a rebase hands in too, and the rebase commits it.
     await buildWalkthrough(store, task);
@@ -185,7 +245,8 @@ export async function currentWalkthrough(store: TaskStore, task: Task, head: () 
     const sha = await head();
     if (!sha) return undefined;
     // Someone else's commits, such as GitHub's Update branch, may not be here yet. origin/<branch> is left as it was.
-    if ((await $`git cat-file -e ${sha + "^{commit}"}`.cwd(wt).quiet().nothrow()).exitCode !== 0) await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
+    if ((await $`git cat-file -e ${sha + "^{commit}"}`.cwd(wt).quiet().nothrow()).exitCode !== 0)
+      await $`git fetch -q --refmap= origin ${branch}`.cwd(wt).quiet().nothrow();
     const base = task.prBase ?? (await git.defaultBranch(wt));
     await git.fetchBranch(wt, base);
     // Against the PR's base as it is now, and against the commit the task started from, which a stacked PR needs.

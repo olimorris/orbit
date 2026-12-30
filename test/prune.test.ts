@@ -28,10 +28,22 @@ async function repoWith(tasks: (Partial<Task> & { id: string; age?: number })[])
 }
 
 test("prune plans only old done and dropped tasks, with their worktree and branch", async () => {
-  const { repo, store } = await repoWith([{ id: "T2", status: "dropped" }, { id: "T3", status: "working" }, { id: "T4", age: 1 }]);
+  const { repo, store } = await repoWith([
+    { id: "T2", status: "dropped" },
+    { id: "T3", status: "working" },
+    { id: "T4", age: 1 },
+  ]);
   const wt = join(repo, ".orbit/state/worktrees/T1");
   await $`git worktree add -q -b orbit/t1-a ${wt}`.cwd(repo).quiet();
-  await store.save({ id: "T1", title: "Title T1", stage: "build", status: "done", owned: [], branch: "orbit/t1-a", worktree: wt } as Task);
+  await store.save({
+    id: "T1",
+    title: "Title T1",
+    stage: "build",
+    status: "done",
+    owned: [],
+    branch: "orbit/t1-a",
+    worktree: wt,
+  } as Task);
   age(repo, "T1", OLD);
   const plan = await prunePlan(repo, 30);
   expect(plan.tasks.map((t) => t.id).sort()).toEqual(["T1", "T2"]);
@@ -48,7 +60,11 @@ test("prune plans only old done and dropped tasks, with their worktree and branc
 });
 
 test("a task an unfinished task builds on is not pruned", async () => {
-  const { repo } = await repoWith([{ id: "T1" }, { id: "T2", status: "queued", after: ["T1"], age: 1 }, { id: "T3", status: "dropped" }]);
+  const { repo } = await repoWith([
+    { id: "T1" },
+    { id: "T2", status: "queued", after: ["T1"], age: 1 },
+    { id: "T3", status: "dropped" },
+  ]);
   expect((await prunePlan(repo, 30)).tasks.map((t) => t.id)).toEqual(["T3"]);
   expect(await autoPrune(repo, 30)).toBe(1);
   expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(true);
@@ -68,7 +84,15 @@ test("prune of a merged task whose branch is already gone removes the task and w
   const wt = join(repo, ".orbit/state/worktrees/T1");
   // What a merge leaves: the branch deleted, so the task names one that no longer exists.
   await $`git worktree add -q --detach ${wt}`.cwd(repo).quiet();
-  await store.save({ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [], branch: "orbit/t1-a", worktree: wt } as Task);
+  await store.save({
+    id: "T1",
+    title: "Title T1",
+    stage: "merge",
+    status: "done",
+    owned: [],
+    branch: "orbit/t1-a",
+    worktree: wt,
+  } as Task);
   age(repo, "T1", OLD);
   const plan = await prunePlan(repo, 30);
   expect(plan.branches).toEqual([]);
@@ -96,7 +120,10 @@ test("pruneTasksAfterDays reads the personal config: default 30, 0 is off, junk 
   const home = (v: unknown) => {
     const h = tempDir("orbit-home-");
     mkdirSync(join(h, ".config/orbit"), { recursive: true });
-    writeFileSync(join(h, ".config/orbit/config.json"), JSON.stringify(v === undefined ? {} : { pruneTasksAfterDays: v }));
+    writeFileSync(
+      join(h, ".config/orbit/config.json"),
+      JSON.stringify(v === undefined ? {} : { pruneTasksAfterDays: v }),
+    );
     return h;
   };
   expect(pruneTasksAfterDays(home(undefined))).toBe(30);
@@ -126,7 +153,9 @@ test("orbit prune --days sets the age", async () => {
   const { repo } = await repoWith([{ id: "T1", age: 10 }]);
   // An empty HOME, so your own pruneTasksAfterDays can't change the default this checks.
   const env = { ...process.env, HOME: tempDir("orbit-home-") };
-  expect((await $`bun ${cli} prune --yes`.cwd(repo).env(env).quiet().nothrow()).stdout.toString()).toContain("Nothing to prune");
+  expect((await $`bun ${cli} prune --yes`.cwd(repo).env(env).quiet().nothrow()).stdout.toString()).toContain(
+    "Nothing to prune",
+  );
   await $`bun ${cli} prune --days 5 --yes`.cwd(repo).quiet();
   expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(false);
 });
@@ -140,5 +169,7 @@ test("orbit prune refuses while Orbit runs in the repo", async () => {
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).toContain(`Orbit is running in this repo (pid ${other.pid})`);
     expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(true);
-  } finally { other.kill(); }
+  } finally {
+    other.kill();
+  }
 });

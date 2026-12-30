@@ -2,7 +2,16 @@
 import { expect, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
-import { fitText, foldSpans, pathCut, shellTarget, shortenPaths, splitTool, toolLine, toolText } from "../src/tui/tools.ts";
+import {
+  fitText,
+  foldSpans,
+  pathCut,
+  shellTarget,
+  shortenPaths,
+  splitTool,
+  toolLine,
+  toolText,
+} from "../src/tui/tools.ts";
 import { holdToolTick, toolTickRunning, ActivityLine } from "../src/tui/lines.tsx";
 import { markLinks } from "../src/tui/tools.ts";
 import { createSignal } from "solid-js";
@@ -23,7 +32,10 @@ test("a long multiline tool title in the chat is one line ending with …", asyn
   t.model.toggleTools();
   t.model.tool("long1", "Run cat <<EOF\nbody line\n\n  " + "x".repeat(200), "completed");
   await settle(t);
-  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("cat <<EOF"));
+  const rows = t
+    .captureCharFrame()
+    .split("\n")
+    .filter((l) => l.includes("cat <<EOF"));
   expect(rows).toHaveLength(1);
   // The heredoc shows its first line and how many follow.
   expect(rows[0]).toMatch(/\d\d:\d\d ✓ cat <<EOF ⏎ \+3 lines\s*$/);
@@ -31,7 +43,10 @@ test("a long multiline tool title in the chat is one line ending with …", asyn
   // A command with no heredoc is cut in the middle, and keeps its end.
   t.model.tool("long2", "Run cd /tmp/work && bun test " + "x".repeat(200), "failed");
   await settle(t);
-  const cut = t.captureCharFrame().split("\n").find((l) => l.includes("bun test"))!;
+  const cut = t
+    .captureCharFrame()
+    .split("\n")
+    .find((l) => l.includes("bun test"))!;
   expect(cut).toMatch(/\d\d:\d\d ✗ bun test x+…x+\s*$/);
 });
 const folds = (f: string) => [...f.matchAll(/^ *│? ?(.+?) · ctrl\+t/gm)].map((x) => x[1]);
@@ -150,7 +165,8 @@ test("a path is cut in the middle: as many leading folders as fit, then …, the
   expect(pathCut("src/a/very-long-file-name.ts", 14)).toBe("…-file-name.ts");
   // An absolute path keeps its first folder.
   expect(pathCut("/Users/oli/work/orbit/src/app.tsx", 24)).toBe("/Users/oli/…/app.tsx");
-  for (const n of [8, 14, 20, 30]) expect(Bun.stringWidth(pathCut("src/tui/deeply/nested/file3.ts", n))).toBeLessThanOrEqual(n);
+  for (const n of [8, 14, 20, 30])
+    expect(Bun.stringWidth(pathCut("src/tui/deeply/nested/file3.ts", n))).toBeLessThanOrEqual(n);
 });
 
 test("a tool call is a verb and a target, and a shell target is one line", () => {
@@ -159,7 +175,10 @@ test("a tool call is a verb and a target, and a shell target is one line", () =>
   expect(shellTarget("cd /work/tree && bun   test\n  --bail")).toEqual({ text: "bun test --bail", more: 0 });
   expect(shellTarget("cd '/my dir' && ls")).toEqual({ text: "ls", more: 0 });
   expect(shellTarget("cat <<EOF > a.md\nline\n\nend\nEOF")).toEqual({ text: "cat <<EOF > a.md", more: 4 });
-  expect(shellTarget("cd x && cat > p.ts <<'EOF'\nbody\nEOF\nbun p.ts")).toEqual({ text: "cat > p.ts <<'EOF'", more: 3 });
+  expect(shellTarget("cd x && cat > p.ts <<'EOF'\nbody\nEOF\nbun p.ts")).toEqual({
+    text: "cat > p.ts <<'EOF'",
+    more: 3,
+  });
 });
 
 const WT = "/Users/me/repo/.orbit/state/worktrees/T7";
@@ -172,7 +191,9 @@ test("a tool call's text drops the cd, and its paths are relative to the worktre
   expect(toolText(`Run ls ${WT}`, o)).toBe("ls .");
   expect(toolText("Read /Users/me/notes/a.md", o)).toBe("Read ~/notes/a.md");
   // Another task's worktree is just a path under home.
-  expect(shortenPaths("Read /Users/me/repo/.orbit/state/worktrees/T70/a.ts", o)).toBe("Read ~/repo/.orbit/state/worktrees/T70/a.ts");
+  expect(shortenPaths("Read /Users/me/repo/.orbit/state/worktrees/T70/a.ts", o)).toBe(
+    "Read ~/repo/.orbit/state/worktrees/T70/a.ts",
+  );
   expect(toolText("Run cat <<EOF\na\nb", o)).toBe("cat <<EOF ⏎ +2 lines");
 });
 
@@ -202,13 +223,27 @@ test("a tool line is time, status, tool, with no right-aligned result", () => {
 
 test("the fold line is a running call, a count, or the failed latest call, then the hint", () => {
   const text = (t: ReturnType<typeof foldSpans>) => t.map((s) => s.text).join("");
-  const done = [{ title: "Read a.ts", status: "completed" }, { title: "Run bun test test/prune.test.ts", status: "completed" }];
+  const done = [
+    { title: "Read a.ts", status: "completed" },
+    { title: "Run bun test test/prune.test.ts", status: "completed" },
+  ];
   expect(text(foldSpans(done, 80))).toBe("✓ 2 tool calls · ctrl+t");
   expect(foldSpans(done, 80)[0]).toEqual({ text: "✓", tone: "ok" });
-  expect(foldSpans(done, 80).slice(1).every((s) => !s.tone)).toBe(true);
+  expect(
+    foldSpans(done, 80)
+      .slice(1)
+      .every((s) => !s.tone),
+  ).toBe(true);
   expect(text(foldSpans(done.slice(1), 80))).toBe("✓ 1 tool call · ctrl+t");
   // Every call counts, not only the ones ctrl+t lists.
-  expect(text(foldSpans(Array.from({ length: 40 }, () => done[0]!), 80))).toBe("✓ 40 tool calls · ctrl+t");
+  expect(
+    text(
+      foldSpans(
+        Array.from({ length: 40 }, () => done[0]!),
+        80,
+      ),
+    ),
+  ).toBe("✓ 40 tool calls · ctrl+t");
   const bad = foldSpans([...done, { title: "Run bun test", status: "failed" }], 80);
   expect(text(bad)).toBe("✗ bun test · ctrl+t");
   expect(bad[0]).toEqual({ text: "✗", tone: "fail" });
@@ -216,10 +251,25 @@ test("the fold line is a running call, a count, or the failed latest call, then 
   expect(text(running)).toBe("⠹ bun test · ctrl+t");
   expect(running.every((s) => !s.tone)).toBe(true);
   // The latest running call shows, though later calls have finished or failed.
-  const side = [{ title: "Run a", status: "in_progress" }, { title: "Run b", status: "pending" }, { title: "Run c", status: "completed" }, { title: "Run d", status: "failed" }];
+  const side = [
+    { title: "Run a", status: "in_progress" },
+    { title: "Run b", status: "pending" },
+    { title: "Run c", status: "completed" },
+    { title: "Run d", status: "failed" },
+  ];
   expect(text(foldSpans(side, 80))).toBe("⠋ b · ctrl+t");
   // An earlier failure followed by a completed call shows the count.
-  expect(text(foldSpans([{ title: "Run a", status: "failed" }, { title: "Run c", status: "completed" }], 80))).toBe("✓ 2 tool calls · ctrl+t");
+  expect(
+    text(
+      foldSpans(
+        [
+          { title: "Run a", status: "failed" },
+          { title: "Run c", status: "completed" },
+        ],
+        80,
+      ),
+    ),
+  ).toBe("✓ 2 tool calls · ctrl+t");
 });
 
 test("the fold line never passes its width, and keeps ' · ctrl+t' whole wherever it fits", () => {
@@ -242,7 +292,11 @@ test("a leading cd goes from a call with or without Run in its title", () => {
       const title = `${run}cd /some/dir${sep} grep -rn x src`;
       expect(toolText(title)).toBe("grep -rn x src");
       expect(toolLine({ title }, 60).text).toBe("grep -rn x src");
-      expect(foldSpans([{ title, status: "failed" }], 60).map((s) => s.text).join("")).toBe("✗ grep -rn x src · ctrl+t");
+      expect(
+        foldSpans([{ title, status: "failed" }], 60)
+          .map((s) => s.text)
+          .join(""),
+      ).toBe("✗ grep -rn x src · ctrl+t");
     }
   }
   // Only a leading cd goes.
@@ -252,16 +306,28 @@ test("a leading cd goes from a call with or without Run in its title", () => {
 test("the chat and a thread draw the same fold line for the same calls", async () => {
   const model = createModel({ quiet: false });
   model.setTasks([{ id: "T7", title: "Title T7", stage: "build", status: "working", owned: [] }]);
-  const calls: [string, string, string][] = [["a", "Read a.ts", "completed"], ["b", "cd /some/dir; grep -rn x src", "in_progress"]];
+  const calls: [string, string, string][] = [
+    ["a", "Read a.ts", "completed"],
+    ["b", "cd /some/dir; grep -rn x src", "in_progress"],
+  ];
   model.setBusy(true);
   for (const [id, title, status] of calls) {
     model.tool(id, title, status);
     model.feed("T7", { kind: "tool", id, title, status });
   }
   model.setBusy(false);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 30,
+  });
   try {
-    const fold = async () => { await settle(t); return t.captureCharFrame().split("\n").find((l) => l.includes("· ctrl+t"))!; };
+    const fold = async () => {
+      await settle(t);
+      return t
+        .captureCharFrame()
+        .split("\n")
+        .find((l) => l.includes("· ctrl+t"))!;
+    };
     const both = async (want: RegExp) => {
       model.openTab("chat");
       expect(await fold()).toMatch(want);
@@ -270,31 +336,49 @@ test("the chat and a thread draw the same fold line for the same calls", async (
     };
     await both(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] grep -rn x src · ctrl\+t/);
     expect(toolTickRunning()).toBe(true);
-    const done = (status: string) => { model.tool("b", "", status); model.feed("T7", { kind: "tool", id: "b", title: "", status }); };
+    const done = (status: string) => {
+      model.tool("b", "", status);
+      model.feed("T7", { kind: "tool", id: "b", title: "", status });
+    };
     done("failed");
     await both(/✗ grep -rn x src · ctrl\+t/);
     expect(toolTickRunning()).toBe(false);
     done("completed");
     await both(/✓ 2 tool calls · ctrl\+t/);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("the fold line's spinner turns on the shared timer, which stops with the last running call", async () => {
   const [status, setStatus] = createSignal("in_progress");
-  const t = await testRender(() => <ActivityLine item={{ kind: "fold", tools: [{ title: "Run bun run typecheck", status: status() }] }} width={60} />, { width: 60, height: 3 });
+  const t = await testRender(
+    () => (
+      <ActivityLine item={{ kind: "fold", tools: [{ title: "Run bun run typecheck", status: status() }] }} width={60} />
+    ),
+    { width: 60, height: 3 },
+  );
   try {
-    const mark = async () => { await t.renderOnce(); return t.captureCharFrame().trimStart()[0]!; };
+    const mark = async () => {
+      await t.renderOnce();
+      return t.captureCharFrame().trimStart()[0]!;
+    };
     await settle(t);
     const first = await mark();
     expect("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏").toContain(first);
     let next = first;
-    for (let i = 0; i < 40 && next === first; i++) { await Bun.sleep(20); next = await mark(); }
+    for (let i = 0; i < 40 && next === first; i++) {
+      await Bun.sleep(20);
+      next = await mark();
+    }
     expect(next).not.toBe(first);
     setStatus("completed");
     await settle(t);
     expect(toolTickRunning()).toBe(false);
     expect(t.captureCharFrame()).toContain("✓ 1 tool call · ctrl+t");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("markLinks puts ↗ before a link's text and leaves code, images and marked links alone", () => {
@@ -308,11 +392,18 @@ test("markLinks puts ↗ before a link's text and leaves code, images and marked
 test("a Markdown link shows ↗ in the chat and in a thread, and inline code is unchanged", async () => {
   const model = createModel({ quiet: false });
   model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: [] }]);
-  model.addThread("T1", { kind: "say", from: "orchestrator", text: "Thread link [thread docs](https://x.y/t) and `[code](c)`." });
+  model.addThread("T1", {
+    kind: "say",
+    from: "orchestrator",
+    text: "Thread link [thread docs](https://x.y/t) and `[code](c)`.",
+  });
   model.setBusy(true);
   model.stream("Chat link [chat docs](https://x.y/c) and `[code](c)`.");
   model.setBusy(false);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 30,
+  });
   try {
     await settle(t);
     const chat = t.captureCharFrame();
@@ -324,7 +415,9 @@ test("a Markdown link shows ↗ in the chat and in a thread, and inline code is 
     const thread = t.captureCharFrame();
     expect(thread).toContain("↗ thread docs");
     expect(thread).toContain("[code](c)");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("foldSpans keeps ' · ctrl+t' whole when the room before it is under 4 columns", () => {
@@ -346,19 +439,37 @@ test("foldSpans keeps ' · ctrl+t' whole when the room before it is under 4 colu
 
 test("no tool-line timer runs for a finished row, and one timer serves every running row", async () => {
   expect(toolTickRunning()).toBe(false);
-  const [a, setA] = createSignal<{ kind: "tool"; id: string; title: string; status: string; at: number }>({ kind: "tool", id: "a", title: "Run ls", status: "in_progress", at: 1 });
+  const [a, setA] = createSignal<{ kind: "tool"; id: string; title: string; status: string; at: number }>({
+    kind: "tool",
+    id: "a",
+    title: "Run ls",
+    status: "in_progress",
+    at: 1,
+  });
   const done = { kind: "tool", id: "b", title: "Run pwd", status: "completed", at: 2 } as const;
-  const t = await testRender(() => <box flexDirection="column"><ActivityLine item={a() as never} width={40} /><ActivityLine item={a() as never} width={40} /><ActivityLine item={done as never} width={40} /></box>, { width: 40, height: 5 });
+  const t = await testRender(
+    () => (
+      <box flexDirection="column">
+        <ActivityLine item={a() as never} width={40} />
+        <ActivityLine item={a() as never} width={40} />
+        <ActivityLine item={done as never} width={40} />
+      </box>
+    ),
+    { width: 40, height: 5 },
+  );
   try {
     await settle(t);
     expect(toolTickRunning()).toBe(true);
     setA({ ...a(), status: "completed" });
     await settle(t);
     expect(toolTickRunning()).toBe(false);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
   expect(toolTickRunning()).toBe(false);
   const stop = holdToolTick();
   expect(toolTickRunning()).toBe(true);
-  stop(); stop();
+  stop();
+  stop();
   expect(toolTickRunning()).toBe(false);
 });

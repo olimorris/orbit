@@ -44,7 +44,13 @@ export class CheckRuns {
    * build: what the task's checks may write, for the sandbox.
    * set: registers a run as one set of checks, so a reload after a config change waits for the whole of it.
    */
-  constructor(private minutes?: number, private stop?: AbortSignal, private onWait?: (task: string, what: Short | undefined) => Promise<void>, private build?: (task: string) => Promise<git.CheckBuild | undefined>, private set?: (task: string) => CheckSet) {}
+  constructor(
+    private minutes?: number,
+    private stop?: AbortSignal,
+    private onWait?: (task: string, what: Short | undefined) => Promise<void>,
+    private build?: (task: string) => Promise<git.CheckBuild | undefined>,
+    private set?: (task: string) => CheckSet,
+  ) {}
 
   /**
    * Waits up to `wait` ms for the task's run in flight, starting one if there's none. Returns its results, or undefined
@@ -91,7 +97,9 @@ export class CheckRuns {
   }
 
   /** A new worker session starts, so it never reports the last one's calls. */
-  forgetCalls(task: string) { this.calls.delete(task); }
+  forgetCalls(task: string) {
+    this.calls.delete(task);
+  }
 
   /**
    * Whether the worktree's files changed between runs since the last call that got results, however they changed. It
@@ -109,7 +117,10 @@ export class CheckRuns {
    * flight first, so two never run in one worktree. A run a reload stopped is thrown on as Paused.
    */
   async passed(task: string, worktree: string): Promise<{ tree: string; ran: CheckResult[] } | undefined> {
-    const got = await this.latest.get(task)?.done.catch((e) => { if (e instanceof Paused) throw e; return undefined; });
+    const got = await this.latest.get(task)?.done.catch((e) => {
+      if (e instanceof Paused) throw e;
+      return undefined;
+    });
     if (!got || !got.ran.every((r) => r.ok)) return undefined;
     return got.tree === (await git.worktreeTree(worktree)) ? got : undefined;
   }
@@ -121,7 +132,9 @@ export class CheckRuns {
 
   /** Each task's latest run that the next Orbit has a use for: it passed, so a hand-in can reuse it, or its result is still owed to a call. */
   toHandOn(): [task: string, run: HandedOn][] {
-    return [...this.latest].flatMap(([task, { result, owed }]) => (result && (owed || result.ran.every((r) => r.ok)) ? [[task, { ...result, owed }] as [string, HandedOn]] : []));
+    return [...this.latest].flatMap(([task, { result, owed }]) =>
+      result && (owed || result.ran.every((r) => r.ok)) ? [[task, { ...result, owed }] as [string, HandedOn]] : [],
+    );
   }
 
   /** Puts back a run the last Orbit handed on. The next run_checks call gets its result if it's owed, and starts a new run if not. */
@@ -151,9 +164,25 @@ export class CheckRuns {
       this.files.set(task, { tree, changed: !!was && (was.changed || was.tree !== tree) });
       const build = await this.build?.(task);
       const ran: CheckResult[] = [];
-      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what), build, set)) });
+      for (const cmd of commands)
+        ran.push({
+          cmd,
+          ...(await git.runCheck(
+            worktree,
+            cmd,
+            task,
+            this.minutes,
+            this.stop,
+            async (what) => this.onWait?.(task, what),
+            build,
+            set,
+          )),
+        });
       return (run.result = { tree, ran });
-    })().finally(() => { run.settled = true; set?.end(); });
+    })().finally(() => {
+      run.settled = true;
+      set?.end();
+    });
     // A call that stopped waiting leaves nobody to hear a failure.
     run.done.catch(() => {});
     return run;

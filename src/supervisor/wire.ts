@@ -32,7 +32,14 @@ export type ClientMessage =
   /** The client picks the session's ID, so it can route events that arrive before the ok. */
   | (Request & { kind: "session.start"; session: string; options: Omit<SessionOptions, "onEvent">; meta: SessionMeta })
   | (Request & { kind: "session.meta"; session: string; meta: SessionMeta })
-  | (Request & { kind: "session.prompt"; session: string; turn: string; text: string; images?: Image[]; command?: boolean })
+  | (Request & {
+      kind: "session.prompt";
+      session: string;
+      turn: string;
+      text: string;
+      images?: Image[];
+      command?: boolean;
+    })
   | (Request & { kind: "session.cancel"; session: string })
   /** Sets the session's model or effort through its config option, so its conversation stays. The ok carries the options as they stand. */
   | (Request & { kind: "session.config"; session: string; what: "model" | "effort"; value: string })
@@ -72,7 +79,15 @@ export type SupervisorMessage =
   /** Why this client can't connect. */
   | { kind: "refused"; reason: string }
   /** images answers session.start: whether the agent takes images in a prompt. */
-  | { kind: "ok"; req: number; images?: boolean; options?: OfferedOption[]; sessionId?: string; resumed?: boolean; resumeFailed?: string }
+  | {
+      kind: "ok";
+      req: number;
+      images?: boolean;
+      options?: OfferedOption[];
+      sessionId?: string;
+      resumed?: boolean;
+      resumeFailed?: string;
+    }
   /** guard: the session was refused because its guard check failed. A supervisor from before this field never sends it. */
   | { kind: "failed"; req: number; error: string; guard?: true }
   /** No turn: the agent said it between turns, such as its commands at the start. */

@@ -29,7 +29,8 @@ const BLOCKED = "report_blocked";
 /** What a helper can call, besides the knowledge tools. */
 export const HELPER_TOOLS: Record<typeof SUBMIT | typeof BLOCKED, StageToolDef> = {
   [SUBMIT]: {
-    description: "Hand in what you found. Call it once, when you've finished. Orbit saves the findings to a file and gives the orchestrator the summary.",
+    description:
+      "Hand in what you found. Call it once, when you've finished. Orbit saves the findings to a file and gives the orchestrator the summary.",
     properties: {
       summary: { type: "string", description: `What matters most, in plain words. At most ${SUMMARY_MAX} characters.` },
       findings: { type: "string", description: "Everything you found, in markdown, with file:line where it helps." },
@@ -38,7 +39,9 @@ export const HELPER_TOOLS: Record<typeof SUBMIT | typeof BLOCKED, StageToolDef> 
   },
   [BLOCKED]: {
     description: "Say you can't do what the brief asks. You stop here, and the orchestrator hears your reason.",
-    properties: { reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" } },
+    properties: {
+      reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" },
+    },
     required: ["reason"],
   },
 };
@@ -126,29 +129,47 @@ export class Helpers {
   constructor(private deps: HelperDeps) {}
 
   /** The helpers still running, oldest first. */
-  get running(): RunningHelper[] { return [...this.live.values()].map(({ record: { id, title, at }, step }) => ({ id, title, at, ...(step ? { step } : {}) })); }
+  get running(): RunningHelper[] {
+    return [...this.live.values()].map(({ record: { id, title, at }, step }) => ({
+      id,
+      title,
+      at,
+      ...(step ? { step } : {}),
+    }));
+  }
 
   /**
    * The orchestrator's start_helper tool. It returns once the helper is on record, before its session has started.
    * Throws with why when none may start.
    */
   async start(input: { title: string; brief: string; skills?: string[] }): Promise<string> {
-    const title = oneLine(input.title), brief = input.brief.trim();
+    const title = oneLine(input.title),
+      brief = input.brief.trim();
     if (!title || !brief) throw new Error("title and brief can't be empty. No helper started.");
     const { agent } = this.deps.agent;
     this.mayStart();
     const guard = guardRefusal(agent, "helper");
-    if (guard) throw new Error(`${guard} No helper started. The user can pick another agent under helper in .orbit/config.json.`);
+    if (guard)
+      throw new Error(
+        `${guard} No helper started. The user can pick another agent under helper in .orbit/config.json.`,
+      );
     const skills = this.skills(input.skills ?? [], agent);
     const { tokens, budget } = await this.deps.usage();
-    if (budget !== undefined && tokens >= budget) throw new Error(`The run's token budget is spent (${tokens} of ${budget}), so no helper started. The user can raise budget.totalTokens in .orbit/config.json, or run orbit budget reset.`);
+    if (budget !== undefined && tokens >= budget)
+      throw new Error(
+        `The run's token budget is spent (${tokens} of ${budget}), so no helper started. The user can raise budget.totalTokens in .orbit/config.json, or run orbit budget reset.`,
+      );
     // The budget took a moment to read.
     this.mayStart();
     const at = Date.now();
     const helper: Helper = {
       record: { id: this.newId(title, at), title, agent, at, attempt: 0, prompt: `# ${title}\n\n${brief}` },
       token: Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join(""),
-      waiting: false, metered: false, over: false, parked: false, calls: new Set(),
+      waiting: false,
+      metered: false,
+      over: false,
+      parked: false,
+      calls: new Set(),
     };
     this.save(helper.record);
     this.add(helper);
@@ -165,7 +186,9 @@ export class Helpers {
     const helper = [...this.live.values()].find((h) => h.record.id === id.trim());
     if (!helper) {
       const running = this.running.map((h) => `${h.id} ("${h.title}")`).join(", ");
-      throw new Error(`No running helper has the ID "${id}", so nothing was stopped. ${running ? `Running: ${running}.` : "No helper is running."}`);
+      throw new Error(
+        `No running helper has the ID "${id}", so nothing was stopped. ${running ? `Running: ${running}.` : "No helper is running."}`,
+      );
     }
     helper.record.told = true;
     this.finish(helper, { how: "stopped", reason: "the orchestrator stopped it" });
@@ -174,8 +197,12 @@ export class Helpers {
 
   private mayStart() {
     const halted = haltRefusal(this.deps.repo);
-    if (halted) throw new Error(`Orbit has been halted ${halted}, so no helper started. The user runs orbit halt --lift to carry on.`);
-    if (this.deps.reload.draining || this.deps.reload.closing) throw new Error("Orbit is reloading or restarting, so no helper started. Start it again once Orbit is back.");
+    if (halted)
+      throw new Error(
+        `Orbit has been halted ${halted}, so no helper started. The user runs orbit halt --lift to carry on.`,
+      );
+    if (this.deps.reload.draining || this.deps.reload.closing)
+      throw new Error("Orbit is reloading or restarting, so no helper started. Start it again once Orbit is back.");
   }
 
   /** The names, checked by create_task's rules (ADR 0043). */
@@ -184,20 +211,30 @@ export class Helpers {
     const folders = skillFolders(this.deps.repo);
     for (const name of names) {
       const why = skillProblem(name, [agent], folders);
-      if (why) throw new Error(`The skill "${name}" can't be given to a helper: ${why}. No helper started. Check the name, ask the user to put the skill in ${folders.join(" or ")}, or start the helper without it.`);
+      if (why)
+        throw new Error(
+          `The skill "${name}" can't be given to a helper: ${why}. No helper started. Check the name, ask the user to put the skill in ${folders.join(" or ")}, or start the helper without it.`,
+        );
     }
     return names;
   }
 
   private newId(title: string, at: number): string {
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-|-$/g, "") || "helper";
+    const slug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 40)
+        .replace(/^-|-$/g, "") || "helper";
     const base = `${new Date(at).toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-")}-${slug}`;
     let id = base;
     for (let n = 2; existsSync(this.file(id, "json")); n++) id = `${base}-${n}`;
     return id;
   }
 
-  private file(id: string, type: "json" | "md") { return join(this.deps.repo, helpersDir, `${id}.${type}`); }
+  private file(id: string, type: "json" | "md") {
+    return join(this.deps.repo, helpersDir, `${id}.${type}`);
+  }
 
   /** Written whole and at once, so a quit straight after loses nothing. */
   private write(file: string, text: string) {
@@ -205,15 +242,26 @@ export class Helpers {
     writeFileSync(file + ".tmp", text);
     renameSync(file + ".tmp", file);
   }
-  private save(record: HelperRecord) { this.write(this.file(record.id, "json"), JSON.stringify(record, null, 2) + "\n"); }
+  private save(record: HelperRecord) {
+    this.write(this.file(record.id, "json"), JSON.stringify(record, null, 2) + "\n");
+  }
 
   private records(): HelperRecord[] {
     let names: string[] = [];
-    try { names = readdirSync(join(this.deps.repo, helpersDir)).filter((n) => n.endsWith(".json")).sort(); }
-    catch (e) { if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_helpers", e); }
+    try {
+      names = readdirSync(join(this.deps.repo, helpersDir))
+        .filter((n) => n.endsWith(".json"))
+        .sort();
+    } catch (e) {
+      if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_helpers", e);
+    }
     return names.flatMap((name) => {
-      try { return [JSON.parse(readFileSync(join(this.deps.repo, helpersDir, name), "utf8")) as HelperRecord]; }
-      catch (e) { logError("engine", "read_helper", e); return []; }
+      try {
+        return [JSON.parse(readFileSync(join(this.deps.repo, helpersDir, name), "utf8")) as HelperRecord];
+      } catch (e) {
+        logError("engine", "read_helper", e);
+        return [];
+      }
     });
   }
 
@@ -233,10 +281,17 @@ export class Helpers {
       const { agent, model, effort } = this.deps.agent;
       const meta: SessionMeta = { role: "helper", label: record.title, helper: { id: record.id, token } };
       const options: StageSessionOptions = {
-        cwd: this.deps.repo, agent, model, effort, role: "helper",
+        cwd: this.deps.repo,
+        agent,
+        model,
+        effort,
+        role: "helper",
         instructions: [this.deps.prompt, skills.length ? skillsLine(skills) : ""].filter(Boolean).join("\n\n"),
         // The orchestrator's guard. The default one lets Bash write in the working folder, which is the user's checkout.
-        access: "read-only", owned: [], guardRole: "orchestrator", headless: true,
+        access: "read-only",
+        owned: [],
+        guardRole: "orchestrator",
+        headless: true,
         // An agent that can't limit skills won't start with a list, so it's only told the names.
         skills: filtersSkills(agent) ? skills : [],
         mcp: [{ name: "orbit", url: base + pathFor(token) }, ...serversFor(this.deps.servers, "helper")],
@@ -251,7 +306,9 @@ export class Helpers {
     } catch (e) {
       logError("acp", "start_helper", e);
       this.finish(helper, { how: "failed", reason: `its session couldn't start: ${messageOf(e)}` });
-    } finally { end(); }
+    } finally {
+      end();
+    }
   }
 
   private onEvent(helper: Helper, e: LiveEvent) {
@@ -261,13 +318,24 @@ export class Helpers {
     // A replay of one already counted.
     if (e.seen) return;
     // The orchestrator's total has its helpers' in it, so the run budget and orbit summary both count them.
-    try { this.deps.store.addOrchestratorTokens({ input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 }); }
-    catch (err) { logError("engine", "helper_tokens", err); }
+    try {
+      this.deps.store.addOrchestratorTokens({
+        input: e.input,
+        output: e.output,
+        cacheRead: e.cacheRead,
+        cacheWrite: e.cacheWrite ?? 0,
+      });
+    } catch (err) {
+      logError("engine", "helper_tokens", err);
+    }
   }
 
   /** The first event for an ID is the call, and the rest update it. An update often has no title. */
   private onTool(helper: Helper, id: string, title: string) {
-    if (!helper.calls.has(id)) { helper.calls.add(id); helper.latest = id; }
+    if (!helper.calls.has(id)) {
+      helper.calls.add(id);
+      helper.latest = id;
+    }
     if (id !== helper.latest || !title.trim() || title === helper.step) return;
     helper.step = title;
     this.deps.changed(this.running);
@@ -285,7 +353,10 @@ export class Helpers {
         let turn = rejoined;
         if (!turn) {
           // The prompt stays on record for the next Orbit, or for a restart that's cancelled.
-          if (reload.draining) { helper.parked = true; return; }
+          if (reload.draining) {
+            helper.parked = true;
+            return;
+          }
           const text = record.prompt!;
           delete record.prompt;
           helper.waiting = true;
@@ -296,13 +367,19 @@ export class Helpers {
         const error = await this.turn(helper, turn);
         if (helper.over) return;
         helper.waiting = false;
-        if (!rejoined && !helper.metered) void this.deps.unmetered(record.agent).catch((e) => logError("engine", "helper_unmetered", e));
+        if (!rejoined && !helper.metered)
+          void this.deps.unmetered(record.agent).catch((e) => logError("engine", "helper_unmetered", e));
         rejoined = undefined;
         delete record.turnEnded;
         // A hand-in counts even when the turn then failed.
         if (record.got) return this.finish(helper, outcomeOf(record.got));
-        if (error !== undefined) return this.finish(helper, { how: "failed", reason: `its turn ended in an error: ${error}` });
-        if (record.attempt > 0) return this.finish(helper, { how: "failed", reason: `it ended its turn without calling ${SUBMIT}, even after a reminder` });
+        if (error !== undefined)
+          return this.finish(helper, { how: "failed", reason: `its turn ended in an error: ${error}` });
+        if (record.attempt > 0)
+          return this.finish(helper, {
+            how: "failed",
+            reason: `it ended its turn without calling ${SUBMIT}, even after a reminder`,
+          });
         record.attempt = 1;
         record.prompt = `You ended without calling ${SUBMIT}. Call it now.`;
         this.save(record);
@@ -318,12 +395,16 @@ export class Helpers {
   /** Waits for a turn, and returns the error it ended in. Throws when Orbit is handing over or closing. */
   private async turn(helper: Helper, turn: Promise<void>): Promise<string | undefined> {
     let error: string | undefined;
-    const ended = turn.catch((e) => { error = messageOf(e) || "unknown error"; }).then(() => {
-      // The next Orbit won't hear of a turn that ends during a handover.
-      if (!this.deps.reload.handingOver || helper.over) return;
-      helper.record.turnEnded = error === undefined ? {} : { error };
-      this.save(helper.record);
-    });
+    const ended = turn
+      .catch((e) => {
+        error = messageOf(e) || "unknown error";
+      })
+      .then(() => {
+        // The next Orbit won't hear of a turn that ends during a handover.
+        if (!this.deps.reload.handingOver || helper.over) return;
+        helper.record.turnEnded = error === undefined ? {} : { error };
+        this.save(helper.record);
+      });
     await this.deps.reload.turn(() => ended);
     return error;
   }
@@ -341,17 +422,28 @@ export class Helpers {
 
   private settle(record: HelperRecord, outcome: Outcome) {
     record.outcome = outcome;
-    try { this.save(record); } catch (e) { logError("engine", "save_helper", e); }
-    log("engine", "helper_ended", { id: record.id, title: record.title, how: outcome.how, ...("reason" in outcome ? { reason: outcome.reason } : {}) });
+    try {
+      this.save(record);
+    } catch (e) {
+      logError("engine", "save_helper", e);
+    }
+    log("engine", "helper_ended", {
+      id: record.id,
+      title: record.title,
+      how: outcome.how,
+      ...("reason" in outcome ? { reason: outcome.reason } : {}),
+    });
     if (!record.told) this.tell(record);
   }
 
   private tell({ id, title, outcome }: HelperRecord) {
     if (!outcome) return;
-    const text = outcome.how === "finished"
-      ? `The helper "${title}" finished. The user hasn't seen this, so bring them what it found. Its summary:\n${outcome.summary.replace(/^/gm, "  ")}\n  Full findings: ${helpersDir}/${id}.md. Read the file only when you need more than the summary.`
-      : outcome.how === "stopped" ? `The helper "${title}" stopped before it finished: ${outcome.reason}.`
-      : `The helper "${title}" didn't finish: ${outcome.reason.replace(/\.$/, "")}. The user hasn't been told, so tell them and say what you suggest.`;
+    const text =
+      outcome.how === "finished"
+        ? `The helper "${title}" finished. The user hasn't seen this, so bring them what it found. Its summary:\n${outcome.summary.replace(/^/gm, "  ")}\n  Full findings: ${helpersDir}/${id}.md. Read the file only when you need more than the summary.`
+        : outcome.how === "stopped"
+          ? `The helper "${title}" stopped before it finished: ${outcome.reason}.`
+          : `The helper "${title}" didn't finish: ${outcome.reason.replace(/\.$/, "")}. The user hasn't been told, so tell them and say what you suggest.`;
     this.deps.news({ text, helper: id, wake: outcome.how !== "stopped" });
   }
 
@@ -360,7 +452,9 @@ export class Helpers {
     try {
       const record = JSON.parse(readFileSync(this.file(id, "json"), "utf8")) as HelperRecord;
       this.save({ ...record, told: true });
-    } catch (e) { logError("engine", "helper_told", e); }
+    } catch (e) {
+      logError("engine", "helper_told", e);
+    }
   }
 
   /**
@@ -389,7 +483,15 @@ export class Helpers {
 
   private rejoin(record: HelperRecord, { meta, attach }: LiveSession) {
     // An unsent prompt means no turn is running.
-    const helper: Helper = { record, token: meta.helper!.token, waiting: record.prompt === undefined, metered: false, over: false, parked: false, calls: new Set() };
+    const helper: Helper = {
+      record,
+      token: meta.helper!.token,
+      waiting: record.prompt === undefined,
+      metered: false,
+      over: false,
+      parked: false,
+      calls: new Set(),
+    };
     this.add(helper);
     const { session, turn } = attach((e) => this.onEvent(helper, e));
     helper.session = session;
@@ -397,19 +499,37 @@ export class Helpers {
     turn?.catch(() => {});
     if (record.prompt !== undefined) return void this.run(helper);
     const ended = record.turnEnded;
-    void this.run(helper, ended ? (ended.error === undefined ? Promise.resolve() : Promise.reject(new Error(ended.error))) : (turn ?? Promise.resolve()));
+    void this.run(
+      helper,
+      ended
+        ? ended.error === undefined
+          ? Promise.resolve()
+          : Promise.reject(new Error(ended.error))
+        : (turn ?? Promise.resolve()),
+    );
   }
 
   /** orbit halt was run: every helper stops, and the orchestrator hears of it in its next updates. */
-  halt() { for (const h of [...this.live.values()]) this.finish(h, HALTED); }
+  halt() {
+    for (const h of [...this.live.values()]) this.finish(h, HALTED);
+  }
 
   /** A restart was cancelled: the helpers whose next prompt waited for it carry on. */
   carryOn() {
-    for (const h of this.live.values()) if (h.parked) { h.parked = false; void this.run(h); }
+    for (const h of this.live.values())
+      if (h.parked) {
+        h.parked = false;
+        void this.run(h);
+      }
   }
 
   /** Orbit is quitting. The records stay as they are, and the next start says what happened. */
-  closeAll() { for (const h of this.live.values()) { h.over = true; h.session?.close(); } }
+  closeAll() {
+    for (const h of this.live.values()) {
+      h.over = true;
+      h.session?.close();
+    }
+  }
 
   /** What the helper on this link may call. Undefined when the link isn't a helper's. */
   find(token: string): { call(tool: string, args: Record<string, unknown>): string } | undefined {
@@ -425,22 +545,33 @@ export class Helpers {
       throw new Error(error);
     };
     if (helper.over || !helper.waiting) refuse("Orbit isn't waiting for anything from this session right now.");
-    const text = (name: string) => String(args[name] ?? "").trim() || refuse(`${tool} was refused: ${name} can't be empty. Fix it and call \`${tool}\` again.`);
+    const text = (name: string) =>
+      String(args[name] ?? "").trim() ||
+      refuse(`${tool} was refused: ${name} can't be empty. Fix it and call \`${tool}\` again.`);
     if (tool === BLOCKED) {
       record.got = { blocked: cut(oneLine(text("reason")), REASON_MAX) };
       this.save(record);
       log("mcp", "helper_blocked", { id: record.id, title: record.title, reason: record.got.blocked });
       return "Noted. The orchestrator hears your reason. End your turn.";
     }
-    const summary = text("summary"), findings = text("findings");
-    if (summary.length > SUMMARY_MAX) refuse(`${SUBMIT} was refused: summary is ${summary.length} characters and the most is ${SUMMARY_MAX}. Shorten it, leave the detail in findings, and call \`${SUBMIT}\` again.`);
+    const summary = text("summary"),
+      findings = text("findings");
+    if (summary.length > SUMMARY_MAX)
+      refuse(
+        `${SUBMIT} was refused: summary is ${summary.length} characters and the most is ${SUMMARY_MAX}. Shorten it, leave the detail in findings, and call \`${SUBMIT}\` again.`,
+      );
     this.write(this.file(record.id, "md"), `${findings.startsWith("# ") ? "" : `# ${record.title}\n\n`}${findings}\n`);
     record.got = { summary };
     this.save(record);
-    log("mcp", "helper_submit", { id: record.id, title: record.title, sizes: { summary: summary.length, findings: findings.length } });
+    log("mcp", "helper_submit", {
+      id: record.id,
+      title: record.title,
+      sizes: { summary: summary.length, findings: findings.length },
+    });
     return "Received. End your turn without further tool calls.";
   }
 }
 
 const HALTED: Outcome = { how: "stopped", reason: "the user ran orbit halt" };
-const outcomeOf = (got: HandIn): Outcome => ("summary" in got ? { how: "finished", summary: got.summary } : { how: "blocked", reason: got.blocked });
+const outcomeOf = (got: HandIn): Outcome =>
+  "summary" in got ? { how: "finished", summary: got.summary } : { how: "blocked", reason: got.blocked };

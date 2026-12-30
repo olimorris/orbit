@@ -8,14 +8,30 @@ closeRenders();
 darkTerminal();
 
 /** The chat's rows, as drawn left of the panel, with the notice lines only. */
-const chatRows = (f: string, w: number) => f.split("\n").map((l) => l.slice(0, w).trimEnd()).filter((l) => /line \d+/.test(l));
+const chatRows = (f: string, w: number) =>
+  f
+    .split("\n")
+    .map((l) => l.slice(0, w).trimEnd())
+    .filter((l) => /line \d+/.test(l));
 
 test("the chat stays at the bottom through a resize, and still follows new content", async () => {
   const t = await setup(100, 30);
-  for (let i = 0; i < 40; i++) t.model.notice("line " + i + " with enough words to wrap when the terminal gets narrow, so heights change, and a good deal more of them again so it wraps twice");
+  for (let i = 0; i < 40; i++)
+    t.model.notice(
+      "line " +
+        i +
+        " with enough words to wrap when the terminal gets narrow, so heights change, and a good deal more of them again so it wraps twice",
+    );
   await settle(t);
   expect(t.captureCharFrame()).toContain("line 39");
-  for (const [w, h] of [[70, 24], [100, 30], [60, 20], [100, 30], [60, 16], [140, 40]] as const) {
+  for (const [w, h] of [
+    [70, 24],
+    [100, 30],
+    [60, 20],
+    [100, 30],
+    [60, 16],
+    [140, 40],
+  ] as const) {
     t.renderer.resize(w, h);
     await t.renderOnce();
     expect(t.captureCharFrame()).toContain("line 39");
@@ -41,7 +57,12 @@ test("a chat scrolled up keeps the same line at the top through a resize", async
   const at = top(t.captureCharFrame());
   expect(at).toBeDefined();
   expect(at).not.toBe("59");
-  for (const [w, h] of [[70, 24], [100, 30], [70, 24], [100, 30]] as const) {
+  for (const [w, h] of [
+    [70, 24],
+    [100, 30],
+    [70, 24],
+    [100, 30],
+  ] as const) {
     t.renderer.resize(w, h);
     await settle(t);
     await settle(t);
@@ -73,14 +94,22 @@ test("a chat scrolled up doesn't move as turns, tool calls and the spinner come 
   for (let i = 0; i < 12; i++) {
     t.model.setBusy(true);
     t.model.tool("h" + i, "read file " + i, "completed");
-    t.model.stream("reply number " + i + " with enough words that it wraps over a couple of rows in a narrow chat view, again and again");
+    t.model.stream(
+      "reply number " +
+        i +
+        " with enough words that it wraps over a couple of rows in a narrow chat view, again and again",
+    );
     t.model.setBusy(false);
     t.model.notice("line " + i);
   }
   await settle(t);
   for (let i = 0; i < 5; i++) await t.mockMouse.scroll(20, 5, "up");
   await settle(t);
-  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 64).trimEnd()).filter((l) => /reply number|line \d+/.test(l));
+  const rows = (f: string) =>
+    f
+      .split("\n")
+      .map((l) => l.slice(0, 64).trimEnd())
+      .filter((l) => /reply number|line \d+/.test(l));
   const read = rows(t.captureCharFrame());
   expect(read).not.toEqual([]);
   for (let i = 0; i < 4; i++) {
@@ -88,7 +117,12 @@ test("a chat scrolled up doesn't move as turns, tool calls and the spinner come 
     await settle(t);
     expect(rows(t.captureCharFrame())).toEqual(read);
     t.model.tool("n" + i, "ls", "pending");
-    t.model.stream("new reply " + i + " ".repeat(1) + "which is long enough to wrap in the narrow chat view and grow while it streams in");
+    t.model.stream(
+      "new reply " +
+        i +
+        " ".repeat(1) +
+        "which is long enough to wrap in the narrow chat view and grow while it streams in",
+    );
     t.model.tool("n" + i, "ls", "completed");
     await settle(t);
     expect(rows(t.captureCharFrame())).toEqual(read);
@@ -101,8 +135,22 @@ test("a chat scrolled up doesn't move as turns, tool calls and the spinner come 
 
 test("a chat scrolled up doesn't move when code blocks and diffs above it are drawn or grow", async () => {
   const t = await setup(100, 24);
-  const code = (i: number) => "reply " + i + "\n\n```ts\n" + Array.from({ length: 6 }, (_, j) => "const a" + j + " = " + i + ";").join("\n") + "\n```\n\n```diff\n@@ -1,2 +1,2 @@\n-old " + i + "\n+new " + i + "\n```\n";
-  for (let i = 0; i < 8; i++) { t.model.setBusy(true); t.model.stream(code(i)); t.model.setBusy(false); t.model.notice("line " + i); }
+  const code = (i: number) =>
+    "reply " +
+    i +
+    "\n\n```ts\n" +
+    Array.from({ length: 6 }, (_, j) => "const a" + j + " = " + i + ";").join("\n") +
+    "\n```\n\n```diff\n@@ -1,2 +1,2 @@\n-old " +
+    i +
+    "\n+new " +
+    i +
+    "\n```\n";
+  for (let i = 0; i < 8; i++) {
+    t.model.setBusy(true);
+    t.model.stream(code(i));
+    t.model.setBusy(false);
+    t.model.notice("line " + i);
+  }
   await settle(t);
   for (let i = 0; i < 5; i++) await t.mockMouse.scroll(20, 5, "up");
   await settle(t);
@@ -127,7 +175,11 @@ test("a chat scrolled up with a plan question open stays put when you visit the 
   await settle(t);
   for (let i = 0; i < 4; i++) await t.mockMouse.scroll(20, 5, "up");
   await settle(t);
-  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 64).trimEnd()).filter((l) => l.includes("row "));
+  const rows = (f: string) =>
+    f
+      .split("\n")
+      .map((l) => l.slice(0, 64).trimEnd())
+      .filter((l) => l.includes("row "));
   const read = rows(t.captureCharFrame());
   expect(read).not.toEqual([]);
   await toTasks(t);
@@ -148,24 +200,55 @@ async function longApp(width: number, choice: RailChoice = {}, turns = 60, words
   }
   await settle(t);
   /** The first line of the chat in view: "ask12" or "m12". */
-  const top = () => t.captureCharFrame().split("\n").slice(1).map((l) => l.match(/\b(ask\d+|m\d+)(?:w\d)?\b/)?.[1]).find(Boolean);
-  const up = async (n: number) => { for (let i = 0; i < n; i++) await t.mockMouse.scroll(20, 8, "up"); await settle(t); await settle(t); };
-  const go = async (tab: "chat" | "tasks" | "orbit") => { t.model.openTab(tab); await settle(t); await settle(t); };
+  const top = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .slice(1)
+      .map((l) => l.match(/\b(ask\d+|m\d+)(?:w\d)?\b/)?.[1])
+      .find(Boolean);
+  const up = async (n: number) => {
+    for (let i = 0; i < n; i++) await t.mockMouse.scroll(20, 8, "up");
+    await settle(t);
+    await settle(t);
+  };
+  const go = async (tab: "chat" | "tasks" | "orbit") => {
+    t.model.openTab(tab);
+    await settle(t);
+    await settle(t);
+  };
   return { ...t, top, up, go };
 }
 
 /** The chat's rows after each of the next frames, joined, so a view that moves by itself shows as more than one. */
 async function framesOf(t: { renderOnce(): Promise<void>; captureCharFrame(): string }, n = 4) {
   const seen = new Set<string>();
-  for (let i = 0; i < n; i++) { await t.renderOnce(); seen.add(t.captureCharFrame().split("\n").slice(1, 20).map((l) => l.trimEnd()).join("\n")); await Bun.sleep(2); }
+  for (let i = 0; i < n; i++) {
+    await t.renderOnce();
+    seen.add(
+      t
+        .captureCharFrame()
+        .split("\n")
+        .slice(1, 20)
+        .map((l) => l.trimEnd())
+        .join("\n"),
+    );
+    await Bun.sleep(2);
+  }
   return seen;
 }
 
 test("after a resize, reading back over turns not drawn at the new width doesn't jump", async () => {
-  for (const [from, to] of [[130, 80], [80, 130]] as const) {
+  for (const [from, to] of [
+    [130, 80],
+    [80, 130],
+  ] as const) {
     const t = await railApp(from, { wide: false });
     // One word longer than the chat is wide fills each row, so the estimate is exact at the width it's made for.
-    for (let i = 0; i < 60; i++) { t.model.say(("m" + i + "-").repeat(80).slice(0, 300)); t.model.notice("n" + i); }
+    for (let i = 0; i < 60; i++) {
+      t.model.say(("m" + i + "-").repeat(80).slice(0, 300));
+      t.model.notice("n" + i);
+    }
     await settle(t);
     for (let i = 0; i < 8; i++) await t.mockMouse.scroll(20, 8, "up");
     await settle(t);

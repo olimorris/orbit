@@ -9,7 +9,20 @@ import { combine } from "../src/tasks/review.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { setUpEngine, until, offline, serve, tempRepo, fakeAgents, harness, stepHarness, noCommitAgents, approved, atReview, repoWithOrigin } from "./fixtures/engine.ts";
+import {
+  setUpEngine,
+  until,
+  offline,
+  serve,
+  tempRepo,
+  fakeAgents,
+  harness,
+  stepHarness,
+  noCommitAgents,
+  approved,
+  atReview,
+  repoWithOrigin,
+} from "./fixtures/engine.ts";
 
 setUpEngine();
 
@@ -26,7 +39,7 @@ test("reviewers that want changes send the task back, then it comes to you", asy
   expect(h.tasks.get("T1")?.status).toBe("needs-you");
 });
 
-test("a task's note goes when it moves, so \"open PR anyway\" leaves no review note behind", async () => {
+test('a task\'s note goes when it moves, so "open PR anyway" leaves no review note behind', async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }));
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
@@ -34,7 +47,10 @@ test("a task's note goes when it moves, so \"open PR anyway\" leaves no review n
   await until(() => h.cards.length === 2);
   expect(h.tasks.get("T1")?.note).toBeTruthy();
   const seen: (string | undefined)[] = [];
-  const stop = setInterval(() => { const t = h.tasks.get("T1"); if (t?.stage === "merge") seen.push(t.note); }, 1);
+  const stop = setInterval(() => {
+    const t = h.tasks.get("T1");
+    if (t?.stage === "merge") seen.push(t.note);
+  }, 1);
   await h.engine.decide(h.cards[1]!.id, "approve");
   await h.reach("T1", "done");
   clearInterval(stop);
@@ -52,7 +68,10 @@ test("a task passes when every reviewer approves, at the highest risk any gave",
 test("a reviewer that never hands in a verdict, even after a reminder, is retried once, then blocks the task and is quoted", async () => {
   const repo = await tempRepo();
   const seen = { attempts: 0 };
-  const h = await approved(repo, noCommitAgents(["src/a.ts"], () => "The model `gpt-6.2` does not exist or you do not have access to it.", seen));
+  const h = await approved(
+    repo,
+    noCommitAgents(["src/a.ts"], () => "The model `gpt-6.2` does not exist or you do not have access to it.", seen),
+  );
   await h.reach("T1", "blocked");
   // Two tries, each a prompt and a reminder.
   expect(seen.attempts).toBe(4);
@@ -65,7 +84,10 @@ test("a reviewer that never hands in a verdict, even after a reminder, is retrie
 
 test("a reviewer that errors once is retried and the review goes on", async () => {
   const repo = await tempRepo();
-  const h = await approved(repo, noCommitAgents(["src/a.ts"], (n) => n === 0 ? new Error("boom") : verdictArgs(), { attempts: 0 }));
+  const h = await approved(
+    repo,
+    noCommitAgents(["src/a.ts"], (n) => (n === 0 ? new Error("boom") : verdictArgs()), { attempts: 0 }),
+  );
   await h.reach("T1", "done");
 });
 
@@ -88,12 +110,16 @@ test("overrule refuses a reviewer who approved, an unknown one, no reason and a 
   await expect(h.engine.overrule("T1", "nobody", "x")).rejects.toThrow("no reviewer called nobody");
   await expect(h.engine.overrule("T1", "claude/opus", " ")).rejects.toThrow("written reason");
   await h.store.save({ id: "T2", title: "b", stage: "build", status: "blocked", owned: ["src"] });
-  await expect(h.engine.overrule("T2", "claude/opus", "x")).rejects.toThrow("only a task whose reviewers still want changes");
+  await expect(h.engine.overrule("T2", "claude/opus", "x")).rejects.toThrow(
+    "only a task whose reviewers still want changes",
+  );
 });
 
 test("the round limit stops the orchestrator sending a task back from review again and again", async () => {
   const h = await atReview(await tempRepo(), { sentBack: 2 });
-  await expect(h.engine.sendBack("T1", "again")).rejects.toThrow("Overrule a reviewer with a reason, ask the user, or drop it");
+  await expect(h.engine.sendBack("T1", "again")).rejects.toThrow(
+    "Overrule a reviewer with a reason, ask the user, or drop it",
+  );
 });
 
 test("two reviewers on the same agent with no model are separate reviewers", async () => {
@@ -104,7 +130,10 @@ test("two reviewers on the same agent with no model are separate reviewers", asy
   // The worker's prompt, then one per reviewer. The verdicts are saved once both are in.
   await until(() => prompts.length >= 3);
   for (let i = 0; i < 400 && !(await h.store.read(t.id, "review.json")); i++) await Bun.sleep(25);
-  expect(JSON.parse((await h.store.read(t.id, "review.json"))!).map((v: any) => v.reviewer)).toEqual(["claude", "claude#2"]);
+  expect(JSON.parse((await h.store.read(t.id, "review.json"))!).map((v: any) => v.reviewer)).toEqual([
+    "claude",
+    "claude#2",
+  ]);
 });
 
 test("the gate's evidence is saved when it holds a PR, and cleared when the PR merges", async () => {
@@ -112,17 +141,36 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
   let merged = false;
   const forge: Forge = {
     open: async () => "https://example.test/pr/1",
-    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: merged ? "pass" : "fail" }, { name: "lint", state: "pass" }, { name: "e2e", state: "pending" }] }),
+    view: async () => ({
+      state: "OPEN",
+      sha: "abc123",
+      base: "main",
+      checks: [
+        { name: "ci", state: merged ? "pass" : "fail" },
+        { name: "lint", state: "pass" },
+        { name: "e2e", state: "pending" },
+      ],
+    }),
     required: async () => ["ci"],
-    merge: async () => { merged = true; return undefined; },
+    merge: async () => {
+      merged = true;
+      return undefined;
+    },
     close: async () => undefined,
   };
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }), store, fakeAgents({ write: ["src/a.ts"] }),
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }),
+    store,
+    fakeAgents({ write: ["src/a.ts"] }),
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3, checkWait: { total: 0, every: 1 } },
+    forge,
+  );
   serve(engine, store);
   await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => cards.some((c) => c.id.includes("-spec-")));
@@ -132,7 +180,11 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
   const held = (await store.load("T1"))!;
   expect(held.gate?.files).toBe(1);
   expect(held.gate?.lines).toBeGreaterThan(0);
-  expect(held.gate?.checks).toEqual([{ name: "ci", state: "fail" }, { name: "lint", state: "pass" }, { name: "e2e", state: "pending" }]);
+  expect(held.gate?.checks).toEqual([
+    { name: "ci", state: "fail" },
+    { name: "lint", state: "pass" },
+    { name: "e2e", state: "pending" },
+  ]);
   expect(held.gate?.reasons).toContainEqual({ why: "failed-checks", checks: ["ci"] });
   expect(held.gate?.reasons).toContainEqual({ why: "pending-checks", checks: ["e2e"] });
   expect(held.stepAt).toBeGreaterThan(0);
@@ -175,7 +227,9 @@ test("a waiver added after the first review reaches the re-review, and the held 
   await until(() => h.cards.some((c) => c.id.includes("-merge-")));
   expect(prompts[0]).not.toContain("Waived");
   expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
-  expect(prompts[1]).toContain("## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n- 2. Handle emoji\n  Reason: Nobody types them");
+  expect(prompts[1]).toContain(
+    "## Waived criteria\nThe orchestrator waived these. Don't ask for this work, even if you did before.\n\n- 2. Handle emoji\n  Reason: Nobody types them",
+  );
   const card = h.cards.find((c) => c.id.includes("-merge-"))!;
   expect(card.summary).toContain("### Waivers\n- 2. Handle emoji\n  Reason: Nobody types them\n\n### What to try\n");
   expect(card.summary).not.toContain("Waived criteria");
@@ -191,7 +245,16 @@ test("the gate's evidence is cleared when a held PR is updated, so a gate that c
   let reads = -1;
   const forge: Forge = {
     open: async () => "https://example.test/pr/1",
-    view: async () => { if (reads >= 0 && ++reads > 1) throw new Error("offline"); return { state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "fail" }], ...(reads === 1 ? { mergeable: "CONFLICTING" as const } : {}) }; },
+    view: async () => {
+      if (reads >= 0 && ++reads > 1) throw new Error("offline");
+      return {
+        state: "OPEN",
+        sha: "abc123",
+        base: "main",
+        checks: [{ name: "ci", state: "fail" }],
+        ...(reads === 1 ? { mergeable: "CONFLICTING" as const } : {}),
+      };
+    },
     required: async () => ["ci"],
     merge: async () => undefined,
     close: async () => undefined,
@@ -199,9 +262,16 @@ test("the gate's evidence is cleared when a held PR is updated, so a gate that c
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }), store, fakeAgents({ write: ["src/a.ts"] }),
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high" } }),
+    store,
+    fakeAgents({ write: ["src/a.ts"] }),
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3, checkWait: { total: 0, every: 1 } },
+    forge,
+  );
   serve(engine, store);
   await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => cards.some((c) => c.id.includes("-spec-")));
@@ -221,8 +291,18 @@ test("the dock's evidence survives a TaskStore save and load", async () => {
   const repo = await tempRepo();
   const store = new TaskStore(repo);
   const task: Task = {
-    id: "T1", title: "x", stage: "merge", status: "needs-you", owned: ["src"], stepAt: 1234,
-    gate: { files: 3, lines: 40, checks: [{ name: "ci", state: "fail" }], reasons: [{ why: "max-lines", lines: 40, max: 20 }] },
+    id: "T1",
+    title: "x",
+    stage: "merge",
+    status: "needs-you",
+    owned: ["src"],
+    stepAt: 1234,
+    gate: {
+      files: 3,
+      lines: 40,
+      checks: [{ name: "ci", state: "fail" }],
+      reasons: [{ why: "max-lines", lines: 40, max: 20 }],
+    },
     failure: { cmd: "bun test", lines: ["error: x"], cause: "1 file changed outside the owned paths: a" },
   };
   await store.save(task);
@@ -230,14 +310,30 @@ test("the dock's evidence survives a TaskStore save and load", async () => {
 });
 
 // Calls the orchestrator makes for you (ADR 0024): recorded at hands-off only.
-async function atLevel(level: "hands-off" | "balanced" | "hands-on", extra: Partial<Task> = {}, agents: StartAgent = fakeAgents({ write: [] })) {
+async function atLevel(
+  level: "hands-off" | "balanced" | "hands-on",
+  extra: Partial<Task> = {},
+  agents: StartAgent = fakeAgents({ write: [] }),
+) {
   const repo = await tempRepo();
   const thread: string[] = [];
   const h = harness(repo, agents, 3, undefined, {}, offline, thread);
   h.engine.autonomy = () => level;
-  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"], worktree: repo, ...extra });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "build",
+    status: "blocked",
+    owned: ["src"],
+    worktree: repo,
+    ...extra,
+  });
   await h.store.write("T1", "spec.md", "# Spec\n\n## Acceptance criteria\n1. It works\n");
-  const decided = async () => ((await h.store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  const decided = async () =>
+    ((await h.store.read("T1", "events.jsonl")) ?? "")
+      .split("\n")
+      .filter((l) => l.includes('"type":"decided"'))
+      .map((l) => JSON.parse(l));
   const lines = () => thread.filter((l) => l.includes("Decided for you"));
   return { ...h, repo, thread, decided, lines };
 }
@@ -246,8 +342,18 @@ const NOTE = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the note.`).
 /** Each move, what its thread line and event name, and its one line in the chat. */
 const moves: [string, (h: Awaited<ReturnType<typeof atLevel>>) => Promise<unknown>, string, string][] = [
   ["send_back", (h) => h.engine.sendBack("T1", NOTE), NOTE, "The orchestrator sent T1 back. A worker is starting."],
-  ["add_owned_paths", (h) => h.engine.addOwnedPaths("T1", ["docs/x.md"], "needs the doc"), "docs/x.md", "The orchestrator added owned paths to T1."],
-  ["waive", (h) => h.engine.waive("T1", "It works", "can't be checked here"), "It works", "The orchestrator waived one of T1's criteria."],
+  [
+    "add_owned_paths",
+    (h) => h.engine.addOwnedPaths("T1", ["docs/x.md"], "needs the doc"),
+    "docs/x.md",
+    "The orchestrator added owned paths to T1.",
+  ],
+  [
+    "waive",
+    (h) => h.engine.waive("T1", "It works", "can't be checked here"),
+    "It works",
+    "The orchestrator waived one of T1's criteria.",
+  ],
   ["drop_task", (h) => h.engine.dropTask("T1", "no longer wanted"), "Dropped", "The orchestrator dropped T1."],
 ];
 
@@ -265,13 +371,13 @@ for (const [name, move, word, chat] of moves) {
   });
 
   for (const level of ["balanced", "hands-on"] as const) {
-  test(`${name} at ${level} writes no Decided for you record`, async () => {
-    const h = await atLevel(level);
-    await move(h);
-    expect(h.lines()).toEqual([]);
-    expect(h.notices.some((n) => n.includes("Decided for you"))).toBe(false);
-    expect(await h.decided()).toEqual([]);
-  });
+    test(`${name} at ${level} writes no Decided for you record`, async () => {
+      const h = await atLevel(level);
+      await move(h);
+      expect(h.lines()).toEqual([]);
+      expect(h.notices.some((n) => n.includes("Decided for you"))).toBe(false);
+      expect(await h.decided()).toEqual([]);
+    });
   }
 }
 
@@ -282,15 +388,32 @@ test("a delegated send-back keeps its whole note in the event and the worker's p
   const h = await atLevel("hands-off", { status: "done" }, async (o) => {
     const s = await base(o);
     // The worker's first turn fails, so the task blocks at build.
-    return { ...s, async prompt(text: string) { if (o.instructions?.includes("You are a worker")) { prompts.push(text); if (fail) { fail = false; throw new Error("boom"); } } return s.prompt(text); } };
+    return {
+      ...s,
+      async prompt(text: string) {
+        if (o.instructions?.includes("You are a worker")) {
+          prompts.push(text);
+          if (fail) {
+            fail = false;
+            throw new Error("boom");
+          }
+        }
+        return s.prompt(text);
+      },
+    };
   });
   await h.engine.createTask({ title: "b", brief: "b", owned: ["src/a.ts"] });
   await h.engine.decide(await h.specCard("T2"), "approve");
   await h.reach("T2", "blocked");
   await h.engine.sendBack("T2", NOTE);
   await until(() => prompts.some((p) => p.includes(NOTE)));
-  const events = ((await h.store.read("T2", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
-  expect(events).toMatchObject([{ move: "send_back", decision: `Sent it back to the worker with the note: ${NOTE}`, reason: NOTE }]);
+  const events = ((await h.store.read("T2", "events.jsonl")) ?? "")
+    .split("\n")
+    .filter((l) => l.includes('"type":"decided"'))
+    .map((l) => JSON.parse(l));
+  expect(events).toMatchObject([
+    { move: "send_back", decision: `Sent it back to the worker with the note: ${NOTE}`, reason: NOTE },
+  ]);
   const text = renderSummary(await gather(h.repo, h.store));
   expect(text).toContain(`Decided for you\n  T2 b: Sent it back to the worker with the note: ${NOTE}\n`);
   expect(text.split(NOTE).length).toBe(2);
@@ -299,10 +422,18 @@ test("a delegated send-back keeps its whole note in the event and the worker's p
 test("overrule at hands-off records the decision, at balanced it doesn't", async () => {
   for (const level of ["hands-off", "balanced", "hands-on"] as const) {
     const h = await atLevel(level, { stage: "review", status: "needs-you" });
-    await h.store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] }]));
+    await h.store.write(
+      "T1",
+      "review.json",
+      JSON.stringify([
+        { reviewer: "claude/opus", verdict: "changes", risk: "medium", summary: "wants tabs", findings: ["a"] },
+      ]),
+    );
     await h.engine.overrule("T1", "claude/opus", "Tabs are not in the spec");
     expect(h.lines().length).toBe(level === "hands-off" ? 1 : 0);
-    expect(h.notices.filter((n) => n.includes("verrule"))).toEqual(level === "hands-off" ? ["The orchestrator overruled claude/opus on T1."] : []);
+    expect(h.notices.filter((n) => n.includes("verrule"))).toEqual(
+      level === "hands-off" ? ["The orchestrator overruled claude/opus on T1."] : [],
+    );
     expect((await h.decided()).length).toBe(level === "hands-off" ? 1 : 0);
   }
 });
@@ -315,5 +446,9 @@ test("a refused move at hands-off writes no record", async () => {
   await expect(h.engine.overrule("T1", "nobody", "x")).rejects.toThrow();
   const w = await atLevel("hands-off", { sentBack: 99 });
   await expect(w.engine.sendBack("T1", "x")).rejects.toThrow();
-  for (const x of [h, w]) { expect(x.lines()).toEqual([]); expect(x.notices.some((n) => n.includes("Decided for you"))).toBe(false); expect(await x.decided()).toEqual([]); }
+  for (const x of [h, w]) {
+    expect(x.lines()).toEqual([]);
+    expect(x.notices.some((n) => n.includes("Decided for you"))).toBe(false);
+    expect(await x.decided()).toEqual([]);
+  }
 });

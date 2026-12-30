@@ -15,9 +15,16 @@ export type SandboxList = "reposWithoutSandbox" | "reposWithoutWorkerSandbox";
 export const offBy = (list: SandboxList) => `this repo is in ${list} in ~/.config/orbit/config.json`;
 
 /** Whether an entry names a folder in full: absolute, or from the home folder. */
-export const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
+export const isFullFolder = (v: unknown): v is string =>
+  typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
 
-const real = (path: string) => { try { return realpathSync.native(path); } catch { return undefined; } };
+const real = (path: string) => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+};
 
 /** Whether the repo is one of these folders, by real path. A folder that isn't there matches nothing. */
 export function isListed(repo: string, folders: string[], home = homedir()): boolean {
@@ -28,7 +35,9 @@ export function isListed(repo: string, folders: string[], home = homedir()): boo
 /** Whether the personal config lists the repo now. One that can't be read lists nothing, so the sandbox stays on. */
 export function listedNow(repo: string, name: SandboxList = "reposWithoutSandbox", home = homedir()): boolean {
   let list: unknown;
-  try { list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.[name]; } catch {}
+  try {
+    list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.[name];
+  } catch {}
   return Array.isArray(list) && isListed(repo, list.filter(isFullFolder), home);
 }
 
@@ -40,12 +49,16 @@ export type SandboxAllows = { writableFolders?: string[]; unixSockets?: string[]
 
 /** A host name, or every host under one: `*.example.com`. srt takes no scheme, port or path. */
 const SITE = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
-export const isSite = (v: unknown): v is string => typeof v === "string" && SITE.test(v) && (!v.startsWith("*.") || v.split(".").length > 2);
+export const isSite = (v: unknown): v is string =>
+  typeof v === "string" && SITE.test(v) && (!v.startsWith("*.") || v.split(".").length > 2);
 
 /** What the personal config says now. No file or no setting is any site. One that can't be read allows none, so a slip never opens more. */
 export function allowedSitesNow(home = homedir()): string[] | "any" {
   let list: unknown;
-  try { list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.[ALLOWED_SITES]; }
-  catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? "any" : []; }
+  try {
+    list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.[ALLOWED_SITES];
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? "any" : [];
+  }
   return list === undefined || list === null ? "any" : Array.isArray(list) ? list.filter(isSite) : [];
 }

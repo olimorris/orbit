@@ -10,7 +10,23 @@ import { askColour, askMark, markColour, statusMark, type Groups } from "./panel
 import { ago } from "./lines.tsx";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import { clip } from "./tools.ts";
-import { CELL_ASPECT, angleFor, cellOf, fits, placeLabels, plotRing, pointAt, toBraille, type Dot, type Ring, type RingStage, type Span, type Size, ringStages, ringsFor } from "./orbit.ts";
+import {
+  CELL_ASPECT,
+  angleFor,
+  cellOf,
+  fits,
+  placeLabels,
+  plotRing,
+  pointAt,
+  toBraille,
+  type Dot,
+  type Ring,
+  type RingStage,
+  type Span,
+  type Size,
+  ringStages,
+  ringsFor,
+} from "./orbit.ts";
 
 /** How long a finished task drifts out past the outer ring before it disappears, in ms. */
 export const DONE_DRIFT_MS = 5000;
@@ -56,7 +72,10 @@ const shade = (c: string, t: number) => mix(colour.background ?? "#1e1e1e", c, t
 
 /** Tasks that are done or dropped and still drifting out. */
 export function leaving(groups: Groups, drift: number, doneAt: FrameInput["doneAt"]): Task[] {
-  return groups.finished.filter((t) => { const at = doneAt(t); return at !== undefined && drift - at >= 0 && drift - at < DONE_DRIFT_MS; });
+  return groups.finished.filter((t) => {
+    const at = doneAt(t);
+    return at !== undefined && drift - at >= 0 && drift - at < DONE_DRIFT_MS;
+  });
 }
 
 /** The ring a task is on: its stage's own, by name and kind, else the first of that kind. A kind with no ring at all goes on the first build ring. */
@@ -65,7 +84,11 @@ export function ringOf(t: Task, rings: readonly Ring[]): Ring | undefined {
   const list = t.lifecycle ?? rings.filter((r) => !r.added);
   const stage = list[stageAt(t, list)];
   const kind = stage?.kind ?? ringKind(t);
-  return rings.find((r) => r.kind === kind && r.name === stage?.name) ?? rings.find((r) => r.kind === kind) ?? rings.find((r) => r.kind === "build");
+  return (
+    rings.find((r) => r.kind === kind && r.name === stage?.name) ??
+    rings.find((r) => r.kind === kind) ??
+    rings.find((r) => r.kind === "build")
+  );
 }
 
 /** Where a task is drawn: the middle of its label on a ring. */
@@ -76,7 +99,8 @@ const DRIFT_SLACK = 6;
 /** A label's columns: its mark, a space, then the ID. */
 const labelWidth = (id: string) => stateWidth() + 1 + id.length;
 /** The widest label on the rings. */
-const widestLabel = (groups: Groups) => Math.max(0, ...[...groups.waiting, ...groups.running, ...groups.finished].map((t) => labelWidth(t.id)));
+const widestLabel = (groups: Groups) =>
+  Math.max(0, ...[...groups.waiting, ...groups.running, ...groups.finished].map((t) => labelWidth(t.id)));
 /** The label clearance right of the outer ring: half the widest label, plus 2. */
 const clearanceOf = (groups: Groups) => Math.ceil(widestLabel(groups) / 2) + 2;
 
@@ -91,7 +115,9 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   const active = [...groups.waiting, ...groups.running];
   const stages = ringStages(input.stages ?? repoLifecycle(), active);
   if (!fits(size, stages)) return undefined;
-  const grid: Cell[][] = Array.from({ length: size.rows }, () => Array.from({ length: size.cols }, () => ({ ch: " " })));
+  const grid: Cell[][] = Array.from({ length: size.rows }, () =>
+    Array.from({ length: size.cols }, () => ({ ch: " " })),
+  );
   const put = (row: number, col: number, cell: Cell) => {
     if (row < 0 || row >= size.rows || col < 0 || col >= size.cols) return;
     const line = grid[row]!;
@@ -106,13 +132,17 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
       const width = Bun.stringWidth(ch);
       // One that would hang over an edge is left blank.
       if (width === 2 && (at < 0 || at + 1 >= size.cols)) put(row, at, { ch: " " });
-      else if (width === 2) { put(row, at + 1, { ...style, ch: "" }); put(row, at, { ...style, ch, wide: true }); }
-      else put(row, at, { ...style, ch });
+      else if (width === 2) {
+        put(row, at + 1, { ...style, ch: "" });
+        put(row, at, { ...style, ch, wide: true });
+      } else put(row, at, { ...style, ch });
       at += width;
     }
   };
   /** Blank a span of cells, so a ring never touches the text on it. */
-  const clear = (row: number, from: number, to: number) => { for (let c = from; c < to; c++) put(row, c, { ch: " " }); };
+  const clear = (row: number, from: number, to: number) => {
+    for (let c = from; c < to; c++) put(row, c, { ch: " " });
+  };
 
   const reserve = reserveFor(groups, leaving(groups, input.drift, input.doneAt).length > 0);
   const rings = ringsFor(size, stages, reserve);
@@ -128,7 +158,8 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
       cells.set(key, !cur || level >= cur.level ? { mask, level, fg } : { ...cur, mask });
     }
   };
-  for (const ring of rings) add(plotRing(ring), 0, shade(stageColour[ring.kind], onRing.get(ring)!.length ? 0.45 : EMPTY_DOTS));
+  for (const ring of rings)
+    add(plotRing(ring), 0, shade(stageColour[ring.kind], onRing.get(ring)!.length ? 0.45 : EMPTY_DOTS));
   for (const t of active) {
     if (t.status !== "working" || asked.has(t.id)) continue;
     const ring = ringOf(t, rings);
@@ -150,7 +181,10 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   // Labels last: each clears one cell either side.
   const select = (label: string, row: number, col: number, id: string) => {
     if (id !== input.selected) return;
-    for (let c = col - 1; c <= col + Bun.stringWidth(label); c++) { const cur = grid[row]?.[c]; if (cur) grid[row]![c] = { ...cur, bg: colour.band ?? colour.faint }; }
+    for (let c = col - 1; c <= col + Bun.stringWidth(label); c++) {
+      const cur = grid[row]?.[c];
+      if (cur) grid[row]![c] = { ...cur, bg: colour.band ?? colour.faint };
+    }
   };
   const taskLabel = (t: Task, row: number, col: number) => {
     const markOf = asked.has(t.id) ? askMark(t) : t.status === "working" && input.spin ? input.spin : statusMark(t);
@@ -166,12 +200,25 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
   };
   const takenSpans: Span[] = [];
   for (const ring of rings) {
-    const here = onRing.get(ring)!.map((t) => ({ t, angle: angleFor(t.stepAt, input.now) })).sort((a, b) => a.angle - b.angle);
+    const here = onRing
+      .get(ring)!
+      .map((t) => ({ t, angle: angleFor(t.stepAt, input.now) }))
+      .sort((a, b) => a.angle - b.angle);
     const name = ring.name;
-    const spots = placeLabels(ring, [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: labelWidth(t.id) }))], takenSpans);
+    const spots = placeLabels(
+      ring,
+      [{ angle: 0, width: name.length }, ...here.map(({ t, angle }) => ({ angle, width: labelWidth(t.id) }))],
+      takenSpans,
+    );
     const [title, ...at] = spots;
-    if (title) { clear(title.row, title.col - 1, title.col + name.length + 1); write(title.row, title.col, name, { fg: shade(stageColour[ring.kind], here.length ? 0.7 : EMPTY_LABEL) }); }
-    here.forEach(({ t }, i) => { const s = at[i]; if (s) taskLabel(t, s.row, s.col); });
+    if (title) {
+      clear(title.row, title.col - 1, title.col + name.length + 1);
+      write(title.row, title.col, name, { fg: shade(stageColour[ring.kind], here.length ? 0.7 : EMPTY_LABEL) });
+    }
+    here.forEach(({ t }, i) => {
+      const s = at[i];
+      if (s) taskLabel(t, s.row, s.col);
+    });
   }
 
   // The orchestrator in the middle.
@@ -201,17 +248,25 @@ export function orbitRows(input: FrameInput, spots?: OrbitSpot[]): Run[][] | und
 }
 
 /** The nearest spot from `from` in a direction, judged on screen. Rows count double a column, as a cell is about twice as tall. Straying sideways costs more than distance along. */
-export function nearestSpot(spots: readonly OrbitSpot[], from: OrbitSpot, dir: "left" | "right" | "up" | "down"): OrbitSpot | undefined {
+export function nearestSpot(
+  spots: readonly OrbitSpot[],
+  from: OrbitSpot,
+  dir: "left" | "right" | "up" | "down",
+): OrbitSpot | undefined {
   let best: OrbitSpot | undefined;
   let bestCost = Infinity;
   for (const s of spots) {
     if (s.id === from.id) continue;
-    const dx = s.col - from.col, dy = (s.row - from.row) * CELL_ASPECT;
+    const dx = s.col - from.col,
+      dy = (s.row - from.row) * CELL_ASPECT;
     const along = dir === "right" ? dx : dir === "left" ? -dx : dir === "down" ? dy : -dy;
     const aside = Math.abs(dir === "left" || dir === "right" ? dy : dx);
     if (along <= 0) continue;
     const cost = along + 2 * aside;
-    if (cost < bestCost) { best = s; bestCost = cost; }
+    if (cost < bestCost) {
+      best = s;
+      bestCost = cost;
+    }
   }
   return best;
 }
@@ -225,7 +280,8 @@ export function orbitCounts(groups: Groups, room: number): CountPart[] {
   const blocked = groups.waiting.length - needs;
   const build = (words: boolean) => {
     const items: [string, number, string, string][] = [
-      [icons.needsYou, needs, "needs you", colour.needsYou], [icons.blocked, blocked, "blocked", colour.blocked],
+      [icons.needsYou, needs, "needs you", colour.needsYou],
+      [icons.blocked, blocked, "blocked", colour.blocked],
     ];
     const parts: CountPart[] = [];
     for (const [glyph, n, word, fg] of items) {
@@ -264,17 +320,27 @@ export function lifecycleNames(all: readonly LifecycleChoice[], byDefault: strin
 }
 
 /** The bottom line: the counts, then the lifecycles' names at the right end in what room is left. */
-export function bottomLine(groups: Groups, lifecycles: readonly LifecycleChoice[] | undefined, byDefault: string | undefined, width: number): CountPart[] {
+export function bottomLine(
+  groups: Groups,
+  lifecycles: readonly LifecycleChoice[] | undefined,
+  byDefault: string | undefined,
+  width: number,
+): CountPart[] {
   const counts = orbitCounts(groups, width);
   if (!lifecycles) return counts;
   const used = counts.reduce((n, p) => n + Bun.stringWidth(p.text), 0);
   const names = lifecycleNames(lifecycles, byDefault, width - used - (used ? NAMES_GAP : 0));
-  return names ? [...counts, { text: " ".repeat(width - used - Bun.stringWidth(names)) + names, fg: colour.dim }] : counts;
+  return names
+    ? [...counts, { text: " ".repeat(width - used - Bun.stringWidth(names)) + names, fg: colour.dim }]
+    : counts;
 }
 
 /** The selected task's lifecycle when it's named, then its stage, step and time on the step: `secure · build · implement · 4m`. */
 export function selectedLine(t: Task, now: number, lifecycle?: string): string {
-  const parts: string[] = [...(lifecycle ? [lifecycle] : []), t.status === "queued" || (t.halted && t.status === "blocked") ? "queued" : t.stage];
+  const parts: string[] = [
+    ...(lifecycle ? [lifecycle] : []),
+    t.status === "queued" || (t.halted && t.status === "blocked") ? "queued" : t.stage,
+  ];
   if (t.step && t.step !== t.stage) parts.push(t.step);
   if (t.stepAt !== undefined) parts.push(ago(t.stepAt, now));
   return parts.join(SEP);
@@ -302,42 +368,109 @@ export type OrbitProps = {
 /** The Orbit tab: the rings, then a card for the selected task (two rows, three with an ask) and the bottom line. */
 export function OrbitView(props: OrbitProps) {
   // Tasks move once a second, however often the timer redraws.
-  const now = createMemo(() => { props.tick; return Math.floor(Date.now() / MOVE_MS) * MOVE_MS; });
+  const now = createMemo(() => {
+    props.tick;
+    return Math.floor(Date.now() / MOVE_MS) * MOVE_MS;
+  });
   // Done tasks drift on every redraw, only while one is.
-  const drift = createMemo(() => { props.tick; return leaving(props.groups, Date.now(), props.doneAt).length ? Date.now() : now(); });
+  const drift = createMemo(() => {
+    props.tick;
+    return leaving(props.groups, Date.now(), props.doneAt).length ? Date.now() : now();
+  });
   let box: BoxRenderable | undefined;
   const [measured, setMeasured] = createSignal<{ width: number; height: number }>();
   const area = () => measured() ?? props;
   const selected = () => [...props.groups.waiting, ...props.groups.running].find((t) => t.id === props.selected);
-  const need = () => { const t = selected(); const ask = t && props.groups.waiting.some((w) => w.id === t.id) ? props.asks[t.id] : undefined; return t && ask ? { fg: askColour(t), text: clip(askMark(t) + " " + ask, area().width) } : undefined; };
-  const size = (): Size => ({ cols: area().width, rows: Math.max(1, area().height - CARD_ROWS - (need() ? 1 : 0) - 1) });
-  const layout = createMemo(() => { const spots: OrbitSpot[] = []; const rows = orbitRows({ size: size(), groups: props.groups, selected: props.selected, now: now(), drift: drift(), doneAt: props.doneAt, spin: props.spin }, spots); return { rows, spots }; });
+  const need = () => {
+    const t = selected();
+    const ask = t && props.groups.waiting.some((w) => w.id === t.id) ? props.asks[t.id] : undefined;
+    return t && ask ? { fg: askColour(t), text: clip(askMark(t) + " " + ask, area().width) } : undefined;
+  };
+  const size = (): Size => ({
+    cols: area().width,
+    rows: Math.max(1, area().height - CARD_ROWS - (need() ? 1 : 0) - 1),
+  });
+  const layout = createMemo(() => {
+    const spots: OrbitSpot[] = [];
+    const rows = orbitRows(
+      {
+        size: size(),
+        groups: props.groups,
+        selected: props.selected,
+        now: now(),
+        drift: drift(),
+        doneAt: props.doneAt,
+        spin: props.spin,
+      },
+      spots,
+    );
+    return { rows, spots };
+  });
   const rows = () => layout().rows;
   createEffect(() => props.onSpots?.(layout().spots));
   const bottom = createMemo(() => bottomLine(props.groups, props.lifecycles, defaultLifecycleName(), area().width));
-  const title = () => { const t = selected(); return t ? [t.id, "  " + clip(t.title, Math.max(1, area().width - t.id.length - 2))] as const : undefined; };
-  const stage = () => { const t = selected(); return t ? clip(selectedLine(t, now(), props.lifecycles && t.lifecycleName), area().width) : ""; };
+  const title = () => {
+    const t = selected();
+    return t ? ([t.id, "  " + clip(t.title, Math.max(1, area().width - t.id.length - 2))] as const) : undefined;
+  };
+  const stage = () => {
+    const t = selected();
+    return t ? clip(selectedLine(t, now(), props.lifecycles && t.lifecycleName), area().width) : "";
+  };
   return (
-    <box ref={(el: BoxRenderable) => (box = el)} flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} onSizeChange={() => { if (box && box.width > 0 && box.height > 0) setMeasured({ width: box.width, height: box.height }); }}>
-      <Show when={rows()} fallback={
-        <box flexGrow={1} alignItems="center" justifyContent="center">
-          <text fg={colour.dim} wrapMode="none">{clip(TOO_SMALL, area().width)}</text>
-        </box>
-      }>
+    <box
+      ref={(el: BoxRenderable) => (box = el)}
+      flexDirection="column"
+      flexGrow={1}
+      flexShrink={1}
+      minHeight={0}
+      onSizeChange={() => {
+        if (box && box.width > 0 && box.height > 0) setMeasured({ width: box.width, height: box.height });
+      }}
+    >
+      <Show
+        when={rows()}
+        fallback={
+          <box flexGrow={1} alignItems="center" justifyContent="center">
+            <text fg={colour.dim} wrapMode="none">
+              {clip(TOO_SMALL, area().width)}
+            </text>
+          </box>
+        }
+      >
         {(grid) => (
           <>
             <For each={grid()}>
               {(row) => (
                 <text wrapMode="none" fg={colour.text}>
-                  <For each={row}>{(r) => <span style={{ fg: r.fg, bg: r.bg, attributes: r.bold ? TextAttributes.BOLD : 0 }}>{r.text}</span>}</For>
+                  <For each={row}>
+                    {(r) => (
+                      <span style={{ fg: r.fg, bg: r.bg, attributes: r.bold ? TextAttributes.BOLD : 0 }}>{r.text}</span>
+                    )}
+                  </For>
                 </text>
               )}
             </For>
             <text wrapMode="none" fg={colour.text}>
-              <Show when={title()}>{(x) => <><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{x()[0]}</span>{x()[1]}</>}</Show>
+              <Show when={title()}>
+                {(x) => (
+                  <>
+                    <span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{x()[0]}</span>
+                    {x()[1]}
+                  </>
+                )}
+              </Show>
             </text>
-            <text wrapMode="none" fg={colour.dim}>{stage()}</text>
-            <Show when={need()}>{(n) => <text wrapMode="none" fg={n().fg}>{n().text}</text>}</Show>
+            <text wrapMode="none" fg={colour.dim}>
+              {stage()}
+            </text>
+            <Show when={need()}>
+              {(n) => (
+                <text wrapMode="none" fg={n().fg}>
+                  {n().text}
+                </text>
+              )}
+            </Show>
             <text wrapMode="none" fg={colour.dim}>
               <For each={bottom()}>{(p) => <span style={{ fg: p.fg }}>{p.text}</span>}</For>
             </text>

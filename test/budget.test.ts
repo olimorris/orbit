@@ -16,7 +16,14 @@ async function spentRepo() {
   await initRepo(repo);
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ budget: { totalTokens: 10_000_000 } }));
   const store = new TaskStore(repo);
-  await store.save({ id: "T1", title: "Old", stage: "merge", status: "done", owned: ["a"], tokens: { implement: { input: 18_000_000, output: 0, cacheRead: 5 } } });
+  await store.save({
+    id: "T1",
+    title: "Old",
+    stage: "merge",
+    status: "done",
+    owned: ["a"],
+    tokens: { implement: { input: 18_000_000, output: 0, cacheRead: 5 } },
+  });
   store.addOrchestratorTokens({ input: 200_000, output: 0, cacheRead: 7 });
   return { repo, store };
 }
@@ -54,9 +61,17 @@ test("a running Orbit starts the queued task after orbit budget reset", async ()
   await store.write("T2", "spec.md", "# Next");
   let started = 0;
   const idle = { async cancel() {}, close() {} };
-  const start: StartAgent = async () => { started++; return { ...idle, prompt: () => new Promise<void>(() => {}) }; };
+  const start: StartAgent = async () => {
+    started++;
+    return { ...idle, prompt: () => new Promise<void>(() => {}) };
+  };
   const orchestrator: StartAgent = async () => ({ ...idle, async prompt() {} });
-  const r = await startRuntime({ cwd: repo, demo: false, home: tempDir("orbit-home-"), agents: { start, orchestrator } });
+  const r = await startRuntime({
+    cwd: repo,
+    demo: false,
+    home: tempDir("orbit-home-"),
+    agents: { start, orchestrator },
+  });
   try {
     await r.engine.pump();
     expect(started).toBe(0);
@@ -64,5 +79,7 @@ test("a running Orbit starts the queued task after orbit budget reset", async ()
     await $`bun ${cli} budget reset`.cwd(repo).quiet();
     for (let i = 0; i < 100 && !started; i++) await Bun.sleep(100);
     expect(started).toBeGreaterThan(0);
-  } finally { r.stop(); }
+  } finally {
+    r.stop();
+  }
 });

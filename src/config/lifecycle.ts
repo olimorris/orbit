@@ -27,12 +27,25 @@ const keysOf: Record<StageKind, string[]> = {
   report: runs,
   build: [...runs, "escalate"],
   review: [...runs, "reviewers", "fallback", "maxReviews"],
-  merge: [...everyStage, "maxRisk", "protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks", "checkRetries", "withoutChecks", "withoutReview", "reviewBot"],
+  merge: [
+    ...everyStage,
+    "maxRisk",
+    "protect",
+    "maxLines",
+    "maxFiles",
+    "cooldownMinutes",
+    "requiredChecks",
+    "checkRetries",
+    "withoutChecks",
+    "withoutReview",
+    "reviewBot",
+  ],
 };
 
 export const isKind = (raw: unknown): raw is StageKind => stageKinds.includes(raw as StageKind);
 const unset = (raw: unknown) => raw === undefined || raw === null;
-export const isMap = (raw: unknown): raw is Record<string, any> => !!raw && typeof raw === "object" && !Array.isArray(raw);
+export const isMap = (raw: unknown): raw is Record<string, any> =>
+  !!raw && typeof raw === "object" && !Array.isArray(raw);
 
 /** The rule a stage's or a lifecycle's name breaks, if any. */
 function nameProblem(name: unknown): string | undefined {
@@ -47,7 +60,10 @@ function nameProblem(name: unknown): string | undefined {
  */
 export function lifecycleProblems(raw: unknown, of?: string): string[] {
   const lifecycle = of === undefined ? "lifecycle" : `lifecycle "${of}"`;
-  if (!Array.isArray(raw)) return [of === undefined ? "lifecycle: must be a list of stages." : `${lifecycle}: stages must be a list of stages.`];
+  if (!Array.isArray(raw))
+    return [
+      of === undefined ? "lifecycle: must be a list of stages." : `${lifecycle}: stages must be a list of stages.`,
+    ];
   const problems: string[] = [];
   const stages = raw.map((entry, i) => {
     const s: Record<string, unknown> = entry && typeof entry === "object" && !Array.isArray(entry) ? entry : {};
@@ -75,14 +91,18 @@ export function lifecycleProblems(raw: unknown, of?: string): string[] {
     for (const r of old) broke(label, `${renamedLine(r)}.`);
     const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k) && !old.some((r) => r.old === k));
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
-    if (kind === "spec" && !unset(s.useBriefForSmallTasks) && typeof s.useBriefForSmallTasks !== "boolean") broke(label, "useBriefForSmallTasks must be true or false.");
+    if (kind === "spec" && !unset(s.useBriefForSmallTasks) && typeof s.useBriefForSmallTasks !== "boolean")
+      broke(label, "useBriefForSmallTasks must be true or false.");
     const advances: unknown[] = kind === "spec" ? ["auto", "approve", "delegate"] : ["auto", "approve"];
     if (keysOf[kind].includes("advance") && !unset(s.advance) && !advances.includes(s.advance))
       broke(label, kind === "spec" ? "advance must be auto, approve or delegate." : "advance must be auto or approve.");
   }
 
   const ofKind = (kind: StageKind) => stages.filter((s) => s.kind === kind);
-  for (const [kind, where, at] of [["spec", "first", 1], ["merge", "last", stages.length]] as const) {
+  for (const [kind, where, at] of [
+    ["spec", "first", 1],
+    ["merge", "last", stages.length],
+  ] as const) {
     const [one, two] = ofKind(kind);
     const rule = `there must be exactly one ${kind} stage, and it comes ${where}.`;
     if (!one) problems.push(`${lifecycle} has no ${kind} stage: ${rule}`);
@@ -105,7 +125,8 @@ export function namedLifecycleProblems(raw: unknown, byDefault: unknown): string
   const entries = isMap(raw) ? Object.entries(raw) : [];
   if (!entries.length) problems.push("lifecycles: must be a map of name to lifecycle, with at least one.");
   if (unset(byDefault)) problems.push("defaultLifecycle is missing. Name one of the lifecycles.");
-  else if (!entries.some(([name]) => name === byDefault)) problems.push(`defaultLifecycle names "${byDefault}", and there's no lifecycle by that name.`);
+  else if (!entries.some(([name]) => name === byDefault))
+    problems.push(`defaultLifecycle names "${byDefault}", and there's no lifecycle by that name.`);
   for (const [name, entry] of entries) {
     const broke = (rule: string) => problems.push(`lifecycle "${name}": ${rule}`);
     const l: Record<string, unknown> = isMap(entry) ? entry : {};

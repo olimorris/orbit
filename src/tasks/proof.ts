@@ -15,10 +15,18 @@ export const PROOF_FILE = "proof.json";
  * the code under test. broken: it didn't really run, or Orbit can't tell why it failed. green: it passed.
  */
 export type RunKind = "red" | "broken" | "green";
-export type ProofRun = { kind: RunKind; /** What the run showed, for a red or broken one. */ detail?: string };
+export type ProofRun = { kind: RunKind /** What the run showed, for a red or broken one. */; detail?: string };
 export type ProofFile = { file: string; base: ProofRun[]; branch: ProofRun[]; ok: boolean; reason?: string };
 /** The saved result of a proof. head is the commit it proved. */
-export type ProofResult = { status: "pass" | "fail" | "exempt"; head: string; base: string; type: string; files: ProofFile[]; reason?: string; at: string };
+export type ProofResult = {
+  status: "pass" | "fail" | "exempt";
+  head: string;
+  base: string;
+  type: string;
+  files: ProofFile[];
+  reason?: string;
+  at: string;
+};
 
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 
@@ -30,12 +38,16 @@ const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 export function classifyRun(run: { ok: boolean; output: string }): ProofRun {
   const out = run.output.replace(ANSI, "");
   const first = () => errorLines(out)[0];
-  if (/Timed out after [\d.]+ minutes?, so Orbit stopped it/.test(out)) return { kind: "broken", detail: "it timed out" };
+  if (/Timed out after [\d.]+ minutes?, so Orbit stopped it/.test(out))
+    return { kind: "broken", detail: "it timed out" };
   // bun test exits 0 when it ran no test at all.
-  if (/^Ran 0 tests?\b/m.test(out) || /No tests found/.test(out)) return { kind: "broken", detail: "no test was collected or run" };
+  if (/^Ran 0 tests?\b/m.test(out) || /No tests found/.test(out))
+    return { kind: "broken", detail: "no test was collected or run" };
   if (run.ok) return { kind: "green" };
   // Bun reports a missing export as a syntax error, so this reads before the broken ones.
-  const missing = out.match(/Export named '[^']*' not found in module[^\n]*|Cannot find (?:module|package) '[^']*'[^\n]*/);
+  const missing = out.match(
+    /Export named '[^']*' not found in module[^\n]*|Cannot find (?:module|package) '[^']*'[^\n]*/,
+  );
   if (missing) return { kind: "red", detail: missing[0].trim() };
   if (/^\(fail\) /m.test(out)) return { kind: "red", detail: first() };
   return { kind: "broken", detail: `the test file didn't run cleanly: ${first() ?? "no output"}` };
@@ -47,10 +59,12 @@ export function judgeFile(base: ProofRun[], branch: ProofRun[]): string | undefi
   const broken = base.find((r) => r.kind === "broken");
   if (broken) return `it's broken on the base commit, which isn't a real red: ${broken.detail}`;
   if (kinds.every((k) => k === "green")) return "it passes on the base commit, so it doesn't test the change";
-  if (kinds.some((k) => k === "green")) return `it's flaky on the base commit: red in ${kinds.filter((k) => k === "red").length} of ${kinds.length} runs, green in the rest`;
+  if (kinds.some((k) => k === "green"))
+    return `it's flaky on the base commit: red in ${kinds.filter((k) => k === "red").length} of ${kinds.length} runs, green in the rest`;
   // Any run on the branch that isn't green failed, whatever kind it was.
   const failed = branch.filter((r) => r.kind !== "green");
-  if (failed.length === branch.length) return `it fails on the branch${failed[0]?.detail ? `: ${failed[0].detail}` : ""}`;
+  if (failed.length === branch.length)
+    return `it fails on the branch${failed[0]?.detail ? `: ${failed[0].detail}` : ""}`;
   if (failed.length) return `it's flaky on the branch: it failed in ${failed.length} of ${branch.length} runs`;
   return undefined;
 }
@@ -73,13 +87,24 @@ export type ProveInput = {
   now?: () => Date;
 };
 
-const lines = (s: string) => s.split("\n").map((f) => f.trim()).filter(Boolean);
+const lines = (s: string) =>
+  s
+    .split("\n")
+    .map((f) => f.trim())
+    .filter(Boolean);
 
 /** The test files the task added or changed since its base. Deleted files don't count, and a rename is an add. */
 export async function changedTests(worktree: string, base: string, head: string, globs: string[]): Promise<string[]> {
-  const out = await $`git diff --name-only --no-renames --diff-filter=d -z ${base} ${head}`.cwd(worktree).quiet().text();
+  const out = await $`git diff --name-only --no-renames --diff-filter=d -z ${base} ${head}`
+    .cwd(worktree)
+    .quiet()
+    .text();
   const matchers = globs.map((g) => new Bun.Glob(g));
-  return out.split("\0").map((f) => f.trim()).filter(Boolean).filter((f) => matchers.some((m) => m.match(f)));
+  return out
+    .split("\0")
+    .map((f) => f.trim())
+    .filter(Boolean)
+    .filter((f) => matchers.some((m) => m.match(f)));
 }
 
 /**
@@ -90,15 +115,33 @@ export async function changedTests(worktree: string, base: string, head: string,
 export async function prove(o: ProveInput): Promise<ProofResult> {
   const { head } = o;
   const type = taskType(o.task, o.commits);
-  const result = (status: ProofResult["status"], files: ProofFile[], reason?: string): ProofResult =>
-    ({ status, head, base: o.base, type, files, ...(reason ? { reason } : {}), at: (o.now?.() ?? new Date()).toISOString() });
+  const result = (status: ProofResult["status"], files: ProofFile[], reason?: string): ProofResult => ({
+    status,
+    head,
+    base: o.base,
+    type,
+    files,
+    ...(reason ? { reason } : {}),
+    at: (o.now?.() ?? new Date()).toISOString(),
+  });
   if (o.config.exemptCommitTypes.includes(type)) return result("exempt", []);
   const tests = await changedTests(o.worktree, o.base, head, o.config.testFiles);
-  if (!tests.length) return result("fail", [], `No new or changed tests, and commit type \`${type}\` isn't exempt from red-green proof.`);
+  if (!tests.length)
+    return result(
+      "fail",
+      [],
+      `No new or changed tests, and commit type \`${type}\` isn't exempt from red-green proof.`,
+    );
   const command = (file: string) => o.config.command.replaceAll("{file}", file);
-  const times = (f: () => Promise<ProofRun>) => (async () => { const runs: ProofRun[] = []; for (let n = 0; n < PROOF_RUNS; n++) runs.push(await f()); return runs; })();
+  const times = (f: () => Promise<ProofRun>) =>
+    (async () => {
+      const runs: ProofRun[] = [];
+      for (let n = 0; n < PROOF_RUNS; n++) runs.push(await f());
+      return runs;
+    })();
   const contents = new Map<string, Uint8Array>();
-  for (const f of tests) contents.set(f, new Uint8Array(await $`git show ${head}:${f}`.cwd(o.worktree).quiet().arrayBuffer()));
+  for (const f of tests)
+    contents.set(f, new Uint8Array(await $`git show ${head}:${f}`.cwd(o.worktree).quiet().arrayBuffer()));
   const base = await o.onBase(async (path) => {
     // Only the test files go onto the base: the rest of the branch's code isn't there.
     for (const [f, bytes] of contents) {
@@ -117,13 +160,16 @@ export async function prove(o: ProveInput): Promise<ProofResult> {
     files.push({ file: f, base: b, branch, ok: !why, ...(why ? { reason: why } : {}) });
   }
   const bad = files.filter((f) => !f.ok);
-  return bad.length ? result("fail", files, bad.map((f) => `${f.file}: ${f.reason}`).join("\n")) : result("pass", files);
+  return bad.length
+    ? result("fail", files, bad.map((f) => `${f.file}: ${f.reason}`).join("\n"))
+    : result("pass", files);
 }
 
 /** What a saved result says, as one thread line. */
 export function proofLine(r: ProofResult): string {
   if (r.status === "exempt") return `Red-green proof skipped: commit type \`${r.type}\` is exempt.`;
-  if (r.status === "pass") return `Red-green proof passed: ${r.files.length} test${r.files.length === 1 ? "" : "s"} proven (red on the base, green on the branch).`;
+  if (r.status === "pass")
+    return `Red-green proof passed: ${r.files.length} test${r.files.length === 1 ? "" : "s"} proven (red on the base, green on the branch).`;
   return `Red-green proof failed: ${r.reason}`;
 }
 
@@ -132,6 +178,10 @@ export function parseProof(text: string | undefined): ProofResult | undefined {
   if (!text) return undefined;
   try {
     const r = JSON.parse(text);
-    return r && ["pass", "fail", "exempt"].includes(r.status) && typeof r.head === "string" ? (r as ProofResult) : undefined;
-  } catch { return undefined; }
+    return r && ["pass", "fail", "exempt"].includes(r.status) && typeof r.head === "string"
+      ? (r as ProofResult)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }

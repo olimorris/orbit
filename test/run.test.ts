@@ -36,7 +36,9 @@ const WORKFLOW = `workflows:
 /** A checkout whose origin has PR #7: one commit on top of main, at refs/pull/7/head. */
 async function setup(workflow = WORKFLOW, config: object = {}) {
   const root = await realpath(tempDir());
-  const origin = join(root, "origin.git"), repo = join(root, "repo"), home = join(root, "home");
+  const origin = join(root, "origin.git"),
+    repo = join(root, "repo"),
+    home = join(root, "home");
   await $`git init -q --bare -b main ${origin}`.quiet();
   await $`git init -q -b main ${repo}`.quiet();
   mkdirSync(join(repo, ".orbit"), { recursive: true });
@@ -44,11 +46,22 @@ async function setup(workflow = WORKFLOW, config: object = {}) {
   writeFileSync(join(repo, ".orbit/config.json"), JSON.stringify(config));
   writeFileSync(join(repo, ".gitignore"), ".orbit/state/\n");
   writeFileSync(join(repo, "a.txt"), "one\n");
-  await $`git config user.email t@t && git config user.name t && git add . && git commit -qm init && git remote add origin ${origin} && git push -q origin main`.cwd(repo).quiet();
-  await $`git checkout -q -b feature && echo two-from-the-pr > a.txt && git commit -qam change && git push -q origin feature:refs/pull/7/head`.cwd(repo).quiet();
+  await $`git config user.email t@t && git config user.name t && git add . && git commit -qm init && git remote add origin ${origin} && git push -q origin main`
+    .cwd(repo)
+    .quiet();
+  await $`git checkout -q -b feature && echo two-from-the-pr > a.txt && git commit -qam change && git push -q origin feature:refs/pull/7/head`
+    .cwd(repo)
+    .quiet();
   const sha = (await $`git rev-parse HEAD`.cwd(repo).quiet().text()).trim();
   await $`git checkout -q main && git branch -qD feature`.cwd(repo).quiet();
-  const pr: PrInfo = { number: 7, url: "https://github.com/o/r/pull/7", title: "Change a", sha, base: "main", fork: false };
+  const pr: PrInfo = {
+    number: 7,
+    url: "https://github.com/o/r/pull/7",
+    title: "Change a",
+    sha,
+    base: "main",
+    fork: false,
+  };
   return { repo, home, pr };
 }
 
@@ -67,8 +80,11 @@ function agents(act: (t: Turn) => Promise<void> = handIn) {
   let closed = 0;
   const start: StartAgent = async (o) => {
     sessions.push(o);
-    let n = 0, shut: (e: Error) => void;
-    const dead = new Promise<never>((_, reject) => { shut = reject; });
+    let n = 0,
+      shut: (e: Error) => void;
+    const dead = new Promise<never>((_, reject) => {
+      shut = reject;
+    });
     dead.catch(() => {});
     return {
       async prompt(prompt) {
@@ -77,33 +93,68 @@ function agents(act: (t: Turn) => Promise<void> = handIn) {
         o.onEvent({ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 0 });
       },
       async cancel() {},
-      close() { closed++; shut(new Error("closed")); },
+      close() {
+        closed++;
+        shut(new Error("closed"));
+      },
     };
   };
   return { start, sessions, prompts, closed: () => closed };
 }
 
-async function go(ctx: Ctx, fake = agents(), args = ["pr", "7"], pr: Partial<PrInfo> | null = {}, extra: Parameters<typeof runCommand>[2] = {}) {
-  const out: string[] = [], err: string[] = [], asked: string[] = [];
-  const forge = { info: async (_: string, target: string) => { asked.push(target); return pr ? { ...ctx.pr, ...pr } : undefined; } } as unknown as Forge;
-  const code = await runCommand(ctx.repo, args, { forge, start: fake.start, home: ctx.home, out: (t) => out.push(t), err: (t) => err.push(t), ...extra });
+async function go(
+  ctx: Ctx,
+  fake = agents(),
+  args = ["pr", "7"],
+  pr: Partial<PrInfo> | null = {},
+  extra: Parameters<typeof runCommand>[2] = {},
+) {
+  const out: string[] = [],
+    err: string[] = [],
+    asked: string[] = [];
+  const forge = {
+    info: async (_: string, target: string) => {
+      asked.push(target);
+      return pr ? { ...ctx.pr, ...pr } : undefined;
+    },
+  } as unknown as Forge;
+  const code = await runCommand(ctx.repo, args, {
+    forge,
+    start: fake.start,
+    home: ctx.home,
+    out: (t) => out.push(t),
+    err: (t) => err.push(t),
+    ...extra,
+  });
   return { code, out: out.join("\n"), err: err.join("\n"), asked };
 }
 
 const runsDir = (ctx: Ctx) => join(ctx.repo, ".orbit/state/runs");
 const files = (ctx: Ctx) => (existsSync(runsDir(ctx)) ? readdirSync(runsDir(ctx)).sort() : []);
 const saved = (ctx: Ctx, i = 0): Run => JSON.parse(readFileSync(join(runsDir(ctx), files(ctx)[i]!), "utf8"));
-const worktrees = async (ctx: Ctx) => (await $`git worktree list --porcelain`.cwd(ctx.repo).quiet().text()).split("\n").filter((l) => l.startsWith("worktree "));
-const state = async (ctx: Ctx) => (await $`git symbolic-ref --short HEAD && git rev-parse HEAD && git status --porcelain --untracked-files=all -- . ':!.orbit/state'`.cwd(ctx.repo).quiet().text());
+const worktrees = async (ctx: Ctx) =>
+  (await $`git worktree list --porcelain`.cwd(ctx.repo).quiet().text())
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "));
+const state = async (ctx: Ctx) =>
+  await $`git symbolic-ref --short HEAD && git rev-parse HEAD && git status --porcelain --untracked-files=all -- . ':!.orbit/state'`
+    .cwd(ctx.repo)
+    .quiet()
+    .text();
 
 test("steps run in order, read-only in the checkout, each with the diff and the earlier results", async () => {
   const ctx = await setup();
   const before = await state(ctx);
-  let worktree = "", head = "", tools: string[] = [];
+  let worktree = "",
+    head = "",
+    tools: string[] = [];
   const fake = agents(async (t) => {
     worktree = t.prompt.match(/checked out at (.*?)\. Read/)?.[1] ?? worktree;
     head ||= readFileSync(join(worktree, "a.txt"), "utf8");
-    if (t.o.role === "report" && !tools.length) tools = (await rpc((t.o.mcp![0] as { url: string }).url, "tools/list")).result.tools.map((x: { name: string }) => x.name);
+    if (t.o.role === "report" && !tools.length)
+      tools = (await rpc((t.o.mcp![0] as { url: string }).url, "tools/list")).result.tools.map(
+        (x: { name: string }) => x.name,
+      );
     await handIn(t);
   });
   const r = await go(ctx, fake);
@@ -116,7 +167,8 @@ test("steps run in order, read-only in the checkout, each with the diff and the 
   expect(tools).toEqual(["submit_report", "report_blocked", "report_progress"]);
 
   const [first, second, third, last] = fake.prompts as [string, string, string, string];
-  for (const p of fake.prompts) for (const part of ["PR #7: Change a", ctx.pr.url, worktree, "+two-from-the-pr"]) expect(p).toContain(part);
+  for (const p of fake.prompts)
+    for (const part of ["PR #7: Change a", ctx.pr.url, worktree, "+two-from-the-pr"]) expect(p).toContain(part);
   expect(first).toContain("Use these skills: code-map.");
   expect(first).not.toContain("report by small");
   expect(second).toContain("report by small");
@@ -138,11 +190,37 @@ test("steps run in order, read-only in the checkout, each with the diff and the 
   expect(r.out).not.toContain("Fetching");
 
   const run = saved(ctx);
-  expect(run).toMatchObject({ workflow: "pr", pr: { number: 7, url: ctx.pr.url, headSha: ctx.pr.sha }, outcome: "approved", exitCode: 0 });
+  expect(run).toMatchObject({
+    workflow: "pr",
+    pr: { number: 7, url: ctx.pr.url, headSha: ctx.pr.sha },
+    outcome: "approved",
+    exitCode: 0,
+  });
   expect(run.startedAt && run.endedAt).toBeTruthy();
-  expect(run.steps[0]).toMatchObject({ name: "context", kind: "report", agent: "claude", model: "small", report: "report by small", outcome: "done", tokens: { input: 10, output: 5 } });
-  expect(run.steps[1]).toMatchObject({ name: "security", kind: "review", outcome: "approve", tokens: { input: 20, output: 10 } });
-  expect(run.steps[1]!.reviewers![1]).toEqual({ reviewer: "claude/opus", agent: "claude", model: "opus", verdict: "approve", risk: "low", summary: "ok", findings: [] });
+  expect(run.steps[0]).toMatchObject({
+    name: "context",
+    kind: "report",
+    agent: "claude",
+    model: "small",
+    report: "report by small",
+    outcome: "done",
+    tokens: { input: 10, output: 5 },
+  });
+  expect(run.steps[1]).toMatchObject({
+    name: "security",
+    kind: "review",
+    outcome: "approve",
+    tokens: { input: 20, output: 10 },
+  });
+  expect(run.steps[1]!.reviewers![1]).toEqual({
+    reviewer: "claude/opus",
+    agent: "claude",
+    model: "opus",
+    verdict: "approve",
+    risk: "low",
+    summary: "ok",
+    findings: [],
+  });
 
   // The next run keeps the first one's file, and both count toward the run budget.
   expect(await new TaskStore(ctx.repo).lifetimeTokens()).toBe(60);
@@ -175,7 +253,11 @@ test("a step with no hand-in gets one reminder, then the run stops", async () =>
   expect(fake.prompts[1]).toBe("You ended without calling submit_report. Call it now.");
   expect(fake.prompts).toHaveLength(2);
   expect(r.err).toContain(`Step "context" didn't finish: context ended its turn without calling submit_report`);
-  expect(saved(ctx)).toMatchObject({ outcome: "failed", exitCode: 1, steps: [{ name: "context", outcome: "failed", tokens: { input: 20 } }] });
+  expect(saved(ctx)).toMatchObject({
+    outcome: "failed",
+    exitCode: 1,
+    steps: [{ name: "context", outcome: "failed", tokens: { input: 20 } }],
+  });
   expect(await worktrees(ctx)).toHaveLength(1);
   expect(fake.closed()).toBe(1);
 });
@@ -211,7 +293,10 @@ test("checks run in the PR's worktree, and a failing one stops the run with its 
   expect(r.code).toBe(1);
   expect(fake.sessions).toHaveLength(2);
   expect(r.out).toContain("boom-output");
-  expect(saved(ctx).steps[0]).toMatchObject({ outcome: "done", checks: [{ command: "grep two-from-the-pr a.txt", ok: true }] });
+  expect(saved(ctx).steps[0]).toMatchObject({
+    outcome: "done",
+    checks: [{ command: "grep two-from-the-pr a.txt", ok: true }],
+  });
   expect(saved(ctx).steps[1]).toMatchObject({ outcome: "failed", checks: [{ ok: false }] });
   expect(await worktrees(ctx)).toHaveLength(1);
 });
@@ -253,7 +338,9 @@ lifecycles:
     when: A fix.
     stages: [{ kind: spec }, { kind: build }, { kind: merge }]
 `);
-  expect(await refused(["bugfix", "7"], {}, lifecycles)).toBe(`"bugfix" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. It defines: pr.`);
+  expect(await refused(["bugfix", "7"], {}, lifecycles)).toBe(
+    `"bugfix" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. It defines: pr.`,
+  );
   expect(await refused(["pr", "99"], null)).toContain("Couldn't read PR 99");
   const bad = await setup("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: build\n");
   expect(await refused(["pr", "7"], {}, bad)).toContain("only report and review steps");
@@ -296,13 +383,20 @@ test("an interrupt or a halt part way closes the session, removes the worktree a
     expect(r.err).toContain(how === "interrupt" ? "Interrupted." : "Orbit was halted.");
     expect(fake.closed()).toBeGreaterThan(0);
     expect(await worktrees(ctx)).toHaveLength(1);
-    expect(saved(ctx)).toMatchObject({ outcome: "failed", exitCode: 1, steps: [{ name: "context", outcome: "failed" }] });
+    expect(saved(ctx)).toMatchObject({
+      outcome: "failed",
+      exitCode: 1,
+      steps: [{ name: "context", outcome: "failed" }],
+    });
   }
 });
 
 test("a step that changes the checkout fails, and the file is left alone", async () => {
   const ctx = await setup();
-  const fake = agents(async (t) => { writeFileSync(join(ctx.repo, "sneaky.txt"), "x"); await handIn(t); });
+  const fake = agents(async (t) => {
+    writeFileSync(join(ctx.repo, "sneaky.txt"), "x");
+    await handIn(t);
+  });
   const r = await go(ctx, fake);
   expect(r.code).toBe(1);
   expect(r.err).toContain("sneaky.txt changed in your checkout");
@@ -325,7 +419,10 @@ function commenting(ctx: Ctx, error?: string) {
   const comments: { pr: string; body: string; saved: Run }[] = [];
   const forge: Pick<Forge, "info" | "comment"> = {
     info: async () => ctx.pr,
-    comment: async (_, pr, body) => { comments.push({ pr, body, saved: saved(ctx) }); return error; },
+    comment: async (_, pr, body) => {
+      comments.push({ pr, body, saved: saved(ctx) });
+      return error;
+    },
   };
   return { comments, forge: forge as Forge };
 }
@@ -341,7 +438,11 @@ test("post: comment posts the printed result once, after it's saved, whatever th
     const r = await go(ctx, fake, ["pr", "7"], {}, { forge });
     expect(r.code).toBe(verdict === "approve" ? 0 : 3);
     expect(comments).toHaveLength(1);
-    expect(comments[0]).toMatchObject({ pr: ctx.pr.url, body: r.out, saved: { exitCode: r.code, steps: { length: 3 } } });
+    expect(comments[0]).toMatchObject({
+      pr: ctx.pr.url,
+      body: r.out,
+      saved: { exitCode: r.code, steps: { length: 3 } },
+    });
     expect(r.err).toContain("Posted the result on PR #7.");
   }
 });
@@ -349,7 +450,13 @@ test("post: comment posts the printed result once, after it's saved, whatever th
 test("a run that fails at a step still posts it, and one with no step or a halt posts nothing", async () => {
   const failed = await setup(POSTING);
   const a = commenting(failed);
-  const r = await go(failed, agents(async () => {}), ["pr", "7"], {}, { forge: a.forge });
+  const r = await go(
+    failed,
+    agents(async () => {}),
+    ["pr", "7"],
+    {},
+    { forge: a.forge },
+  );
   expect(r.code).toBe(1);
   expect(a.comments.map((c) => c.body)).toEqual([r.out]);
 
@@ -360,7 +467,16 @@ test("a run that fails at a step still posts it, and one with no step or a halt 
 
   const halted = await setup(POSTING);
   const c = commenting(halted);
-  const h = await go(halted, agents(async () => { halt(halted.repo); await new Promise(() => {}); }), ["pr", "7"], {}, { forge: c.forge, haltEvery: 20 });
+  const h = await go(
+    halted,
+    agents(async () => {
+      halt(halted.repo);
+      await new Promise(() => {});
+    }),
+    ["pr", "7"],
+    {},
+    { forge: c.forge, haltEvery: 20 },
+  );
   expect(h.code).toBe(1);
   expect(h.err).toContain("Couldn't post the result on PR #7: the run was stopped");
   expect(c.comments).toEqual([]);
@@ -383,7 +499,12 @@ test("a comment that can't be posted says why, exits 1 and keeps the saved resul
   expect(comments).toHaveLength(1);
   expect(r.out).toContain("security review approve (low risk)");
   expect(r.err).toContain("Couldn't post the result on PR #7: HTTP 403");
-  expect(saved(ctx)).toMatchObject({ outcome: "approved", exitCode: 1, error: "Couldn't post the result on PR #7: HTTP 403", steps: { length: 3 } });
+  expect(saved(ctx)).toMatchObject({
+    outcome: "approved",
+    exitCode: 1,
+    error: "Couldn't post the result on PR #7: HTTP 403",
+    steps: { length: 3 },
+  });
 });
 
 test("orbit --help lists run, and a missing argument exits 1 with one line", async () => {

@@ -7,10 +7,35 @@
  * - The place is read as the chat hides, before the layout, and put back after the second layout once it shows again.
  * - At a new width, the place is noted before the window is worked out from the new heights.
  */
-import { batch, For, Index, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import {
+  batch,
+  For,
+  Index,
+  Match,
+  Show,
+  Switch,
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js";
 import { TextAttributes, fonts, type MouseEvent, type Renderable, type ScrollBoxRenderable } from "@opentui/core";
 import { timed } from "../log.ts";
-import { ActivityLine, AgentLine, Md, WarningLine, YouLine, holdToolTick, shellTail, spinnerFrames, toolTick } from "./lines.tsx";
+import {
+  ActivityLine,
+  AgentLine,
+  Md,
+  WarningLine,
+  YouLine,
+  holdToolTick,
+  shellTail,
+  spinnerFrames,
+  toolTick,
+} from "./lines.tsx";
 import { onStep, shortTokens } from "./dock.ts";
 import { icons, iconWidth } from "./icons.ts";
 import { keyOf } from "./keys.ts";
@@ -68,7 +93,10 @@ export type ChatViewProps = {
 function layoutOf(heights: number[]): { tops: number[]; total: number } {
   const tops: number[] = new Array(heights.length);
   let at = 0;
-  for (let i = 0; i < heights.length; i++) { tops[i] = at; at += heights[i]!; }
+  for (let i = 0; i < heights.length; i++) {
+    tops[i] = at;
+    at += heights[i]!;
+  }
   return { tops, total: at };
 }
 
@@ -76,18 +104,34 @@ function layoutOf(heights: number[]): { tops: number[]; total: number } {
  * The sections to mount: those that touch the rows `top - overscan` to `top + view + overscan`. A `top` past the end
  * (Infinity, when following the bottom) means the last rows. Always at least the last section, so the end is real.
  */
-function visibleRange(layout: { tops: number[]; total: number }, heights: number[], top: number, view: number, overscan: number): { from: number; to: number } {
+function visibleRange(
+  layout: { tops: number[]; total: number },
+  heights: number[],
+  top: number,
+  view: number,
+  overscan: number,
+): { from: number; to: number } {
   const n = heights.length;
   if (!n) return { from: 0, to: 0 };
   const start = Math.max(0, Math.min(top, layout.total - view)) - overscan;
   const end = Math.min(top, Math.max(0, layout.total - view)) + view + overscan;
   // First section whose end is below the window's start.
-  let lo = 0, hi = n - 1;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (layout.tops[mid]! + heights[mid]! > start) hi = mid; else lo = mid + 1; }
+  let lo = 0,
+    hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (layout.tops[mid]! + heights[mid]! > start) hi = mid;
+    else lo = mid + 1;
+  }
   const from = lo;
   // First section that starts at or past the window's end.
-  lo = from; hi = n;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (layout.tops[mid]! >= end) hi = mid; else lo = mid + 1; }
+  lo = from;
+  hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (layout.tops[mid]! >= end) hi = mid;
+    else lo = mid + 1;
+  }
   return { from, to: Math.max(lo, from + 1) };
 }
 
@@ -106,16 +150,32 @@ function Spinner(props: { label: string; marginTop?: number }) {
   const [i, setI] = createSignal(0);
   const timer = setInterval(() => setI((n) => (n + 1) % spinnerFrames.length), 80);
   onCleanup(() => clearInterval(timer));
-  return <text fg={stageColour.plan} marginTop={props.marginTop ?? 1}>{spinnerFrames[i()] + " "}<span style={{ fg: colour.dim }}>{props.label}</span></text>;
+  return (
+    <text fg={stageColour.plan} marginTop={props.marginTop ?? 1}>
+      {spinnerFrames[i()] + " "}
+      <span style={{ fg: colour.dim }}>{props.label}</span>
+    </text>
+  );
 }
 
 /** Blends between colours: t from 0 to 1 runs from the first to the last. */
 export function blend(colours: string[], t: number): string {
   const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const at = Math.min(colours.length - 1.0001, Math.max(0, t * (colours.length - 1)));
-  const i = Math.floor(at), f = at - i;
-  const a = rgb(colours[i]!), b = rgb(colours[i + 1]!);
-  return "#" + a.map((v, k) => Math.round(v + (b[k]! - v) * f).toString(16).padStart(2, "0")).join("");
+  const i = Math.floor(at),
+    f = at - i;
+  const a = rgb(colours[i]!),
+    b = rgb(colours[i + 1]!);
+  return (
+    "#" +
+    a
+      .map((v, k) =>
+        Math.round(v + (b[k]! - v) * f)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+  );
 }
 
 /** A glyph's cells, with the font's shadow cells marked. Glyphs carry <c1> for the letter and <c2> for its shadow. */
@@ -153,14 +213,20 @@ function Welcome(props: { width: number; setupHint?: boolean }) {
           {(row, y) => (
             <text selectable={false}>
               <For each={row}>
-                {(c, x) => <span style={{ fg: blend(rainbow, (x() + 2 * y()) / reach()) }}>{c.shadow ? " " : c.ch}</span>}
+                {(c, x) => (
+                  <span style={{ fg: blend(rainbow, (x() + 2 * y()) / reach()) }}>{c.shadow ? " " : c.ch}</span>
+                )}
               </For>
             </text>
           )}
         </For>
       </box>
-      <text fg={colour.dim} marginTop={1}>Plan with the orchestrator. Orbit builds, reviews and opens the PRs.</text>
-      <Show when={props.setupHint}><text fg={colour.dim}>/setup plans this repo's config with you.</text></Show>
+      <text fg={colour.dim} marginTop={1}>
+        Plan with the orchestrator. Orbit builds, reviews and opens the PRs.
+      </text>
+      <Show when={props.setupHint}>
+        <text fg={colour.dim}>/setup plans this repo's config with you.</text>
+      </Show>
     </box>
   );
 }
@@ -179,7 +245,10 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
   for (const item of items) if (item.kind === "tool") total.set(item.turn, (total.get(item.turn) ?? 0) + 1);
   const seen = new Map<number | undefined, number>();
   items.forEach((item, at) => {
-    if (item.kind !== "tool") { out.push({ kind: item.kind, at }); return; }
+    if (item.kind !== "tool") {
+      out.push({ kind: item.kind, at });
+      return;
+    }
     if (showTools) {
       const n = seen.get(item.turn) ?? 0;
       seen.set(item.turn, n + 1);
@@ -190,7 +259,10 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
       return;
     }
     const fold = folds.get(item.turn);
-    if (fold) { fold.folded!++; return; }
+    if (fold) {
+      fold.folded!++;
+      return;
+    }
     const first: ChatEntry = { kind: "tool", at, folded: 1, turn: item.turn };
     folds.set(item.turn, first);
     out.push(first);
@@ -200,9 +272,15 @@ export function chatEntries(items: ChatItem[], showTools: boolean): ChatEntry[] 
 
 /** Who says a chat item: you (your messages and ! commands), the orchestrator (its words and tool calls) or Orbit (its notices, warnings and the records of your answers). */
 type Speaker = "you" | "orchestrator" | "orbit";
-const speakerOf = (kind: string): Speaker => (kind === "you" || kind === "shell" ? "you" : kind === "orchestrator" || kind === "question" || kind === "tool" ? "orchestrator" : "orbit");
+const speakerOf = (kind: string): Speaker =>
+  kind === "you" || kind === "shell"
+    ? "you"
+    : kind === "orchestrator" || kind === "question" || kind === "tool"
+      ? "orchestrator"
+      : "orbit";
 const speakerName: Record<Speaker, string> = { you: "YOU", orchestrator: "ORCHESTRATOR", orbit: "ORBIT" };
-const speakerColour = (who: Speaker) => (who === "you" ? stageColour.spec : who === "orchestrator" ? stageColour.review : colour.dim);
+const speakerColour = (who: Speaker) =>
+  who === "you" ? stageColour.spec : who === "orchestrator" ? stageColour.review : colour.dim;
 
 /** The chat as sections, one per turn: what one speaker said in a row sits under one heading. */
 export function chatSections(entries: ChatEntry[]): ChatSection[] {
@@ -218,7 +296,8 @@ export function chatSections(entries: ChatEntry[]): ChatSection[] {
 
 export type ChatSection = { who: Speaker; entries: ChatEntry[] };
 
-const sameEntry = (a: ChatEntry, b: ChatEntry) => a.kind === b.kind && a.at === b.at && a.folded === b.folded && a.turn === b.turn && a.earlier === b.earlier;
+const sameEntry = (a: ChatEntry, b: ChatEntry) =>
+  a.kind === b.kind && a.at === b.at && a.folded === b.folded && a.turn === b.turn && a.earlier === b.earlier;
 
 /**
  * The new sections, where each one that matches the old at the same place is the old object, and so is each entry. A
@@ -228,7 +307,10 @@ export function reuseSections(prev: ChatSection[], next: ChatSection[]): ChatSec
   let same = prev.length === next.length;
   const out = next.map((sec, i) => {
     const old = prev[i];
-    if (!old || old.who !== sec.who) { same = false; return sec; }
+    if (!old || old.who !== sec.who) {
+      same = false;
+      return sec;
+    }
     const entries = sec.entries.map((e, j) => (old.entries[j] && sameEntry(old.entries[j]!, e) ? old.entries[j]! : e));
     if (entries.length === old.entries.length && entries.every((e, j) => e === old.entries[j])) return old;
     same = false;
@@ -246,23 +328,50 @@ export const OPEN_QUESTION = -1;
 
 /** The plan question on one line: its words up to its first code block, without its options or Markdown's marks. */
 function planLine(text: string): string {
-  const words = (askedOf(text)?.body ?? text).split(/^\s*```/m)[0]!.replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+  const words = (askedOf(text)?.body ?? text)
+    .split(/^\s*```/m)[0]!
+    .replace(/\*\*|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   return words || "Plan question";
 }
 
 /** The orchestrator's question about the plan, on a rail. While it waits on you the rail and its icon are the Needs you colour. */
-function PlanQuestionBlock(props: { text: string; open: boolean; width: number; marginTop: number; pick?: PickView; /** openCode opens this question's long blocks, so their lines name it. */ hint: boolean }) {
+function PlanQuestionBlock(props: {
+  text: string;
+  open: boolean;
+  width: number;
+  marginTop: number;
+  pick?: PickView /** openCode opens this question's long blocks, so their lines name it. */;
+  hint: boolean;
+}) {
   // While it waits, its options are the picker's rows. Answered, it's its whole text.
   const asked = () => (props.open ? askedOf(props.text) : undefined);
   const collapse = () => (props.hint ? ` · ${keyOf("openCode")} open` : "");
   return (
-    <box id={props.open ? PLAN_QUESTION_ID : undefined} flexDirection="column" marginTop={props.marginTop} border={["left"]} borderColor={props.open ? colour.needsYou : colour.faint} paddingLeft={1}>
-      <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">{props.open ? icons.needsYou + " Plan question" : "Plan question"}</text>
+    <box
+      id={props.open ? PLAN_QUESTION_ID : undefined}
+      flexDirection="column"
+      marginTop={props.marginTop}
+      border={["left"]}
+      borderColor={props.open ? colour.needsYou : colour.faint}
+      paddingLeft={1}
+    >
+      <text fg={props.open ? colour.needsYou : colour.dim} attributes={TextAttributes.BOLD} wrapMode="none">
+        {props.open ? icons.needsYou + " Plan question" : "Plan question"}
+      </text>
       <Show when={asked()} fallback={<Md text={props.text} width={props.width - 2} wrap collapse={collapse()} />}>
         {(a) => (
           <>
-            <Show when={a().body}><Md text={a().body} width={props.width - 2} wrap collapse={collapse()} /></Show>
-            <QuestionPicker asked={a()} view={props.pick ?? { at: startRow(a()), own: "", live: false }} width={props.width - 2} dismiss />
+            <Show when={a().body}>
+              <Md text={a().body} width={props.width - 2} wrap collapse={collapse()} />
+            </Show>
+            <QuestionPicker
+              asked={a()}
+              view={props.pick ?? { at: startRow(a()), own: "", live: false }}
+              width={props.width - 2}
+              dismiss
+            />
           </>
         )}
       </Show>
@@ -274,7 +383,15 @@ function PlanQuestionBlock(props: { text: string; open: boolean; width: number; 
 const oneLiner = (x: ChatItem) => x.kind === "tool" || (x.kind === "notice" && (x.ids?.length ?? 0) > 1);
 
 /** One thing said in a chat section. */
-function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; tools: (turn: number | undefined) => ToolRef[]; width: number; hint?: number; questionHint?: boolean }) {
+function ChatLine(props: {
+  entry: ChatEntry;
+  prev?: ChatEntry;
+  model: Model;
+  tools: (turn: number | undefined) => ToolRef[];
+  width: number;
+  hint?: number;
+  questionHint?: boolean;
+}) {
   const s = props.model.state;
   const item = () => s.items[props.entry.at]!;
   const open = () => s.busy && props.entry.at === props.model.openReply();
@@ -283,31 +400,69 @@ function ChatLine(props: { entry: ChatEntry; prev?: ChatEntry; model: Model; too
     <Switch>
       <Match when={props.entry.folded || props.entry.earlier}>
         <box marginTop={gap()}>
-          <ActivityLine item={props.entry.folded ? { kind: "fold", tools: props.tools(props.entry.turn) } : { kind: "earlier", n: props.entry.earlier! }} width={props.width} />
+          <ActivityLine
+            item={
+              props.entry.folded
+                ? { kind: "fold", tools: props.tools(props.entry.turn) }
+                : { kind: "earlier", n: props.entry.earlier! }
+            }
+            width={props.width}
+          />
         </box>
       </Match>
       <Match when={item().kind === "you" && (item() as { text: string })}>
-        {(it) => <YouLine id={"said-" + props.entry.at} text={it().text} width={props.width} marginTop={gap()} hint={props.hint} />}
+        {(it) => (
+          <YouLine
+            id={"said-" + props.entry.at}
+            text={it().text}
+            width={props.width}
+            marginTop={gap()}
+            hint={props.hint}
+          />
+        )}
       </Match>
       <Match when={item().kind === "shell" && (item() as Extract<ChatItem, { kind: "shell" }>)}>
         {(it) => (
           <box flexDirection="column" marginTop={gap()}>
             <text fg={colour.needsYou}>{"! " + it().command}</text>
-            <Show when={it().output}><text fg={colour.dim} paddingLeft={2}>{shellTail(it().output)}</text></Show>
+            <Show when={it().output}>
+              <text fg={colour.dim} paddingLeft={2}>
+                {shellTail(it().output)}
+              </text>
+            </Show>
           </box>
         )}
       </Match>
       <Match when={item().kind === "orchestrator" && (item() as { text: string })}>
-        {(it) => <AgentLine text={it().text} width={props.width} marginTop={gap()} streaming={open()} growing={open()} hint={props.hint} />}
+        {(it) => (
+          <AgentLine
+            text={it().text}
+            width={props.width}
+            marginTop={gap()}
+            streaming={open()}
+            growing={open()}
+            hint={props.hint}
+          />
+        )}
       </Match>
       <Match when={item().kind === "question" && (item() as Extract<ChatItem, { kind: "question" }>)}>
-        {(it) => <PlanQuestionBlock text={it().text} open={false} width={props.width} marginTop={gap()} hint={!!props.questionHint} />}
+        {(it) => (
+          <PlanQuestionBlock
+            text={it().text}
+            open={false}
+            width={props.width}
+            marginTop={gap()}
+            hint={!!props.questionHint}
+          />
+        )}
       </Match>
       <Match when={item().kind === "warning" && (item() as { text: string })}>
         {(it) => <WarningLine text={it().text} tasks={s.tasks} marginTop={gap()} />}
       </Match>
       <Match when={true}>
-        <box marginTop={gap()}><ActivityLine item={item()} width={oneLiner(item()) ? props.width : undefined} tasks={s.tasks} /></box>
+        <box marginTop={gap()}>
+          <ActivityLine item={item()} width={oneLiner(item()) ? props.width : undefined} tasks={s.tasks} />
+        </box>
       </Match>
     </Switch>
   );
@@ -318,9 +473,16 @@ function HelperLine(props: { helper: { title: string; at: number; step?: string 
   onCleanup(holdToolTick());
   const line = () => {
     const mark = spinnerFrames[toolTick()]! + " ";
-    return mark + helperText(props.helper.title, onStep(Date.now() - props.helper.at), props.helper.step, props.width - mark.length);
+    return (
+      mark +
+      helperText(props.helper.title, onStep(Date.now() - props.helper.at), props.helper.step, props.width - mark.length)
+    );
   };
-  return <text fg={colour.dim} wrapMode="none" flexShrink={0}>{line()}</text>;
+  return (
+    <text fg={colour.dim} wrapMode="none" flexShrink={0}>
+      {line()}
+    </text>
+  );
 }
 
 /**
@@ -328,9 +490,18 @@ function HelperLine(props: { helper: { title: string; at: number; step?: string 
  * innermost first, each with its height and how many of its rows are above the view. A place from before a reload has
  * none, and says from for what's drawn under the sections: the rows from the chat's end.
  */
-type ChatPlace = { section: number; into: number; from?: number; boxes: { el: Renderable; above: number; height: number }[] };
+type ChatPlace = {
+  section: number;
+  into: number;
+  from?: number;
+  boxes: { el: Renderable; above: number; height: number }[];
+};
 const startPlace = (at?: ChatScroll): ChatPlace | "end" | undefined =>
-  !at || at === "end" ? at : "from" in at ? { section: Infinity, into: 0, from: at.from, boxes: [] } : { ...at, boxes: [] };
+  !at || at === "end"
+    ? at
+    : "from" in at
+      ? { section: Infinity, into: 0, from: at.from, boxes: [] }
+      : { ...at, boxes: [] };
 
 export function ChatView(props: ChatViewProps) {
   const m = props.model;
@@ -341,40 +512,65 @@ export function ChatView(props: ChatViewProps) {
   // Only the kinds and fold counts decide the sections, so streamed text doesn't rebuild them. While the orchestrator
   // thinks or asks, the last section is its own, so the spinner and the open plan question sit under ORCHESTRATOR. A section and entry that didn't change
   // keep their object (reuseSections), so a new item redraws only what it touched, not the whole chat (T155).
-  const sections = createMemo((prev: ChatSection[] | undefined) => timed("chat sections", () => {
-    const entries = chatEntries(s.items, s.showTools);
-    // The open plan question is drawn on its own, under the last section, so new items don't redraw it.
-    const asking = m.openQuestionAt() !== -1;
-    if (asking) entries.pop();
-    const out = chatSections(entries);
-    return reuseSections(prev ?? [], (s.busy || asking) && out[out.length - 1]?.who !== "orchestrator" ? [...out, { who: "orchestrator" as Speaker, entries: [] }] : out);
-  }));
+  const sections = createMemo((prev: ChatSection[] | undefined) =>
+    timed("chat sections", () => {
+      const entries = chatEntries(s.items, s.showTools);
+      // The open plan question is drawn on its own, under the last section, so new items don't redraw it.
+      const asking = m.openQuestionAt() !== -1;
+      if (asking) entries.pop();
+      const out = chatSections(entries);
+      return reuseSections(
+        prev ?? [],
+        (s.busy || asking) && out[out.length - 1]?.who !== "orchestrator"
+          ? [...out, { who: "orchestrator" as Speaker, entries: [] }]
+          : out,
+      );
+    }),
+  );
   /**
    * Each turn's tool calls, worked out once for every folded line. A line that scanned the chat itself cost the folds
    * times the items on each change, which froze a long chat (T155).
    */
-  const toolsByTurn = createMemo(() => timed("chat tools", () => {
-    const out = new Map<number | undefined, ToolRef[]>();
-    for (const x of s.items) if (x.kind === "tool") { const l = out.get(x.turn); const r = { title: x.title, status: x.status }; if (l) l.push(r); else out.set(x.turn, [r]); }
-    return out;
-  }), undefined, { equals: false });
+  const toolsByTurn = createMemo(
+    () =>
+      timed("chat tools", () => {
+        const out = new Map<number | undefined, ToolRef[]>();
+        for (const x of s.items)
+          if (x.kind === "tool") {
+            const l = out.get(x.turn);
+            const r = { title: x.title, status: x.status };
+            if (l) l.push(r);
+            else out.set(x.turn, [r]);
+          }
+        return out;
+      }),
+    undefined,
+    { equals: false },
+  );
   const toolsOf = (turn: number | undefined) => toolsByTurn().get(turn) ?? [];
   /** The open plan question asks under a heading with nothing else below it, so what's drawn first there needs no gap. */
   const bareHeading = () => m.openQuestionAt() !== -1 && !s.busy && !sections().at(-1)?.entries.length;
   /** When a section started: its first item's time. */
-  const sectionAt = (entries: ChatEntry[]) => entries.map((e) => (s.items[e.at] as { at?: number } | undefined)?.at).find(Boolean);
+  const sectionAt = (entries: ChatEntry[]) =>
+    entries.map((e) => (s.items[e.at] as { at?: number } | undefined)?.at).find(Boolean);
   /** The turn each section's tokens show under: the orchestrator's last turn in it, when no later section carries on with it. Worked out once for all sections. */
-  const partsTurn = createMemo(() => {
-    const all = sections();
-    const later = new Set<number>();
-    const out: (number | undefined)[] = [];
-    for (let i = all.length - 1; i >= 0; i--) {
-      const turn = all[i]!.entries.map((e) => (s.items[e.at] as { turn?: number } | undefined)?.turn).findLast((t) => t !== undefined);
-      out[i] = all[i]!.who === "orchestrator" && turn !== undefined && !later.has(turn) ? turn : undefined;
-      if (turn !== undefined) later.add(turn);
-    }
-    return out;
-  }, undefined, { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  const partsTurn = createMemo(
+    () => {
+      const all = sections();
+      const later = new Set<number>();
+      const out: (number | undefined)[] = [];
+      for (let i = all.length - 1; i >= 0; i--) {
+        const turn = all[i]!.entries.map((e) => (s.items[e.at] as { turn?: number } | undefined)?.turn).findLast(
+          (t) => t !== undefined,
+        );
+        out[i] = all[i]!.who === "orchestrator" && turn !== undefined && !later.has(turn) ? turn : undefined;
+        if (turn !== undefined) later.add(turn);
+      }
+      return out;
+    },
+    undefined,
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
+  );
   const sectionParts = (i: number) => {
     const turn = partsTurn()[i];
     const n = turn === undefined ? 0 : s.replies[turn];
@@ -393,7 +589,16 @@ export function ChatView(props: ChatViewProps) {
     let rows = made?.rows ?? 2;
     if (made?.width !== width) {
       rows = 2;
-      untrack(() => { for (const e of sec.entries) { const it = s.items[e.at] as { text?: string; output?: string } | undefined; rows += e.folded || e.earlier ? 1 : wrappedRows((it?.text ?? "") + (it?.output ? "\n" + shellTail(it.output) : ""), width) + (e.kind === "orchestrator" ? 1 : 0); } });
+      untrack(() => {
+        for (const e of sec.entries) {
+          const it = s.items[e.at] as { text?: string; output?: string } | undefined;
+          rows +=
+            e.folded || e.earlier
+              ? 1
+              : wrappedRows((it?.text ?? "") + (it?.output ? "\n" + shellTail(it.output) : ""), width) +
+                (e.kind === "orchestrator" ? 1 : 0);
+        }
+      });
       estimates.set(sec, { width, rows });
     }
     return rows;
@@ -407,7 +612,10 @@ export function ChatView(props: ChatViewProps) {
     // At a new width the rows above your line change, so it's noted here, before the window is worked out from them.
     if (measuredWidth && width !== measuredWidth) untrack(holdPlace);
     measuredWidth = width;
-    if (key !== measuredFor) { measuredFor = key; measured = []; }
+    if (key !== measuredFor) {
+      measuredFor = key;
+      measured = [];
+    }
     return all.map((sec, i) => measured[i] ?? estimate(sec, width));
   });
   const chatLayout = createMemo(() => layoutOf(heights()));
@@ -417,13 +625,33 @@ export function ChatView(props: ChatViewProps) {
   const windowTop = () => {
     const p = place();
     if (!p) return scrolled().top;
-    return p === "end" ? Infinity : (chatLayout().tops[p.section] ?? chatLayout().total) + Math.min(p.into, heights()[p.section] ?? 0);
+    return p === "end"
+      ? Infinity
+      : (chatLayout().tops[p.section] ?? chatLayout().total) + Math.min(p.into, heights()[p.section] ?? 0);
   };
-  const mounted = createMemo(() => visibleRange(chatLayout(), heights(), windowTop(), Math.max(scrolled().view, props.height), Math.max(scrolled().view, props.height)), undefined, { equals: (a, b) => a.from === b.from && a.to === b.to });
+  const mounted = createMemo(
+    () =>
+      visibleRange(
+        chatLayout(),
+        heights(),
+        windowTop(),
+        Math.max(scrolled().view, props.height),
+        Math.max(scrolled().view, props.height),
+      ),
+    undefined,
+    { equals: (a, b) => a.from === b.from && a.to === b.to },
+  );
   /** The sections drawn, by index. The ones before and after are two blank boxes of their height, not a box each. */
-  const mountedIndexes = createMemo(() => { const { from, to } = mounted(); return Array.from({ length: to - from }, (_, k) => from + k); });
+  const mountedIndexes = createMemo(() => {
+    const { from, to } = mounted();
+    return Array.from({ length: to - from }, (_, k) => from + k);
+  });
   const rowsAbove = createMemo(() => chatLayout().tops[mounted().from] ?? 0);
-  const rowsBelow = createMemo(() => { const { to } = mounted(); const l = chatLayout(); return to >= l.tops.length ? 0 : l.total - l.tops[to]!; });
+  const rowsBelow = createMemo(() => {
+    const { to } = mounted();
+    const l = chatLayout();
+    return to >= l.tops.length ? 0 : l.total - l.tops[to]!;
+  });
   // OpenTUI calls the size and scroll hooks while it draws, and lays the frame out again after each layout change they
   // make, 8 times at most (LayoutLimit). A mounted section could move the scroll position, which unmounted it before its
   // height was read, which moved it back, until the frame failed (T201). So the hooks only note what they saw, and
@@ -478,7 +706,10 @@ export function ChatView(props: ChatViewProps) {
     }
     batch(() => {
       // On the way back to its place, the chat isn't where you left it yet.
-      if (!back || returned) { setScrolled((was) => (was.top === top && was.view === view ? was : { top, view })); setPlace(undefined); }
+      if (!back || returned) {
+        setScrolled((was) => (was.top === top && was.view === view ? was : { top, view }));
+        setPlace(undefined);
+      }
       returned = false;
       if (changed) setMeasureTick((n) => n + 1);
     });
@@ -491,14 +722,23 @@ export function ChatView(props: ChatViewProps) {
    * so the chat is anchored to it while its first row is off the top. release is set while it is.
    */
   let release: (() => void) | undefined;
-  const letGo = () => { release?.(); release = undefined; };
+  const letGo = () => {
+    release?.();
+    release = undefined;
+  };
   const holdPlan = (box: ScrollBoxRenderable) => {
-    const block = s.plan && box.scrollTop + box.viewport.height < box.scrollHeight ? box.findDescendantById(PLAN_QUESTION_ID) : undefined;
+    const block =
+      s.plan && box.scrollTop + box.viewport.height < box.scrollHeight
+        ? box.findDescendantById(PLAN_QUESTION_ID)
+        : undefined;
     if (!block?.height || block.y > box.viewport.y || block.y + block.height <= box.viewport.y) letGo();
     else release ??= box.anchor(block);
   };
   /** Goes to the bottom of the chat, which then follows what comes in. */
-  const toBottom = (box: ScrollBoxRenderable) => { letGo(); box.scrollTo(Infinity); };
+  const toBottom = (box: ScrollBoxRenderable) => {
+    letGo();
+    box.scrollTo(Infinity);
+  };
   const findPlan = () => {
     const box = chat;
     if (box && !box.isDestroyed) holdPlan(box);
@@ -511,11 +751,17 @@ export function ChatView(props: ChatViewProps) {
   };
   // The count is a memo: `on` alone reruns on every new item, whether or not the count moved.
   const sentCount = createMemo(() => s.items.filter((x) => x.kind === "you").length);
-  createEffect(on(sentCount, () => {
-    if (!chat) return;
-    if (place()) setPlace("end");
-    toBottom(chat);
-  }, { defer: true }));
+  createEffect(
+    on(
+      sentCount,
+      () => {
+        if (!chat) return;
+        if (place()) setPlace("end");
+        toBottom(chat);
+      },
+      { defer: true },
+    ),
+  );
   const atBottom = (box: ScrollBoxRenderable) => box.scrollTop + box.viewport.height >= box.scrollHeight - 1;
   const chatPlace = (box: ScrollBoxRenderable): ChatPlace | undefined => {
     const view = box.viewport.y;
@@ -530,8 +776,11 @@ export function ChatView(props: ChatViewProps) {
       if (section !== undefined) return { section, into: Math.max(0, view - el.y), boxes: lines };
     }
     // The blank row above the first section, at the very top.
-    const section = untrack(mounted).from, el = boxOf.get(section);
-    return el && !el.isDestroyed ? { section, into: 0, boxes: [{ el, above: view - el.y, height: el.height }] } : undefined;
+    const section = untrack(mounted).from,
+      el = boxOf.get(section);
+    return el && !el.isDestroyed
+      ? { section, into: 0, boxes: [{ el, above: view - el.y, height: el.height }] }
+      : undefined;
   };
   /** Notes the chat's place from the last layout, when you've scrolled up. One already held still stands: the chat isn't back there yet. */
   function holdPlace() {
@@ -543,10 +792,15 @@ export function ChatView(props: ChatViewProps) {
     // A redraw at a new width can replace the inner boxes, so the first one still there says where the line is.
     if (p.from !== undefined) return box.scrollTo(box.scrollHeight - p.from);
     const kept = p.boxes.length ? undefined : boxOf.get(p.section);
-    const at = kept ? { el: kept, above: p.into, height: kept.height } : p.boxes.find((x) => !x.el.isDestroyed && x.el.height > 0);
+    const at = kept
+      ? { el: kept, above: p.into, height: kept.height }
+      : p.boxes.find((x) => !x.el.isDestroyed && x.el.height > 0);
     if (!at) return;
     const { el, height } = at;
-    const above = at.above <= 0 || el.height === height ? at.above : Math.min(el.height - 1, Math.round((at.above * el.height) / height));
+    const above =
+      at.above <= 0 || el.height === height
+        ? at.above
+        : Math.min(el.height - 1, Math.round((at.above * el.height) / height));
     const by = el.y + above - box.viewport.y;
     // With nothing to scroll by, at the very top, it still has to be told. A new box follows its end until then.
     if (by || kept) box.scrollTo(box.scrollTop + by);
@@ -556,48 +810,67 @@ export function ChatView(props: ChatViewProps) {
   // hidden, or only just shown again, is put back further down.
   let shows = 0;
   let showing = false;
-  createEffect(on(() => [props.width, props.height], () => {
-    const box = chat;
-    if (!box || box.isDestroyed || !props.shown || showing) return;
-    holdPlace();
-    const p = place();
-    if (!p || p === "end") return;
-    returned = false;
-    const show = shows;
-    const line = p.boxes.find((x) => !x.el.isDestroyed);
-    letGo();
-    const unanchor = line && box.anchor(line.el);
-    box.afterLayout(() => {
-      unanchor?.();
-      if (place() !== p || show !== shows) return;
-      scrollToPlace(box, p);
-      returned = true;
-      settleLater();
-    });
-  }, { defer: true }));
+  createEffect(
+    on(
+      () => [props.width, props.height],
+      () => {
+        const box = chat;
+        if (!box || box.isDestroyed || !props.shown || showing) return;
+        holdPlace();
+        const p = place();
+        if (!p || p === "end") return;
+        returned = false;
+        const show = shows;
+        const line = p.boxes.find((x) => !x.el.isDestroyed);
+        letGo();
+        const unanchor = line && box.anchor(line.el);
+        box.afterLayout(() => {
+          unanchor?.();
+          if (place() !== p || show !== shows) return;
+          scrollToPlace(box, p);
+          returned = true;
+          settleLater();
+        });
+      },
+      { defer: true },
+    ),
+  );
   // Hiding the chat (another tab, or a terminal too small) shrinks its box to nothing, which clamps its scroll to the top.
   // So its place is read as it hides, before the layout, and put back when it shows again. The place is a line, not a
   // row number: the width can change in between.
-  createComputed(on(() => props.shown, (shown) => {
-    const box = chat;
-    if (!box || box.isDestroyed) return;
-    const show = ++shows;
-    showing = shown;
-    returned = false;
-    if (!shown) { if (!place() && atBottom(box)) setPlace("end"); else holdPlace(); return; }
-    putBack(box, show);
-  }, { defer: true }));
+  createComputed(
+    on(
+      () => props.shown,
+      (shown) => {
+        const box = chat;
+        if (!box || box.isDestroyed) return;
+        const show = ++shows;
+        showing = shown;
+        returned = false;
+        if (!shown) {
+          if (!place() && atBottom(box)) setPlace("end");
+          else holdPlace();
+          return;
+        }
+        putBack(box, show);
+      },
+      { defer: true },
+    ),
+  );
   /** Scrolls a chat that's just been shown to its place. The first layout still has the old range, which undoes a scroll made in it, so it waits for the second. */
-  const putBack = (box: ScrollBoxRenderable, show: number) => box.afterLayout(() => box.afterLayout(() => {
-    if (show !== shows) return;
-    showing = false;
-    const p = place();
-    if (!p) return;
-    if (p === "end") box.scrollTo(Infinity);
-    else scrollToPlace(box, p);
-    returned = true;
-    settleLater();
-  }));
+  const putBack = (box: ScrollBoxRenderable, show: number) =>
+    box.afterLayout(() =>
+      box.afterLayout(() => {
+        if (show !== shows) return;
+        showing = false;
+        const p = place();
+        if (!p) return;
+        if (p === "end") box.scrollTo(Infinity);
+        else scrollToPlace(box, p);
+        returned = true;
+        settleLater();
+      }),
+    );
   // After a reload it starts where the last Orbit had it. Hidden, the place waits until it shows.
   onMount(() => {
     if (!chat || !props.startAt || !props.shown) return;
@@ -618,38 +891,53 @@ export function ChatView(props: ChatViewProps) {
   // at the bottom again.
   // One already open at launch, as after a restart, counts as seen.
   let openPlan = untrack(() => props.asking);
-  createEffect(on(() => props.asking, (key) => {
-    const box = chat;
-    if (!box || box.isDestroyed) return;
-    // Leaving the chat with the question open, or coming back to it, isn't a new question: the view stays where it was.
-    const again = key !== undefined && key === openPlan;
-    const answered = !key && s.screen === "chat";
-    if (key) openPlan = key;
-    else if (answered) openPlan = undefined;
-    if (answered) toBottom(box);
-    if (!key || again) return;
-    setPlace(undefined);
-    toBottom(box);
-    if (s.focus !== "input") props.onTyping();
-  }, { defer: true }));
+  createEffect(
+    on(
+      () => props.asking,
+      (key) => {
+        const box = chat;
+        if (!box || box.isDestroyed) return;
+        // Leaving the chat with the question open, or coming back to it, isn't a new question: the view stays where it was.
+        const again = key !== undefined && key === openPlan;
+        const answered = !key && s.screen === "chat";
+        if (key) openPlan = key;
+        else if (answered) openPlan = undefined;
+        if (answered) toBottom(box);
+        if (!key || again) return;
+        setPlace(undefined);
+        toBottom(box);
+        if (s.focus !== "input") props.onTyping();
+      },
+      { defer: true },
+    ),
+  );
   // The queued messages take their rows from the chat's bottom, and so does what you type under them. An open plan question
   // that was in view stays there: its end if that showed, since the options are there, else its first line.
   let keeping = false;
-  createEffect(on(() => props.rowsUnder, () => {
-    const box = chat;
-    const block = s.queued.length && s.plan && props.shown && box && !box.isDestroyed ? box.findDescendantById(PLAN_QUESTION_ID) : undefined;
-    if (!box || !block?.height || keeping) return;
-    const inView = (row: number) => row >= box.viewport.y && row < box.viewport.y + box.viewport.height;
-    const keep = [block.height - 1, 0].find((row) => inView(block.y + row));
-    if (keep === undefined) return;
-    keeping = true;
-    box.afterLayout(() => {
-      keeping = false;
-      if (block.isDestroyed) return;
-      const by = block.y + keep - (box.viewport.y + box.viewport.height - 1);
-      if (by > 0) box.scrollTo(box.scrollTop + by);
-    });
-  }, { defer: true }));
+  createEffect(
+    on(
+      () => props.rowsUnder,
+      () => {
+        const box = chat;
+        const block =
+          s.queued.length && s.plan && props.shown && box && !box.isDestroyed
+            ? box.findDescendantById(PLAN_QUESTION_ID)
+            : undefined;
+        if (!box || !block?.height || keeping) return;
+        const inView = (row: number) => row >= box.viewport.y && row < box.viewport.y + box.viewport.height;
+        const keep = [block.height - 1, 0].find((row) => inView(block.y + row));
+        if (keep === undefined) return;
+        keeping = true;
+        box.afterLayout(() => {
+          keeping = false;
+          if (block.isDestroyed) return;
+          const by = block.y + keep - (box.viewport.y + box.viewport.height - 1);
+          if (by > 0) box.scrollTo(box.scrollTop + by);
+        });
+      },
+      { defer: true },
+    ),
+  );
   /** A click on the pin: goes to the open plan question, at the bottom of the chat, and focuses the input. */
   const toPlan = () => {
     const box = chat;
@@ -660,7 +948,9 @@ export function ChatView(props: ChatViewProps) {
   };
   props.ref({
     toTop: () => chat?.scrollTo(0),
-    toEnd: () => { if (chat) toBottom(chat); },
+    toEnd: () => {
+      if (chat) toBottom(chat);
+    },
     scrollLines: (dir) => chat?.scrollBy(dir * CHAT_STEP),
     scrollHalfPage: (dir) => chat?.scrollBy(dir * Math.max(1, Math.floor(chat.height / 2))),
     scrollPage: (dir) => chat?.scrollBy(dir * Math.max(1, chat.height - (s.plan ? 1 : 0))),
@@ -668,18 +958,65 @@ export function ChatView(props: ChatViewProps) {
   });
   return (
     <>
-      <scrollbox ref={(el: ScrollBoxRenderable) => { chat = el; el.focusable = false; el.verticalScrollBar.on("change", settleLater); el.onSizeChange = settleLater; el.renderAfter = () => queueMicrotask(findPlan); }} flexGrow={1} flexShrink={1} minHeight={0} stickyScroll stickyStart="bottom" visible={props.visible} verticalScrollbarOptions={{ visible: false }}>
-        <Show when={s.items.length === 0}><Welcome width={props.width} setupHint={s.setupHint} /></Show>
+      <scrollbox
+        ref={(el: ScrollBoxRenderable) => {
+          chat = el;
+          el.focusable = false;
+          el.verticalScrollBar.on("change", settleLater);
+          el.onSizeChange = settleLater;
+          el.renderAfter = () => queueMicrotask(findPlan);
+        }}
+        flexGrow={1}
+        flexShrink={1}
+        minHeight={0}
+        stickyScroll
+        stickyStart="bottom"
+        visible={props.visible}
+        verticalScrollbarOptions={{ visible: false }}
+      >
+        <Show when={s.items.length === 0}>
+          <Welcome width={props.width} setupHint={s.setupHint} />
+        </Show>
         <box flexShrink={0} height={rowsAbove()} />
         <For each={mountedIndexes()}>
           {(i) => {
             const sec = createMemo(() => sections()[i]!);
             return (
-              <box flexDirection="column" flexShrink={0} marginTop={1} ref={(el: Renderable) => { sectionOf.set(el, i); boxOf.set(i, el); el.onSizeChange = () => measure(i, el); }}>
-                <SectionLine name={speakerName[sec().who]} fg={speakerColour(sec().who)} at={sectionAt(sec().entries) ?? (i === sections().length - 1 ? s.plan?.at : undefined)} parts={sectionParts(i)} width={props.width} first />
+              <box
+                flexDirection="column"
+                flexShrink={0}
+                marginTop={1}
+                ref={(el: Renderable) => {
+                  sectionOf.set(el, i);
+                  boxOf.set(i, el);
+                  el.onSizeChange = () => measure(i, el);
+                }}
+              >
+                <SectionLine
+                  name={speakerName[sec().who]}
+                  fg={speakerColour(sec().who)}
+                  at={sectionAt(sec().entries) ?? (i === sections().length - 1 ? s.plan?.at : undefined)}
+                  parts={sectionParts(i)}
+                  width={props.width}
+                  first
+                />
                 <box paddingLeft={2} flexDirection="column">
-                  <Index each={sec().entries}>{(e, j) => <ChatLine entry={e()} prev={sec().entries[j - 1]} model={m} tools={toolsOf} width={props.width - 2} hint={props.fold?.at === e().at ? props.fold!.block : undefined} questionHint={props.fold?.at === e().at} />}</Index>
-                  <Show when={s.busy && i === sections().length - 1}><Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} /></Show>
+                  <Index each={sec().entries}>
+                    {(e, j) => (
+                      <ChatLine
+                        entry={e()}
+                        prev={sec().entries[j - 1]}
+                        model={m}
+                        tools={toolsOf}
+                        width={props.width - 2}
+                        hint={props.fold?.at === e().at ? props.fold!.block : undefined}
+                        questionHint={props.fold?.at === e().at}
+                      />
+                    )}
+                  </Index>
+                  <Show when={s.busy && i === sections().length - 1}>
+                    <Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} />
+                  </Show>
                 </box>
               </box>
             );
@@ -687,14 +1024,32 @@ export function ChatView(props: ChatViewProps) {
         </For>
         <box flexShrink={0} height={rowsBelow()} />
         <Show when={s.helpers.length}>
-          <box flexDirection="column" flexShrink={0} marginTop={bareHeading() ? 0 : 1} paddingLeft={2} ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}>
+          <box
+            flexDirection="column"
+            flexShrink={0}
+            marginTop={bareHeading() ? 0 : 1}
+            paddingLeft={2}
+            ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}
+          >
             <For each={s.helpers}>{(h) => <HelperLine helper={h} width={props.width - 2} />}</For>
           </box>
         </Show>
         <Show when={m.openQuestionAt() !== -1 && s.plan}>
           {(q) => (
-            <box flexDirection="column" flexShrink={0} paddingLeft={2} ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}>
-              <PlanQuestionBlock text={q().text} open width={props.width - 2} marginTop={bareHeading() && !s.helpers.length ? 0 : 1} pick={props.pick} hint={props.fold?.at === OPEN_QUESTION} />
+            <box
+              flexDirection="column"
+              flexShrink={0}
+              paddingLeft={2}
+              ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}
+            >
+              <PlanQuestionBlock
+                text={q().text}
+                open
+                width={props.width - 2}
+                marginTop={bareHeading() && !s.helpers.length ? 0 : 1}
+                pick={props.pick}
+                hint={props.fold?.at === OPEN_QUESTION}
+              />
             </box>
           )}
         </Show>
@@ -702,10 +1057,28 @@ export function ChatView(props: ChatViewProps) {
       {/* Drawn over the chat's top row, so the lines you're reading don't move when it comes and goes. */}
       <Show when={s.screen === "chat" && planAway() && s.plan}>
         {(q) => (
-          <box id="plan-pin" position="absolute" top={0} left={0} width={props.width} height={1} zIndex={1} backgroundColor={colour.background}
-            onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.preventDefault(); toPlan(); }} onMouseScroll={(e: MouseEvent) => { chat?.processMouseEvent(e); e.stopPropagation(); }}>
+          <box
+            id="plan-pin"
+            position="absolute"
+            top={0}
+            left={0}
+            width={props.width}
+            height={1}
+            zIndex={1}
+            backgroundColor={colour.background}
+            onMouseDown={(e: MouseEvent) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              toPlan();
+            }}
+            onMouseScroll={(e: MouseEvent) => {
+              chat?.processMouseEvent(e);
+              e.stopPropagation();
+            }}
+          >
             <text fg={colour.text} wrapMode="none" selectable={false}>
-              <span style={{ fg: colour.needsYou }}>{icons.needsYou}</span>{" " + clip(planLine(q().text), props.width - iconWidth(icons.needsYou) - 1)}
+              <span style={{ fg: colour.needsYou }}>{icons.needsYou}</span>
+              {" " + clip(planLine(q().text), props.width - iconWidth(icons.needsYou) - 1)}
             </text>
           </box>
         )}

@@ -3,7 +3,14 @@ import { afterAll, expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Engine, type Card, type LiveEvent, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
+import {
+  Engine,
+  type Card,
+  type LiveEvent,
+  type LiveSession,
+  type StageSessionOptions,
+  type StartAgent,
+} from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { ConfigReload } from "../src/tasks/reload.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
@@ -23,11 +30,19 @@ import { tempDir } from "./temp.ts";
 
 // These tests' repos have no GitHub origin, so nothing can reach GitHub.
 skipOriginCheck();
-const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+const until = async (f: () => boolean, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
-const offline = async (): Promise<never> => { throw new Error("offline"); };
+const offline = async (): Promise<never> => {
+  throw new Error("offline");
+};
 const forge: Forge = { open: offline, view: offline, required: offline, merge: offline, close: offline };
 
 type Held = {
@@ -54,23 +69,35 @@ function supervisor(auto: (h: Held, text: string) => Promise<boolean>) {
     async prompt(text: string) {
       h.prompts.push(text);
       const turn = (h.running = Promise.withResolvers<void>());
-      void auto(h, text).then((done) => { if (done) { h.running = undefined; turn.resolve(); } });
+      void auto(h, text).then((done) => {
+        if (done) {
+          h.running = undefined;
+          turn.resolve();
+        }
+      });
       return turn.promise;
     },
     async cancel() {},
-    close() { h.closed = true; },
-    setMeta(meta: SessionMeta) { h.meta = meta; },
+    close() {
+      h.closed = true;
+    },
+    setMeta(meta: SessionMeta) {
+      h.meta = meta;
+    },
   });
   const of = (label: string) => held.find((h) => h.meta.label === label && !h.closed)!;
   /** What welcome would list. The grants' links move to the new engine's server, as the supervisor's own never would. */
-  const live = (engine: Engine): LiveSession[] => held.filter((h) => !h.closed).map((h) => ({
-    meta: h.meta,
-    attach(onEvent) {
-      h.onEvent = onEvent;
-      h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] };
-      return { session: session(h), turn: h.running?.promise };
-    },
-  }));
+  const live = (engine: Engine): LiveSession[] =>
+    held
+      .filter((h) => !h.closed)
+      .map((h) => ({
+        meta: h.meta,
+        attach(onEvent) {
+          h.onEvent = onEvent;
+          h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] };
+          return { session: session(h), turn: h.running?.promise };
+        },
+      }));
   const end = (h: Held, error?: string) => {
     const turn = h.running!;
     h.running = undefined;
@@ -92,20 +119,44 @@ async function tempRepo() {
 
 type Limits = NonNullable<ConstructorParameters<typeof Engine>[6]>;
 
-function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge, limits: Limits = { workers: 3 }) {
+function engineOn(
+  repo: string,
+  start: StartAgent,
+  workflow: Partial<Workflow> = {},
+  prs: Forge = forge,
+  limits: Limits = { workers: 3 },
+) {
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const feed: string[] = [];
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }), store, start,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: (_, i) => feed.push(i.kind === "text" ? i.text : i.title), notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, limits, prs);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, ...workflow }),
+    store,
+    start,
+    {
+      task: (t) => tasks.set(t.id, t),
+      card: (c) => cards.push(c),
+      feed: (_, i) => feed.push(i.kind === "text" ? i.text : i.title),
+      notice: () => {},
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    limits,
+    prs,
+  );
   servers.push(serveMcp(engine, store));
   return { engine, store, cards, tasks, feed, status: (id: string) => tasks.get(id)?.status };
 }
 
 /** The old engine hands over, as a reload would, and a new one on the same repo takes the live sessions. */
-async function reload(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}, limits?: { workers: number; startOverlappingTasks?: boolean }) {
+async function reload(
+  repo: string,
+  old: ReturnType<typeof engineOn>,
+  sup: ReturnType<typeof supervisor>,
+  workflow: Partial<Workflow> = {},
+  limits?: { workers: number; startOverlappingTasks?: boolean },
+) {
   await old.engine.handOver();
   await old.engine.park();
   const next = engineOn(repo, sup.start, workflow, forge, limits);
@@ -167,7 +218,11 @@ test("a hand-in before the reload is kept, and a turn that ended while down is h
   worker.running!.resolve();
   worker.running = undefined;
   const next = engineOn(repo, sup.start);
-  await next.engine.resume(sup.live(next.engine).map((l) => l.meta.label === "worker" ? { ...l, attach: (on) => ({ ...l.attach(on), turn }) } : l));
+  await next.engine.resume(
+    sup
+      .live(next.engine)
+      .map((l) => (l.meta.label === "worker" ? { ...l, attach: (on) => ({ ...l.attach(on), turn }) } : l)),
+  );
   await until(() => !!sup.of("claude/opus")?.running || sup.held.some((h) => h.meta.role === "review"));
   expect(worker.prompts).toHaveLength(1);
 });
@@ -220,15 +275,27 @@ test("a turn that ended in error while down blocks the task, and its worker take
   expect(sup.held.filter((h) => h.meta.role === "implement")).toHaveLength(1);
 });
 
-const reviewers: Partial<Workflow> = { reviewers: [{ agent: "claude", model: "one" }, { agent: "claude", model: "two" }] };
+const reviewers: Partial<Workflow> = {
+  reviewers: [
+    { agent: "claude", model: "one" },
+    { agent: "claude", model: "two" },
+  ],
+};
 
 test("two reviewers, one done and one mid-turn, then a review fix across a reload and a re-review of only the diff", async () => {
   const repo = await tempRepo();
   let first = true;
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "implement" && first) { first = false; await build(h); return true; }
-    if (h.meta.label === "claude/one" && h.prompts.length === 1) { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
+    if (h.meta.role === "implement" && first) {
+      first = false;
+      await build(h);
+      return true;
+    }
+    if (h.meta.label === "claude/one" && h.prompts.length === 1) {
+      await callTool(h.o, "submit_verdict", verdictArgs());
+      return true;
+    }
     return false;
   });
   const old = engineOn(repo, sup.start, reviewers);
@@ -266,13 +333,23 @@ test("two reviewers, one done and one mid-turn, then a review fix across a reloa
 
 test("a fallback's turn that outlives a reload is still the fallback's: its failures block the task with both reasons", async () => {
   const repo = await tempRepo();
-  const workflow: Partial<Workflow> = { reviewers: [{ agent: "claude", model: "one" }], reviewFallback: { agent: "codex" } };
+  const workflow: Partial<Workflow> = {
+    reviewers: [{ agent: "claude", model: "one" }],
+    reviewFallback: { agent: "codex" },
+  };
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "implement") { await build(h); return true; }
+    if (h.meta.role === "implement") {
+      await build(h);
+      return true;
+    }
     return false;
   });
-  const running = async (n: number) => { const all = () => sup.held.filter((h) => h.meta.role === "review"); await until(() => all().length === n && !!all().at(-1)!.running); return all().at(-1)!; };
+  const running = async (n: number) => {
+    const all = () => sup.held.filter((h) => h.meta.role === "review");
+    await until(() => all().length === n && !!all().at(-1)!.running);
+    return all().at(-1)!;
+  };
   const old = engineOn(repo, sup.start, workflow);
   await old.engine.createTask(task);
   sup.end(await running(1), "boom");
@@ -293,60 +370,108 @@ test("a fallback's turn that outlives a reload is still the fallback's: its fail
   expect(await next.store.read("T1", "fallback.json")).toBe("{}");
 });
 
-for (const form of ["today's fallback.json", "an older Orbit's list"]) test(`a review restores from saved files, with ${form}: one verdict in, one turn running and one reviewer on the fallback`, async () => {
-  const repo = await tempRepo();
-  const workflow: Partial<Workflow> = { reviewers: ["one", "two", "three"].map((model) => ({ agent: "claude" as const, model })), reviewFallback: { agent: "codex" } };
-  const sup = supervisor(async (h, text) => {
-    if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "implement") { await build(h); return true; }
-    if (h.meta.label === "claude/one") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
-    return false;
-  });
-  const start: StartAgent = async (o) => { if (o.role === "review" && o.model === "three") throw new GuardError("no proof"); return sup.start(o); };
-  const old = engineOn(repo, start, workflow);
-  await old.engine.createTask(task);
-  await until(() => !!sup.of("claude/two")?.running && !!sup.of("claude/three")?.running && !!old.store.state("T1").review?.done["claude/one"]);
-  await old.engine.handOver();
-  await old.engine.park();
-  const head = old.store.state("T1").review!.head;
-  const tree = { before: { dirty: [], head } };
-  const verdict = { reviewer: "claude/one", verdict: "approve", risk: "low", summary: "ok", findings: [] };
-  // Written out by hand, so a change to a saved format fails here.
-  const files = {
-    "step.json": { review: { head, done: { "claude/one": verdict } }, seats: {
-      worker: { agent: "claude", stage: "build" },
-      "claude/one": { agent: "claude", stage: "review", head },
-      "claude/two": { agent: "claude", stage: "review", turn: { attempt: 0, flow: { attempt: 1 }, ...tree } },
-      "claude/three": { agent: "codex", stage: "review", turn: { attempt: 0, flow: { attempt: 0 }, ...tree } },
-    } },
-    "fallback.json": form === "today's fallback.json" ? { "claude/three": { cause: "guard", error: "no proof" } } : ["claude/three"],
-    "models.json": { running: { worker: { stage: "build", agent: "claude", model: "opus" }, "claude/one": { stage: "review", agent: "claude", model: "one" }, "claude/two": { stage: "review", agent: "claude", model: "two" }, "claude/three": { stage: "review", agent: "codex" } } },
-  };
-  // What the old engine saved has the same shape. Only the try claude/two is on differs, and an older list.
-  const saved = async (name: string) => JSON.parse((await old.store.read("T1", name))!);
-  const state = await saved("step.json");
-  expect(state.review).toEqual(files["step.json"].review);
-  expect(state.seats["claude/three"]).toEqual(files["step.json"].seats["claude/three"]);
-  expect(await saved("fallback.json")).toEqual({ "claude/three": { cause: "guard", error: "no proof" } });
-  expect((await saved("models.json")).running).toMatchObject({ "claude/two": { stage: "review", agent: "claude", model: "two" }, "claude/three": { stage: "review", agent: "codex" } });
-  for (const [name, value] of Object.entries(files)) await old.store.write("T1", name, JSON.stringify(value));
+for (const form of ["today's fallback.json", "an older Orbit's list"])
+  test(`a review restores from saved files, with ${form}: one verdict in, one turn running and one reviewer on the fallback`, async () => {
+    const repo = await tempRepo();
+    const workflow: Partial<Workflow> = {
+      reviewers: ["one", "two", "three"].map((model) => ({ agent: "claude" as const, model })),
+      reviewFallback: { agent: "codex" },
+    };
+    const sup = supervisor(async (h, text) => {
+      if (await specsOnly(h, text)) return true;
+      if (h.meta.role === "implement") {
+        await build(h);
+        return true;
+      }
+      if (h.meta.label === "claude/one") {
+        await callTool(h.o, "submit_verdict", verdictArgs());
+        return true;
+      }
+      return false;
+    });
+    const start: StartAgent = async (o) => {
+      if (o.role === "review" && o.model === "three") throw new GuardError("no proof");
+      return sup.start(o);
+    };
+    const old = engineOn(repo, start, workflow);
+    await old.engine.createTask(task);
+    await until(
+      () =>
+        !!sup.of("claude/two")?.running &&
+        !!sup.of("claude/three")?.running &&
+        !!old.store.state("T1").review?.done["claude/one"],
+    );
+    await old.engine.handOver();
+    await old.engine.park();
+    const head = old.store.state("T1").review!.head;
+    const tree = { before: { dirty: [], head } };
+    const verdict = { reviewer: "claude/one", verdict: "approve", risk: "low", summary: "ok", findings: [] };
+    // Written out by hand, so a change to a saved format fails here.
+    const files = {
+      "step.json": {
+        review: { head, done: { "claude/one": verdict } },
+        seats: {
+          worker: { agent: "claude", stage: "build" },
+          "claude/one": { agent: "claude", stage: "review", head },
+          "claude/two": { agent: "claude", stage: "review", turn: { attempt: 0, flow: { attempt: 1 }, ...tree } },
+          "claude/three": { agent: "codex", stage: "review", turn: { attempt: 0, flow: { attempt: 0 }, ...tree } },
+        },
+      },
+      "fallback.json":
+        form === "today's fallback.json" ? { "claude/three": { cause: "guard", error: "no proof" } } : ["claude/three"],
+      "models.json": {
+        running: {
+          worker: { stage: "build", agent: "claude", model: "opus" },
+          "claude/one": { stage: "review", agent: "claude", model: "one" },
+          "claude/two": { stage: "review", agent: "claude", model: "two" },
+          "claude/three": { stage: "review", agent: "codex" },
+        },
+      },
+    };
+    // What the old engine saved has the same shape. Only the try claude/two is on differs, and an older list.
+    const saved = async (name: string) => JSON.parse((await old.store.read("T1", name))!);
+    const state = await saved("step.json");
+    expect(state.review).toEqual(files["step.json"].review);
+    expect(state.seats["claude/three"]).toEqual(files["step.json"].seats["claude/three"]);
+    expect(await saved("fallback.json")).toEqual({ "claude/three": { cause: "guard", error: "no proof" } });
+    expect((await saved("models.json")).running).toMatchObject({
+      "claude/two": { stage: "review", agent: "claude", model: "two" },
+      "claude/three": { stage: "review", agent: "codex" },
+    });
+    for (const [name, value] of Object.entries(files)) await old.store.write("T1", name, JSON.stringify(value));
 
-  const next = engineOn(repo, start, workflow);
-  await next.engine.resume(sup.live(next.engine));
-  const [one, two, three] = [sup.of("claude/one"), sup.of("claude/two"), sup.of("claude/three")];
-  // It was the second try, so claude/two is handed over. The fallback has its own two.
-  sup.end(two, "boom");
-  sup.end(three, "bang");
-  const again = (label: string, not: Held) => sup.held.find((h) => h.meta.label === label && h !== not && h.running);
-  await until(() => !!again("claude/two", two) && !!again("claude/three", three));
-  const last = [again("claude/two", two)!, again("claude/three", three)!];
-  expect(last.map((h) => h.o.agent)).toEqual(["codex", "codex"]);
-  expect(await next.store.read("T1", "fallback.json").then((f) => JSON.parse(f!))).toEqual({ "claude/two": { cause: "failed", error: "boom" }, "claude/three": form === "today's fallback.json" ? { cause: "guard", error: "no proof" } : { cause: "limit", error: "" } });
-  for (const h of last) { await callTool(h.o, "submit_verdict", verdictArgs()); sup.end(h); }
-  await until(() => next.tasks.get("T1")?.reviews === 1 && next.status("T1") !== "working");
-  expect(JSON.parse((await next.store.read("T1", "review.json"))!).map((v: { reviewer: string; verdict: string }) => [v.reviewer, v.verdict])).toEqual([["claude/one", "approve"], ["claude/two", "approve"], ["claude/three", "approve"]]);
-  expect([one.prompts.length, two.prompts.length, three.prompts.length]).toEqual([1, 1, 1]);
-});
+    const next = engineOn(repo, start, workflow);
+    await next.engine.resume(sup.live(next.engine));
+    const [one, two, three] = [sup.of("claude/one"), sup.of("claude/two"), sup.of("claude/three")];
+    // It was the second try, so claude/two is handed over. The fallback has its own two.
+    sup.end(two, "boom");
+    sup.end(three, "bang");
+    const again = (label: string, not: Held) => sup.held.find((h) => h.meta.label === label && h !== not && h.running);
+    await until(() => !!again("claude/two", two) && !!again("claude/three", three));
+    const last = [again("claude/two", two)!, again("claude/three", three)!];
+    expect(last.map((h) => h.o.agent)).toEqual(["codex", "codex"]);
+    expect(await next.store.read("T1", "fallback.json").then((f) => JSON.parse(f!))).toEqual({
+      "claude/two": { cause: "failed", error: "boom" },
+      "claude/three":
+        form === "today's fallback.json" ? { cause: "guard", error: "no proof" } : { cause: "limit", error: "" },
+    });
+    for (const h of last) {
+      await callTool(h.o, "submit_verdict", verdictArgs());
+      sup.end(h);
+    }
+    await until(() => next.tasks.get("T1")?.reviews === 1 && next.status("T1") !== "working");
+    expect(
+      JSON.parse((await next.store.read("T1", "review.json"))!).map((v: { reviewer: string; verdict: string }) => [
+        v.reviewer,
+        v.verdict,
+      ]),
+    ).toEqual([
+      ["claude/one", "approve"],
+      ["claude/two", "approve"],
+      ["claude/three", "approve"],
+    ]);
+    expect([one.prompts.length, two.prompts.length, three.prompts.length]).toEqual([1, 1, 1]);
+  });
 
 test("a read-only turn is checked against the snapshot taken before it", async () => {
   const repo = await tempRepo();
@@ -374,7 +499,10 @@ test("sessions no step can use are closed, and a parked task without one carries
   await old.engine.handOver();
   await old.engine.park();
   const next = engineOn(repo, sup.start);
-  const stray = sup.live(next.engine).filter((l) => l.meta.role === "implement").map((l) => ({ ...l, meta: { ...l.meta, task: "T9" } }));
+  const stray = sup
+    .live(next.engine)
+    .filter((l) => l.meta.role === "implement")
+    .map((l) => ({ ...l, meta: { ...l.meta, task: "T9" } }));
   await next.engine.resume(stray);
   expect(worker.closed).toBe(true);
   await until(() => sup.held.filter((h) => h.meta.role === "implement").length === 2);
@@ -397,8 +525,17 @@ async function gated() {
   };
 }
 /** Poll it: on Linux a killed group still shows until init reaps what the check's shell started. */
-const groupAlive = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
-const checksOf = (command: string): Partial<Workflow> => ({ done: { checks: [command], criteria: [], docsToKeepCurrent: [] } });
+const groupAlive = (pid: number) => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const checksOf = (command: string): Partial<Workflow> => ({
+  done: { checks: [command], criteria: [], docsToKeepCurrent: [] },
+});
 
 test("a handover stops a hand-in's check, and the next engine runs it again with no prompt to the worker", async () => {
   const repo = await tempRepo();
@@ -440,7 +577,11 @@ test("a handover stops a review fix's check, and the fix goes to review only onc
   let verdicts = 0;
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "implement") { if (h.prompts.length > 1) check.hold(); await build(h); return true; }
+    if (h.meta.role === "implement") {
+      if (h.prompts.length > 1) check.hold();
+      await build(h);
+      return true;
+    }
     if (verdicts++) return false;
     await callTool(h.o, "submit_verdict", verdictArgs("changes"));
     return true;
@@ -464,7 +605,14 @@ test("a check stopped on the base commit leaves no trace", async () => {
   const repo = await tempRepo();
   const check = await gated();
   // Fails at once in the worktree, where the worker's a.txt is. On the base it waits.
-  const workflow: Partial<Workflow> = { done: { checks: [`test ! -f a.txt && { ${check.command}; }`], criteria: [], docsToKeepCurrent: [], checkRetries: 0 } };
+  const workflow: Partial<Workflow> = {
+    done: {
+      checks: [`test ! -f a.txt && { ${check.command}; }`],
+      criteria: [],
+      docsToKeepCurrent: [],
+      checkRetries: 0,
+    },
+  };
   const sup = supervisor(specsOnly);
   const old = engineOn(repo, sup.start, workflow);
   await old.engine.createTask(task);
@@ -493,9 +641,18 @@ test("a check stopped on the base commit leaves no trace", async () => {
 test("a proof stopped by a handover writes no result, and the round keeps its record of the commit", async () => {
   const repo = await tempRepo();
   const check = await gated();
-  const workflow: Partial<Workflow> = { proof: { command: `${check.command}; test -f b.txt || { echo "(fail) no b.txt"; exit 1; }`, testFiles: ["a.txt"], exemptCommitTypes: [] } };
+  const workflow: Partial<Workflow> = {
+    proof: {
+      command: `${check.command}; test -f b.txt || { echo "(fail) no b.txt"; exit 1; }`,
+      testFiles: ["a.txt"],
+      exemptCommitTypes: [],
+    },
+  };
   // The build stage waits for your approval, so no review clears the round's record.
-  workflow.lifecycle = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }).lifecycle.map((s) => (s.kind === "build" ? { ...s, advance: "approve" as const } : s));
+  workflow.lifecycle = withStages({
+    ...defaultWorkflow,
+    spec: { ...defaultWorkflow.spec, advance: "auto" },
+  }).lifecycle.map((s) => (s.kind === "build" ? { ...s, advance: "approve" as const } : s));
   const sup = supervisor(specsOnly);
   const old = engineOn(repo, sup.start, workflow);
   await old.engine.createTask({ ...task, owned: ["a.txt", "b.txt"] });
@@ -531,18 +688,28 @@ test("a run_checks open at a handover is answered once the rest is done, and its
   await until(() => check.runs().length === 1);
   let handed = false;
   const work = old.engine.reload.begin("opening", "T9");
-  const done = old.engine.handOver().then(() => { handed = true; });
+  const done = old.engine.handOver().then(() => {
+    handed = true;
+  });
   let answer: string | undefined;
-  void call.then((r) => { answer = r.text; });
+  void call.then((r) => {
+    answer = r.text;
+  });
   await Bun.sleep(200);
   expect([handed, answer]).toEqual([false, undefined]);
   work();
   await done;
-  expect((await call).text).toBe("Orbit is reloading, so the checks were stopped and didn't finish. Call run_checks again.");
+  expect((await call).text).toBe(
+    "Orbit is reloading, so the checks were stopped and didn't finish. Call run_checks again.",
+  );
   await until(() => !groupAlive(check.runs()[0]!));
 });
 
-for (const [real, then] of [[1, "reminded"], [4, "nudged"], [8, "stopped"]] as const) {
+for (const [real, then] of [
+  [1, "reminded"],
+  [4, "nudged"],
+  [8, "stopped"],
+] as const) {
   test(`after a reload, replayed run_checks don't count, and a worker with ${real} finished since is ${then}`, async () => {
     const repo = await tempRepo();
     const workflow = checksOf("true");
@@ -551,11 +718,20 @@ for (const [real, then] of [[1, "reminded"], [4, "nudged"], [8, "stopped"]] as c
     await old.engine.createTask(task);
     await until(() => !!sup.of("worker")?.running);
     const worker = sup.of("worker");
-    const ended = (id: string, seen?: true) => worker.onEvent({ kind: "tool", id, title: "orbit: run_checks", input: {}, status: "completed", ...(seen ? { seen } : {}) });
+    const ended = (id: string, seen?: true) =>
+      worker.onEvent({
+        kind: "tool",
+        id,
+        title: "orbit: run_checks",
+        input: {},
+        status: "completed",
+        ...(seen ? { seen } : {}),
+      });
     await Bun.write(join(worker.o.cwd, "a.txt"), "a\n");
     await old.engine.handOver();
     // The old engine's own reload answer. The next engine hears of these calls only from the replay.
-    for (let i = 0; i < 9; i++) expect((await callTool(worker.o, "run_checks", {})).text).toStartWith("Orbit is reloading");
+    for (let i = 0; i < 9; i++)
+      expect((await callTool(worker.o, "run_checks", {})).text).toStartWith("Orbit is reloading");
     await old.engine.park();
     const next = engineOn(repo, sup.start, workflow);
     await next.engine.resume(sup.live(next.engine));
@@ -573,12 +749,17 @@ for (const [real, then] of [[1, "reminded"], [4, "nudged"], [8, "stopped"]] as c
       return;
     }
     await until(() => worker.prompts.length === 2);
-    expect(worker.prompts[1]).toContain(then === "nudged" ? "same tool call" : "You ended without calling submit_build.");
+    expect(worker.prompts[1]).toContain(
+      then === "nudged" ? "same tool call" : "You ended without calling submit_build.",
+    );
   });
 }
 
 /** Two workers with their files written, one check slot, and a reload owed by a config change. ran: each command's runs, as "<worktree> <command>". */
-async function owedReload(checks: (log: string, go: string) => string[], more: (repo: string) => Promise<Partial<Limits>> = async () => ({})) {
+async function owedReload(
+  checks: (log: string, go: string) => string[],
+  more: (repo: string) => Promise<Partial<Limits>> = async () => ({}),
+) {
   const repo = await tempRepo();
   const dir = tempDir("orbit-sets-");
   const [ranFile, go] = [join(dir, "ran"), join(dir, "go")];
@@ -587,17 +768,31 @@ async function owedReload(checks: (log: string, go: string) => string[], more: (
   const sup = supervisor(specsOnly);
   const limits = { workers: 3, checkSlots: 1, ...(await more(repo)) };
   const old = engineOn(repo, sup.start, workflow, forge, limits);
-  for (const f of ["a.txt", "b.txt"]) await old.engine.createTask({ title: `Add ${f}`, brief: `Make ${f}`, owned: [f] });
+  for (const f of ["a.txt", "b.txt"])
+    await old.engine.createTask({ title: `Add ${f}`, brief: `Make ${f}`, owned: [f] });
   const worker = (id: string) => sup.held.find((h) => h.meta.role === "implement" && h.meta.task === id && !h.closed);
   await until(() => !!worker("T1")?.running && !!worker("T2")?.running);
-  for (const [id, f] of [["T1", "a.txt"], ["T2", "b.txt"]] as const) await Bun.write(join(worker(id)!.o.cwd, f), "x\n");
-  const handIn = async (id: string) => { await callTool(worker(id)!.o, "submit_build", { summary: "Done." }); sup.end(worker(id)!); };
+  for (const [id, f] of [
+    ["T1", "a.txt"],
+    ["T2", "b.txt"],
+  ] as const)
+    await Bun.write(join(worker(id)!.o.cwd, f), "x\n");
+  const handIn = async (id: string) => {
+    await callTool(worker(id)!.o, "submit_build", { summary: "Done." });
+    sup.end(worker(id)!);
+  };
   const own = new ConfigReload(old.engine.reload, { quietMs: 0 });
   /** The old engine's handover, once the reload starts. */
   let handed: Promise<void> | undefined;
   /** user: how long the user holds the reload up. */
   const state = { user: 0 };
-  own.attach({ start: () => { own.end(); handed = old.engine.handOver(); }, userWait: () => state.user });
+  own.attach({
+    start: () => {
+      own.end();
+      handed = old.engine.handOver();
+    },
+    userWait: () => state.user,
+  });
   const carryOn = async (config = workflow) => {
     await handed;
     await old.engine.park();
@@ -605,93 +800,126 @@ async function owedReload(checks: (log: string, go: string) => string[], more: (
     await next.engine.resume(sup.live(next.engine));
     return next;
   };
-  return { sup, old, worker, ranFile, ran, own, state, handIn, carryOn, started: () => !!handed, release: () => writeFileSync(go, "") };
+  return {
+    sup,
+    old,
+    worker,
+    ranFile,
+    ran,
+    own,
+    state,
+    handIn,
+    carryOn,
+    started: () => !!handed,
+    release: () => writeFileSync(go, ""),
+  };
 }
 const lineOf = (log: string, name: string) => `echo "$(basename "$PWD") ${name}" >> ${log}`;
-const twoChecks = (log: string, go: string) => [`${lineOf(log, "one")}; while [ ! -f ${go} ]; do sleep 0.05; done`, lineOf(log, "two")];
+const twoChecks = (log: string, go: string) => [
+  `${lineOf(log, "one")}; while [ ! -f ${go} ]; do sleep 0.05; done`,
+  lineOf(log, "two"),
+];
 
-for (const how of ["a hand-in", "run_checks"] as const) test(`a config change's reload waits for the whole of ${how}'s set, and holds another task's set that's in line for the only slot`, async () => {
-  const t = await owedReload(twoChecks);
-  const call = how === "run_checks" ? callTool(t.worker("T1")!.o, "run_checks", {}) : void (await t.handIn("T1"));
-  await until(() => t.ran().length === 1);
-  await t.handIn("T2");
-  await Bun.sleep(300);
-  expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it, once T1's checks finish.");
-  // One that asks now is held too, with a place in no line.
-  await Bun.sleep(300);
-  expect([t.started(), t.ran()]).toEqual([false, ["T1 one"]]);
-  t.release();
-  await until(t.started);
-  expect(t.ran()).toEqual(["T1 one", "T1 two"]);
-  const next = await t.carryOn();
-  if (call) expect((await call).text).toContain("passed");
-  await until(() => t.ran().length === 4);
-  await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T2"));
-  expect(t.ran()).toEqual(["T1 one", "T1 two", "T2 one", "T2 two"]);
-  // The held set was no failure, and neither worker was asked again.
-  const held = (await next.store.load("T2"))!;
-  expect([held.rounds, held.failure]).toEqual([undefined, undefined]);
-  expect([t.worker("T1")!.prompts.length, t.worker("T2")!.prompts.length]).toEqual([1, 1]);
-  if (!call) return;
-  // The hand-in after it reuses the run the reload waited for.
-  await t.handIn("T1");
-  await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T1"));
-  expect(t.ran()).toHaveLength(4);
-});
-
-for (const what of ["the machine", "a slot another Orbit has"] as const) test(`a check waiting for ${what} is no failure when its set is held as the reload starts`, async () => {
-  const m = fakeMachine();
-  let free = async () => { await m.roomy(); };
-  const t = await owedReload(twoChecks, async (repo) => {
-    if (what === "the machine") return { machine: m.machine };
-    const home = tempDir("orbit-home-");
-    const [other, places] = [await Places.open({ home, repo: "/other", max: 5 }), await Places.open({ home, repo, max: 5 })];
-    onTestFinished(() => { other.close(); places.close(); setCheckSlots(1); });
-    expect(other.takeCheck("theirs", 1)).toBe(true);
-    free = async () => other.giveCheck("theirs");
-    return { places };
+for (const how of ["a hand-in", "run_checks"] as const)
+  test(`a config change's reload waits for the whole of ${how}'s set, and holds another task's set that's in line for the only slot`, async () => {
+    const t = await owedReload(twoChecks);
+    const call = how === "run_checks" ? callTool(t.worker("T1")!.o, "run_checks", {}) : void (await t.handIn("T1"));
+    await until(() => t.ran().length === 1);
+    await t.handIn("T2");
+    await Bun.sleep(300);
+    expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it, once T1's checks finish.");
+    // One that asks now is held too, with a place in no line.
+    await Bun.sleep(300);
+    expect([t.started(), t.ran()]).toEqual([false, ["T1 one"]]);
+    t.release();
+    await until(t.started);
+    expect(t.ran()).toEqual(["T1 one", "T1 two"]);
+    const next = await t.carryOn();
+    if (call) expect((await call).text).toContain("passed");
+    await until(() => t.ran().length === 4);
+    await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T2"));
+    expect(t.ran()).toEqual(["T1 one", "T1 two", "T2 one", "T2 two"]);
+    // The held set was no failure, and neither worker was asked again.
+    const held = (await next.store.load("T2"))!;
+    expect([held.rounds, held.failure]).toEqual([undefined, undefined]);
+    expect([t.worker("T1")!.prompts.length, t.worker("T2")!.prompts.length]).toEqual([1, 1]);
+    if (!call) return;
+    // The hand-in after it reuses the run the reload waited for.
+    await t.handIn("T1");
+    await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T1"));
+    expect(t.ran()).toHaveLength(4);
   });
-  onTestFinished(() => setCheckSlots(1));
-  if (what === "the machine") await m.lowMemory();
-  t.release();
-  await t.handIn("T1");
-  await Bun.sleep(500);
-  // The user was typing, so nothing is held until the moment the reload starts.
-  t.state.user = Infinity;
-  t.own.request("it");
-  t.own.userChanged();
-  await Bun.sleep(100);
-  expect([t.started(), t.ran()]).toEqual([false, []]);
-  t.state.user = 0;
-  t.own.userChanged();
-  expect(t.started()).toBe(true);
-  await free();
-  const next = await t.carryOn();
-  await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T1"));
-  expect(t.ran()).toEqual(["T1 one", "T1 two"]);
-  const task = (await next.store.load("T1"))!;
-  expect([task.status, task.rounds, task.failure]).toEqual(["working", undefined, undefined]);
-  expect(t.worker("T1")!.prompts).toHaveLength(1);
-});
 
-for (const result of ["passed", "failed"] as const) test(`a run_checks that ${result} between two calls answers the next one after the reload, and isn't run again`, async () => {
-  const t = await owedReload((log, go) => [twoChecks(log, go)[0]!, `${lineOf(log, "two")}; ${result === "passed" ? "true" : "false"}`], async () => ({ runChecksWait: 100 }));
-  const call = async () => (await callTool(t.worker("T1")!.o, "run_checks", {})).text;
-  expect(await call()).toContain("still running");
-  await until(() => t.ran().length === 1);
-  t.own.request("it");
-  t.release();
-  await until(t.started);
-  await t.carryOn();
-  expect(await call()).toContain(result);
-  expect(t.ran()).toEqual(["T1 one", "T1 two"]);
-  // It's answered once. The next call is a new run.
-  await call();
-  await until(() => t.ran().length === 4);
-});
+for (const what of ["the machine", "a slot another Orbit has"] as const)
+  test(`a check waiting for ${what} is no failure when its set is held as the reload starts`, async () => {
+    const m = fakeMachine();
+    let free = async () => {
+      await m.roomy();
+    };
+    const t = await owedReload(twoChecks, async (repo) => {
+      if (what === "the machine") return { machine: m.machine };
+      const home = tempDir("orbit-home-");
+      const [other, places] = [
+        await Places.open({ home, repo: "/other", max: 5 }),
+        await Places.open({ home, repo, max: 5 }),
+      ];
+      onTestFinished(() => {
+        other.close();
+        places.close();
+        setCheckSlots(1);
+      });
+      expect(other.takeCheck("theirs", 1)).toBe(true);
+      free = async () => other.giveCheck("theirs");
+      return { places };
+    });
+    onTestFinished(() => setCheckSlots(1));
+    if (what === "the machine") await m.lowMemory();
+    t.release();
+    await t.handIn("T1");
+    await Bun.sleep(500);
+    // The user was typing, so nothing is held until the moment the reload starts.
+    t.state.user = Infinity;
+    t.own.request("it");
+    t.own.userChanged();
+    await Bun.sleep(100);
+    expect([t.started(), t.ran()]).toEqual([false, []]);
+    t.state.user = 0;
+    t.own.userChanged();
+    expect(t.started()).toBe(true);
+    await free();
+    const next = await t.carryOn();
+    await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T1"));
+    expect(t.ran()).toEqual(["T1 one", "T1 two"]);
+    const task = (await next.store.load("T1"))!;
+    expect([task.status, task.rounds, task.failure]).toEqual(["working", undefined, undefined]);
+    expect(t.worker("T1")!.prompts).toHaveLength(1);
+  });
+
+for (const result of ["passed", "failed"] as const)
+  test(`a run_checks that ${result} between two calls answers the next one after the reload, and isn't run again`, async () => {
+    const t = await owedReload(
+      (log, go) => [twoChecks(log, go)[0]!, `${lineOf(log, "two")}; ${result === "passed" ? "true" : "false"}`],
+      async () => ({ runChecksWait: 100 }),
+    );
+    const call = async () => (await callTool(t.worker("T1")!.o, "run_checks", {})).text;
+    expect(await call()).toContain("still running");
+    await until(() => t.ran().length === 1);
+    t.own.request("it");
+    t.release();
+    await until(t.started);
+    await t.carryOn();
+    expect(await call()).toContain(result);
+    expect(t.ran()).toEqual(["T1 one", "T1 two"]);
+    // It's answered once. The next call is a new run.
+    await call();
+    await until(() => t.ran().length === 4);
+  });
 
 test("a failed run_checks handed on to a call doesn't stand for the checks at a hand-in", async () => {
-  const t = await owedReload((log, go) => [twoChecks(log, go)[0]!, `${lineOf(log, "two")}; test -f ${log}.fixed`], async () => ({ runChecksWait: 100 }));
+  const t = await owedReload(
+    (log, go) => [twoChecks(log, go)[0]!, `${lineOf(log, "two")}; test -f ${log}.fixed`],
+    async () => ({ runChecksWait: 100 }),
+  );
   expect((await callTool(t.worker("T1")!.o, "run_checks", {})).text).toContain("still running");
   t.own.request("it");
   t.release();
@@ -718,7 +946,9 @@ test("a run_checks that passed before a config change's reload doesn't stand for
 
 test("a failed check's rerun and its run on the base are part of the set, and its fix prompt goes out after the reload with no check run again", async () => {
   // It fails where a.txt is, so it passes on the base.
-  const t = await owedReload((log, go) => [`${lineOf(log, "one")}; while [ ! -f ${go} ]; do sleep 0.05; done; test ! -f a.txt`]);
+  const t = await owedReload((log, go) => [
+    `${lineOf(log, "one")}; while [ ! -f ${go} ]; do sleep 0.05; done; test ! -f a.txt`,
+  ]);
   await t.handIn("T1");
   await until(() => t.ran().length === 1);
   t.own.request("it");
@@ -785,10 +1015,15 @@ test("a worker resolving a rebase conflict: the merge picks up where the rebase 
   // A plain repo as origin, so the other change is just a commit there.
   const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
-  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(
+    repo,
+  );
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
+    if (h.meta.role === "review") {
+      await callTool(h.o, "submit_verdict", verdictArgs());
+      return true;
+    }
     if (h.prompts.length > 1) return false;
     // Someone else lands the same file while the worker builds.
     await $`echo theirs > a.txt && git add a.txt && git commit -qm theirs`.cwd(origin);
@@ -804,7 +1039,18 @@ test("a worker resolving a rebase conflict: the merge picks up where the rebase 
   await old.engine.handOver();
   await old.engine.park();
   const opened: string[] = [];
-  const next = engineOn(repo, sup.start, {}, { ...forge, open: async (_cwd, branch) => { opened.push(branch); return "https://example.test/pr/1"; } });
+  const next = engineOn(
+    repo,
+    sup.start,
+    {},
+    {
+      ...forge,
+      open: async (_cwd, branch) => {
+        opened.push(branch);
+        return "https://example.test/pr/1";
+      },
+    },
+  );
   await next.engine.resume(sup.live(next.engine));
   await Bun.write(join(worker.o.cwd, "a.txt"), "both\n");
   await callTool(worker.o, "submit_build", { summary: "Resolved." });
@@ -826,10 +1072,15 @@ test("a handover stops the checks after a rebase, and they run again before the 
   // A plain repo as origin, so the other change is just a commit there.
   const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
-  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(
+    repo,
+  );
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
+    if (h.meta.role === "review") {
+      await callTool(h.o, "submit_verdict", verdictArgs());
+      return true;
+    }
     if (h.prompts.length > 1) {
       check.hold();
       await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
@@ -842,7 +1093,13 @@ test("a handover stops the checks after a rebase, and they run again before the 
     return true;
   });
   const opened: string[] = [];
-  const prs = { ...forge, open: async (_cwd: string, branch: string) => { opened.push(branch); return "https://example.test/pr/1"; } };
+  const prs = {
+    ...forge,
+    open: async (_cwd: string, branch: string) => {
+      opened.push(branch);
+      return "https://example.test/pr/1";
+    },
+  };
   const old = engineOn(repo, sup.start, workflow, prs);
   await old.engine.createTask(task);
   // The build's check, then the one after the rebase.
@@ -865,15 +1122,23 @@ test("a send-back's rebase whose checks a handover stopped still updates the ope
   const repo = await tempRepo();
   const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
-  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(
+    repo,
+  );
   const check = await gated();
   check.release();
   const workflow: Partial<Workflow> = { ...checksOf(check.command), reviewers: [{ agent: "claude" }] };
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs()); return true; }
+    if (h.meta.role === "review") {
+      await callTool(h.o, "submit_verdict", verdictArgs());
+      return true;
+    }
     // The first send-back stops the task at build, with its PR open. Only then does a send-back owe a rebase.
-    if (h.prompts.length === 2) { await callTool(h.o, "report_blocked", { reason: "stuck" }); return true; }
+    if (h.prompts.length === 2) {
+      await callTool(h.o, "report_blocked", { reason: "stuck" });
+      return true;
+    }
     if (text.includes("conflict markers")) {
       check.hold();
       await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
@@ -883,7 +1148,13 @@ test("a send-back's rebase whose checks a handover stopped still updates the ope
     await build(h);
     return true;
   });
-  const prs = { ...forge, open: async (cwd: string, branch: string) => { await push(cwd, branch); return "https://example.test/pr/1"; } };
+  const prs = {
+    ...forge,
+    open: async (cwd: string, branch: string) => {
+      await push(cwd, branch);
+      return "https://example.test/pr/1";
+    },
+  };
   const old = engineOn(repo, sup.start, workflow, prs);
   await old.engine.createTask(task);
   await until(() => !!old.tasks.get("T1")?.pr && old.status("T1") !== "working");
@@ -916,7 +1187,9 @@ test("a retried review fix whose rebase checks a handover stopped is judged by a
   const repo = await tempRepo();
   const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
-  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(
+    repo,
+  );
   const check = await gated();
   check.release();
   const workflow: Partial<Workflow> = { ...checksOf(check.command), reviewers: [{ agent: "claude" }] };
@@ -929,7 +1202,10 @@ test("a retried review fix whose rebase checks a handover stopped is judged by a
       return true;
     }
     // The review fix stops the task at build, with the reviewer's session still open.
-    if (h.prompts.length === 2) { await callTool(h.o, "report_blocked", { reason: "stuck" }); return true; }
+    if (h.prompts.length === 2) {
+      await callTool(h.o, "report_blocked", { reason: "stuck" });
+      return true;
+    }
     if (text.includes("conflict markers")) {
       check.hold();
       await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
@@ -962,12 +1238,14 @@ test("a retried review fix whose rebase checks a handover stopped is judged by a
 /** Two build stages with their own names, so a seat has a stage to belong to. */
 const twoBuilds = (): Partial<Workflow> => {
   const runs = { agent: "claude" as const, checks: [], advance: "auto" as const };
-  return { lifecycle: [
-    { kind: "spec", name: "spec", ...runs },
-    { kind: "build", name: "api", ...runs, model: "sonnet" },
-    { kind: "build", name: "ui", ...runs, model: "haiku" },
-    ...defaultWorkflow.lifecycle.slice(-2),
-  ] };
+  return {
+    lifecycle: [
+      { kind: "spec", name: "spec", ...runs },
+      { kind: "build", name: "api", ...runs, model: "sonnet" },
+      { kind: "build", name: "ui", ...runs, model: "haiku" },
+      ...defaultWorkflow.lifecycle.slice(-2),
+    ],
+  };
 };
 
 for (const theirs of [true, false]) {
@@ -985,7 +1263,10 @@ for (const theirs of [true, false]) {
     const ui = sup.of("worker");
     await old.engine.handOver();
     await old.engine.park();
-    if (!theirs) old.store.patchState("T1", (s) => { s.seats!.worker!.stage = "api"; });
+    if (!theirs)
+      old.store.patchState("T1", (s) => {
+        s.seats!.worker!.stage = "api";
+      });
     const next = engineOn(repo, sup.start, workflow);
     await next.engine.resume(sup.live(next.engine));
     expect((await next.store.load("T1"))!.step).toBe("ui");
@@ -1005,8 +1286,14 @@ test("a fix round that outlived a reload and then hit a usage limit waits with i
   const repo = await tempRepo();
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
-    if (h.meta.role === "implement" && h.prompts.length === 1) { await build(h); return true; }
-    if (h.meta.role === "review") { await callTool(h.o, "submit_verdict", verdictArgs("changes")); return true; }
+    if (h.meta.role === "implement" && h.prompts.length === 1) {
+      await build(h);
+      return true;
+    }
+    if (h.meta.role === "review") {
+      await callTool(h.o, "submit_verdict", verdictArgs("changes"));
+      return true;
+    }
     return false;
   });
   const old = engineOn(repo, sup.start);
@@ -1054,8 +1341,10 @@ async function keptWorktree(repo: string, h: ReturnType<typeof engineOn>, sup: R
   expect(kept.status).toBe("dropped");
   expect(existsSync(kept.worktree!)).toBe(true);
 }
-const workerOf = (sup: ReturnType<typeof supervisor>, id: string) => sup.held.find((h) => h.meta.role === "implement" && h.meta.task === id && !h.closed);
-const queuedWith = (h: ReturnType<typeof engineOn>, id: string, note: string) => until(() => h.tasks.get(id)?.status === "queued" && !!h.tasks.get(id)?.note?.includes(note));
+const workerOf = (sup: ReturnType<typeof supervisor>, id: string) =>
+  sup.held.find((h) => h.meta.role === "implement" && h.meta.task === id && !h.closed);
+const queuedWith = (h: ReturnType<typeof engineOn>, id: string, note: string) =>
+  until(() => h.tasks.get(id)?.status === "queued" && !!h.tasks.get(id)?.note?.includes(note));
 
 test("a reload with a kept worktree starts no queued task over workers.max until the rejoined one gives up its slot", async () => {
   const repo = await tempRepo();
@@ -1092,7 +1381,10 @@ test("a reload with a kept worktree keeps a queued task off the paths of a rejoi
 
   const next = await reload(repo, old, sup, {}, limits);
   await next.engine.pump();
-  expect(await next.store.load(b.id)).toMatchObject({ status: "queued", note: `Waiting for ${a.id}, which owns some of the same paths.` });
+  expect(await next.store.load(b.id)).toMatchObject({
+    status: "queued",
+    note: `Waiting for ${a.id}, which owns some of the same paths.`,
+  });
   expect(workerOf(sup, b.id)).toBeUndefined();
 
   await next.engine.dropTask(a.id, "Not needed");
@@ -1107,7 +1399,8 @@ for (const startOverlappingTasks of [false, true]) {
     const old = engineOn(repo, sup.start, {}, forge, limits);
     // Holds every worker while the lower ID is queued.
     const holders = [];
-    for (let i = 0; i < limits.workers; i++) holders.push(await old.engine.createTask({ title: `Hold ${i}`, brief: "Hold", owned: [`hold${i}.txt`] }));
+    for (let i = 0; i < limits.workers; i++)
+      holders.push(await old.engine.createTask({ title: `Hold ${i}`, brief: "Hold", owned: [`hold${i}.txt`] }));
     for (const h of holders) await until(() => !!workerOf(sup, h.id)?.running);
     const waiting = await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
     await queuedWith(old, waiting.id, "free worker");
@@ -1120,7 +1413,8 @@ for (const startOverlappingTasks of [false, true]) {
     // Saved as an Orbit that was killed leaves them: the later tasks working, the lower ID queued.
     await old.engine.handOver();
     for (const h of holders) await old.store.save({ ...(await old.store.load(h.id))!, status: "dropped" });
-    for (const t of building) await old.store.save({ ...(await old.store.load(t.id))!, status: "working", stage: "build", note: undefined });
+    for (const t of building)
+      await old.store.save({ ...(await old.store.load(t.id))!, status: "working", stage: "build", note: undefined });
     for (const h of sup.held) h.closed = true;
 
     const next = engineOn(repo, sup.start, {}, forge, limits);
@@ -1162,7 +1456,9 @@ test("the queue still starts when resume() fails", async () => {
   const sup = supervisor(specsOnly);
   const { engine, store } = engineOn(repo, sup.start);
   const planQuestion = store.planQuestion;
-  store.planQuestion = () => { throw new Error("unreadable"); };
+  store.planQuestion = () => {
+    throw new Error("unreadable");
+  };
   await expect(engine.resume()).rejects.toThrow("unreadable");
   store.planQuestion = planQuestion;
   const { id } = await engine.createTask(task);
@@ -1172,9 +1468,18 @@ test("the queue still starts when resume() fails", async () => {
 /** One worker slot, so a task sent back while T2 holds it waits in the queue. */
 const oneWorker = { workers: 1 };
 const NOTE = "Use a tab, not a space";
-const promptsWith = (sup: ReturnType<typeof supervisor>, note: string) => sup.held.filter((h) => h.meta.role === "implement").flatMap((h) => h.prompts).filter((p) => p.includes(note));
+const promptsWith = (sup: ReturnType<typeof supervisor>, note: string) =>
+  sup.held
+    .filter((h) => h.meta.role === "implement")
+    .flatMap((h) => h.prompts)
+    .filter((p) => p.includes(note));
 /** Orbit quits, taking every session with it, and a new one starts on the same repo. */
-async function restart(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}) {
+async function restart(
+  repo: string,
+  old: ReturnType<typeof engineOn>,
+  sup: ReturnType<typeof supervisor>,
+  workflow: Partial<Workflow> = {},
+) {
   old.engine.closeAll();
   for (const h of sup.held) h.closed = true;
   const next = engineOn(repo, sup.start, workflow, forge, oneWorker);
@@ -1182,57 +1487,65 @@ async function restart(repo: string, old: ReturnType<typeof engineOn>, sup: Retu
   return next;
 }
 /** Restarts while T1's worker is mid-turn: its new session isn't given the note again. */
-async function restartMidTurn(repo: string, old: ReturnType<typeof engineOn>, sup: ReturnType<typeof supervisor>, workflow: Partial<Workflow> = {}) {
+async function restartMidTurn(
+  repo: string,
+  old: ReturnType<typeof engineOn>,
+  sup: ReturnType<typeof supervisor>,
+  workflow: Partial<Workflow> = {},
+) {
   const next = await restart(repo, old, sup, workflow);
   await until(() => !!workerOf(sup, "T1")?.running);
   expect(promptsWith(sup, NOTE)).toHaveLength(1);
   next.engine.closeAll();
 }
 
-for (const stop of ["build", "review"] as const) test(`a task sent back from ${stop} gets its note after a full restart in the queue, once`, async () => {
-  const repo = await tempRepo();
-  let stopping = true;
-  const sup = supervisor(async (h, text) => {
-    if (await specsOnly(h, text)) return true;
-    if (!stopping || h.meta.task !== "T1") return false;
-    if (h.meta.role === "implement" && stop === "review") await build(h);
-    else await callTool(h.o, "report_blocked", { reason: "stuck" });
-    return true;
-  });
-  const old = engineOn(repo, sup.start, {}, forge, oneWorker);
-  await old.engine.createTask(task);
-  await until(() => old.status("T1") === "blocked");
-  expect((await old.store.load("T1"))!.stage).toBe(stop);
-  stopping = false;
-  await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
-  await until(() => !!workerOf(sup, "T2")?.running);
-  await old.engine.sendBack("T1", NOTE);
-  await queuedWith(old, "T1", "free worker");
-  const before = sup.held.length;
+for (const stop of ["build", "review"] as const)
+  test(`a task sent back from ${stop} gets its note after a full restart in the queue, once`, async () => {
+    const repo = await tempRepo();
+    let stopping = true;
+    const sup = supervisor(async (h, text) => {
+      if (await specsOnly(h, text)) return true;
+      if (!stopping || h.meta.task !== "T1") return false;
+      if (h.meta.role === "implement" && stop === "review") await build(h);
+      else await callTool(h.o, "report_blocked", { reason: "stuck" });
+      return true;
+    });
+    const old = engineOn(repo, sup.start, {}, forge, oneWorker);
+    await old.engine.createTask(task);
+    await until(() => old.status("T1") === "blocked");
+    expect((await old.store.load("T1"))!.stage).toBe(stop);
+    stopping = false;
+    await old.engine.createTask({ title: "Add b", brief: "Make b", owned: ["b.txt"] });
+    await until(() => !!workerOf(sup, "T2")?.running);
+    await old.engine.sendBack("T1", NOTE);
+    await queuedWith(old, "T1", "free worker");
+    const before = sup.held.length;
 
-  const next = await restart(repo, old, sup);
-  await until(() => !!workerOf(sup, "T2")?.running);
-  expect((await next.store.load("T1"))!.status).toBe("queued");
-  await next.engine.dropTask("T2", "Not needed");
-  const first = () => sup.held.slice(before).find((h) => h.meta.task === "T1" && h.running);
-  await until(() => !!first());
-  expect(first()!.meta.role).toBe("implement");
-  expect(first()!.prompts[0]).toContain(NOTE);
-  expect(promptsWith(sup, NOTE)).toHaveLength(1);
-  expect((await next.store.load("T1"))!.sentBack).toBe(1);
-  await restartMidTurn(repo, next, sup);
-});
+    const next = await restart(repo, old, sup);
+    await until(() => !!workerOf(sup, "T2")?.running);
+    expect((await next.store.load("T1"))!.status).toBe("queued");
+    await next.engine.dropTask("T2", "Not needed");
+    const first = () => sup.held.slice(before).find((h) => h.meta.task === "T1" && h.running);
+    await until(() => !!first());
+    expect(first()!.meta.role).toBe("implement");
+    expect(first()!.prompts[0]).toContain(NOTE);
+    expect(promptsWith(sup, NOTE)).toHaveLength(1);
+    expect((await next.store.load("T1"))!.sentBack).toBe(1);
+    await restartMidTurn(repo, next, sup);
+  });
 
 test("a note carried through a stage's approval reaches the worker after a reload in the queue, once", async () => {
   const repo = await tempRepo();
   const runs = { agent: "claude" as const, checks: [] };
-  const workflow: Partial<Workflow> = { lifecycle: [
-    { kind: "spec", name: "spec", ...runs, advance: "auto" },
-    { kind: "report", name: "research", ...runs, advance: "approve" },
-    { kind: "build", name: "build", ...runs, advance: "auto" },
-    { kind: "review", name: "review", reviewers: [{ agent: "claude" }], maxReviews: 3, checks: [], advance: "auto" },
-    { kind: "merge", name: "merge", policy: defaultWorkflow.merge },
-  ] };
+  const workflow: Partial<Workflow> = {
+    lifecycle: [
+      { kind: "spec", name: "spec", ...runs, advance: "auto" },
+      { kind: "report", name: "research", ...runs, advance: "approve" },
+      { kind: "build", name: "build", ...runs, advance: "auto" },
+      { kind: "review", name: "review", reviewers: [{ agent: "claude" }], maxReviews: 3, checks: [], advance: "auto" },
+      { kind: "merge", name: "merge", policy: defaultWorkflow.merge },
+    ],
+  };
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
     // T2's report never ends, so it holds the slot.
@@ -1240,7 +1553,8 @@ test("a note carried through a stage's approval reaches the worker after a reloa
     await callTool(h.o, "submit_report", { report: "NOTES" });
     return true;
   });
-  const asked = (h: ReturnType<typeof engineOn>) => h.cards.filter((c) => c.taskId === "T1" && c.id.includes("-stage-"));
+  const asked = (h: ReturnType<typeof engineOn>) =>
+    h.cards.filter((c) => c.taskId === "T1" && c.id.includes("-stage-"));
   const old = engineOn(repo, sup.start, workflow, forge, oneWorker);
   await old.engine.createTask(task);
   await until(() => asked(old).length === 1);
@@ -1267,7 +1581,9 @@ async function sentBackInConflict() {
   const repo = await tempRepo();
   const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
-  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
+  await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(
+    repo,
+  );
   let first = true;
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
@@ -1282,25 +1598,31 @@ async function sentBackInConflict() {
   await until(() => old.status("T1") === "blocked");
   await $`echo theirs > a.txt && git add a.txt && git commit -qm theirs`.cwd(origin);
   await old.engine.sendBack("T1", NOTE);
-  const resolving = () => { const h = workerOf(sup, "T1"); return h?.running && h.prompts.at(-1)!.includes("conflict markers") ? h : undefined; };
+  const resolving = () => {
+    const h = workerOf(sup, "T1");
+    return h?.running && h.prompts.at(-1)!.includes("conflict markers") ? h : undefined;
+  };
   await until(() => !!resolving());
   expect(promptsWith(sup, NOTE)).toHaveLength(0);
   return { repo, sup, old, resolving };
 }
 
-for (const how of ["a reload", "a full restart"] as const) test(`a sent-back build gets its note in the turn after its rebase's conflict turn, once, with ${how} during the conflict turn`, async () => {
-  const { repo, sup, old, resolving } = await sentBackInConflict();
-  const next = how === "a reload" ? await reload(repo, old, sup, {}, oneWorker) : await restart(repo, old, sup);
-  await until(() => !!resolving());
-  const h = resolving()!;
-  await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
-  await callTool(h.o, "submit_build", { summary: "Resolved." });
-  sup.end(h);
-  await until(() => promptsWith(sup, NOTE).length === 1);
-  expect(sup.held.flatMap((x) => x.prompts).filter((p) => p.includes("conflict markers"))).toHaveLength(how === "a reload" ? 1 : 2);
-  expect(next.store.nextJob("T1")).toBeUndefined();
-  await restartMidTurn(repo, next, sup);
-});
+for (const how of ["a reload", "a full restart"] as const)
+  test(`a sent-back build gets its note in the turn after its rebase's conflict turn, once, with ${how} during the conflict turn`, async () => {
+    const { repo, sup, old, resolving } = await sentBackInConflict();
+    const next = how === "a reload" ? await reload(repo, old, sup, {}, oneWorker) : await restart(repo, old, sup);
+    await until(() => !!resolving());
+    const h = resolving()!;
+    await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
+    await callTool(h.o, "submit_build", { summary: "Resolved." });
+    sup.end(h);
+    await until(() => promptsWith(sup, NOTE).length === 1);
+    expect(sup.held.flatMap((x) => x.prompts).filter((p) => p.includes("conflict markers"))).toHaveLength(
+      how === "a reload" ? 1 : 2,
+    );
+    expect(next.store.nextJob("T1")).toBeUndefined();
+    await restartMidTurn(repo, next, sup);
+  });
 
 test("a halt during a sent-back build's conflict turn keeps the note for when it's lifted", async () => {
   const { repo, sup, old, resolving } = await sentBackInConflict();

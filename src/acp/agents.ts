@@ -51,22 +51,53 @@ export const AGENTS = {
   // On Claude Code 2.1.355 a call was held for 31 minutes in a live run and still got its answer, on a server with its own
   // timeout. Orbit's server has one: ORBIT_SERVER_TIMEOUT_MS in session.ts.
   claude: {
-    label: "Claude", command: ["claude-agent-acp"], package: "@agentclientprotocol/claude-agent-acp", protocol: 2, guard: claudeGuard, effortId: "effort",
-    echoesPrompt: true, keepsMcp: true, meta: true, plugins: true, leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, limitInReply: true, toolCallWaitMs: 31 * 60_000,
+    label: "Claude",
+    command: ["claude-agent-acp"],
+    package: "@agentclientprotocol/claude-agent-acp",
+    protocol: 2,
+    guard: claudeGuard,
+    effortId: "effort",
+    echoesPrompt: true,
+    keepsMcp: true,
+    meta: true,
+    plugins: true,
+    leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    limitInReply: true,
+    toolCallWaitMs: 31 * 60_000,
   },
   // Codex stops a call at 60 seconds.
   codex: {
-    label: "Codex", command: ["codex-acp"], package: "@agentclientprotocol/codex-acp", protocol: 2, guard: codexGuard, effortId: "reasoning_effort",
-    echoesPrompt: false, keepsMcp: true, toolCallWaitMs: 50_000,
+    label: "Codex",
+    command: ["codex-acp"],
+    package: "@agentclientprotocol/codex-acp",
+    protocol: 2,
+    guard: codexGuard,
+    effortId: "reasoning_effort",
+    echoesPrompt: false,
+    keepsMcp: true,
+    toolCallWaitMs: 50_000,
   },
   // Gemini CLI 0.72 speaks ACP v1.
   gemini: {
-    label: "Gemini", command: ["gemini", "--acp"], protocol: 1, guard: geminiGuard, effortId: "effort",
-    echoesPrompt: false, keepsMcp: false, toolCallWaitMs: 50_000,
+    label: "Gemini",
+    command: ["gemini", "--acp"],
+    protocol: 1,
+    guard: geminiGuard,
+    effortId: "effort",
+    echoesPrompt: false,
+    keepsMcp: false,
+    toolCallWaitMs: 50_000,
   },
   antigravity: {
-    label: "Antigravity", command: ["agy", "acp"], protocol: 1, guard: antigravityGuard, effortId: "thought_level",
-    echoesPrompt: false, keepsMcp: false, limitInReply: true, toolCallWaitMs: 50_000,
+    label: "Antigravity",
+    command: ["agy", "acp"],
+    protocol: 1,
+    guard: antigravityGuard,
+    effortId: "thought_level",
+    echoesPrompt: false,
+    keepsMcp: false,
+    limitInReply: true,
+    toolCallWaitMs: 50_000,
   },
 } as const satisfies Record<string, AgentSpec>;
 
@@ -83,14 +114,21 @@ export const agentNames = Object.keys(AGENTS) as (keyof typeof AGENTS)[];
 export function addedSpec(a: AddedAgent): AgentSpec {
   const [program = "", ...args] = a.command;
   return {
-    label: a.name, command: [program.startsWith("~/") ? inFull(program, homedir()) : program, ...args], guard: addedGuard(a),
-    echoesPrompt: false, keepsMcp: false, limitInReply: true, toolCallWaitMs: 50_000,
+    label: a.name,
+    command: [program.startsWith("~/") ? inFull(program, homedir()) : program, ...args],
+    guard: addedGuard(a),
+    echoesPrompt: false,
+    keepsMcp: false,
+    limitInReply: true,
+    toolCallWaitMs: 50_000,
   };
 }
 
 let added: Map<string, { entry: AddedAgent; spec: AgentSpec }> | undefined;
 /** Makes these the user's added agents, in place of any before. Only the personal config's own reader may call it. */
-export const useAddedAgents = (list: AddedAgent[]) => { added = new Map(list.map((entry) => [entry.name, { entry, spec: addedSpec(entry) }])); };
+export const useAddedAgents = (list: AddedAgent[]) => {
+  added = new Map(list.map((entry) => [entry.name, { entry, spec: addedSpec(entry) }]));
+};
 /** Whether the personal config's agents have been read in this process. */
 export const addedAgentsRead = () => added !== undefined;
 /** Session options with the definition of an added agent in them. The supervisor starts sessions and reads no config. */
@@ -101,7 +139,8 @@ export const withDefinition = <T extends { agent?: AgentKind; added?: AddedAgent
 
 /** Every agent Orbit can run now: its own, then the user's. */
 export const agentKinds = (): AgentKind[] => [...agentNames, ...(added?.keys() ?? [])];
-const find = (kind: string): AgentSpec | undefined => (Object.hasOwn(AGENTS, kind) ? AGENTS[kind as keyof typeof AGENTS] : added?.get(kind)?.spec);
+const find = (kind: string): AgentSpec | undefined =>
+  Object.hasOwn(AGENTS, kind) ? AGENTS[kind as keyof typeof AGENTS] : added?.get(kind)?.spec;
 export const isAgent = (raw: unknown): raw is AgentKind => typeof raw === "string" && find(raw) !== undefined;
 export function spec(kind: AgentKind): AgentSpec {
   const found = find(kind);
@@ -112,10 +151,18 @@ export function spec(kind: AgentKind): AgentSpec {
 export const agentLabel = (kind: AgentKind) => find(kind)?.label ?? kind;
 
 /** The option that sets how hard an agent thinks, among those it offers: the registry's ID, else the one that says that's what it is. */
-export function effortOption<T extends { id?: string; configId?: string; category?: string | null }>({ effortId }: Pick<AgentSpec, "effortId">, options: readonly T[] | undefined): T | undefined {
+export function effortOption<T extends { id?: string; configId?: string; category?: string | null }>(
+  { effortId }: Pick<AgentSpec, "effortId">,
+  options: readonly T[] | undefined,
+): T | undefined {
   const by = (id: string) => options?.find((o) => (o.configId ?? o.id) === id);
   if (effortId) return by(effortId);
-  return options?.find((o) => o.category === "thought_level") ?? by("effort") ?? by("reasoning_effort") ?? by("thought_level");
+  return (
+    options?.find((o) => o.category === "thought_level") ??
+    by("effort") ??
+    by("reasoning_effort") ??
+    by("thought_level")
+  );
 }
 
 /**
@@ -136,7 +183,8 @@ export const ORBIT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 /** The node_modules folder an npm install sits in. Undefined for a clone. */
 export function installedIn(root = ORBIT_ROOT): string | undefined {
-  for (let dir = dirname(root); dir !== dirname(dir); dir = dirname(dir)) if (basename(dir) === "node_modules") return dir;
+  for (let dir = dirname(root); dir !== dirname(dir); dir = dirname(dir))
+    if (basename(dir) === "node_modules") return dir;
   return undefined;
 }
 
@@ -153,10 +201,20 @@ export function bundledBin(kind: AgentKind, root = ORBIT_ROOT): string {
   return join(pkg ? modulesDir(pkg, root) : join(root, "node_modules"), ".bin", command[0]!);
 }
 
-const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
 
 /** A packaged adapter's bin found on PATH, or undefined when there is none or the hit is the bundled copy (as under `bun run`). */
-export function pathBin(kind: AgentKind, path: string | undefined = process.env.PATH, root = ORBIT_ROOT): string | undefined {
+export function pathBin(
+  kind: AgentKind,
+  path: string | undefined = process.env.PATH,
+  root = ORBIT_ROOT,
+): string | undefined {
   if (!spec(kind).package || !path) return undefined;
   const found = Bun.which(spec(kind).command[0]!, { PATH: path });
   if (!found) return undefined;
@@ -171,7 +229,14 @@ export type Exec = (cmd: string[], cwd: string) => Promise<{ ok: boolean; out: s
 const VERSION_TIMEOUT_MS = 10_000;
 
 const runQuietly: Exec = async (cmd, cwd) => {
-  const p = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: VERSION_TIMEOUT_MS, killSignal: "SIGKILL" });
+  const p = Bun.spawn(cmd, {
+    cwd,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+    timeout: VERSION_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
   const out = await new Response(p.stdout).text();
   return { ok: (await p.exited) === 0, out };
 };
@@ -180,16 +245,22 @@ const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 /** Whether it's a full version, such as 0.120.1. It also keeps anything else out of a folder name. */
 export const isVersion = (v: unknown): v is string => typeof v === "string" && VERSION.test(v);
 /** Compares as versions, so 0.120.0 beats 0.119.2. No version loses to any. */
-export const isNewer = (a: string | undefined, b: string | undefined) => a !== undefined && (b === undefined || Bun.semver.order(a, b) > 0);
+export const isNewer = (a: string | undefined, b: string | undefined) =>
+  a !== undefined && (b === undefined || Bun.semver.order(a, b) > 0);
 
 /** The version in a range such as `>=1.2.3`, or in what `--version` printed. Bun.semver.order throws on the range itself, and `satisfies` refuses a newer prerelease. */
-export const minimumOf = (range: unknown) => (typeof range === "string" ? range.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined);
+export const minimumOf = (range: unknown) =>
+  typeof range === "string" ? range.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined;
 
 /** How to put back a dependency that's missing or wrong. An npm install has no folder of Orbit's to run `bun install` in. */
-export const repairInstall = (root = ORBIT_ROOT) => (installedIn(root) ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`." : "Run `bun install` in Orbit's folder.");
+export const repairInstall = (root = ORBIT_ROOT) =>
+  installedIn(root)
+    ? "Reinstall Orbit: `bun install -g --force @olimorris/orbit`."
+    : "Run `bun install` in Orbit's folder.";
 
 /** Where Orbit keeps the versions of one adapter it installed: a folder for each, named by its version. Only src/acp/adapters.ts writes here, and only a version that has answered over ACP gets its name. */
-export const adapterDir = (kind: AgentKind, home = homedir()) => join(home, ".config/orbit/adapters", spec(kind).command[0]!);
+export const adapterDir = (kind: AgentKind, home = homedir()) =>
+  join(home, ".config/orbit/adapters", spec(kind).command[0]!);
 
 /** The adapter's bin in a folder it was installed in. */
 export const installedBin = (kind: AgentKind, dir: string) => join(dir, "node_modules/.bin", spec(kind).command[0]!);
@@ -197,13 +268,25 @@ export const installedBin = (kind: AgentKind, dir: string) => join(dir, "node_mo
 /** One copy of a packaged adapter. version is missing when it can't be read. */
 export type AdapterCopy = { from: "PATH" | "orbit" | "bundled"; bin: string; version?: string };
 
-type Where = { path?: string; root?: string; home?: string; /** The folder a PATH copy is asked for its version in. A mise shim's answer depends on it. */ cwd?: string; exec?: Exec };
+type Where = {
+  path?: string;
+  root?: string;
+  home?: string /** The folder a PATH copy is asked for its version in. A mise shim's answer depends on it. */;
+  cwd?: string;
+  exec?: Exec;
+};
 
 /** The version of a PATH adapter: its package.json, found by following the bin's symlink, else `--version`, which a mise shim needs. Undefined when neither reads. */
-async function pathVersion(bin: string, pkg: string, { cwd = process.cwd(), exec = runQuietly }: Where): Promise<string | undefined> {
+async function pathVersion(
+  bin: string,
+  pkg: string,
+  { cwd = process.cwd(), exec = runQuietly }: Where,
+): Promise<string | undefined> {
   try {
     for (let dir = dirname(realpathSync(bin)); dir !== dirname(dir); dir = dirname(dir)) {
-      const json = await Bun.file(join(dir, "package.json")).json().catch(() => undefined);
+      const json = await Bun.file(join(dir, "package.json"))
+        .json()
+        .catch(() => undefined);
       if (json?.name === pkg && isVersion(json.version)) return json.version;
     }
   } catch {}
@@ -211,15 +294,22 @@ async function pathVersion(bin: string, pkg: string, { cwd = process.cwd(), exec
     const r = await exec([bin, "--version"], cwd);
     const version = r.ok ? r.out.match(/\d+\.\d+\.\d+\S*/)?.[0] : undefined;
     return isVersion(version) ? version : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 /** The newest version Orbit installed itself. */
 function ownCopy(kind: AgentKind, home?: string): AdapterCopy | undefined {
   const dir = adapterDir(kind, home);
   let names: string[] = [];
-  try { names = readdirSync(dir); } catch {}
-  const version = names.filter((n) => isVersion(n) && existsSync(installedBin(kind, join(dir, n)))).sort(Bun.semver.order).at(-1);
+  try {
+    names = readdirSync(dir);
+  } catch {}
+  const version = names
+    .filter((n) => isVersion(n) && existsSync(installedBin(kind, join(dir, n))))
+    .sort(Bun.semver.order)
+    .at(-1);
   return version ? { from: "orbit", bin: installedBin(kind, join(dir, version)), version } : undefined;
 }
 
@@ -228,13 +318,24 @@ function ownCopy(kind: AgentKind, home?: string): AdapterCopy | undefined {
  * (ADR 0064). On a tie the earlier of those wins. It reads the disk each time, so the next session gets a version
  * installed since. A PATH copy whose version can't be read can't be compared, so it's `unreadable` and never runs.
  */
-export async function pickAdapter(kind: AgentKind, where: Where = {}): Promise<{ runs: AdapterCopy; unreadable?: string }> {
+export async function pickAdapter(
+  kind: AgentKind,
+  where: Where = {},
+): Promise<{ runs: AdapterCopy; unreadable?: string }> {
   const pkg = spec(kind).package;
   if (!pkg) throw new Error(`${spec(kind).label} has no packaged adapter.`);
   const onPath = pathBin(kind, where.path, where.root);
   const version = onPath ? await pathVersion(onPath, pkg, where) : undefined;
-  const bundled = (await Bun.file(join(modulesDir(pkg, where.root), pkg, "package.json")).json().catch(() => undefined))?.version;
-  let runs: AdapterCopy = { from: "bundled", bin: bundledBin(kind, where.root), version: isVersion(bundled) ? bundled : undefined };
+  const bundled = (
+    await Bun.file(join(modulesDir(pkg, where.root), pkg, "package.json"))
+      .json()
+      .catch(() => undefined)
+  )?.version;
+  let runs: AdapterCopy = {
+    from: "bundled",
+    bin: bundledBin(kind, where.root),
+    version: isVersion(bundled) ? bundled : undefined,
+  };
   const own = ownCopy(kind, where.home);
   if (own && !isNewer(runs.version, own.version)) runs = own;
   if (onPath && version && !isNewer(runs.version, version)) runs = { from: "PATH", bin: onPath, version };

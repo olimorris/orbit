@@ -61,7 +61,11 @@ export async function supervise(opts: {
 
   const mcp = serveSupervisorMcp();
   let stopAsked = () => {};
-  const store = sessionStore({ start: opts.start, welcome: () => ({ mcp: mcp.url, changed: changed() }), onStop: () => stopAsked() });
+  const store = sessionStore({
+    start: opts.start,
+    welcome: () => ({ mcp: mcp.url, changed: changed() }),
+    onStop: () => stopAsked(),
+  });
 
   /** The connected client, once the store has welcomed it. */
   let client: { closed: Promise<void>; drop(): void } | undefined;
@@ -104,9 +108,15 @@ export async function supervise(opts: {
         let mine: typeof client;
         const receive = receiver<ClientMessage>((m) => {
           // The MCP listener's messages are handled here. Everything else is the session store's.
-          if (welcomed && m.kind === "ready") { ready = true; return mcp.ready(); }
+          if (welcomed && m.kind === "ready") {
+            ready = true;
+            return mcp.ready();
+          }
           if (welcomed && m.kind === "reloading") return mcp.reloading();
-          if (welcomed && m.kind === "screen.taken") { screen.holder = "child"; return; }
+          if (welcomed && m.kind === "screen.taken") {
+            screen.holder = "child";
+            return;
+          }
           if (welcomed && m.kind === "screen.left") {
             screen.holder = "ours";
             left = child;
@@ -132,7 +142,11 @@ export async function supervise(opts: {
         };
       },
       data: (socket, chunk) => {
-        try { socket.data.receive(chunk); } catch (e) { logError("acp", "supervisor_receive", e); }
+        try {
+          socket.data.receive(chunk);
+        } catch (e) {
+          logError("acp", "supervisor_receive", e);
+        }
       },
       drain: (socket) => socket.data.flush(),
       close: (socket) => socket.data.closed(),
@@ -143,7 +157,12 @@ export async function supervise(opts: {
   /** Closes every session, as a client of its own. Only works while no other client is connected. */
   const closeSessions = () => {
     let sessions: SessionInfo[] = [];
-    const conn = store.connect({ send: (m) => { if (m.kind === "welcome") sessions = m.sessions; }, close() {} });
+    const conn = store.connect({
+      send: (m) => {
+        if (m.kind === "welcome") sessions = m.sessions;
+      },
+      close() {},
+    });
     conn.receive({ kind: "hello", protocol: PROTOCOL });
     sessions.forEach((s, req) => conn.receive({ kind: "session.close", session: s.session, req }));
     conn.closed();
@@ -151,7 +170,9 @@ export async function supervise(opts: {
   };
 
   // With a client connected, its engine watches the halt flag.
-  const halt = setInterval(() => { if (!client && haltRefusal(repo) !== undefined) closeSessions(); }, 500);
+  const halt = setInterval(() => {
+    if (!client && haltRefusal(repo) !== undefined) closeSessions();
+  }, 500);
 
   let child: ReturnType<typeof Bun.spawn> | undefined;
   /** Set by a signal or a stop: no new child starts. */
@@ -198,17 +219,25 @@ export async function supervise(opts: {
       child = Bun.spawn(command, {
         cwd: repo,
         env: {
-          ...process.env, ...opts.env, ORBIT_SUPERVISOR: socketPath, ORBIT_SUPERVISOR_PID: String(process.pid), ...(relaunched && { ORBIT_RELAUNCHED: "1" }),
-          ...(terminal && { [SCREEN_ENV]: kept ? "kept" : "keeps" }), ...(kept && { [TTY_ENV]: terminal!.settings }),
+          ...process.env,
+          ...opts.env,
+          ORBIT_SUPERVISOR: socketPath,
+          ORBIT_SUPERVISOR_PID: String(process.pid),
+          ...(relaunched && { ORBIT_RELAUNCHED: "1" }),
+          ...(terminal && { [SCREEN_ENV]: kept ? "kept" : "keeps" }),
+          ...(kept && { [TTY_ENV]: terminal!.settings }),
         },
         // Over a screen that's still up, an error is held until the terminal is back to normal.
         stdio: ["inherit", "inherit", kept ? "pipe" : "inherit"],
       });
       log("engine", "supervisor_child", { pid: child.pid, ...(kept && { screen: "kept" }) });
       const said: Uint8Array[] = [];
-      const errors = kept ? (async () => {
-        for await (const chunk of child!.stderr as ReadableStream<Uint8Array>) screen.holder === "child" ? writeTerminal(chunk, 2) : said.push(chunk);
-      })().catch(() => {}) : undefined;
+      const errors = kept
+        ? (async () => {
+            for await (const chunk of child!.stderr as ReadableStream<Uint8Array>)
+              screen.holder === "child" ? writeTerminal(chunk, 2) : said.push(chunk);
+          })().catch(() => {})
+        : undefined;
       const code = await child.exited;
       const killed = !!child.signalCode;
       const handedOver = left === child;
@@ -235,7 +264,9 @@ export async function supervise(opts: {
       if (quitting) return code === RELOAD_EXIT ? 0 : code;
       if (code === RELOAD_EXIT) continue;
       if (ready) return code;
-      console.error(`\nOrbit didn't start (exit ${code}). The error is above. Your agents are still running.\n${tty ? "Press Enter to try again, or Ctrl+C to quit." : `Trying again in ${retryMs / 1000} seconds.`}`);
+      console.error(
+        `\nOrbit didn't start (exit ${code}). The error is above. Your agents are still running.\n${tty ? "Press Enter to try again, or Ctrl+C to quit." : `Trying again in ${retryMs / 1000} seconds.`}`,
+      );
       await waitToRetry();
       if (quitting) return code;
     }

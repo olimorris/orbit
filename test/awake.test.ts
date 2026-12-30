@@ -10,7 +10,10 @@ function fake(opts: { on?: boolean; supported?: boolean } = {}) {
   const awake = createAwake({
     on: opts.on ?? true,
     supported: opts.supported ?? true,
-    start: (cmd) => { started.push(cmd); return { kill: () => void killed++ }; },
+    start: (cmd) => {
+      started.push(cmd);
+      return { kill: () => void killed++ };
+    },
   });
   return { awake, started, killed: () => killed };
 }

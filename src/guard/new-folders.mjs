@@ -23,6 +23,7 @@ const settings = process.argv.indexOf("--settings");
 if (settings > 0) {
   const folders = JSON.parse(readFileSync(join(dirname(process.argv[settings + 1]), "folders.json"), "utf8"));
   const { spawn } = child;
-  child.spawn = (command, ...rest) => spawn(typeof command === "string" ? withFolders(command, folders) : command, ...rest);
+  child.spawn = (command, ...rest) =>
+    spawn(typeof command === "string" ? withFolders(command, folders) : command, ...rest);
   syncBuiltinESMExports();
 }

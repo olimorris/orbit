@@ -28,7 +28,14 @@ const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 
 type Args = Record<string, unknown>;
 type Params = Record<string, any>;
-type Prop = { type: "string" | "array" | "boolean" | "object"; description: string; enum?: string[]; items?: Record<string, unknown>; /** An object's own. The tool checks them. */ properties?: Record<string, Prop>; required?: string[] };
+type Prop = {
+  type: "string" | "array" | "boolean" | "object";
+  description: string;
+  enum?: string[];
+  items?: Record<string, unknown> /** An object's own. The tool checks them. */;
+  properties?: Record<string, Prop>;
+  required?: string[];
+};
 type Tool = {
   name: string;
   description: string;
@@ -41,16 +48,26 @@ type Tool = {
 };
 
 export class RpcError extends Error {
-  constructor(readonly code: number, message: string) { super(message); }
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
-const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
+const text = (t: string, isError = false) => ({
+  content: [{ type: "text", text: t }],
+  ...(isError ? { isError } : {}),
+});
 
-const added = (id: string, path: string, section?: string) => `Added ${id} to ${path}${section ? ` under "${section}"` : ""}.`;
+const added = (id: string, path: string, section?: string) =>
+  `Added ${id} to ${path}${section ? ` under "${section}"` : ""}.`;
 
 const REPLACEMENTS = "Changes to a file that exists. They apply in order, each to the result of the one before.";
 const REPLACEMENT = {
-  type: "object", required: ["find", "replace"],
+  type: "object",
+  required: ["find", "replace"],
   properties: {
     find: { type: "string", description: "Plain text to find. It must be in the file exactly once" },
     replace: { type: "string", description: "Plain text to put there" },
@@ -60,13 +77,22 @@ const REPLACEMENT = {
 /** A model for one worker or reviewer, on create_task and propose_model. */
 const PICK: Record<string, Prop> = {
   role: { type: "string", enum: ["worker", "reviewer"], description: "Whose model it is" },
-  name: { type: "string", description: "Which one, when the task has several: a worker's build stage, like 'build', or a reviewer's name, like 'claude/opus'. Leave out when it has one." },
+  name: {
+    type: "string",
+    description:
+      "Which one, when the task has several: a worker's build stage, like 'build', or a reviewer's name, like 'claude/opus'. Leave out when it has one.",
+  },
   agent: { type: "string", description: "The agent that runs the model, like 'claude'" },
-  model: { type: "string", description: "The model the user named, as the agent names it, like 'sonnet'. When it isn't one the agent offers, the refusal lists those it does." },
+  model: {
+    type: "string",
+    description:
+      "The model the user named, as the agent names it, like 'sonnet'. When it isn't one the agent offers, the refusal lists those it does.",
+  },
   effort: { type: "string", description: "The effort the user named, like 'high'. Leave out when they named none." },
 };
 const PICK_NEEDS = ["role", "agent", "model"];
-const PICK_ASKED = "The question and the yes/no options show in the chat, so don't repeat them. No model changes unless they pick yes, and that worker or reviewer starts no new session until they answer. Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.";
+const PICK_ASKED =
+  "The question and the yes/no options show in the chat, so don't repeat them. No model changes unless they pick yes, and that worker or reviewer starts no new session until they answer. Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.";
 
 /** Posts a line in the chat. */
 type Say = (line: string) => void;
@@ -84,44 +110,101 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       writeFileSync(path, markdown);
       return added(id, roadmap, section);
     } catch (e) {
-      throw new Error(`Created ${id}, but couldn't add its line to ${roadmap}: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(
+        `Created ${id}, but couldn't add its line to ${roadmap}: ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   };
 
   /** Throws while a plan question is open, since one is open at a time. */
   const noOpenQuestion = () => {
     const open = store.planQuestion();
-    if (open) throw new Error(`There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`);
+    if (open)
+      throw new Error(
+        `There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`,
+      );
   };
 
   return [
     {
       name: "create_task",
-      description: "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. For a small task (small: true), your brief is the spec instead: write it in the spec template's shape. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. To give the task skills, pass skills: each goes to the worker alone, unless you name its roles, and then only those roles get it. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
+      description:
+        "Hand a task to Orbit with a short brief. Orbit's spec agent writes the spec, and the user approves it. For a small task (small: true), your brief is the spec instead: write it in the spec template's shape. Orbit's code then runs the task through build, review and a PR. Call it once per task, after the user agrees the plan. Orbit adds the task's line to the roadmap, so don't call update_roadmap for it. It returns at once with the task's ID, and the task runs in the background. To give the task skills, pass skills: each goes to the worker alone, unless you name its roles, and then only those roles get it. Orbit tells you when it stops: done, dropped, blocked or waiting on the user.",
       properties: {
         title: { type: "string", description: "Short task title, like 'Add a --json flag to status'" },
-        brief: { type: "string", description: "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec." },
-        owned: { type: "array", description: "Rough paths the worker will edit, relative to the repo root, like 'src/status.ts' or 'docs/'. The spec agent firms these up." },
-        after: { type: "array", description: "IDs of tasks this one builds on, like ['T1']. It starts once they're done, from their branches. Leave out for independent tasks, so they run in parallel." },
+        brief: {
+          type: "string",
+          description:
+            "A short brief for the spec agent: what the task is for, who it's for, the decisions already made and anything it must not do. A few lines, not a spec.",
+        },
+        owned: {
+          type: "array",
+          description:
+            "Rough paths the worker will edit, relative to the repo root, like 'src/status.ts' or 'docs/'. The spec agent firms these up.",
+        },
+        after: {
+          type: "array",
+          description:
+            "IDs of tasks this one builds on, like ['T1']. It starts once they're done, from their branches. Leave out for independent tasks, so they run in parallel.",
+        },
         summary: { type: "string", description: "One line saying what the task does, for its roadmap line" },
-        section: { type: "string", description: "The roadmap's '##' heading the line goes under, like 'Chat input'. Leave out for 'Tasks'." },
-        lifecycle: { type: "string", description: "The name of the lifecycle the task runs, in a repo with named lifecycles. Leave out for the default, and in a repo without them." },
-        type: { type: "string", description: "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Orbit guess it from the title." },
-        scope: { type: "string", description: "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none." },
-        small: { type: "boolean", description: "True for a small change whose brief can already be the spec. A small task's brief must follow the spec template, with every heading it has and an 'Owned paths' list in backticks, because Orbit uses that brief as the spec and skips the spec agent. If the brief doesn't pass the template and the spec stage's checks, the spec agent drafts the spec from it. Leave out for anything else." },
-        reviewSpec: { type: "boolean", description: "True when the user asked to review or see this task's spec before it's built. The spec then waits for them to approve it, whatever the spec stage's advance says. Leave out otherwise: the configured advance applies. False is the same as leaving it out, and never skips an approval." },
+        section: {
+          type: "string",
+          description: "The roadmap's '##' heading the line goes under, like 'Chat input'. Leave out for 'Tasks'.",
+        },
+        lifecycle: {
+          type: "string",
+          description:
+            "The name of the lifecycle the task runs, in a repo with named lifecycles. Leave out for the default, and in a repo without them.",
+        },
+        type: {
+          type: "string",
+          description:
+            "The commit type, from the repo's allowed types, like 'feat' or 'fix'. Leave out to let Orbit guess it from the title.",
+        },
+        scope: {
+          type: "string",
+          description:
+            "The commit scope, from the repo's allowed scopes if it lists any, like 'tui'. Leave out for none.",
+        },
+        small: {
+          type: "boolean",
+          description:
+            "True for a small change whose brief can already be the spec. A small task's brief must follow the spec template, with every heading it has and an 'Owned paths' list in backticks, because Orbit uses that brief as the spec and skips the spec agent. If the brief doesn't pass the template and the spec stage's checks, the spec agent drafts the spec from it. Leave out for anything else.",
+        },
+        reviewSpec: {
+          type: "boolean",
+          description:
+            "True when the user asked to review or see this task's spec before it's built. The spec then waits for them to approve it, whatever the spec stage's advance says. Leave out otherwise: the configured advance applies. False is the same as leaving it out, and never skips an approval.",
+        },
         skills: {
           type: "array",
-          description: "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill) whose plugin isn't on for each role that gets it, or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
+          description:
+            "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill) whose plugin isn't on for each role that gets it, or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
           items: {
-            type: "object", required: ["name"],
+            type: "object",
+            required: ["name"],
             properties: {
-              name: { type: "string", description: "The skill's name, like 'pdf', or 'engineering:debug' for a plugin's" },
-              roles: { type: "array", items: { type: "string", enum: TASK_SKILL_ROLES }, description: "Who gets it: spec, report (research and design), worker or reviewer. Leave out for the worker." },
+              name: {
+                type: "string",
+                description: "The skill's name, like 'pdf', or 'engineering:debug' for a plugin's",
+              },
+              roles: {
+                type: "array",
+                items: { type: "string", enum: TASK_SKILL_ROLES },
+                description:
+                  "Who gets it: spec, report (research and design), worker or reviewer. Leave out for the worker.",
+              },
             },
           },
         },
-        modelPick: { type: "object", properties: PICK, required: PICK_NEEDS, description: "A model the user named for this task's worker or one reviewer, such as 'run this with Sonnet'. Orbit creates the task and asks the user to confirm the model in a plan question. Send it only when the user named the model, and never pick one yourself. A pick that can't be made is refused and no task is created, so tell the user why. It's refused while a plan question is open too. For a second worker or reviewer, call propose_model once this one is answered." },
+        modelPick: {
+          type: "object",
+          properties: PICK,
+          required: PICK_NEEDS,
+          description:
+            "A model the user named for this task's worker or one reviewer, such as 'run this with Sonnet'. Orbit creates the task and asks the user to confirm the model in a plan question. Send it only when the user named the model, and never pick one yourself. A pick that can't be made is refused and no task is created, so tell the user why. It's refused while a plan question is open too. For a second worker or reviewer, call propose_model once this one is answered.",
+        },
       },
       required: ["title", "brief", "owned", "summary"],
       async run(args) {
@@ -130,14 +213,29 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
         if (args.modelPick !== undefined) noOpenQuestion();
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, reviewSpec: args.reviewSpec === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined, modelPick: args.modelPick });
-        const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
+        const t = await engine.createTask({
+          title: args.title as string,
+          brief: args.brief as string,
+          owned,
+          after: args.after as string[] | undefined,
+          lifecycle: args.lifecycle as string | undefined,
+          type: args.type as string | undefined,
+          scope: args.scope as string | undefined,
+          small: args.small === true,
+          reviewSpec: args.reviewSpec === true,
+          skills: args.skills as { name: string; roles?: string[] }[] | undefined,
+          modelPick: args.modelPick,
+        });
+        const line = editRoadmap(t.id, (md) =>
+          addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined),
+        );
         return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.${args.modelPick === undefined ? "" : ` It also asked the user to confirm the model. ${PICK_ASKED}`}`;
       },
     },
     {
       name: "start_helper",
-      description: "Start a helper: a read-only agent that works in the background, for longer reading that changes no code, like an audit, research or finding a bug's cause. It can't see this chat. It returns at once, and Orbit wakes you with a summary and the path of the full findings.",
+      description:
+        "Start a helper: a read-only agent that works in the background, for longer reading that changes no code, like an audit, research or finding a bug's cause. It can't see this chat. It returns at once, and Orbit wakes you with a summary and the path of the full findings.",
       properties: {
         title: { type: "string", description: "A few words, like 'Architecture review'" },
         brief: { type: "string", description: "What to find out, what for, where to look and what's already known" },
@@ -151,7 +249,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "stop_helper",
-      description: "Stop one running helper, when the user asks or its work is no longer needed. The other helpers carry on. It hands in nothing more, and Orbit doesn't wake you about it.",
+      description:
+        "Stop one running helper, when the user asks or its work is no longer needed. The other helpers carry on. It hands in nothing more, and Orbit doesn't wake you about it.",
       properties: { id: { type: "string", description: "The helper's ID, from start_helper's result" } },
       required: ["id"],
       async run(args) {
@@ -161,10 +260,14 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "send_back",
-      description: "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec, merge included. The worker gets the note, in its own session when it still has one, and the task goes through review again, up to the review cap. Returns at once, and Orbit tells you when the task next stops.",
+      description:
+        "Send a stopped task back to its worker with a note, such as after the user replied about it or reviewers disagreed. Works on a task that's blocked or waiting on the user, past its spec, merge included. The worker gets the note, in its own session when it still has one, and the task goes through review again, up to the review cap. Returns at once, and Orbit tells you when the task next stops.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
-        note: { type: "string", description: "What the worker should change, in plain words. Include the user's own words when they replied." },
+        note: {
+          type: "string",
+          description: "What the worker should change, in plain words. Include the user's own words when they replied.",
+        },
       },
       required: ["id", "note"],
       async run(args) {
@@ -174,7 +277,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "approve_spec",
-      description: "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user asked to review the spec or has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, Orbit approves the spec when your turn ends, so send a spec that isn't routine back with revise_spec.",
+      description:
+        "Approve a spec draft you were sent to read first, when the spec stage is set to delegate and the spec is routine. It moves on exactly as the user's approval does: the task queues for a worker. The reason goes in the task's log. Refused when you don't hold the draft, when the user asked to review the spec or has written in the task's thread, or when an owned path is one the merge policy protects. If you call neither this nor revise_spec, Orbit approves the spec when your turn ends, so send a spec that isn't routine back with revise_spec.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why the spec is routine and fine to approve, in a short sentence" },
@@ -187,7 +291,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "revise_spec",
-      description: "Send a spec draft you were sent to read first back to its spec agent with a note, when the spec stage is set to delegate. The spec agent revises it, and the new draft comes back to you. The note goes to the spec agent as yours, not the user's. Refused when you don't hold the draft, or when the user asked to review the spec or has written in the task's thread.",
+      description:
+        "Send a spec draft you were sent to read first back to its spec agent with a note, when the spec stage is set to delegate. The spec agent revises it, and the new draft comes back to you. The note goes to the spec agent as yours, not the user's. Refused when you don't hold the draft, or when the user asked to review the spec or has written in the task's thread.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         note: { type: "string", description: "What the spec agent should change, in plain words" },
@@ -201,20 +306,27 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "review_spec",
-      description: "Make one task's spec wait for the user, when they ask to review or see it before it's built. It works on a task still at spec, even while the spec agent is drafting. The user approves that spec, whatever the spec stage's advance says, and every other task keeps the configured advance. A draft you hold goes to the user at once, and approve_spec and revise_spec are then refused. It can't be undone. Refused when the task is past spec, done or dropped. For a new task, pass reviewSpec on create_task instead.",
+      description:
+        "Make one task's spec wait for the user, when they ask to review or see it before it's built. It works on a task still at spec, even while the spec agent is drafting. The user approves that spec, whatever the spec stage's advance says, and every other task keeps the configured advance. A draft you hold goes to the user at once, and approve_spec and revise_spec are then refused. It can't be undone. Refused when the task is past spec, done or dropped. For a new task, pass reviewSpec on create_task instead.",
       properties: { id: { type: "string", description: "The task's ID, like 'T3'" } },
       required: ["id"],
       async run(args) {
         const t = await engine.reviewSpec(args.id as string);
-        return t.status === "needs-you" ? `${t.id}'s spec is waiting for the user to approve it in its thread.` : `${t.id}'s spec will wait for the user to approve it in its thread.`;
+        return t.status === "needs-you"
+          ? `${t.id}'s spec is waiting for the user to approve it in its thread.`
+          : `${t.id}'s spec will wait for the user to approve it in its thread.`;
       },
     },
     {
       name: "add_owned_paths",
-      description: "Add paths to the owned paths of a blocked task or one waiting on the user, past its spec when it's waiting, such as when its worker needs a file outside them. The reason goes in the task's thread. The task keeps its status, so call send_back next.",
+      description:
+        "Add paths to the owned paths of a blocked task or one waiting on the user, past its spec when it's waiting, such as when its worker needs a file outside them. The reason goes in the task's thread. The task keeps its status, so call send_back next.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
-        paths: { type: "array", description: "Paths or globs to add, relative to the repo root, like 'src/status.ts' or 'docs/'" },
+        paths: {
+          type: "array",
+          description: "Paths or globs to add, relative to the repo root, like 'src/status.ts' or 'docs/'",
+        },
         reason: { type: "string", description: "Why the task needs them, in a short sentence the user will see" },
       },
       required: ["id", "paths", "reason"],
@@ -225,10 +337,14 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "overrule",
-      description: "When reviewers disagree and you judge a reviewer wrong, overrule it with a written reason. Works on a task waiting at review because reviewers still want changes. The reason goes in the task's thread. Once no reviewer wanting changes is left, Orbit opens the PR and holds it for the user, whatever the merge policy says. Returns at once, and Orbit tells you when the task next stops.",
+      description:
+        "When reviewers disagree and you judge a reviewer wrong, overrule it with a written reason. Works on a task waiting at review because reviewers still want changes. The reason goes in the task's thread. Once no reviewer wanting changes is left, Orbit opens the PR and holds it for the user, whatever the merge policy says. Returns at once, and Orbit tells you when the task next stops.",
       properties: {
         task: { type: "string", description: "The task's ID, like 'T3'" },
-        reviewer: { type: "string", description: "The reviewer to overrule, as named in the findings, like 'claude-opus'" },
+        reviewer: {
+          type: "string",
+          description: "The reviewer to overrule, as named in the findings, like 'claude-opus'",
+        },
         reason: { type: "string", description: "Why the reviewer is wrong, in plain words. The user reads it." },
       },
       required: ["task", "reviewer", "reason"],
@@ -239,10 +355,14 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "waive",
-      description: "When you decide a task can skip one of its spec's acceptance criteria, record it with your reason. It goes in the task's spec and thread, reviewers don't ask for that work, and a held PR lists it. Works on any task past its spec that isn't done or dropped. It doesn't change the task's status, so follow it with send_back, overrule or nothing.",
+      description:
+        "When you decide a task can skip one of its spec's acceptance criteria, record it with your reason. It goes in the task's spec and thread, reviewers don't ask for that work, and a held PR lists it. Works on any task past its spec that isn't done or dropped. It doesn't change the task's status, so follow it with send_back, overrule or nothing.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
-        criterion: { type: "string", description: "The acceptance criterion being skipped, with its number and enough of its words to know it" },
+        criterion: {
+          type: "string",
+          description: "The acceptance criterion being skipped, with its number and enough of its words to know it",
+        },
         reason: { type: "string", description: "Why the task can skip it, in a short sentence the user will see" },
       },
       required: ["id", "criterion", "reason"],
@@ -253,11 +373,23 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "ask_user",
-      description: "Put a question to the user. With no id it's a plan question, about no task: Orbit shows the question, options and recommendation in the chat, and it stays open until the user picks an option, writes their own answer, or sends a message that names an option. Any other message of theirs reaches you as usual and leaves it open. Keep a plan question to a line or two: what's being decided and your recommendation. Background, terms and reasoning go in your reply, which the user reads first: the question stays last in the chat, under it. Don't repeat the question, options or recommendation in the reply. One plan question is open at a time, and the answer comes to you as a turn that quotes it. The user can also dismiss it unanswered, which is neither a yes nor a no: nothing waiting on it is written, and you hear of it in your next turn's updates. Don't ask it again unless they bring it up. Call close_question when the user's words settle it or make it out of date. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
+      description:
+        "Put a question to the user. With no id it's a plan question, about no task: Orbit shows the question, options and recommendation in the chat, and it stays open until the user picks an option, writes their own answer, or sends a message that names an option. Any other message of theirs reaches you as usual and leaves it open. Keep a plan question to a line or two: what's being decided and your recommendation. Background, terms and reasoning go in your reply, which the user reads first: the question stays last in the chat, under it. Don't repeat the question, options or recommendation in the reply. One plan question is open at a time, and the answer comes to you as a turn that quotes it. The user can also dismiss it unanswered, which is neither a yes nor a no: nothing waiting on it is written, and you hear of it in your next turn's updates. Don't ask it again unless they bring it up. Call close_question when the user's words settle it or make it out of date. With an id it's a question about that task, put in the task's thread. That works on any stopped task outside spec: blocked, needs-you, done or dropped. Send one question with at least two options, and your recommendation in the question. The question, options and recommendation go only in the thread: in the chat, say only one line pointing to it, like \"T3 needs an answer in its thread\". The user answers in the thread with a written reply, like \"b\" or \"b, but keep the old flag\", and it comes to you as a thread reply. A task holds one open question at a time: a second ask_user is refused until it's answered or you make another move on the task.",
       properties: {
-        id: { type: "string", description: "The task's ID, like 'T3'. Leave it out for a plan question, about no task" },
-        question: { type: "string", description: "What you need decided, with your recommendation. A plan question is a line or two, and its background, terms and reasoning go in your reply, which the user reads first. A question about a task is a few plain lines" },
-        options: { type: "array", items: { type: "string" }, description: "The choices, at least two. Orbit letters them a), b), c), so leave the letters off" },
+        id: {
+          type: "string",
+          description: "The task's ID, like 'T3'. Leave it out for a plan question, about no task",
+        },
+        question: {
+          type: "string",
+          description:
+            "What you need decided, with your recommendation. A plan question is a line or two, and its background, terms and reasoning go in your reply, which the user reads first. A question about a task is a few plain lines",
+        },
+        options: {
+          type: "array",
+          items: { type: "string" },
+          description: "The choices, at least two. Orbit letters them a), b), c), so leave the letters off",
+        },
       },
       required: ["question", "options"],
       async run(args) {
@@ -281,7 +413,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       required: ["file"],
       async run(args) {
         noOpenQuestion();
-        const change = await proposeChange(store.repo, args.file, { content: args.content, replacements: args.replacements }, home);
+        const change = await proposeChange(
+          store.repo,
+          args.file,
+          { content: args.content, replacements: args.replacements },
+          home,
+        );
         engine.askPlan(change.text, change.options);
         const q = store.planQuestion();
         savePendingChange(store.repo, { file: change.file, content: change.content, question: q!.id });
@@ -290,7 +427,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "propose_model",
-      description: "Propose another agent, model or effort for one worker or reviewer of an open task, after the user names it in the chat, such as 'review T12 with Opus'. It's for that task only, and no config file changes. Call it only when the user names the model. Never pick one yourself. Orbit checks that the agent can take the role and offers the model and effort, and that the worker or reviewer has work left. A refusal says why, so tell the user. A good pick opens a plan question in the chat with yes and no, and returns at once. Orbit's code changes the model only if the user picks yes. For a task you're about to create, pass modelPick on create_task instead. To change the model for every task, use update_config. One plan question is open at a time, so propose a second pick once the first is answered.",
+      description:
+        "Propose another agent, model or effort for one worker or reviewer of an open task, after the user names it in the chat, such as 'review T12 with Opus'. It's for that task only, and no config file changes. Call it only when the user names the model. Never pick one yourself. Orbit checks that the agent can take the role and offers the model and effort, and that the worker or reviewer has work left. A refusal says why, so tell the user. A good pick opens a plan question in the chat with yes and no, and returns at once. Orbit's code changes the model only if the user picks yes. For a task you're about to create, pass modelPick on create_task instead. To change the model for every task, use update_config. One plan question is open at a time, so propose a second pick once the first is answered.",
       properties: { id: { type: "string", description: "The task's ID, like 'T3'" }, ...PICK },
       required: ["id", ...PICK_NEEDS],
       async run({ id, ...pick }) {
@@ -301,12 +439,15 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "write_files",
-      description: "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Each file takes one of the two, not both. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in orchestrator.editableFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
+      description:
+        "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Each file takes one of the two, not both. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in orchestrator.editableFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
       properties: {
         files: {
-          type: "array", description: "Every file to write",
+          type: "array",
+          description: "Every file to write",
           items: {
-            type: "object", required: ["path"],
+            type: "object",
+            required: ["path"],
             properties: {
               path: { type: "string", description: "The file, absolute or starting with ~/" },
               content: { type: "string", description: "The whole new content of the file, for a new one" },
@@ -326,7 +467,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "close_question",
-      description: "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file or changes a model: a config change, files or a model waiting on the question are cleared.",
+      description:
+        "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file or changes a model: a config change, files or a model waiting on the question are cleared.",
       properties: { reason: { type: "string", description: "Why, in a short sentence the user will see" } },
       required: ["reason"],
       async run(args) {
@@ -341,21 +483,34 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       description: `Save, delete or change a lasting preference about how the user works, such as 'always put #wk:personal at the very bottom of my Bear notes'. ${READ_SKILL} Call it when the user states one in the chat, and when they ask you to forget, change or move one. add saves a preference, remove deletes one, and both together change one. level is project (this repo alone, in .orbit/memory.md) or global (every repo, in ~/.config/orbit/memory.md). To remove or change one, send the level it's saved at. To move one, add it at the new level, then remove it from the old one. Config changes go through update_config. It asks no question: the chat shows the user a line with what changed.`,
       properties: {
         add: { type: "string", description: "The preference to save, in one line, close to the user's own words" },
-        remove: { type: "string", description: "The saved preference to delete or replace, exactly as it reads in your memory, without the '- '" },
-        level: { type: "string", enum: ["project", "global"], description: "project (the default) is this repo alone, global is every repo" },
+        remove: {
+          type: "string",
+          description:
+            "The saved preference to delete or replace, exactly as it reads in your memory, without the '- '",
+        },
+        level: {
+          type: "string",
+          enum: ["project", "global"],
+          description: "project (the default) is this repo alone, global is every repo",
+        },
       },
       async run(args) {
         const level = args.level as string | undefined;
         // A repo set up before project memory may lack its exclude line, so it's made sure of before the file is.
         if (level !== "global") await ignoreOrbitFiles(store.repo);
-        const { line, result } = changeMemory({ add: args.add as string | undefined, remove: args.remove as string | undefined, level }, store.repo, home);
+        const { line, result } = changeMemory(
+          { add: args.add as string | undefined, remove: args.remove as string | undefined, level },
+          store.repo,
+          home,
+        );
         if (line) say(line);
         return result;
       },
     },
     {
       name: "prioritise",
-      description: "Put a task first in line. Once it's queued, it starts before other ready tasks, as soon as the tasks it builds on are done, a worker is free and no running task owns the same paths. Tasks behind it don't take its paths first. If it shares paths with a running task, ready tasks that share none start before it. With workers.startOverlappingTasks on, the default, it then takes the next free worker before any other task that shares paths. With it off, it waits for its paths. The latest call goes first. It survives a restart.",
+      description:
+        "Put a task first in line. Once it's queued, it starts before other ready tasks, as soon as the tasks it builds on are done, a worker is free and no running task owns the same paths. Tasks behind it don't take its paths first. If it shares paths with a running task, ready tasks that share none start before it. With workers.startOverlappingTasks on, the default, it then takes the next free worker before any other task that shares paths. With it off, it waits for its paths. The latest call goes first. It survives a restart.",
       properties: { id: { type: "string", description: "The task's ID, like 'T3'" } },
       required: ["id"],
       async run(args) {
@@ -365,42 +520,87 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "drop_task",
-      description: "Stop a task for good, such as when the user says so in a reply. Orbit closes the task's open PR and deletes its remote branch. Its local branch stays.",
+      description:
+        "Stop a task for good, such as when the user says so in a reply. Orbit closes the task's open PR and deletes its remote branch. Its local branch stays.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why, in a short sentence the user will see" },
       },
       required: ["id", "reason"],
-      async run(args) { const t = await engine.dropTask(args.id as string, args.reason as string); return `Dropped ${t.id}.`; },
+      async run(args) {
+        const t = await engine.dropTask(args.id as string, args.reason as string);
+        return `Dropped ${t.id}.`;
+      },
     },
     {
       name: "recreate_task",
-      description: "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills, and any spec review the user asked for. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
+      description:
+        "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills, and any spec review the user asked for. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },
         title: { type: "string", description: "A new title for the copy. Leave out to keep the old one." },
-        after: { type: "array", description: "IDs of tasks the copy builds on, like ['T1']. It starts once they're done, from their branches. It replaces the old list, and [] means none. Leave out to keep the old one." },
-        summary: { type: "string", description: "One line saying what the copy does, for its roadmap line. Leave out to keep the old line's text." },
-        section: { type: "string", description: "The roadmap's '##' heading for the copy's line, used only when the old task has no line in the plan" },
-        lifecycle: { type: "string", description: "The name of the lifecycle the copy runs, in a repo with named lifecycles. Leave out to keep the old task's." },
-        type: { type: "string", description: "The copy's commit type, from the repo's allowed types. Leave out to keep the old task's." },
-        scope: { type: "string", description: "The copy's commit scope, from the repo's allowed scopes if it lists any. Leave out to keep the old task's." },
+        after: {
+          type: "array",
+          description:
+            "IDs of tasks the copy builds on, like ['T1']. It starts once they're done, from their branches. It replaces the old list, and [] means none. Leave out to keep the old one.",
+        },
+        summary: {
+          type: "string",
+          description:
+            "One line saying what the copy does, for its roadmap line. Leave out to keep the old line's text.",
+        },
+        section: {
+          type: "string",
+          description:
+            "The roadmap's '##' heading for the copy's line, used only when the old task has no line in the plan",
+        },
+        lifecycle: {
+          type: "string",
+          description:
+            "The name of the lifecycle the copy runs, in a repo with named lifecycles. Leave out to keep the old task's.",
+        },
+        type: {
+          type: "string",
+          description: "The copy's commit type, from the repo's allowed types. Leave out to keep the old task's.",
+        },
+        scope: {
+          type: "string",
+          description:
+            "The copy's commit scope, from the repo's allowed scopes if it lists any. Leave out to keep the old task's.",
+        },
       },
       required: ["id", "reason"],
       async run(args) {
         // Dropping the old task moves its item to Done, so note where it was first.
         const path = join(store.repo, roadmap);
         const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, { title: args.title as string | undefined, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined });
+        const { old, copy, waiting } = await engine.recreateTask(args.id as string, args.reason as string, {
+          title: args.title as string | undefined,
+          after: args.after as string[] | undefined,
+          lifecycle: args.lifecycle as string | undefined,
+          type: args.type as string | undefined,
+          scope: args.scope as string | undefined,
+        });
         const dropped = await store.load(old.id);
         const summary = args.summary as string | undefined;
         const line = editRoadmap(copy.id, (md) => {
-          const next = (md === undefined ? undefined : replaceTaskItem(md, old.id, { id: copy.id, title: copy.title, retitled: copy.title !== old.title, summary }, before))
-            ?? addTaskLine(md, taskLine(copy.id, copy.title, summary), args.section as string | undefined);
+          const next =
+            (md === undefined
+              ? undefined
+              : replaceTaskItem(
+                  md,
+                  old.id,
+                  { id: copy.id, title: copy.title, retitled: copy.title !== old.title, summary },
+                  before,
+                )) ?? addTaskLine(md, taskLine(copy.id, copy.title, summary), args.section as string | undefined);
           return { ...next, markdown: syncRoadmap(next.markdown, dropped ? [dropped] : []) };
         });
-        return `Recreated ${old.id} as ${copy.id}.` + (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") + ` ${line} Orbit tells you when it stops.`;
+        return (
+          `Recreated ${old.id} as ${copy.id}.` +
+          (waiting.length ? ` ${waiting.join(", ")} now wait${waiting.length === 1 ? "s" : ""} on ${copy.id}.` : "") +
+          ` ${line} Orbit tells you when it stops.`
+        );
       },
     },
     {
@@ -418,7 +618,8 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "list_tasks",
-      description: "List open tasks with their stage, status, dependencies, branch, PR, any note on why they're waiting, the moves they allow now and their send-backs left. Done and dropped tasks are left out, and a last line says how many. Pass all: true to list every task.",
+      description:
+        "List open tasks with their stage, status, dependencies, branch, PR, any note on why they're waiting, the moves they allow now and their send-backs left. Done and dropped tasks are left out, and a last line says how many. Pass all: true to list every task.",
       properties: { all: { type: "boolean", description: "True to include done and dropped tasks" } },
       async run(args) {
         const every = await store.list();
@@ -427,9 +628,15 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         const tasks = args.all === true ? every : every.filter((t) => !over(t));
         const left = every.length - tasks.length;
         const lines = tasks.length
-          ? tasks.map((t) => `${taskName(t)} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && !over(t) ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${over(t) ? "" : movesText(t)}`)
+          ? tasks.map(
+              (t) =>
+                `${taskName(t)} ${t.title}: ${t.stage}, ${t.status}${t.lifecycleName ? ", lifecycle " + t.lifecycleName : ""}${t.priority && !over(t) ? ", first in line" : ""}${t.after ? ", after " + t.after.join(", ") : ""}${t.pr ? ", PR " + t.pr : ""}${t.note ? " - " + t.note : ""}${over(t) ? "" : movesText(t)}`,
+            )
           : ["No open tasks."];
-        if (left) lines.push(`Left out ${left} done or dropped ${left === 1 ? "task" : "tasks"}. Call list_tasks with all: true to see ${left === 1 ? "it" : "them"}.`);
+        if (left)
+          lines.push(
+            `Left out ${left} done or dropped ${left === 1 ? "task" : "tasks"}. Call list_tasks with all: true to see ${left === 1 ? "it" : "them"}.`,
+          );
         return lines.join("\n");
       },
     },
@@ -456,7 +663,8 @@ function knowledgeTools(repo: string): Tool[] {
   return [
     {
       name: "knowledge_search",
-      description: "Search what's known about this repo: research notes, findings, decisions and flaky tests from earlier tasks. Every word of the query must appear. Check it before you read a lot of code, since someone may already have written it down. Returns note names with a matching line; read one with knowledge_read.",
+      description:
+        "Search what's known about this repo: research notes, findings, decisions and flaky tests from earlier tasks. Every word of the query must appear. Check it before you read a lot of code, since someone may already have written it down. Returns note names with a matching line; read one with knowledge_read.",
       properties: {
         query: { type: "string", description: "Words to look for, like 'auth middleware' or 'flaky'" },
         kind: { type: "string", description: `Only this kind: ${kinds}` },
@@ -466,20 +674,31 @@ function knowledgeTools(repo: string): Tool[] {
         const kind = args.kind === undefined ? undefined : args.kind;
         if (kind !== undefined && !isKind(kind)) throw new RpcError(-32602, `kind must be one of: ${kinds}`);
         const hits = await knowledge.search(args.query as string, kind);
-        return hits.length ? hits.map((h) => `${h.name} (${h.kind}): ${h.title} - ${h.snippet}`).join("\n") : "Nothing found.";
+        return hits.length
+          ? hits.map((h) => `${h.name} (${h.kind}): ${h.title} - ${h.snippet}`).join("\n")
+          : "Nothing found.";
       },
     },
     {
       name: "knowledge_read",
-      description: "Read one note from the repo's knowledge by its name, as knowledge_search returns it. Call it with no name to list every note.",
-      properties: { name: { type: "string", description: "The note's name, like 'research-add-a-json-flag.md'. Leave empty to list all." } },
+      description:
+        "Read one note from the repo's knowledge by its name, as knowledge_search returns it. Call it with no name to list every note.",
+      properties: {
+        name: {
+          type: "string",
+          description: "The note's name, like 'research-add-a-json-flag.md'. Leave empty to list all.",
+        },
+      },
       async run(args) {
         if (!args.name) {
           const all = await knowledge.list();
           return all.length ? all.map((e) => `${e.name} (${e.kind}): ${e.title}`).join("\n") : "No notes yet.";
         }
         if (args.name === SKILL) return readSkill();
-        return (await knowledge.read(args.name as string)) ?? `There's no note ${args.name}. Call knowledge_search or knowledge_read with no name to see what exists.`;
+        return (
+          (await knowledge.read(args.name as string)) ??
+          `There's no note ${args.name}. Call knowledge_search or knowledge_read with no name to see what exists.`
+        );
       },
     },
     {
@@ -494,8 +713,14 @@ function knowledgeTools(repo: string): Tool[] {
       required: ["kind", "title", "body"],
       async run(args) {
         if (!isKind(args.kind)) throw new RpcError(-32602, `kind must be one of: ${kinds}`);
-        if (!(args.title as string).trim() || !(args.body as string).trim()) throw new RpcError(-32602, "title and body can't be empty");
-        const name = await knowledge.add({ kind: args.kind, title: args.title as string, body: args.body as string, by: args.task as string | undefined });
+        if (!(args.title as string).trim() || !(args.body as string).trim())
+          throw new RpcError(-32602, "title and body can't be empty");
+        const name = await knowledge.add({
+          kind: args.kind,
+          title: args.title as string,
+          body: args.body as string,
+          by: args.task as string | undefined,
+        });
         return `Saved as ${name}.`;
       },
     },
@@ -507,8 +732,11 @@ function docsTools(): Tool[] {
   return [
     {
       name: "docs_search",
-      description: "Search Orbit's own docs (README and the guides) for how to use or configure Orbit. Finds the docs that have every word of the query, or, when none does, the ones that have the most of them. Returns doc names with a matching line; read one with docs_read.",
-      properties: { query: { type: "string", description: "Words to look for, like 'merge checks' or 'review stage'" } },
+      description:
+        "Search Orbit's own docs (README and the guides) for how to use or configure Orbit. Finds the docs that have every word of the query, or, when none does, the ones that have the most of them. Returns doc names with a matching line; read one with docs_read.",
+      properties: {
+        query: { type: "string", description: "Words to look for, like 'merge checks' or 'review stage'" },
+      },
       required: ["query"],
       async run(args) {
         const hits = await searchDocs(args.query as string);
@@ -517,11 +745,17 @@ function docsTools(): Tool[] {
     },
     {
       name: "docs_read",
-      description: "Read one of Orbit's docs by its name, as docs_search returns it. Call it with no name to list every doc.",
-      properties: { name: { type: "string", description: "The doc's name, like 'docs/guide/merging.md'. Leave empty to list all." } },
+      description:
+        "Read one of Orbit's docs by its name, as docs_search returns it. Call it with no name to list every doc.",
+      properties: {
+        name: { type: "string", description: "The doc's name, like 'docs/guide/merging.md'. Leave empty to list all." },
+      },
       async run(args) {
         if (!args.name) return (await listDocs()).join("\n");
-        return (await readDoc(args.name as string)) ?? `There's no doc ${args.name}. Call docs_search or docs_read with no name to see what exists.`;
+        return (
+          (await readDoc(args.name as string)) ??
+          `There's no doc ${args.name}. Call docs_search or docs_read with no name to see what exists.`
+        );
       },
     },
   ];
@@ -548,24 +782,45 @@ function stageTools(grant: Grant): Tool[] {
 
 /** What a helper's session sees: submit_findings, report_blocked and the knowledge tools. */
 function helperTools(helper: NonNullable<ReturnType<Helpers["find"]>>): Tool[] {
-  return Object.entries(HELPER_TOOLS).map(([name, def]) => ({ name, ...def, stage: true, run: async (args: Args) => helper.call(name, args) }));
+  return Object.entries(HELPER_TOOLS).map(([name, def]) => ({
+    name,
+    ...def,
+    stage: true,
+    run: async (args: Args) => helper.call(name, args),
+  }));
 }
 
 function checkArgs(tool: Tool, args: unknown): Args {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new RpcError(-32602, "arguments must be an object");
+  if (typeof args !== "object" || args === null || Array.isArray(args))
+    throw new RpcError(-32602, "arguments must be an object");
   const a = args as Args;
-  for (const key of tool.required ?? []) if (a[key] === undefined) throw new RpcError(-32602, `missing argument: ${key}`);
+  for (const key of tool.required ?? [])
+    if (a[key] === undefined) throw new RpcError(-32602, `missing argument: ${key}`);
   for (const [key, value] of Object.entries(a)) {
     const prop = tool.properties[key];
     if (!prop) throw new RpcError(-32602, `unknown argument: ${key}`);
     // Objects in an array are the tool's to judge, so a bad walkthrough never refuses a hand-in.
     if (prop.items?.type === "object") continue;
     if (prop.type === "object") {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) throw new RpcError(-32602, `${key} must be an object`);
+      if (typeof value !== "object" || value === null || Array.isArray(value))
+        throw new RpcError(-32602, `${key} must be an object`);
       continue;
     }
-    const ok = prop.type === "array" ? Array.isArray(value) && value.every((v) => typeof v === "string") : prop.type === "boolean" ? typeof value === "boolean" : typeof value === "string";
-    if (!ok) throw new RpcError(-32602, prop.type === "array" ? `${key} must be an array of strings` : prop.type === "boolean" ? `${key} must be true or false` : `${key} must be a string`);
+    const ok =
+      prop.type === "array"
+        ? Array.isArray(value) && value.every((v) => typeof v === "string")
+        : prop.type === "boolean"
+          ? typeof value === "boolean"
+          : typeof value === "string";
+    if (!ok)
+      throw new RpcError(
+        -32602,
+        prop.type === "array"
+          ? `${key} must be an array of strings`
+          : prop.type === "boolean"
+            ? `${key} must be true or false`
+            : `${key} must be a string`,
+      );
   }
   return a;
 }
@@ -575,9 +830,21 @@ function checkArgs(tool: Tool, args: unknown): Args {
  * Grant gives its own submit tool, report_blocked, report_progress, a worker's run_checks and the knowledge tools, and
  * ties every call to its task and role.
  */
-export function createServer(engine: Engine, store: TaskStore, scope: "all" | "knowledge" | Grant = "all", roadmap = defaultSettings.roadmap, home = homedir(), say: Say = () => {}, helpers?: Helpers) {
+export function createServer(
+  engine: Engine,
+  store: TaskStore,
+  scope: "all" | "knowledge" | Grant = "all",
+  roadmap = defaultSettings.roadmap,
+  home = homedir(),
+  say: Say = () => {},
+  helpers?: Helpers,
+) {
   const grant = typeof scope === "object" ? scope : undefined;
-  const list = grant ? [...stageTools(grant), ...knowledgeTools(store.repo)] : scope === "all" ? [...tools(engine, store, roadmap, home, say, helpers), ...knowledgeTools(store.repo), ...docsTools()] : knowledgeTools(store.repo);
+  const list = grant
+    ? [...stageTools(grant), ...knowledgeTools(store.repo)]
+    : scope === "all"
+      ? [...tools(engine, store, roadmap, home, say, helpers), ...knowledgeTools(store.repo), ...docsTools()]
+      : knowledgeTools(store.repo);
   return rpcServer(list, grant);
 }
 
@@ -589,14 +856,43 @@ function rpcServer(list: Tool[], grant?: Grant) {
   async function call(method: string, params: Params): Promise<unknown> {
     switch (method) {
       case "initialize":
-        return { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1], capabilities, serverInfo: info };
+        return {
+          protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1],
+          capabilities,
+          serverInfo: info,
+        };
       case "server/discover":
-        return { resultType: "complete", supportedVersions: VERSIONS, capabilities, _meta: { "io.modelcontextprotocol/serverInfo": info }, ttlMs: 0, cacheScope: "private" };
+        return {
+          resultType: "complete",
+          supportedVersions: VERSIONS,
+          capabilities,
+          _meta: { "io.modelcontextprotocol/serverInfo": info },
+          ttlMs: 0,
+          cacheScope: "private",
+        };
       case "ping":
         return {};
       case "tools/list":
         // Claude Code defers MCP tool schemas behind tool search. The orchestrator always needs Orbit's, so load them up front.
-        return { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: Object.fromEntries(Object.entries(t.properties).map(([k, p]) => [k, p.type === "array" ? { type: "array", items: p.items ?? { type: "string" }, description: p.description } : p])), required: t.required ?? [] }, _meta: { "anthropic/alwaysLoad": true } })) };
+        return {
+          tools: list.map((t) => ({
+            name: t.name,
+            description: t.description,
+            inputSchema: {
+              type: "object",
+              properties: Object.fromEntries(
+                Object.entries(t.properties).map(([k, p]) => [
+                  k,
+                  p.type === "array"
+                    ? { type: "array", items: p.items ?? { type: "string" }, description: p.description }
+                    : p,
+                ]),
+              ),
+              required: t.required ?? [],
+            },
+            _meta: { "anthropic/alwaysLoad": true },
+          })),
+        };
       case "tools/call": {
         const tool = list.find((t) => t.name === params.name);
         // A stage agent calling another stage's tool is told which one is its own.
@@ -606,16 +902,25 @@ function rpcServer(list: Tool[], grant?: Grant) {
         }
         if (!tool) throw new RpcError(-32602, `unknown tool: ${params.name}`);
         let args: Args;
-        try { args = checkArgs(tool, params.arguments ?? {}); }
-        catch (e) {
+        try {
+          args = checkArgs(tool, params.arguments ?? {});
+        } catch (e) {
           if (!(tool.stage && e instanceof RpcError)) throw e;
-          log("mcp", "stage_rejected", { tool: tool.name, role: grant?.role, session: grant?.session, error: e.message }, grant?.task);
+          log(
+            "mcp",
+            "stage_rejected",
+            { tool: tool.name, role: grant?.role, session: grant?.session, error: e.message },
+            grant?.task,
+          );
           return text(`${tool.name} was refused: ${e.message}. Fix it and call \`${tool.name}\` again.`, true);
         }
         if (tool.stage) {
           // Submissions log their sizes, not their text: the text is saved in the task's files.
-          try { return text(await tool.run(args)); }
-          catch (e) { return text(e instanceof Error ? e.message : String(e), true); }
+          try {
+            return text(await tool.run(args));
+          } catch (e) {
+            return text(e instanceof Error ? e.message : String(e), true);
+          }
         }
         const id = typeof args.id === "string" ? args.id : undefined;
         log("mcp", "tool_call", { tool: tool.name, args }, id);
@@ -635,12 +940,20 @@ function rpcServer(list: Tool[], grant?: Grant) {
   }
 
   /** Answers one JSON-RPC message. A notification gets no reply. */
-  async function respond(message: { id?: string | number | null; method?: string; params?: Params }): Promise<object | undefined> {
+  async function respond(message: {
+    id?: string | number | null;
+    method?: string;
+    params?: Params;
+  }): Promise<object | undefined> {
     if (message.id === undefined || message.id === null) return undefined;
     try {
       return { jsonrpc: "2.0", id: message.id, result: await call(message.method ?? "", message.params ?? {}) };
     } catch (e) {
-      return { jsonrpc: "2.0", id: message.id, error: { code: e instanceof RpcError ? e.code : -32603, message: e instanceof Error ? e.message : String(e) } };
+      return {
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: e instanceof RpcError ? e.code : -32603, message: e instanceof Error ? e.message : String(e) },
+      };
     }
   }
 
@@ -648,8 +961,19 @@ function rpcServer(list: Tool[], grant?: Grant) {
 }
 
 function closedLink(message: any) {
-  log("mcp", "stage_denied", { error: "unknown or expired token", method: message?.method, tool: message?.params?.name });
-  return { status: 404, body: { jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } } };
+  log("mcp", "stage_denied", {
+    error: "unknown or expired token",
+    method: message?.method,
+    tool: message?.params?.name,
+  });
+  return {
+    status: 404,
+    body: {
+      jsonrpc: "2.0",
+      id: message?.id ?? null,
+      error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." },
+    },
+  };
 }
 
 /**
@@ -665,7 +989,9 @@ export class OrchestratorLink {
   private token?: string;
 
   /** Opens a session's link and closes the last one. token: a kept session's own. Without it the link is new, and nobody can guess it. */
-  open(token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("")): { token: string; url: string } {
+  open(
+    token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join(""),
+  ): { token: string; url: string } {
     if (!this.base) throw new Error("Orbit's MCP server isn't running, so the orchestrator can't reach its tools.");
     if (token !== this.token) this.close();
     this.token = token;
@@ -681,9 +1007,13 @@ export class OrchestratorLink {
     this.onClose?.(path);
   }
 
-  isOpen(path: string): boolean { return this.token !== undefined && path === this.pathFor(this.token); }
+  isOpen(path: string): boolean {
+    return this.token !== undefined && path === this.pathFor(this.token);
+  }
 
-  private pathFor(token: string): string { return `/mcp/${token}`; }
+  private pathFor(token: string): string {
+    return `/mcp/${token}`;
+  }
 }
 
 /**
@@ -691,7 +1021,15 @@ export class OrchestratorLink {
  * has every tool. /stage/<token> has that grant's or that helper's tools. Any other path gets a 404, and so does a token
  * that isn't open (wrong, or its session is over). No body means the message takes no answer, which is a 202.
  */
-export function createRouter(engine: Engine, store: TaskStore, link: OrchestratorLink, roadmap?: string, home?: string, say?: Say, helpers?: Helpers) {
+export function createRouter(
+  engine: Engine,
+  store: TaskStore,
+  link: OrchestratorLink,
+  roadmap?: string,
+  home?: string,
+  say?: Say,
+  helpers?: Helpers,
+) {
   const server = createServer(engine, store, "all", roadmap, home, say, helpers);
   const agents = createServer(engine, store, "knowledge");
   const staged = new WeakMap<Grant, ReturnType<typeof createServer>>();
@@ -725,13 +1063,24 @@ function listen(handle: (path: string, message: any) => Promise<{ status: number
     async fetch(req) {
       if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
       let message: any;
-      try { message = await req.json(); }
-      catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, { status: 400 }); }
+      try {
+        message = await req.json();
+      } catch {
+        return Response.json(
+          { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } },
+          { status: 400 },
+        );
+      }
       const { status, body } = await handle(new URL(req.url).pathname, message);
       return body ? Response.json(body, { status }) : new Response(null, { status });
     },
   });
-  return { base: `http://127.0.0.1:${http.port}`, stop: () => { void http.stop(true); } };
+  return {
+    base: `http://127.0.0.1:${http.port}`,
+    stop: () => {
+      void http.stop(true);
+    },
+  };
 }
 
 /**
@@ -739,7 +1088,15 @@ function listen(handle: (path: string, message: any) => Promise<{ status: number
  * knowledge tools. Every stage agent session has its own URL, /stage/<token>, from `engine.stages`: it carries that
  * session's tools and ties each call to its task and role.
  */
-export function serveMcp(engine: Engine, store: TaskStore, link = new OrchestratorLink(), roadmap?: string, home?: string, say?: Say, helpers?: Helpers): { link: OrchestratorLink; agentUrl: string; stop(): void } {
+export function serveMcp(
+  engine: Engine,
+  store: TaskStore,
+  link = new OrchestratorLink(),
+  roadmap?: string,
+  home?: string,
+  say?: Say,
+  helpers?: Helpers,
+): { link: OrchestratorLink; agentUrl: string; stop(): void } {
   const { base, stop } = listen(createRouter(engine, store, link, roadmap, home, say, helpers).handle);
   engine.stages.base = base;
   link.base = base;

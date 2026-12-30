@@ -17,11 +17,19 @@ export type HeaderState = {
 export type HeaderPart = { text: string; fg: string };
 
 /** A state that stops work, in the order that wins when more than one is true. Its short form is for when room runs out. */
-export function stopState(s: Pick<HeaderState, "halted" | "reloading" | "outOfDate" | "tokens" | "budget" | "spinner">): { long: string; short: string; fg: string } | undefined {
+export function stopState(
+  s: Pick<HeaderState, "halted" | "reloading" | "outOfDate" | "tokens" | "budget" | "spinner">,
+): { long: string; short: string; fg: string } | undefined {
   if (s.reloading) return { long: s.spinner + " reloading", short: s.spinner + " reloading", fg: stageColour.plan };
   if (s.halted) return { long: icons.blocked + " halted", short: icons.blocked + " halted", fg: colour.blocked };
-  if (s.budget && s.tokens >= s.budget) return { long: icons.blocked + " budget spent", short: icons.blocked + " spent", fg: colour.blocked };
-  if (s.outOfDate) return { long: icons.needsYou + " supervisor out of date", short: icons.needsYou + " restart", fg: colour.needsYou };
+  if (s.budget && s.tokens >= s.budget)
+    return { long: icons.blocked + " budget spent", short: icons.blocked + " spent", fg: colour.blocked };
+  if (s.outOfDate)
+    return {
+      long: icons.needsYou + " supervisor out of date",
+      short: icons.needsYou + " restart",
+      fg: colour.needsYou,
+    };
   return undefined;
 }
 
@@ -40,10 +48,17 @@ export function headerRun(room: number, s: HeaderState): HeaderPart[] {
   const build = (o: { tokens: boolean; short: boolean }): HeaderPart[] => {
     const parts: HeaderPart[] = [];
     if (stop) parts.push({ text: o.short ? stop.short : stop.long, fg: stop.fg });
-    if (o.tokens) { if (parts.length) parts.push({ text: SEP, fg: colour.faint }); parts.push({ text: tokens, fg: colour.dim }); }
+    if (o.tokens) {
+      if (parts.length) parts.push({ text: SEP, fg: colour.faint });
+      parts.push({ text: tokens, fg: colour.dim });
+    }
     return parts;
   };
-  const steps = [{ tokens: true, short: false }, { tokens: false, short: false }, { tokens: false, short: true }];
+  const steps = [
+    { tokens: true, short: false },
+    { tokens: false, short: false },
+    { tokens: false, short: true },
+  ];
   return steps.map(build).find((ps) => headerWidth(ps) <= room) ?? [];
 }
 

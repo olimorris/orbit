@@ -15,7 +15,12 @@ const temp = () => tempDir("orbit-mc-");
 /** Records what a check is told it waits for, once for each change. */
 function told() {
   const said: (Short | undefined)[] = [];
-  return { said, onWait: async (what: Short | undefined) => { if (!said.length || said.at(-1) !== what) said.push(what); } };
+  return {
+    said,
+    onWait: async (what: Short | undefined) => {
+      if (!said.length || said.at(-1) !== what) said.push(what);
+    },
+  };
 }
 
 test("a check with its slot waits for memory, then CPU, and starts once both have room", async () => {
@@ -85,7 +90,9 @@ test("after a quit, a check waiting for the machine never starts, even once ther
   setCheckSlots(1, undefined, m.machine);
   await m.lowMemory();
   let ended = false;
-  void runCheck(dir, "touch ran").finally(() => { ended = true; });
+  void runCheck(dir, "touch ran").finally(() => {
+    ended = true;
+  });
   await m.pass(3_000);
   stopChecks();
   await m.roomy();
@@ -113,9 +120,18 @@ test("each check waits 5 minutes at most, and each forced start is logged", asyn
     expect(existsSync(join(dir, "b"))).toBe(false);
     await m.pass(3_000);
     expect((await second).ok).toBe(true);
-  } finally { stopLog(); }
-  const forced = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === "forced_start");
-  expect(forced).toMatchObject([{ src: "check", task: "T1", what: "memory" }, { src: "check", task: "T2", what: "memory" }]);
+  } finally {
+    stopLog();
+  }
+  const forced = readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.event === "forced_start");
+  expect(forced).toMatchObject([
+    { src: "check", task: "T1", what: "memory" },
+    { src: "check", task: "T2", what: "memory" },
+  ]);
 });
 
 test("a check that's running is left alone when the machine runs short", async () => {

@@ -78,7 +78,10 @@ if (cmd === "--version" || cmd === "-v") {
     const { runningCommit, sourceDir } = await import("./behind.ts");
     const head = await runningCommit();
     if (head) {
-      const p = Bun.spawnSync(["git", "-C", sourceDir(), "rev-parse", "--short", head], { stdout: "pipe", stderr: "ignore" });
+      const p = Bun.spawnSync(["git", "-C", sourceDir(), "rev-parse", "--short", head], {
+        stdout: "pipe",
+        stderr: "ignore",
+      });
       if (p.exitCode === 0) commit = p.stdout.toString().trim();
     }
   } catch {}
@@ -88,7 +91,12 @@ if (cmd === "--version" || cmd === "-v") {
 
 if (cmd === "init") {
   const { init } = await import("./commands/init.ts");
-  const r = await init(process.cwd(), rest.includes("--force"), rest.includes("--lifecycle"), rest.includes("--lifecycles"));
+  const r = await init(
+    process.cwd(),
+    rest.includes("--force"),
+    rest.includes("--lifecycle"),
+    rest.includes("--lifecycles"),
+  );
   console.log(r.lines.join("\n"));
   process.exit(r.ok ? 0 : 1);
 }
@@ -105,17 +113,35 @@ if (cmd === "doctor") {
   const checks = await doctor(process.cwd(), undefined, (agent) => probeAgent(agent, process.cwd()));
   const home = process.env.HOME ?? "";
   const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
-  console.log(formatChecks(checks, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo, all: rest.includes("--all") }));
+  console.log(
+    formatChecks(checks, {
+      colour: !!process.stdout.isTTY && !process.env.NO_COLOR,
+      repo,
+      all: rest.includes("--all"),
+    }),
+  );
   process.exit(checks.some((c) => c.ok === false) ? 1 : 0);
 }
 
 if (cmd === "config") {
   const { configReport, formatConfig } = await import("./commands/config.ts");
   const r = await configReport(process.cwd());
-  if (!r.ok) { console.error(r.error); process.exit(1); }
+  if (!r.ok) {
+    console.error(r.error);
+    process.exit(1);
+  }
   const home = process.env.HOME ?? "";
   const repo = process.cwd().startsWith(home) ? "~" + process.cwd().slice(home.length) : process.cwd();
-  console.log(formatConfig(r.groups, { colour: !!process.stdout.isTTY && !process.env.NO_COLOR, repo, drawing: r.drawing, reading: r.reading, width: process.stdout.isTTY ? process.stdout.columns || 80 : 80, verbose: rest.includes("--verbose") }));
+  console.log(
+    formatConfig(r.groups, {
+      colour: !!process.stdout.isTTY && !process.env.NO_COLOR,
+      repo,
+      drawing: r.drawing,
+      reading: r.reading,
+      width: process.stdout.isTTY ? process.stdout.columns || 80 : 80,
+      verbose: rest.includes("--verbose"),
+    }),
+  );
   process.exit(0);
 }
 
@@ -123,17 +149,34 @@ if (cmd === "reset") {
   const { describe, isEmpty, reset, resetPlan, runningOrbit } = await import("./commands/reset.ts");
   const repo = process.cwd();
   const other = runningOrbit(repo);
-  if (other !== undefined) { console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`); process.exit(1); }
+  if (other !== undefined) {
+    console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`);
+    process.exit(1);
+  }
   const plan = await resetPlan(repo);
-  if (isEmpty(plan)) { console.log("Nothing to reset: no task worktrees, task branches (orbit/t<n>-...) or task state here."); process.exit(0); }
+  if (isEmpty(plan)) {
+    console.log("Nothing to reset: no task worktrees, task branches (orbit/t<n>-...) or task state here.");
+    process.exit(0);
+  }
   console.log(describe(repo, plan).join("\n"));
   if (!rest.includes("--yes")) {
-    if (!process.stdin.isTTY) { console.error("\nNothing removed. Run orbit reset --yes to confirm without a prompt."); process.exit(1); }
+    if (!process.stdin.isTTY) {
+      console.error("\nNothing removed. Run orbit reset --yes to confirm without a prompt.");
+      process.exit(1);
+    }
     const answer = prompt("\nType yes to remove these:");
-    if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
+    if (answer?.trim().toLowerCase() !== "yes") {
+      console.log("Nothing removed.");
+      process.exit(0);
+    }
   }
-  try { console.log((await reset(repo, plan)).join("\n")); process.exit(0); }
-  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+  try {
+    console.log((await reset(repo, plan)).join("\n"));
+    process.exit(0);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }
 
 if (cmd === "prune") {
@@ -144,34 +187,69 @@ if (cmd === "prune") {
   const raw = flag("--days");
   // 0 turns auto-prune off, so by hand it falls back to 30 rather than meaning "everything".
   const days = raw === undefined ? pruneTasksAfterDays() || 30 : Number(raw);
-  if (raw !== undefined && !/^\d+$/.test(raw)) { console.error("Usage: orbit prune [--days N] [--yes]  (N is a whole number of 0 or more)"); process.exit(1); }
+  if (raw !== undefined && !/^\d+$/.test(raw)) {
+    console.error("Usage: orbit prune [--days N] [--yes]  (N is a whole number of 0 or more)");
+    process.exit(1);
+  }
   const other = runningOrbit(repo);
-  if (other !== undefined) { console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then prune.`); process.exit(1); }
+  if (other !== undefined) {
+    console.error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then prune.`);
+    process.exit(1);
+  }
   const plan = await prunePlan(repo, days);
-  if (isEmpty(plan)) { console.log("Nothing to prune: no done or dropped tasks older than " + days + " days."); process.exit(0); }
+  if (isEmpty(plan)) {
+    console.log("Nothing to prune: no done or dropped tasks older than " + days + " days.");
+    process.exit(0);
+  }
   console.log(describe(repo, plan).join("\n"));
   if (!rest.includes("--yes")) {
-    if (!process.stdin.isTTY) { console.error("\nNothing removed. Run orbit prune --yes to confirm without a prompt."); process.exit(1); }
+    if (!process.stdin.isTTY) {
+      console.error("\nNothing removed. Run orbit prune --yes to confirm without a prompt.");
+      process.exit(1);
+    }
     const answer = prompt("\nType yes to remove these:");
-    if (answer?.trim().toLowerCase() !== "yes") { console.log("Nothing removed."); process.exit(0); }
+    if (answer?.trim().toLowerCase() !== "yes") {
+      console.log("Nothing removed.");
+      process.exit(0);
+    }
   }
-  try { console.log((await prune(repo, plan)).join("\n")); process.exit(0); }
-  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+  try {
+    console.log((await prune(repo, plan)).join("\n"));
+    process.exit(0);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }
 
 if (cmd === "sandbox") {
   // No flag skips the question.
-  if (rest.length !== 1 || (rest[0] !== "setup" && rest[0] !== "undo")) { console.error("Usage: orbit sandbox setup | orbit sandbox undo"); process.exit(1); }
+  if (rest.length !== 1 || (rest[0] !== "setup" && rest[0] !== "undo")) {
+    console.error("Usage: orbit sandbox setup | orbit sandbox undo");
+    process.exit(1);
+  }
   const { sandboxSetup, sandboxUndo, thisSystem } = await import("./commands/sandbox.ts");
-  try { process.exit(await (rest[0] === "setup" ? sandboxSetup : sandboxUndo)(thisSystem())); }
-  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+  try {
+    process.exit(await (rest[0] === "setup" ? sandboxSetup : sandboxUndo)(thisSystem()));
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }
 
 if (cmd === "budget") {
-  if (rest.length !== 1 || rest[0] !== "reset") { console.error("Usage: orbit budget reset"); process.exit(1); }
+  if (rest.length !== 1 || rest[0] !== "reset") {
+    console.error("Usage: orbit budget reset");
+    process.exit(1);
+  }
   const { budgetReset } = await import("./commands/budget.ts");
-  try { console.log(await budgetReset(process.cwd())); process.exit(0); }
-  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+  try {
+    console.log(await budgetReset(process.cwd()));
+    process.exit(0);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }
 
 if (cmd === "summary") {
@@ -206,14 +284,20 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
   if (cmd === "serve") {
     const { runningServe } = await import("./reload.ts");
     const other = runningServe(process.cwd());
-    if (other !== undefined) { console.error(`An orbit serve is already running in this repo (pid ${other}). Stop it with: orbit stop`); process.exit(1); }
+    if (other !== undefined) {
+      console.error(`An orbit serve is already running in this repo (pid ${other}). Stop it with: orbit stop`);
+      process.exit(1);
+    }
   }
   // Refused here, since the supervisor would offer to try a child that didn't start again.
   const { checkConfig } = await import("./config/workflow.ts");
   const { homedir } = await import("node:os");
   const { unknownAgents, lifecycle } = await checkConfig(process.cwd(), homedir());
   const stops = [...unknownAgents, ...lifecycle];
-  if (stops.length) { console.error(stops.map((p) => p.message).join(" ")); process.exit(1); }
+  if (stops.length) {
+    console.error(stops.map((p) => p.message).join(" "));
+    process.exit(1);
+  }
   const { supervise } = await import("./supervisor/main.ts");
   // The agent sessions' own handlers exit at once. The supervisor tidies up first.
   for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
@@ -224,15 +308,20 @@ const relaunched = !!process.env.ORBIT_RELAUNCHED;
 delete process.env.ORBIT_RESTARTS;
 delete process.env.ORBIT_RELAUNCHED;
 // Whether the supervisor looks after a screen left up across a reload, and whether one is up now (ADR 0078). One from before that says neither.
-const screen = { keeps: !!process.env.ORBIT_SCREEN, kept: process.env.ORBIT_SCREEN === "kept", tty: process.env.ORBIT_TTY };
+const screen = {
+  keeps: !!process.env.ORBIT_SCREEN,
+  kept: process.env.ORBIT_SCREEN === "kept",
+  tty: process.env.ORBIT_TTY,
+};
 delete process.env.ORBIT_SCREEN;
 delete process.env.ORBIT_TTY;
 
 /** Connects to the supervisor. Exits when the two can't talk, so Orbit starts again in full. */
 async function joinSupervisor(path: string) {
   const { connect } = await import("./supervisor/client.ts");
-  try { return await connect(path); }
-  catch (e) {
+  try {
+    return await connect(path);
+  } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     if (!why.includes("speaks protocol")) throw e;
     const { RESTART_EXIT } = await import("./reload.ts");
@@ -245,7 +334,7 @@ async function joinSupervisor(path: string) {
 const failed = (e: unknown) => {
   // A bad agent name or lifecycle:, found by a reload, is the user's to fix, so it needs no stack.
   const plain = e instanceof Error && e.constructor.name === "UnknownAgentError";
-  console.error(e instanceof Error ? (plain ? e.message : e.stack ?? e.message) : e);
+  console.error(e instanceof Error ? (plain ? e.message : (e.stack ?? e.message)) : e);
   process.exit(1);
 };
 
@@ -255,7 +344,9 @@ if (cmd === "serve") {
     const { serve } = await import("./commands/serve.ts");
     const { RELOAD_EXIT, RESTART_EXIT } = await import("./reload.ts");
     const s = await serve(process.cwd(), { supervisor });
-    console.log(`Orbit is serving on ${s.socket} (pid ${process.pid}). The log is .orbit/state/log.jsonl. Stop it with: orbit stop`);
+    console.log(
+      `Orbit is serving on ${s.socket} (pid ${process.pid}). The log is .orbit/state/log.jsonl. Stop it with: orbit stop`,
+    );
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void s.stop());
     await s.stopped;
     process.exit(s.reloaded() ? RELOAD_EXIT : s.restarted() ? RESTART_EXIT : 0);
@@ -264,7 +355,10 @@ if (cmd === "serve") {
   }
 }
 
-if (cmd && ["say", "status", "thread", "chat", "decide", "reply", "lifecycle", "wait", "stop", "reload", "restart"].includes(cmd)) {
+if (
+  cmd &&
+  ["say", "status", "thread", "chat", "decide", "reply", "lifecycle", "wait", "stop", "reload", "restart"].includes(cmd)
+) {
   const { remote } = await import("./commands/remote.ts");
   const r = await remote(process.cwd(), cmd, rest);
   (r.code === 1 ? console.error : console.log)(r.out);
@@ -281,8 +375,19 @@ if (cmd === undefined || cmd === "--demo") {
     const { demoStates } = await import("./tui/demo.ts");
     const state = demoStates.find((s) => words.includes(s));
     const unknown = words.find((w) => w !== "heavy" && !(demoStates as readonly string[]).includes(w));
-    if (unknown) { console.error(`Unknown demo: ${unknown}. Use heavy, ${demoStates.join(", ")}.`); process.exit(1); }
-    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: words.includes("heavy"), state, supervisor, relaunched, screen: supervisor ? screen : undefined });
+    if (unknown) {
+      console.error(`Unknown demo: ${unknown}. Use heavy, ${demoStates.join(", ")}.`);
+      process.exit(1);
+    }
+    await run({
+      cwd: process.cwd(),
+      demo: cmd === "--demo",
+      heavy: words.includes("heavy"),
+      state,
+      supervisor,
+      relaunched,
+      screen: supervisor ? screen : undefined,
+    });
   } catch (e) {
     failed(e);
   }

@@ -1,5 +1,12 @@
 import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
-import { CliRenderEvents, type Renderable, type ScrollBoxRenderable, type TextareaRenderable, type KeyBinding, type MouseEvent } from "@opentui/core";
+import {
+  CliRenderEvents,
+  type Renderable,
+  type ScrollBoxRenderable,
+  type TextareaRenderable,
+  type KeyBinding,
+  type MouseEvent,
+} from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
@@ -10,9 +17,29 @@ import type { Draft } from "./draft.ts";
 import type { Place as ViewPlace, Scroll } from "./handover.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { overlayId, type OverlayId } from "./overlays.ts";
-import { answered, answeredInFull, applyColours, COLOUR_GAP_MS, COLOUR_TRIES, colour, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
+import {
+  answered,
+  answeredInFull,
+  applyColours,
+  COLOUR_GAP_MS,
+  COLOUR_TRIES,
+  colour,
+  stageColour,
+  type ColourStore,
+  type TerminalColours,
+} from "./theme.ts";
 import { ChatView, OPEN_QUESTION, type ChatActions } from "./chat-view.tsx";
-import { type Message, type Model, SLASH_COMMANDS as BASE_COMMANDS, TASK_COMMANDS, agentCommand, questionOptions, NEVER_ANSWER, type SlashCommand, type TaskCommand } from "./model.ts";
+import {
+  type Message,
+  type Model,
+  SLASH_COMMANDS as BASE_COMMANDS,
+  TASK_COMMANDS,
+  agentCommand,
+  questionOptions,
+  NEVER_ANSWER,
+  type SlashCommand,
+  type TaskCommand,
+} from "./model.ts";
 import { memoryPrompts, type Prompts } from "./prompts.ts";
 import type { Task } from "./model.ts";
 import { Rail, askOf, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx";
@@ -25,9 +52,33 @@ import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
-import { CRITERION_ID, commentLabel, commentText, diffId, pickId, placeOf, quoted, regrown, rowId, specRows, walkRows } from "./comment.ts";
+import {
+  CRITERION_ID,
+  commentLabel,
+  commentText,
+  diffId,
+  pickId,
+  placeOf,
+  quoted,
+  regrown,
+  rowId,
+  specRows,
+  walkRows,
+} from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
-import { blockRows, blockText, collapsedBlocks, type CollapsedBlock, type ViewRow, clip, foldedCode, drawnCode, mdParts, typedBlocks, diffKind } from "./tools.ts";
+import {
+  blockRows,
+  blockText,
+  collapsedBlocks,
+  type CollapsedBlock,
+  type ViewRow,
+  clip,
+  foldedCode,
+  drawnCode,
+  mdParts,
+  typedBlocks,
+  diffKind,
+} from "./tools.ts";
 import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
@@ -35,7 +86,24 @@ import { ResumePicker } from "./resume.tsx";
 import type { Pick } from "./picker.ts";
 import { askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
 import { FOLD_LINES, isOpen, setOpen } from "./fold.ts";
-import { AnswerKeys, Breakdown, Dock, WalkthroughView, walkthroughOf, latestSpecOf, threadItemsOf, fullItemsOf, stopsOf, itemId, bodyId, type Stop, LifecyclePicker, NEW_MARKER_ID, ThreadHeader, ThreadScroll } from "./thread.tsx";
+import {
+  AnswerKeys,
+  Breakdown,
+  Dock,
+  WalkthroughView,
+  walkthroughOf,
+  latestSpecOf,
+  threadItemsOf,
+  fullItemsOf,
+  stopsOf,
+  itemId,
+  bodyId,
+  type Stop,
+  LifecyclePicker,
+  NEW_MARKER_ID,
+  ThreadHeader,
+  ThreadScroll,
+} from "./thread.tsx";
 import { Keys, MarkdownStyles, OpenUrl, codeBlocks, shellTail, spinnerFrames } from "./lines.tsx";
 export { blend } from "./chat-view.tsx";
 
@@ -105,7 +173,10 @@ const HINT_MS = 5000;
 
 /** Orbit's commands as / offers them: the model's, with /mcp ahead of keys. */
 const keysAt = BASE_COMMANDS.findIndex((c) => c.name === "keys");
-export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keysAt, 0, { name: "mcp", desc: "list or add the orchestrator's MCP servers, agent on|off" });
+export const SLASH_COMMANDS: SlashCommand[] = BASE_COMMANDS.toSpliced(keysAt, 0, {
+  name: "mcp",
+  desc: "list or add the orchestrator's MCP servers, agent on|off",
+});
 
 type SlashMatch = SlashCommand & { agent?: boolean };
 
@@ -118,7 +189,10 @@ export function slashMatches(text: string, commands: SlashCommand[] = [], cursor
   if (mid) return commands.filter((c) => c.name.startsWith(mid.word)).map((c) => ({ ...c, agent: true }));
   if (!text.startsWith("/")) return [];
   const agent = commands.map((c) => ({ ...c, agent: true }));
-  if (/\s/.test(text.trim())) { const named = agentCommand(text, agent); return named ? [named] : []; }
+  if (/\s/.test(text.trim())) {
+    const named = agentCommand(text, agent);
+    return named ? [named] : [];
+  }
   const word = text.trim().slice(1);
   return [...SLASH_COMMANDS, ...agent].filter((c) => c.name.startsWith(word));
 }
@@ -127,7 +201,10 @@ export function slashMatches(text: string, commands: SlashCommand[] = [], cursor
  * The /word under or just before the cursor, when it isn't the line's first word: where it sits and what follows the /.
  * Orbit's commands only run as a whole line, so a word like this only completes the agent's.
  */
-export function slashWord(text: string, cursor = text.length): { start: number; end: number; word: string } | undefined {
+export function slashWord(
+  text: string,
+  cursor = text.length,
+): { start: number; end: number; word: string } | undefined {
   if (text.trimStart().startsWith("!")) return undefined;
   const at = Math.min(Math.max(0, cursor), text.length);
   let start = at;
@@ -145,7 +222,11 @@ export function taskMatches(text: string): TaskCommand[] {
 }
 
 /** The match highlighted until you move: the one typed in full, or the first. */
-const picked = (text: string, matches: SlashMatch[]) => Math.max(0, matches.findIndex((c) => "/" + c.name === text.trim()));
+const picked = (text: string, matches: SlashMatch[]) =>
+  Math.max(
+    0,
+    matches.findIndex((c) => "/" + c.name === text.trim()),
+  );
 
 /** Enter sends. Shift+Enter, Alt+Enter or Ctrl+J starts a new line. */
 const inputKeys: KeyBinding[] = [
@@ -157,7 +238,11 @@ const inputKeys: KeyBinding[] = [
   { name: "j", ctrl: true, action: "newline" },
 ];
 /** The input's own keys, for the key list. */
-const INPUT_HELP: [string, string][] = [["enter", "send"], ["shift+enter", "new line"], ["!", "run a shell command"]];
+const INPUT_HELP: [string, string][] = [
+  ["enter", "send"],
+  ["shift+enter", "new line"],
+  ["!", "run a shell command"],
+];
 /** The message box grows with what you type, up to this many lines. */
 const MAX_INPUT_LINES = 6;
 /** A text paste over this many lines goes in as [Pasted Text #N]. */
@@ -173,7 +258,14 @@ export const MIN_ROWS = 16;
 const QUEUED_LINES = 3;
 /** Your queued messages as they're drawn: the last lines at this width, and how many are hidden above them. */
 export function queuedView(texts: string[], width: number): { lines: string[]; hidden: number } {
-  const lines = texts.join("\n\n").split("\n").flatMap((l) => Bun.wrapAnsi(l.replace(/\t/g, "  "), Math.max(1, width), { hard: true, trim: false }).split("\n").map((x) => x.trimEnd()));
+  const lines = texts
+    .join("\n\n")
+    .split("\n")
+    .flatMap((l) =>
+      Bun.wrapAnsi(l.replace(/\t/g, "  "), Math.max(1, width), { hard: true, trim: false })
+        .split("\n")
+        .map((x) => x.trimEnd()),
+    );
   return { lines: lines.slice(-QUEUED_LINES), hidden: Math.max(0, lines.length - QUEUED_LINES) };
 }
 
@@ -184,7 +276,12 @@ export function queuedView(texts: string[], width: number): { lines: string[]; h
  */
 export function ruleStatus(room: number, tokens: number, agent = "", context?: number): string {
   const parts = (withAgent: boolean, withContext: boolean) =>
-    [withAgent ? agent : "", shortTokens(tokens) + " tokens" + (withContext && context !== undefined ? ` (${context}%)` : "")].filter(Boolean).join(" · ");
+    [
+      withAgent ? agent : "",
+      shortTokens(tokens) + " tokens" + (withContext && context !== undefined ? ` (${context}%)` : ""),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const fits = [parts(true, true), parts(false, true), parts(false, false)].find((p) => p.length + 2 <= room);
   return fits ?? parts(false, false);
 }
@@ -193,10 +290,17 @@ export function ruleStatus(room: number, tokens: number, agent = "", context?: n
 export function Tab(props: { label: string; active: boolean; count?: number; onClick: () => void }) {
   const bg = () => (props.active ? (colour.band ?? colour.faint) : undefined);
   return (
-    <text fg={props.active ? colour.text : colour.dim} bg={bg()} attributes={props.active ? TextAttributes.BOLD : 0} wrapMode="none" onMouseDown={props.onClick}>
+    <text
+      fg={props.active ? colour.text : colour.dim}
+      bg={bg()}
+      attributes={props.active ? TextAttributes.BOLD : 0}
+      wrapMode="none"
+      onMouseDown={props.onClick}
+    >
       {" " + props.label}
-      <Show when={props.count}>{(n) => <span style={{ fg: colour.needsYou, bg: bg() }}>{" " + icons.needsYou + " " + n()}</span>}</Show>
-      {" "}
+      <Show when={props.count}>
+        {(n) => <span style={{ fg: colour.needsYou, bg: bg() }}>{" " + icons.needsYou + " " + n()}</span>}
+      </Show>{" "}
     </text>
   );
 }
@@ -214,7 +318,11 @@ type HelpGroup = { title: string; keys: [string, string][]; right?: boolean };
  * that share a group and a desc share a row, like j/k. Only the groups in `titles` show, in that order, and a key and label that
  * an earlier group already shows is left out of a later one.
  */
-export function keyList(layers: KeyLayer[], extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {}, titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Orbit"]): HelpGroup[] {
+export function keyList(
+  layers: KeyLayer[],
+  extra: Partial<Record<KeyGroupTitle, [string, string][]>> = {},
+  titles: KeyGroupTitle[] = ["Anywhere", "Chat", "Orbit"],
+): HelpGroup[] {
   const names: Record<string, string> = { return: "enter", escape: "esc", left: "←", right: "→", up: "↑", down: "↓" };
   const seen = new Set<string>();
   return titles.map((title) => {
@@ -246,42 +354,63 @@ type TaskKeyRow = [ActionName[] | string, string];
  * Each column is 18 lines with every row in, which is all that fits 24 rows (design-system.md, Key list).
  */
 const TASK_KEYS: { title: string; right?: boolean; rows: TaskKeyRow[] }[] = [
-  { title: "Answer", rows: [
-    [["approve", "reject"], "approve or reject"],
-    ["a, b, c…", "answer a question"],
-    [["reply"], "reply"],
-    [["commentOnLine"], "comment on a line"],
-  ] },
-  { title: "Open", rows: [
-    [["openWalkthrough"], "walkthrough"],
-    [["openCost"], "tokens and models"],
-    [["openEditor"], "files in your editor"],
-    [["openMarked"], "the marked item"],
-  ] },
-  { title: "Change", rows: [
-    ["/", "commands, such as /model"],
-    [["runChecksAgain"], "run checks again"],
-    [["switchLifecycle"], "switch lifecycle"],
-  ] },
-  { title: "Move", right: true, rows: [
-    [["nextTask", "previousTask"], "next or previous task"],
-    [["halfPageUp", "halfPageDown"], "half a page"],
-    [["pageUp", "pageDown"], "a page"],
-    [["scrollToTop", "scrollToBottom"], "top or bottom"],
-    [["openOrbit"], "Orbit"],
-    ["esc", "back to the chat"],
-  ] },
-  { title: "Show or hide", right: true, rows: [
-    [["toggleQuiet"], "quiet or full thread"],
-    [["expandDock"], "full dock text"],
-    [["toggleDone"], "done tasks"],
-    [["toggleTaskList"], "task panel"],
-    [["toggleTools"], "tool calls"],
-  ] },
-  { title: "Anywhere", right: true, rows: [
-    [["nextTab", "previousTab"], "switch screen"],
-    ["ctrl+c", "clear, or quit x2"],
-  ] },
+  {
+    title: "Answer",
+    rows: [
+      [["approve", "reject"], "approve or reject"],
+      ["a, b, c…", "answer a question"],
+      [["reply"], "reply"],
+      [["commentOnLine"], "comment on a line"],
+    ],
+  },
+  {
+    title: "Open",
+    rows: [
+      [["openWalkthrough"], "walkthrough"],
+      [["openCost"], "tokens and models"],
+      [["openEditor"], "files in your editor"],
+      [["openMarked"], "the marked item"],
+    ],
+  },
+  {
+    title: "Change",
+    rows: [
+      ["/", "commands, such as /model"],
+      [["runChecksAgain"], "run checks again"],
+      [["switchLifecycle"], "switch lifecycle"],
+    ],
+  },
+  {
+    title: "Move",
+    right: true,
+    rows: [
+      [["nextTask", "previousTask"], "next or previous task"],
+      [["halfPageUp", "halfPageDown"], "half a page"],
+      [["pageUp", "pageDown"], "a page"],
+      [["scrollToTop", "scrollToBottom"], "top or bottom"],
+      [["openOrbit"], "Orbit"],
+      ["esc", "back to the chat"],
+    ],
+  },
+  {
+    title: "Show or hide",
+    right: true,
+    rows: [
+      [["toggleQuiet"], "quiet or full thread"],
+      [["expandDock"], "full dock text"],
+      [["toggleDone"], "done tasks"],
+      [["toggleTaskList"], "task panel"],
+      [["toggleTools"], "tool calls"],
+    ],
+  },
+  {
+    title: "Anywhere",
+    right: true,
+    rows: [
+      [["nextTab", "previousTab"], "switch screen"],
+      ["ctrl+c", "clear, or quit x2"],
+    ],
+  },
 ];
 
 /** The Tasks key list with the keys in use. `s` is a key only in a repo with `lifecycles:`. */
@@ -290,9 +419,13 @@ function taskKeyList(lifecycles: boolean): HelpGroup[] {
     const own = names.map(keyOf);
     return own.every((k) => k.length === 1) ? own.join(" / ") : joinKeys(own);
   };
-  return TASK_KEYS.map(({ title, right, rows }) => ({ title, right, keys: rows
-    .filter(([key]) => lifecycles || !key.includes("switchLifecycle"))
-    .map(([key, label]): [string, string] => [typeof key === "string" ? key : shown(key), label]) }));
+  return TASK_KEYS.map(({ title, right, rows }) => ({
+    title,
+    right,
+    keys: rows
+      .filter(([key]) => lifecycles || !key.includes("switchLifecycle"))
+      .map(([key, label]): [string, string] => [typeof key === "string" ? key : shown(key), label]),
+  }));
 }
 
 const HELP_WIDTH = 84;
@@ -305,9 +438,20 @@ function HelpColumn(props: { lines: HelpLine[]; width: number; pad: number; clip
   return (
     <box flexDirection="column" width={props.width}>
       <For each={props.lines}>
-        {(l) => l.kind === "head" ? <text fg={colour.text} attributes={TextAttributes.BOLD}>{l.title}</text>
-          : l.kind === "gap" ? <text>{" "}</text>
-          : <text fg={colour.dim} wrapMode={props.clip ? "none" : "word"}><span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + l.key.padEnd(props.pad)}</span>{l.label}</text>}
+        {(l) =>
+          l.kind === "head" ? (
+            <text fg={colour.text} attributes={TextAttributes.BOLD}>
+              {l.title}
+            </text>
+          ) : l.kind === "gap" ? (
+            <text> </text>
+          ) : (
+            <text fg={colour.dim} wrapMode={props.clip ? "none" : "word"}>
+              <span style={{ fg: colour.text, attributes: TextAttributes.BOLD }}>{" " + l.key.padEnd(props.pad)}</span>
+              {l.label}
+            </text>
+          )
+        }
       </For>
     </box>
   );
@@ -336,21 +480,28 @@ export function helpFit(groups: HelpGroup[], width: number, height: number) {
  * fits 24 rows (design-system.md, Key list).
  */
 function Help(props: { groups: HelpGroup[]; width: number; height: number; id: OverlayId; scroll: number }) {
-  const lines = (): HelpLine[] => props.groups.flatMap((g, i): HelpLine[] => [
-    ...(i ? [{ kind: "gap" } as const] : []), { kind: "head", title: g.title },
-    ...g.keys.map(([key, label]): HelpLine => ({ kind: "row", key, label })),
-  ]);
+  const lines = (): HelpLine[] =>
+    props.groups.flatMap((g, i): HelpLine[] => [
+      ...(i ? [{ kind: "gap" } as const] : []),
+      { kind: "head", title: g.title },
+      ...g.keys.map(([key, label]): HelpLine => ({ kind: "row", key, label })),
+    ]);
   const right = () => props.groups.findIndex((g) => g.right);
   const split = () => {
     const all = lines();
     // The gap before the first right group, which col2 drops.
     if (right() > 0) return props.groups.slice(0, right()).reduce((n, g) => n + 1 + g.keys.length, right() - 1);
-    let best = 0, cost = Infinity;
+    let best = 0,
+      cost = Infinity;
     for (let i = 1; i < all.length; i++) {
       // A gap at the top of the second column is dropped, and a cut inside a group costs a little more.
-      const first = all.slice(0, i).length, second = all.slice(i).filter((l, j) => j || l.kind !== "gap").length;
+      const first = all.slice(0, i).length,
+        second = all.slice(i).filter((l, j) => j || l.kind !== "gap").length;
       const c = Math.max(first, second) + (all[i]!.kind === "row" ? 0.5 : 0);
-      if (c < cost) { cost = c; best = i; }
+      if (c < cost) {
+        cost = c;
+        best = i;
+      }
     }
     return best;
   };
@@ -364,18 +515,53 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
   const pad = () => fit().pad;
   const top = () => Math.min(Math.max(0, props.scroll), fit().max);
   const below = () => fit().total - top() - fit().visible;
-  const col2 = () => { const rest = oneColumn() ? [] : lines().slice(split()); return rest[0]?.kind === "gap" ? rest.slice(1) : rest; };
+  const col2 = () => {
+    const rest = oneColumn() ? [] : lines().slice(split());
+    return rest[0]?.kind === "gap" ? rest.slice(1) : rest;
+  };
   return (
-    <box id={overlayId(props.id)} position="absolute" top={3} left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))} width={boxWidth()}
-      border borderColor={colour.faint} backgroundColor={colour.background} title=" keys " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
-      <Show when={tall()}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${top()} more line${top() === 1 ? "" : "s"}` : " "}</text></Show>
+    <box
+      id={overlayId(props.id)}
+      position="absolute"
+      top={3}
+      left={Math.max(0, Math.floor((props.width - HELP_WIDTH) / 2))}
+      width={boxWidth()}
+      border
+      borderColor={colour.faint}
+      backgroundColor={colour.background}
+      title=" keys "
+      paddingLeft={1}
+      paddingRight={1}
+      flexDirection="column"
+      zIndex={10}
+    >
+      <Show when={tall()}>
+        <text fg={colour.dim} wrapMode="none">
+          {top() ? `↑ ${top()} more line${top() === 1 ? "" : "s"}` : " "}
+        </text>
+      </Show>
       <box flexDirection="row">
-        <HelpColumn lines={oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())} width={oneColumn() ? boxWidth() - 4 : colWidth()} pad={pad()} clip={oneColumn()} />
-        <Show when={!oneColumn()}><HelpColumn lines={col2()} width={colWidth()} pad={pad()} /></Show>
+        <HelpColumn
+          lines={
+            oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())
+          }
+          width={oneColumn() ? boxWidth() - 4 : colWidth()}
+          pad={pad()}
+          clip={oneColumn()}
+        />
+        <Show when={!oneColumn()}>
+          <HelpColumn lines={col2()} width={colWidth()} pad={pad()} />
+        </Show>
       </box>
-      <Show when={tall()}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${below()} more line${below() === 1 ? "" : "s"}` : " "}</text></Show>
+      <Show when={tall()}>
+        <text fg={colour.dim} wrapMode="none">
+          {below() > 0 ? `↓ ${below()} more line${below() === 1 ? "" : "s"}` : " "}
+        </text>
+      </Show>
       {/* The Tasks columns need the footer's blank line to fit 24 rows. */}
-      <text fg={colour.faint} marginTop={right() > 0 && !oneColumn() ? 0 : 1}>any key closes this</text>
+      <text fg={colour.faint} marginTop={right() > 0 && !oneColumn() ? 0 : 1}>
+        any key closes this
+      </text>
     </box>
   );
 }
@@ -410,15 +596,21 @@ function viewRows(shown: CodeShown, width: number): CodeViewRow[] {
     const kind = diff === "add" || diff === "del" ? diff : "code";
     // The pieces join back to the line, so each one's marks start where the one before it ended.
     let from = 0;
-    return Bun.wrapAnsi(code, Math.max(1, codeInner(width)), { hard: true, trim: false }).split("\n").map((piece): CodeViewRow => {
-      const start = from, end = (from += piece.length);
-      const marks = syntax?.[i]?.filter(([a, b]) => b > start && a < end).map(([a, b, group]): Mark => [Math.max(0, a - start), b - start, group]);
-      return { text: piece || " ", kind, marks };
-    });
+    return Bun.wrapAnsi(code, Math.max(1, codeInner(width)), { hard: true, trim: false })
+      .split("\n")
+      .map((piece): CodeViewRow => {
+        const start = from,
+          end = (from += piece.length);
+        const marks = syntax?.[i]
+          ?.filter(([a, b]) => b > start && a < end)
+          .map(([a, b, group]): Mark => [Math.max(0, a - start), b - start, group]);
+        return { text: piece || " ", kind, marks };
+      });
   });
 }
 
-const rowFg = (kind: ViewRow["kind"]) => (kind === "title" ? colour.text : kind === "add" ? stageColour.merge : kind === "del" ? colour.blocked : colour.dim);
+const rowFg = (kind: ViewRow["kind"]) =>
+  kind === "title" ? colour.text : kind === "add" ? stageColour.merge : kind === "del" ? colour.blocked : colour.dim;
 
 /** A folded or collapsed block, in full. c copies it, esc closes it, and a tall one scrolls. */
 function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; height: number; scroll: number }) {
@@ -426,23 +618,52 @@ function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; 
   const top = () => Math.min(Math.max(0, props.scroll), fit().max);
   const below = () => props.rows.length - top() - fit().visible;
   const shown = () => props.rows.slice(top(), top() + fit().visible);
-  const inks = createMemo(() => shown().flatMap((r, i): (Ink & { attributes?: number })[] => [
-    ...(i ? [{ text: "\n" }] : []),
-    ...(r.marks ? codeInks(r.text, r.marks, false) : [{ text: r.text, fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }]),
-  ]));
+  const inks = createMemo(() =>
+    shown().flatMap((r, i): (Ink & { attributes?: number })[] => [
+      ...(i ? [{ text: "\n" }] : []),
+      ...(r.marks
+        ? codeInks(r.text, r.marks, false)
+        : [{ text: r.text, fg: rowFg(r.kind), attributes: r.kind === "title" ? TextAttributes.BOLD : 0 }]),
+    ]),
+  );
   const boxWidth = () => Math.min(HELP_WIDTH, props.width);
   const inner = () => codeInner(props.width);
   const more = (n: number) => `${n} more line${n === 1 ? "" : "s"}`;
   return (
-    <box id={overlayId("code")} position="absolute" top={3} left={Math.max(0, Math.floor((props.width - boxWidth()) / 2))} width={boxWidth()}
-      border borderColor={colour.faint} backgroundColor={colour.background} title=" code " paddingLeft={1} paddingRight={1} flexDirection="column" zIndex={10}>
-      <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">{clip(props.heading, inner())}</text>
-      <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{top() ? `↑ ${more(top())}` : " "}</text></Show>
+    <box
+      id={overlayId("code")}
+      position="absolute"
+      top={3}
+      left={Math.max(0, Math.floor((props.width - boxWidth()) / 2))}
+      width={boxWidth()}
+      border
+      borderColor={colour.faint}
+      backgroundColor={colour.background}
+      title=" code "
+      paddingLeft={1}
+      paddingRight={1}
+      flexDirection="column"
+      zIndex={10}
+    >
+      <text fg={colour.text} attributes={TextAttributes.BOLD} wrapMode="none">
+        {clip(props.heading, inner())}
+      </text>
+      <Show when={fit().tall}>
+        <text fg={colour.dim} wrapMode="none">
+          {top() ? `↑ ${more(top())}` : " "}
+        </text>
+      </Show>
       <text fg={colour.dim} wrapMode="none">
         <For each={inks()}>{(k) => <span style={{ fg: k.fg, attributes: k.attributes ?? 0 }}>{k.text}</span>}</For>
       </text>
-      <Show when={fit().tall}><text fg={colour.dim} wrapMode="none">{below() > 0 ? `↓ ${more(below())}` : " "}</text></Show>
-      <text fg={colour.faint} wrapMode="none">{clip(fit().tall ? "c copy · ↑/↓ scroll · esc close" : "c copy · esc close", inner())}</text>
+      <Show when={fit().tall}>
+        <text fg={colour.dim} wrapMode="none">
+          {below() > 0 ? `↓ ${more(below())}` : " "}
+        </text>
+      </Show>
+      <text fg={colour.faint} wrapMode="none">
+        {clip(fit().tall ? "c copy · ↑/↓ scroll · esc close" : "c copy · esc close", inner())}
+      </text>
     </box>
   );
 }
@@ -462,7 +683,11 @@ export function App(props: AppProps) {
   const [line, setLine] = createSignal("");
   const prompts = props.prompts ?? memoryPrompts();
   /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
-  const [recalled, setRecalled] = createSignal<{ at: number; text: string; draft: { text: string; pasted: Map<number, Image>; longPastes: string[] } }>();
+  const [recalled, setRecalled] = createSignal<{
+    at: number;
+    text: string;
+    draft: { text: string; pasted: Map<number, Image>; longPastes: string[] };
+  }>();
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
   const [cursor, setCursor] = createSignal(0);
@@ -491,12 +716,20 @@ export function App(props: AppProps) {
   // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
   // A number whose placeholder is only words in the message stands for itself, so it's sent as it reads, after a reload too.
   let longPastes: string[] = [];
-  const clearInput = () => { draft++; setRecalled(undefined); input?.setText(""); pasted = new Map(); longPastes = []; props.onDraftChange?.(); };
+  const clearInput = () => {
+    draft++;
+    setRecalled(undefined);
+    input?.setText("");
+    pasted = new Map();
+    longPastes = [];
+    props.onDraftChange?.();
+  };
   /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
   const pastesIn = (text: string) => text.replace(PASTE_PLACEHOLDERS, (all, n) => longPastes[Number(n) - 1] ?? all);
   /** Keeps a long paste and returns its placeholder, with a number that `around` doesn't already mention. */
   const keepPaste = (text: string, around: string) => {
-    while (around.includes(pastePlaceholder(longPastes.length + 1))) longPastes.push(pastePlaceholder(longPastes.length + 1));
+    while (around.includes(pastePlaceholder(longPastes.length + 1)))
+      longPastes.push(pastePlaceholder(longPastes.length + 1));
     return pastePlaceholder(longPastes.push(text));
   };
   /**
@@ -544,12 +777,14 @@ export function App(props: AppProps) {
     if (!input || !longPastes.length) return;
     const before = line();
     const now = input.plainText;
-    for (let i = 0; i < longPastes.length; i++) if (!now.includes(pastePlaceholder(i + 1))) longPastes[i] = pastePlaceholder(i + 1);
+    for (let i = 0; i < longPastes.length; i++)
+      if (!now.includes(pastePlaceholder(i + 1))) longPastes[i] = pastePlaceholder(i + 1);
     const cells = (index: number) => input!.editBuffer.stringIndexToCellOffset(index);
     const real = longPastes.flatMap((held, i) => {
       const name = pastePlaceholder(i + 1);
       const was = before.indexOf(name);
-      if (held === name || was < 0 || was !== before.lastIndexOf(name) || now.indexOf(name) === now.lastIndexOf(name)) return [];
+      if (held === name || was < 0 || was !== before.lastIndexOf(name) || now.indexOf(name) === now.lastIndexOf(name))
+        return [];
       // The cursor is where you typed. An edit before the real one moved it along.
       const moved = was + now.length - before.length;
       const at = now.startsWith(name, moved) && input!.cursorOffset <= cells(moved) ? moved : was;
@@ -572,7 +807,10 @@ export function App(props: AppProps) {
     const images: Image[] = [];
     for (const [, n] of text.matchAll(/\[Image (\d+)\]/g)) {
       const image = pasted.get(Number(n));
-      if (image && !used.has(Number(n))) { used.add(Number(n)); images.push(image); }
+      if (image && !used.has(Number(n))) {
+        used.add(Number(n));
+        images.push(image);
+      }
     }
     return { text, images };
   };
@@ -589,7 +827,10 @@ export function App(props: AppProps) {
     };
     const image = await (props.pasteImage ?? pastedImage)(text).catch(() => undefined);
     if (!input || input.isDestroyed || mine !== draft) return;
-    if (!image) { if (text) insert(text); return; }
+    if (!image) {
+      if (text) insert(text);
+      return;
+    }
     const n = m.nextImage();
     pasted.set(n, image);
     log("tui", "paste_image", { n, mimeType: image.mimeType, bytes: image.data.length });
@@ -617,23 +858,38 @@ export function App(props: AppProps) {
   let beside: { text: string; pasted: Map<number, Image>; longPastes: string[] } | undefined;
   // A memo, as this must run only when you start or stop typing a note, and not on every change to the comment.
   const typingNote = createMemo(() => !!s.comment?.typing);
-  createEffect(on(typingNote, (typing) => {
-    if (!input) return;
-    if (typing) beside = { text: input.plainText, pasted, longPastes };
-    const kept = typing ? undefined : beside;
-    if (!typing) beside = undefined;
-    clearInput();
-    if (kept) { input.setText(kept.text); pasted = kept.pasted; longPastes = kept.longPastes; input.gotoBufferEnd(); }
-    measureInput();
-  }, { defer: true }));
+  createEffect(
+    on(
+      typingNote,
+      (typing) => {
+        if (!input) return;
+        if (typing) beside = { text: input.plainText, pasted, longPastes };
+        const kept = typing ? undefined : beside;
+        if (!typing) beside = undefined;
+        clearInput();
+        if (kept) {
+          input.setText(kept.text);
+          pasted = kept.pasted;
+          longPastes = kept.longPastes;
+          input.gotoBufferEnd();
+        }
+        measureInput();
+      },
+      { defer: true },
+    ),
+  );
   const send = () => {
     // Enter can come before the last edit's own event.
     keepTypedWords();
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
     // is right. The line then goes as a message. A ! shell line is left alone, and so is a word whose list esc closed.
     let raw = input?.plainText ?? "";
-    const mid = talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
-    const pick = mid && !dismissed() ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0] : undefined;
+    const mid =
+      talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
+    const pick =
+      mid && !dismissed()
+        ? slashMatches(raw, s.commands, input?.cursorOffset)[slash().length ? highlighted() : 0]
+        : undefined;
     if (mid && pick) raw = raw.slice(0, mid.start) + "/" + pick.name + raw.slice(mid.end);
     const typed = raw.trim();
     if (!typed) return;
@@ -650,7 +906,12 @@ export function App(props: AppProps) {
     // esc, only a command typed in full runs.
     const whole = talking() && mcpArgs === undefined && !restartCancel && !mid ? slashMatches(text, s.commands, 0) : [];
     const matches = dismissed() ? whole.filter((c) => agentCommand(text, [c])) : whole;
-    const cmd = mcpArgs !== undefined ? { name: "mcp", desc: "", agent: false } : restartCancel ? { name: "restart", desc: "", agent: false } : matches[slash().length ? highlighted() : picked(text, matches)];
+    const cmd =
+      mcpArgs !== undefined
+        ? { name: "mcp", desc: "", agent: false }
+        : restartCancel
+          ? { name: "restart", desc: "", agent: false }
+          : matches[slash().length ? highlighted() : picked(text, matches)];
     if (cmd?.agent) {
       // The line as typed, or the whole name when you typed only the start of it.
       const sent = agentCommand(text, [cmd]) ? text : "/" + cmd.name;
@@ -679,7 +940,10 @@ export function App(props: AppProps) {
       setInputLines(1);
       setBang(false);
       log("tui", "shell", { command });
-      void (props.onShell ?? runShell)(command).then((r) => { log("tui", "shell_result", { command, code: r.code, tail: shellTail(r.output) }); m.shell(command, r.output, r.code); });
+      void (props.onShell ?? runShell)(command).then((r) => {
+        log("tui", "shell_result", { command, code: r.code, tail: shellTail(r.output) });
+        m.shell(command, r.output, r.code);
+      });
       return;
     }
     const about = s.comment?.typing;
@@ -700,7 +964,10 @@ export function App(props: AppProps) {
       const id = s.thread;
       if (!id) return;
       sendReply(id, text, images.length ? images : undefined);
-    } else { log("tui", "send", { text, ...(images.length ? { images: images.length } : {}) }); props.onSubmit(text, images.length ? images : undefined); }
+    } else {
+      log("tui", "send", { text, ...(images.length ? { images: images.length } : {}) });
+      props.onSubmit(text, images.length ? images : undefined);
+    }
     clearInput();
     setInputLines(1);
   };
@@ -708,10 +975,15 @@ export function App(props: AppProps) {
   const runTyped = (raw: string) => {
     // Only the open list completes a name. Without it, a command is its whole name.
     const listed = dismissed() ? [] : runnable(raw);
-    const cmd = listed.length ? listed[slash().length ? highlighted() : picked(raw, listed)] : TASK_COMMANDS.find((c) => "/" + c.name === raw.trim());
+    const cmd = listed.length
+      ? listed[slash().length ? highlighted() : picked(raw, listed)]
+      : TASK_COMMANDS.find((c) => "/" + c.name === raw.trim());
     if (!cmd) return false;
     const id = s.thread!;
-    if (!taskCommands[cmd.name].can()) { m.setHint(`/${cmd.name} can't run on ${id} now`); return true; }
+    if (!taskCommands[cmd.name].can()) {
+      m.setHint(`/${cmd.name} can't run on ${id} now`);
+      return true;
+    }
     clearInput();
     setInputLines(1);
     setLine("");
@@ -731,7 +1003,11 @@ export function App(props: AppProps) {
   const scroller = () => (s.walkOpen ? walkScroll : threadScroll);
   /** An input you emptied is a new draft. */
   const onEdit = () => {
-    if (!input?.plainText) { pasted = new Map(); longPastes = []; draft++; }
+    if (!input?.plainText) {
+      pasted = new Map();
+      longPastes = [];
+      draft++;
+    }
     keepTypedWords();
     if (input?.plainText !== recalled()?.text) setRecalled(undefined);
     props.onDraftChange?.();
@@ -779,7 +1055,7 @@ export function App(props: AppProps) {
   /** The newest folded code block in the Chat: the message it's in, yours or the orchestrator's, the block's place in it and its lines. */
   // Each message's fold is kept by its text, so a streamed chunk parses the open message only, not every one above it (T155).
   const blockCache = new Map<number, { text: string; blocks: CollapsedBlock[] }>();
-  type Fold = { block: number; lines: string[]; lang?: string; /** Its fence hasn't closed. */ open: boolean };
+  type Fold = { block: number; lines: string[]; lang?: string /** Its fence hasn't closed. */; open: boolean };
   const foldCache = new Map<number, { text: string; yours: boolean; fold: Fold | undefined }>();
   const foldOf = (i: number, text: string, yours: boolean) => {
     const hit = foldCache.get(i);
@@ -805,23 +1081,37 @@ export function App(props: AppProps) {
    * What openCode opens, and where it is in the chat: the open plan question's collapsed blocks, else the newest folded
    * block of yours or the orchestrator's, or an answered question's collapsed ones. Only that one names the key.
    */
-  const newestFold = createMemo((): { at: number; block?: number; shown: CodeShown } | undefined => timed("chat fold", () => {
-    if (s.plan) {
-      const blocks = collapsedBlocks(s.plan.text);
-      if (blocks.length) return { at: OPEN_QUESTION, shown: { blocks } };
-    }
-    for (let i = s.items.length - 1; i >= 0; i--) {
-      const it = s.items[i]!;
-      if (it.kind === "question" && it.id !== s.plan?.id) {
-        const blocks = questionBlocks(i, it.text);
-        if (blocks.length) return { at: i, shown: { blocks } };
-      }
-      if (it.kind !== "orchestrator" && it.kind !== "you") continue;
-      const f = foldOf(i, it.text, it.kind === "you");
-      if (f) return { at: i, block: f.block, shown: { lines: f.lines, lang: f.lang, ...(f.open && s.busy && i === m.openReply() ? { growing: true } : {}) } };
-    }
-    return undefined;
-  }), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const newestFold = createMemo(
+    (): { at: number; block?: number; shown: CodeShown } | undefined =>
+      timed("chat fold", () => {
+        if (s.plan) {
+          const blocks = collapsedBlocks(s.plan.text);
+          if (blocks.length) return { at: OPEN_QUESTION, shown: { blocks } };
+        }
+        for (let i = s.items.length - 1; i >= 0; i--) {
+          const it = s.items[i]!;
+          if (it.kind === "question" && it.id !== s.plan?.id) {
+            const blocks = questionBlocks(i, it.text);
+            if (blocks.length) return { at: i, shown: { blocks } };
+          }
+          if (it.kind !== "orchestrator" && it.kind !== "you") continue;
+          const f = foldOf(i, it.text, it.kind === "you");
+          if (f)
+            return {
+              at: i,
+              block: f.block,
+              shown: {
+                lines: f.lines,
+                lang: f.lang,
+                ...(f.open && s.busy && i === m.openReply() ? { growing: true } : {}),
+              },
+            };
+        }
+        return undefined;
+      }),
+    undefined,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  );
   /** The code view's content while it's open. */
   const [code, setCode] = createSignal<CodeShown>();
   const [codeScroll, setCodeScroll] = createSignal(0);
@@ -851,18 +1141,37 @@ export function App(props: AppProps) {
   onCleanup(() => clearTimeout(tooNarrowTimer));
   const [help, setHelpOpen] = createSignal(false);
   const [helpScroll, setHelpScroll] = createSignal(0);
-  const setHelp = (v: boolean) => { setHelpScroll(0); setHelpOpen(v); };
+  const setHelp = (v: boolean) => {
+    setHelpScroll(0);
+    setHelpOpen(v);
+  };
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
     // While a comment's note is typed, an empty one leaves the draft it put aside.
     props.onDraftReader?.(() => {
-      const aside: Draft | undefined = beside?.text ? { text: beside.text, cursor: beside.text.length, images: [...beside.pasted.values()], imageNumbers: [...beside.pasted.keys()], longPastes: [...beside.longPastes] } : undefined;
+      const aside: Draft | undefined = beside?.text
+        ? {
+            text: beside.text,
+            cursor: beside.text.length,
+            images: [...beside.pasted.values()],
+            imageNumbers: [...beside.pasted.keys()],
+            longPastes: [...beside.longPastes],
+          }
+        : undefined;
       if (!input?.plainText) return aside;
-      return { text: input.plainText, cursor: input.cursorOffset, images: [...pasted.values()], imageNumbers: [...pasted.keys()], longPastes: [...longPastes], ...(aside ? { beside: aside } : {}) };
+      return {
+        text: input.plainText,
+        cursor: input.cursorOffset,
+        images: [...pasted.values()],
+        imageNumbers: [...pasted.keys()],
+        longPastes: [...longPastes],
+        ...(aside ? { beside: aside } : {}),
+      };
     });
     const imagesOf = (d: Draft) => {
-      const nums = d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
+      const nums =
+        d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
       m.reachImage(Math.max(0, ...nums));
       return new Map(d.images.map((img, i) => [nums[i]!, img]));
     };
@@ -873,7 +1182,8 @@ export function App(props: AppProps) {
       longPastes = [...d.longPastes];
       // The cursor counts columns, and a wide character has two.
       input.cursorOffset = Math.min(d.cursor, input.editBuffer.stringIndexToCellOffset(d.text.length));
-      if (d.beside && s.comment?.typing) beside = { text: d.beside.text, pasted: imagesOf(d.beside), longPastes: [...d.beside.longPastes] };
+      if (d.beside && s.comment?.typing)
+        beside = { text: d.beside.text, pasted: imagesOf(d.beside), longPastes: [...d.beside.longPastes] };
       measureInput();
     }
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
@@ -898,20 +1208,39 @@ export function App(props: AppProps) {
           const m = switched ?? renderer.themeMode;
           const { source, keep } = applyColours(reply, last, m);
           if (keep && keep !== last) props.colours?.save((last = keep));
-          log("tui", "theme", { reason, mode: m, palette: source, background: colour.background, foreground: colour.text, band: colour.band });
+          log("tui", "theme", {
+            reason,
+            mode: m,
+            palette: source,
+            background: colour.background,
+            foreground: colour.text,
+            band: colour.band,
+          });
         }
         if (answeredInFull(reply)) triesLeft = 0;
-        if (triesLeft > 0) retry = setTimeout(() => { triesLeft--; read("retry"); }, COLOUR_GAP_MS);
+        if (triesLeft > 0)
+          retry = setTimeout(() => {
+            triesLeft--;
+            read("retry");
+          }, COLOUR_GAP_MS);
       };
       renderer.clearPaletteCache();
       // The first draw waits for the launch's reply. A retry can give a slow terminal longer.
-      renderer.getPalette({ timeout: reason === "retry" ? 1000 : 300 })
-        .then((p) => apply({ palette: p.palette, foreground: p.defaultForeground, background: p.defaultBackground }), () => apply());
+      renderer.getPalette({ timeout: reason === "retry" ? 1000 : 300 }).then(
+        (p) => apply({ palette: p.palette, foreground: p.defaultForeground, background: p.defaultBackground }),
+        () => apply(),
+      );
     };
     read("launch");
-    const onMode = (mode: "light" | "dark") => { switched = mode; read("theme_mode"); };
+    const onMode = (mode: "light" | "dark") => {
+      switched = mode;
+      read("theme_mode");
+    };
     renderer.on(CliRenderEvents.THEME_MODE, onMode);
-    onCleanup(() => { query++; clearTimeout(retry); });
+    onCleanup(() => {
+      query++;
+      clearTimeout(retry);
+    });
     onCleanup(() => renderer.off(CliRenderEvents.THEME_MODE, onMode));
   });
 
@@ -953,30 +1282,47 @@ export function App(props: AppProps) {
   };
   onMount(() => {
     props.onPlaceReader?.(() => ({
-      chat: chat?.place(), thread: scrollOf(threadScroll), walkthrough: s.walkOpen ? scrollOf(walkScroll) : undefined,
-      ...(asked() ? { pick: { at: pickAt(), own: own() } } : {}), ...(typingNote() && !input?.plainText ? { noteEmpty: true as const } : {}),
+      chat: chat?.place(),
+      thread: scrollOf(threadScroll),
+      walkthrough: s.walkOpen ? scrollOf(walkScroll) : undefined,
+      ...(asked() ? { pick: { at: pickAt(), own: own() } } : {}),
+      ...(typingNote() && !input?.plainText ? { noteEmpty: true as const } : {}),
     }));
     const from = props.place;
     if (!from) return;
     startAt(threadScroll, from.thread);
     startAt(walkScroll, from.walkthrough);
-    void (props.placed ?? Bun.sleep(300)).then(() => { placing = false; });
+    void (props.placed ?? Bun.sleep(300)).then(() => {
+      placing = false;
+    });
   });
   /** The chat is on screen, not under another tab or the too-small screen. */
   const chatShown = createMemo(() => s.screen === "chat" && !tooSmall());
   // Every task is done and Done is folded: nothing in the list to pick.
-  const allDone = () => !s.showDone && s.tasks.length > 0 && !groups().waiting.length && !groups().running.length && !groups().queued.length;
+  const allDone = () =>
+    !s.showDone &&
+    s.tasks.length > 0 &&
+    !groups().waiting.length &&
+    !groups().running.length &&
+    !groups().queued.length;
   /** The Tasks tab shows the full-width list, not a thread. */
   const listing = () => s.screen === "tasks" && narrow() && s.listed;
   // Grown past narrow, the thread the list was hiding shows again.
-  createEffect(() => { if (!narrow() && s.listed) m.unlist(); });
+  createEffect(() => {
+    if (!narrow() && s.listed) m.unlist();
+  });
   const showPanel = () => rail() > 0 && s.screen !== "orbit";
   const chatWidth = () => dims().width - (showPanel() ? rail() : 0) - 2;
   /** The width the chat's lines are drawn at. Orbit has no rail and covers the chat, so the chat keeps the width it has beside the rail: a visit there rewraps nothing. */
   const linesWidth = () => dims().width - rail() - 2;
   /** Your queued messages, between the chat and the input. Only the Chat tab shows them. */
-  const queued = createMemo(() => (s.screen === "chat" && s.queued.length ? queuedView(s.queued, linesWidth() - 2) : undefined));
-  const queuedRows = () => { const q = queued(); return q ? q.lines.length + (q.hidden ? 1 : 0) : 0; };
+  const queued = createMemo(() =>
+    s.screen === "chat" && s.queued.length ? queuedView(s.queued, linesWidth() - 2) : undefined,
+  );
+  const queuedRows = () => {
+    const q = queued();
+    return q ? q.lines.length + (q.hidden ? 1 : 0) : 0;
+  };
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
@@ -984,7 +1330,10 @@ export function App(props: AppProps) {
     const from = Math.max(0, highlighted() - fits + 1);
     const shown = all.slice(from, from + fits);
     // Names line up in one column, which takes at most half the chat.
-    const column = Math.min(Math.max(10, ...shown.map((c) => c.name.length + 3)), Math.max(10, Math.floor(chatWidth() / 2)));
+    const column = Math.min(
+      Math.max(10, ...shown.map((c) => c.name.length + 3)),
+      Math.max(10, Math.floor(chatWidth() / 2)),
+    );
     const rows = shown.map((c, i) => ({
       on: from + i === highlighted(),
       name: clip("/" + c.name, column - 1).padEnd(column),
@@ -993,30 +1342,52 @@ export function App(props: AppProps) {
     return { rows, more: all.length - shown.length };
   };
   /** The rows under the chat that come and go. */
-  const rowsUnder = () => queuedRows() + Math.min(inputLines(), MAX_INPUT_LINES) + (slash().length ? slashShown().rows.length : 0);
+  const rowsUnder = () =>
+    queuedRows() + Math.min(inputLines(), MAX_INPUT_LINES) + (slash().length ? slashShown().rows.length : 0);
   /** The task with the selection. It starts on the first task in the list. */
-  const current = () => { const order = m.taskOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
+  const current = () => {
+    const order = m.taskOrder();
+    return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id;
+  };
   /** What each task that needs you wants: its oldest open message, short. */
   const asks = () => {
     const out: Record<string, string> = {};
-    for (const x of m.waiting()) { const t = s.tasks.find((t) => t.id === x.taskId); if (t && !(t.id in out)) out[t.id] = askOf(t, x); }
+    for (const x of m.waiting()) {
+      const t = s.tasks.find((t) => t.id === x.taskId);
+      if (t && !(t.id in out)) out[t.id] = askOf(t, x);
+    }
     return out;
   };
   /** The rail's selection: the open thread's task in Tasks. */
   const railSelected = () => (s.screen === "tasks" ? s.thread : undefined);
   /** A click on a task opens it. */
-  const openTask = (id: string) => { log("tui", "open_task", {}, id); m.selectTask(id); m.openThread(id); };
+  const openTask = (id: string) => {
+    log("tui", "open_task", {}, id);
+    m.selectTask(id);
+    m.openThread(id);
+  };
   const openedTask = () => (listing() ? undefined : s.tasks.find((t) => t.id === s.thread));
   // A folded task has no row in the list, so it has no position.
-  const position = () => { const order = m.taskOrder(); const at = order.findIndex((t) => t.id === s.thread); return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined; };
+  const position = () => {
+    const order = m.taskOrder();
+    const at = order.findIndex((t) => t.id === s.thread);
+    return at !== -1 && order.length > 1 ? `${at + 1}/${order.length}` : undefined;
+  };
   /** The open task's lifecycle, in a repo with lifecycles:. */
-  const lifecycle = () => { const t = openedTask(); return t && lifecycleView(t, s.lifecycles); };
+  const lifecycle = () => {
+    const t = openedTask();
+    return t && lifecycleView(t, s.lifecycles);
+  };
   /** The picker is open on this thread, and its task can still switch. */
-  const picking = () => s.screen === "tasks" && !!s.picking && s.picking === openedTask()?.id && !!lifecycle()?.others.length;
+  const picking = () =>
+    s.screen === "tasks" && !!s.picking && s.picking === openedTask()?.id && !!lifecycle()?.others.length;
   const tint = () => (s.planning ? stageColour.plan : colour.faint);
 
   // Orbit owns shutdown: onQuit stops its agents and server, then closes the renderer.
-  const quit = () => { log("tui", "quit"); props.onQuit(); };
+  const quit = () => {
+    log("tui", "quit");
+    props.onQuit();
+  };
   // Ctrl+C twice within two seconds quits, so one stray press doesn't.
   const [armed, setArmed] = createSignal(false);
   let disarm: ReturnType<typeof setTimeout> | undefined;
@@ -1039,40 +1410,65 @@ export function App(props: AppProps) {
 
   // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
   // opens it too, so the screen is watched as well. The marker has a position only after layout.
-  createEffect(on(() => [s.screen, s.thread], () => {
-    const box = threadScroll;
-    if (s.screen !== "tasks" || !box || box.isDestroyed) return;
-    box.scrollTo(Infinity);
-    box.afterLayout(() => box.scrollChildIntoView(NEW_MARKER_ID, { align: "start" }));
-  }, { defer: true }));
-  createEffect(on(() => [s.screen, s.thread], () => { draft++; }, { defer: true }));
+  createEffect(
+    on(
+      () => [s.screen, s.thread],
+      () => {
+        const box = threadScroll;
+        if (s.screen !== "tasks" || !box || box.isDestroyed) return;
+        box.scrollTo(Infinity);
+        box.afterLayout(() => box.scrollChildIntoView(NEW_MARKER_ID, { align: "start" }));
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      () => [s.screen, s.thread],
+      () => {
+        draft++;
+      },
+      { defer: true },
+    ),
+  );
 
   // Every key but typing goes through the keymap. Layers turn on by where you are.
   const reading = () => s.screen === "tasks" && !s.replying && !listing() && !picking() && !s.comment;
   // The open question's picker: a task's question in its thread, or the plan question in the chat. at is the highlighted
   // row. After the options comes the one you write on, and a plan question ends with the one that dismisses it.
   type Open = { key: string; where: "thread" | "chat"; taskId?: string; asked: Asked };
-  const asked = createMemo((): Open | undefined => {
-    if (s.screen === "tasks") {
-      const msg = m.current();
-      if (!openedTask() || !msg || msg.answer || !isQuestion(msg) || s.replying || picking()) return undefined;
-      const a = askedOf(msg.summary);
-      return a && { key: msg.id, where: "thread", taskId: msg.taskId, asked: a };
-    }
-    const a = s.screen === "chat" && s.plan ? askedOf(s.plan.text) : undefined;
-    return a && { key: s.plan!.id, where: "chat", asked: a };
-  }, undefined, { equals: (a, b) => a?.key === b?.key && a?.asked.body === b?.asked.body });
+  const asked = createMemo(
+    (): Open | undefined => {
+      if (s.screen === "tasks") {
+        const msg = m.current();
+        if (!openedTask() || !msg || msg.answer || !isQuestion(msg) || s.replying || picking()) return undefined;
+        const a = askedOf(msg.summary);
+        return a && { key: msg.id, where: "thread", taskId: msg.taskId, asked: a };
+      }
+      const a = s.screen === "chat" && s.plan ? askedOf(s.plan.text) : undefined;
+      return a && { key: s.plan!.id, where: "chat", asked: a };
+    },
+    undefined,
+    { equals: (a, b) => a?.key === b?.key && a?.asked.body === b?.asked.body },
+  );
   /** The plan question the picker shows, by its ID. */
   const askingPlan = () => (asked()?.where === "chat" ? asked()!.key : undefined);
   const [pickAt, setPickAt] = createSignal(0);
   const [own, setOwn] = createSignal("");
-  createEffect(on(() => asked()?.key, () => {
-    const a = asked();
-    // The question that was open before a reload is asked again with a new ID, so it can't be told by that.
-    const from = placing ? props.place?.pick : undefined;
-    setPickAt(!a ? 0 : from ? Math.min(from.at, a.asked.rows.length + (a.where === "chat" ? 1 : 0)) : startRow(a.asked));
-    setOwn((a && from?.own) ?? "");
-  }));
+  createEffect(
+    on(
+      () => asked()?.key,
+      () => {
+        const a = asked();
+        // The question that was open before a reload is asked again with a new ID, so it can't be told by that.
+        const from = placing ? props.place?.pick : undefined;
+        setPickAt(
+          !a ? 0 : from ? Math.min(from.at, a.asked.rows.length + (a.where === "chat" ? 1 : 0)) : startRow(a.asked),
+        );
+        setOwn((a && from?.own) ?? "");
+      },
+    ),
+  );
   /** The picker takes keys: not while a view covers the dock or you pick a spec's line, and in the chat only with the input empty and focused. */
   const pickLive = () => {
     const a = asked();
@@ -1082,7 +1478,11 @@ export function App(props: AppProps) {
   };
   const pickView = (): PickView | undefined => (asked() ? { at: pickAt(), own: own(), live: pickLive() } : undefined);
   const canSwitch = () => !!lifecycle()?.others.length;
-  const openPicker = () => { const t = openedTask(); if (!t || !canSwitch()) return false; m.openPicker(t.id); };
+  const openPicker = () => {
+    const t = openedTask();
+    if (!t || !canSwitch()) return false;
+    m.openPicker(t.id);
+  };
   const pick = (n: number) => {
     const to = lifecycle()?.others[n];
     const id = s.picking;
@@ -1091,9 +1491,16 @@ export function App(props: AppProps) {
     log("tui", "switch_lifecycle", { to: to.name }, id);
     props.onLifecycle?.(id, to.name);
   };
-  const toggleCost = () => { if (openedTask()) m.toggleBreakdown(); };
-  const hasSpec = () => { const id = openedTask()?.id; return !!id && !!latestSpecOf(m, id); };
-  const toggleWalkthrough = () => { if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough(); };
+  const toggleCost = () => {
+    if (openedTask()) m.toggleBreakdown();
+  };
+  const hasSpec = () => {
+    const id = openedTask()?.id;
+    return !!id && !!latestSpecOf(m, id);
+  };
+  const toggleWalkthrough = () => {
+    if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough();
+  };
   /** The steps the walkthrough view draws: the task's, or the ones you're commenting on when the PR stops being held. */
   const walkSteps = () => walkthroughOf(openedTask()) ?? s.comment?.steps ?? [];
   /** The rows of the spec or walkthrough you're picking from, and its lines you can comment on. */
@@ -1107,7 +1514,9 @@ export function App(props: AppProps) {
   const showPick = () => {
     const box = scroller();
     if (!box || !s.comment || s.comment.at < 0) return;
-    box.afterLayout(() => { if (s.comment && !box.isDestroyed) box.scrollChildIntoView(pickId(s.comment.at)); });
+    box.afterLayout(() => {
+      if (s.comment && !box.isDestroyed) box.scrollChildIntoView(pickId(s.comment.at));
+    });
   };
   /** The height of each table and code block drawn under node, top to bottom. A criterion's stay as they are while you pick, so they're left out. */
   const blockHeights = (node: Renderable): number[] => {
@@ -1117,10 +1526,12 @@ export function App(props: AppProps) {
   };
   /** The open spec `n` comments on: the marked one when it's in view, else the topmost in view. */
   const specInView = () => {
-    const box = threadScroll, id = openedTask()?.id;
+    const box = threadScroll,
+      id = openedTask()?.id;
     if (!box || box.isDestroyed || !id || viewing()) return undefined;
     const shown = stops().filter((x) => {
-      const el = x.item.kind === "spec" && isOpen(m, id, x.item) ? box.content.findDescendantById(bodyId(x.index)) : undefined;
+      const el =
+        x.item.kind === "spec" && isOpen(m, id, x.item) ? box.content.findDescendantById(bodyId(x.index)) : undefined;
       return !!el && el.y < box.viewport.y + box.viewport.height && el.y + el.height > box.viewport.y;
     });
     return shown.find((x) => x.key === s.highlight) ?? shown[0];
@@ -1131,18 +1542,27 @@ export function App(props: AppProps) {
     const box = scroller();
     if (!box || (!s.walkOpen && !spec)) return false;
     /** What the rows are drawn in. A spec starts partway down its thread. */
-    const body = () => (spec ? box.content.findDescendantById(bodyId(stops().find((x) => x.key === spec.key)?.index ?? -1)) : undefined) ?? box.content;
-    const was = box.scrollTop, from = body().y - box.content.y;
+    const body = () =>
+      (spec
+        ? box.content.findDescendantById(bodyId(stops().find((x) => x.key === spec.key)?.index ?? -1))
+        : undefined) ?? box.content;
+    const was = box.scrollTop,
+      from = body().y - box.content.y;
     const heights = blockHeights(body() as unknown as Renderable);
     m.startComment(spec?.item.kind === "spec" ? { version: spec.item.version } : { steps: walkSteps() });
     box.afterLayout(() => {
       if (!s.comment || box.isDestroyed) return;
       // Code blocks and tables can be other heights now, so scroll on by what that added above the view.
       const el = body();
-      const shift = regrown(pickRows(), (i) => {
-        const row = el.findDescendantById(rowId(pickRows()[i]!, i));
-        return row && { top: row.y - el.y, height: row.height };
-      }, was - from, heights);
+      const shift = regrown(
+        pickRows(),
+        (i) => {
+          const row = el.findDescendantById(rowId(pickRows()[i]!, i));
+          return row && { top: row.y - el.y, height: row.height };
+        },
+        was - from,
+        heights,
+      );
       // Also from the thread's end, which it would follow down as the spec grows.
       if (box.scrollTop !== was + shift) box.scrollTo(was + shift);
       const top = box.viewport.y;
@@ -1159,7 +1579,8 @@ export function App(props: AppProps) {
     scroller()?.scrollChildIntoView(pickId(at));
   };
   const writeNote = () => {
-    const task = openedTask(), line = picks()[s.comment?.at ?? -1];
+    const task = openedTask(),
+      line = picks()[s.comment?.at ?? -1];
     if (!task || !line) return;
     log("tui", "comment", { source: line.source }, task.id);
     m.typeComment(quoted(line, task));
@@ -1167,11 +1588,14 @@ export function App(props: AppProps) {
   /** The walkthrough's diff line you're on: the picked one, else the first in view. With none there, the next one down, else the last. */
   const walkLine = () => {
     if (s.comment) {
-      const all = picks(), at = Math.max(0, s.comment.at);
+      const all = picks(),
+        at = Math.max(0, s.comment.at);
       return (all.slice(at).find((p) => p.diff) ?? all.slice(0, at).findLast((p) => p.diff))?.diff;
     }
     const box = walkScroll;
-    const blocks = walkSteps().flatMap((step, n) => step.blocks.flatMap((block, i) => (block.lines.length ? [{ block, id: diffId(n, i) }] : [])));
+    const blocks = walkSteps().flatMap((step, n) =>
+      step.blocks.flatMap((block, i) => (block.lines.length ? [{ block, id: diffId(n, i) }] : [])),
+    );
     if (!box || box.isDestroyed) return undefined;
     for (const { block, id } of blocks) {
       const el = box.content.findDescendantById(id);
@@ -1191,44 +1615,77 @@ export function App(props: AppProps) {
     props.onOpenEditor?.(task, placeOf(on, task));
   };
   // A note that grows, or a resize, shrinks the view: the picked line stays on it.
-  createEffect(on(() => [typingNote(), inputLines(), chatWidth(), dims().height], () => showPick(), { defer: true }));
+  createEffect(
+    on(
+      () => [typingNote(), inputLines(), chatWidth(), dims().height],
+      () => showPick(),
+      { defer: true },
+    ),
+  );
   // Anything else that ends your typing (a click on the task in the rail) goes back to picking.
-  createEffect(() => { if (s.comment?.typing && !s.replying) m.stopTyping(); });
+  createEffect(() => {
+    if (s.comment?.typing && !s.replying) m.stopTyping();
+  });
   // The PR stopped being held while its walkthrough was open, so the thread comes back.
-  createEffect(() => { if (s.walkOpen && !s.comment?.typing && !walkthroughOf(openedTask())) m.toggleWalkthrough(); });
+  createEffect(() => {
+    if (s.walkOpen && !s.comment?.typing && !walkthroughOf(openedTask())) m.toggleWalkthrough();
+  });
   // Quiet can hide the spec you're picking in, when an ask lands. The note you're typing keeps its line.
-  createEffect(() => { const c = s.comment; if (c?.version !== undefined && !c.typing && !stops().some((x) => x.key === "spec:" + c.version)) m.stopComment(); });
+  createEffect(() => {
+    const c = s.comment;
+    if (c?.version !== undefined && !c.typing && !stops().some((x) => x.key === "spec:" + c.version)) m.stopComment();
+  });
   /** Something is in the thread's place: the dock hides and the thread isn't drawn. */
   const viewing = () => s.breakdown || s.walkOpen;
   /** The thread ends with the live line. A view over the thread hides it but doesn't take it out, so the thread comes back where you left it. */
   const live = (t: Task) => t.status === "working" && !picking() && !(m.current() && !m.current()!.answer);
-  const hasReview = () => { const id = openedTask()?.id; return !!id && !!s.threads[id]?.some((e) => e.kind === "result" && e.role === "review"); };
+  const hasReview = () => {
+    const id = openedTask()?.id;
+    return !!id && !!s.threads[id]?.some((e) => e.kind === "result" && e.role === "review");
+  };
   /** The tasks the orbit draws and j/k walk: the rail's order, without done ones, which have left, and queued ones, which aren't drawn. */
-  const orbitOrder = () => m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
-  const orbitSelected = () => { const order = orbitOrder(); return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id; };
+  const orbitOrder = () =>
+    m.taskOrder().filter((t) => t.status !== "done" && t.status !== "dropped" && t.status !== "queued");
+  const orbitSelected = () => {
+    const order = orbitOrder();
+    return s.selectedTask && order.some((t) => t.id === s.selectedTask) ? s.selectedTask : order[0]?.id;
+  };
   /** l: the orbit opens on the task you have open, or the one the rail has selected. */
   const openOrbit = () => {
     if (s.screen === "tasks" && s.thread && !listing()) m.selectTask(s.thread);
     m.openOrbit();
   };
   /** c and o on the Orbit tab open the selected task's thread first, then its cost view or its reviews. */
-  const orbitThen = (f: () => void) => { const id = orbitSelected(); if (!id) return; openTask(id); f(); };
+  const orbitThen = (f: () => void) => {
+    const id = orbitSelected();
+    if (!id) return;
+    openTask(id);
+    f();
+  };
   // Where the orbit last drew each task. h/j/k/l move by it.
   let orbitSpots: OrbitSpot[] = [];
   /** h, j, k, l: the nearest task in that direction on screen. Nothing there, nothing moves. */
   const moveOrbit = (dir: "left" | "right" | "up" | "down") => {
     const from = orbitSpots.find((p) => p.id === orbitSelected());
-    if (!from) { const first = orbitSpots[0]; if (first) m.selectTask(first.id); return; }
+    if (!from) {
+      const first = orbitSpots[0];
+      if (first) m.selectTask(first.id);
+      return;
+    }
     const to = nearestSpot(orbitSpots, from, dir);
     if (to) m.selectTask(to.id);
   };
-  const openOrbitTask = () => { const id = orbitSelected(); if (id) openTask(id); };
+  const openOrbitTask = () => {
+    const id = orbitSelected();
+    if (id) openTask(id);
+  };
   // When each task finished while you watched, so the orbit can drift it out. A task already done on first sight has stepAt.
   const finishedAt = new Map<string, number>();
   let knownFinished: Set<string> | undefined;
   createEffect(() => {
     const ids = new Set(groups().finished.map((t) => t.id));
-    if (knownFinished) for (const id of ids) if (!knownFinished.has(id) && !finishedAt.has(id)) finishedAt.set(id, Date.now());
+    if (knownFinished)
+      for (const id of ids) if (!knownFinished.has(id) && !finishedAt.has(id)) finishedAt.set(id, Date.now());
     knownFinished = ids;
   });
   const doneAt = (t: Task) => finishedAt.get(t.id) ?? t.stepAt;
@@ -1236,7 +1693,8 @@ export function App(props: AppProps) {
   const offering = (choice: Choice) => {
     const msg = m.current();
     if (!msg || msg.answer || isQuestion(msg)) return undefined;
-    if ((choice === "again" && !msg.actions?.[2]) || (choice === "reject" && msg.actions && !msg.actions[1])) return undefined;
+    if ((choice === "again" && !msg.actions?.[2]) || (choice === "reject" && msg.actions && !msg.actions[1]))
+      return undefined;
     return msg;
   };
   const decide = (choice: Choice) => {
@@ -1249,7 +1707,8 @@ export function App(props: AppProps) {
   };
   /** x: a lead longer than 3 lines shows whole, and folds again. A short lead and a question have nothing to fold. */
   const toggleLead = () => {
-    const t = openedTask(), msg = m.current();
+    const t = openedTask(),
+      msg = m.current();
     // Once the ask has moved into the thread, its lead is whole there.
     if (!t || !msg || viewing() || picking() || movedAt(s.threads[t.id], msg) !== undefined) return false;
     const d = dockOf(t, msg, s.threads[t.id], lifecycle());
@@ -1257,10 +1716,14 @@ export function App(props: AppProps) {
     m.toggleLead(msg.id);
   };
   /** The items of the open thread that fold, as it shows them now. */
-  const stops = (): Stop[] => { const id = openedTask()?.id; return id ? stopsOf(threadItemsOf(m, id)) : []; };
+  const stops = (): Stop[] => {
+    const id = openedTask()?.id;
+    return id ? stopsOf(threadItemsOf(m, id)) : [];
+  };
   /** A stop's rows in the thread, from its first line. Undefined until it's drawn. */
   const placeOfStop = (key: string | undefined) => {
-    const stop = stops().find((x) => x.key === key), box = threadScroll;
+    const stop = stops().find((x) => x.key === key),
+      box = threadScroll;
     const el = stop && box && !box.isDestroyed ? box.content.findDescendantById(itemId(stop.index)) : undefined;
     return el && { el, top: el.y - box!.content.y, height: el.height };
   };
@@ -1268,21 +1731,27 @@ export function App(props: AppProps) {
   const settled = (run: () => void) => {
     const box = threadScroll;
     if (!box || box.isDestroyed) return;
-    box.afterLayout(() => { run(); if (!box.isDestroyed) box.afterLayout(run); });
+    box.afterLayout(() => {
+      run();
+      if (!box.isDestroyed) box.afterLayout(run);
+    });
     renderer.requestRender();
   };
   /** Scrolls as little as shows the item, or its first `rows`. One taller than the view starts at the top. */
   const reveal = (key: string, rows = Infinity) => {
-    const box = threadScroll, at = s.highlight === key ? placeOfStop(key) : undefined;
+    const box = threadScroll,
+      at = s.highlight === key ? placeOfStop(key) : undefined;
     if (!box || !at) return;
-    const view = box.viewport.height, end = at.top + Math.min(rows, at.height);
+    const view = box.viewport.height,
+      end = at.top + Math.min(rows, at.height);
     if (at.top < box.scrollTop) box.scrollTo(at.top);
     else if (end > box.scrollTop + view) box.scrollTo(Math.min(at.top, end - view));
   };
   /** Where a landing put an item, while the thread around it may still be settling: a thread just opened counts its lines as it draws. */
   let landed: { key: string; at: number; until: number } | undefined;
   const land = (key: string) => {
-    const box = threadScroll, at = s.highlight === key ? placeOfStop(key) : undefined;
+    const box = threadScroll,
+      at = s.highlight === key ? placeOfStop(key) : undefined;
     if (!box || !at) return;
     box.scrollTo(at.top);
     landed = { key, at: box.scrollTop, until: landed?.key === key ? landed.until : Date.now() + 1000 };
@@ -1296,7 +1765,10 @@ export function App(props: AppProps) {
     else land(landed.key);
   };
   /** The mark takes the keys, so a reply or the lifecycle picker closes for it. The reply's draft waits. */
-  const giveKeysToMark = () => { m.setReplying(false); m.closePicker(); };
+  const giveKeysToMark = () => {
+    m.setReplying(false);
+    m.closePicker();
+  };
   /** Opens items of the thread, marks the first and puts it at the top. The thread goes to full when quiet hides one. */
   const landOn = (wanted: (x: Stop) => boolean) => {
     const id = openedTask()?.id;
@@ -1312,7 +1784,11 @@ export function App(props: AppProps) {
     m.setHighlight(key);
     settled(() => land(key));
   };
-  const toSpec = () => { const id = openedTask()?.id, spec = id ? latestSpecOf(m, id) : undefined; if (spec) landOn((x) => x.item === spec || x.key === "spec:" + spec.version); };
+  const toSpec = () => {
+    const id = openedTask()?.id,
+      spec = id ? latestSpecOf(m, id) : undefined;
+    if (spec) landOn((x) => x.item === spec || x.key === "spec:" + spec.version);
+  };
   const roundOf = (x: Stop) => (x.item.kind === "result" ? x.item.review?.round : undefined);
   /** The reviews of one round, the newest unless `round` says. */
   const toReviews = (round?: number) => {
@@ -1322,8 +1798,15 @@ export function App(props: AppProps) {
   };
   /** Opens or folds the marked item, with its first line kept in view. One with nothing folded away has nothing to do. */
   const toggleItem = (stop: Stop) => {
-    const box = threadScroll, id = openedTask()?.id;
-    if (!box || box.isDestroyed || !id || (box.content.findDescendantById(bodyId(stop.index))?.height ?? 0) <= FOLD_LINES) return;
+    const box = threadScroll,
+      id = openedTask()?.id;
+    if (
+      !box ||
+      box.isDestroyed ||
+      !id ||
+      (box.content.findDescendantById(bodyId(stop.index))?.height ?? 0) <= FOLD_LINES
+    )
+      return;
     landed = undefined;
     // Held where it is through the layout, as the thread's end would otherwise pull it up and away.
     const at = placeOfStop(stop.key);
@@ -1358,21 +1841,45 @@ export function App(props: AppProps) {
   };
   // The mark stays on screen as it moves, and as the thread around it changes, unless you've scrolled off it to read on.
   // When the thread stops showing it (quiet), it goes to the newest one shown.
-  createEffect(on(() => [s.highlight, viewing(), s.quiet, s.showTools, s.thread ? s.threads[s.thread]?.length : 0, m.current()?.id, chatWidth(), dims().height] as const, (now, was) => {
-    const box = threadScroll, key = s.highlight;
-    if (!key || viewing() || !box || box.isDestroyed) return;
-    const all = stops();
-    if (!all.some((x) => x.key === key)) return m.setHighlight(all.at(-1)?.key);
-    const same = was && now.slice(0, 4).every((x, i) => x === was[i]);
-    if (!same) return settled(() => reveal(key));
-    const at = placeOfStop(key);
-    if (at && at.top >= box.scrollTop && at.top < box.scrollTop + box.viewport.height) settled(() => reveal(key, 1));
-  }, { defer: true }));
-  const reply = () => { if (!s.thread || listing() || s.comment?.typing) return false; m.setReplying(true); };
+  createEffect(
+    on(
+      () =>
+        [
+          s.highlight,
+          viewing(),
+          s.quiet,
+          s.showTools,
+          s.thread ? s.threads[s.thread]?.length : 0,
+          m.current()?.id,
+          chatWidth(),
+          dims().height,
+        ] as const,
+      (now, was) => {
+        const box = threadScroll,
+          key = s.highlight;
+        if (!key || viewing() || !box || box.isDestroyed) return;
+        const all = stops();
+        if (!all.some((x) => x.key === key)) return m.setHighlight(all.at(-1)?.key);
+        const same = was && now.slice(0, 4).every((x, i) => x === was[i]);
+        if (!same) return settled(() => reveal(key));
+        const at = placeOfStop(key);
+        if (at && at.top >= box.scrollTop && at.top < box.scrollTop + box.viewport.height)
+          settled(() => reveal(key, 1));
+      },
+      { defer: true },
+    ),
+  );
+  const reply = () => {
+    if (!s.thread || listing() || s.comment?.typing) return false;
+    m.setReplying(true);
+  };
   /** /: opens the reply with the task's commands listed. An unsent draft stays as it is. */
   const replyCommand = () => {
     if (!openedTask() || reply() === false) return false;
-    if (input && !input.plainText) { input.setText("/"); input.gotoBufferEnd(); }
+    if (input && !input.plainText) {
+      input.setText("/");
+      input.gotoBufferEnd();
+    }
     setDismissed(false);
     setMoved(0);
     measureInput();
@@ -1380,7 +1887,13 @@ export function App(props: AppProps) {
   /** When each of the open task's commands can run, and what it does: the same code as its key. */
   const taskCommands: Record<TaskCommand["name"], { can: () => boolean; run: () => void }> = {
     // The engine keeps a worker open until then, so there's always one to change.
-    model: { can: () => { const t = openedTask(); return !!t && t.status !== "done" && t.status !== "dropped" && t.stage !== "merge"; }, run: () => props.onChangeModel?.(openedTask()!.id) },
+    model: {
+      can: () => {
+        const t = openedTask();
+        return !!t && t.status !== "done" && t.status !== "dropped" && t.stage !== "merge";
+      },
+      run: () => props.onChangeModel?.(openedTask()!.id),
+    },
     spec: { can: hasSpec, run: toSpec },
     walkthrough: { can: () => !!walkthroughOf(openedTask()), run: toggleWalkthrough },
     review: { can: hasReview, run: toReviews },
@@ -1402,7 +1915,11 @@ export function App(props: AppProps) {
     if (letter === "n" && keys.commentOnLine === "n" && (s.walkOpen || specInView())) return false;
     const a = asked();
     // A mark holds the picker's keys, so it goes and you can type. A view hides the row.
-    if (a?.where === "thread" && !viewing() && letter === ownLetter(a.asked)) { m.setHighlight(undefined); setPickAt(a.asked.rows.length); return; }
+    if (a?.where === "thread" && !viewing() && letter === ownLetter(a.asked)) {
+      m.setHighlight(undefined);
+      setPickAt(a.asked.rows.length);
+      return;
+    }
     if (!msg || !questionOptions(msg).some(([k]) => k === letter)) return false;
     sendReply(msg.taskId, letter);
   };
@@ -1411,10 +1928,21 @@ export function App(props: AppProps) {
     const a = asked();
     if (!a) return;
     if (a.where === "thread") sendReply(a.taskId!, text);
-    else { log("tui", "send", { text }); props.onSubmit(text, undefined, true); }
+    else {
+      log("tui", "send", { text });
+      props.onSubmit(text, undefined, true);
+    }
   };
   /** A key at the picker. True when it was the picker's, so no one else gets it. */
-  const pickerKey = (e: { name: string; sequence?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; super?: boolean; option?: boolean }) => {
+  const pickerKey = (e: {
+    name: string;
+    sequence?: string;
+    ctrl?: boolean;
+    meta?: boolean;
+    shift?: boolean;
+    super?: boolean;
+    option?: boolean;
+  }) => {
     const a = asked();
     if (!a || !pickLive() || e.ctrl || e.meta || e.super || e.option) return false;
     if (a.where === "chat" && input?.plainText) return false;
@@ -1422,12 +1950,22 @@ export function App(props: AppProps) {
     const last = a.where === "chat" ? ownAt + 1 : ownAt;
     const at = pickAt();
     const name = e.name;
-    if (name === "up") { setPickAt(Math.max(0, at - 1)); return true; }
-    if (name === "down") { setPickAt(Math.min(last, at + 1)); return true; }
+    if (name === "up") {
+      setPickAt(Math.max(0, at - 1));
+      return true;
+    }
+    if (name === "down") {
+      setPickAt(Math.min(last, at + 1));
+      return true;
+    }
     if (at === ownAt) {
-      if (name === "escape") { setOwn(""); setPickAt(ownAt - 1); }
-      else if (name === "return" || name === "enter") { const w = own().trim(); if (w) answerAsked(w); }
-      else if (name === "backspace") setOwn([...own()].slice(0, -1).join(""));
+      if (name === "escape") {
+        setOwn("");
+        setPickAt(ownAt - 1);
+      } else if (name === "return" || name === "enter") {
+        const w = own().trim();
+        if (w) answerAsked(w);
+      } else if (name === "backspace") setOwn([...own()].slice(0, -1).join(""));
       else if (name === "space") setOwn(own() + " ");
       else if (e.sequence && [...e.sequence].length === 1 && e.sequence >= " ") setOwn(own() + e.sequence);
       else return false;
@@ -1439,19 +1977,43 @@ export function App(props: AppProps) {
       props.onDismissQuestion?.();
       return true;
     }
-    if (name === "return" || name === "enter") { answerAsked(`${a.asked.rows[at]![0]}) ${a.asked.rows[at]![1]}`); return true; }
+    if (name === "return" || name === "enter") {
+      answerAsked(`${a.asked.rows[at]![0]}) ${a.asked.rows[at]![1]}`);
+      return true;
+    }
     // In the chat every letter types into the input, so a message can start with any of them.
     if (a.where === "chat") return false;
-    if (name === "j") { setPickAt(Math.min(last, at + 1)); return true; }
-    if (name === "k") { setPickAt(Math.max(0, at - 1)); return true; }
-    if (name === "i") { setPickAt(ownAt); return true; }
+    if (name === "j") {
+      setPickAt(Math.min(last, at + 1));
+      return true;
+    }
+    if (name === "k") {
+      setPickAt(Math.max(0, at - 1));
+      return true;
+    }
+    if (name === "i") {
+      setPickAt(ownAt);
+      return true;
+    }
     if (!/^[a-z]$/.test(name) || e.shift || NEVER_ANSWER.includes(name)) return false;
-    if (name === ownLetter(a.asked)) { setPickAt(ownAt); return true; }
-    if (a.asked.rows.some(([k]) => k === name)) { answerAsked(name); return true; }
+    if (name === ownLetter(a.asked)) {
+      setPickAt(ownAt);
+      return true;
+    }
+    if (a.asked.rows.some(([k]) => k === name)) {
+      answerAsked(name);
+      return true;
+    }
     return false;
   };
-  const openCurrent = () => { const id = current(); if (id) openTask(id); };
-  const moveThread = (dir: 1 | -1) => { m.moveTask(dir); log("tui", "move_task", {}, s.thread ?? undefined); };
+  const openCurrent = () => {
+    const id = current();
+    if (id) openTask(id);
+  };
+  const moveThread = (dir: 1 | -1) => {
+    m.moveTask(dir);
+    log("tui", "move_task", {}, s.thread ?? undefined);
+  };
   /** Moves the rail's selection down or up the list. */
   const moveTask = (dir: 1 | -1) => {
     const order = m.taskOrder();
@@ -1477,7 +2039,9 @@ export function App(props: AppProps) {
   /** On Chat the cursor stays in the input: OpenTUI blurs it on a click elsewhere, so a mouse down gives it back. */
   const keepInput = () => {
     if (s.screen !== "chat" || s.focus !== "input") return;
-    setTimeout(() => { if (s.screen === "chat" && s.focus === "input" && input && !input.focused) input.focus(); }, 0);
+    setTimeout(() => {
+      if (s.screen === "chat" && s.focus === "input" && input && !input.focused) input.focus();
+    }, 0);
   };
   /** A draft keeps the keys that also move the cursor, while the input is typed into. */
   const drafting = () => m.typing() && !!input?.plainText;
@@ -1487,7 +2051,10 @@ export function App(props: AppProps) {
   const jump = jumpKey();
   let gPending = false;
   const jumpToTop = () => {
-    if (!jump.twice) { chat?.toTop(); return; }
+    if (!jump.twice) {
+      chat?.toTop();
+      return;
+    }
     if (gPending) chat?.toTop();
     gPending = !gPending;
   };
@@ -1497,246 +2064,519 @@ export function App(props: AppProps) {
     if (!top) return false;
     // With arguments typed, the name is already complete, and completing would drop them.
     const mid = slashWord(line(), cursor());
-    if (mid) { input?.setText(line().slice(0, mid.start) + "/" + top.name + line().slice(mid.end)); if (input) input.cursorOffset = mid.start + 1 + top.name.length; measureInput(); }
-    else if (!/\s/.test(line().trim())) { input?.setText("/" + top.name); input?.gotoBufferEnd(); measureInput(); }
+    if (mid) {
+      input?.setText(line().slice(0, mid.start) + "/" + top.name + line().slice(mid.end));
+      if (input) input.cursorOffset = mid.start + 1 + top.name.length;
+      measureInput();
+    } else if (!/\s/.test(line().trim())) {
+      input?.setText("/" + top.name);
+      input?.gotoBufferEnd();
+      measureInput();
+    }
   };
   const layers: KeyLayer[] = [
-    { enabled: () => true, bindings: [
-      { key: keys.nextTab, cmd: () => { m.toggleScreen(narrow()); log("tui", "tab", { screen: s.screen }); }, desc: "switch screen", group: "Anywhere" },
-      { key: keys.previousTab, cmd: () => { m.toggleScreen(narrow(), true); log("tui", "shift+tab", { screen: s.screen }); }, desc: "switch screen", group: "Anywhere" },
-      { key: keys.toggleTools, cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
-      { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
-    ] },
+    {
+      enabled: () => true,
+      bindings: [
+        {
+          key: keys.nextTab,
+          cmd: () => {
+            m.toggleScreen(narrow());
+            log("tui", "tab", { screen: s.screen });
+          },
+          desc: "switch screen",
+          group: "Anywhere",
+        },
+        {
+          key: keys.previousTab,
+          cmd: () => {
+            m.toggleScreen(narrow(), true);
+            log("tui", "shift+tab", { screen: s.screen });
+          },
+          desc: "switch screen",
+          group: "Anywhere",
+        },
+        { key: keys.toggleTools, cmd: () => m.toggleTools(), desc: "fold tool calls", group: "Anywhere" },
+        { key: "ctrl+c", cmd: () => ctrlC(), desc: "clear, or quit x2", group: "Anywhere" },
+      ],
+    },
     // Orbit has no rail.
-    { enabled: () => s.screen !== "orbit", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
+    {
+      enabled: () => s.screen !== "orbit",
+      bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }],
+    },
     // It works while you type, unless yours is a key that types: then the input keeps it.
-    { enabled: () => s.screen !== "orbit" && !(m.typing() && types(keys.toggleDone)), bindings: [{ key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or hide done tasks", group: "Chat" }] },
+    {
+      enabled: () => s.screen !== "orbit" && !(m.typing() && types(keys.toggleDone)),
+      bindings: [{ key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or hide done tasks", group: "Chat" }],
+    },
     // While / lists commands, up and down move its highlight, not the input's cursor.
     // openCode (ctrl+o) opens the newest folded code block, typing or not. The input has no binding for it.
-    { enabled: () => s.screen === "chat", bindings: [
-      { key: keys.openCode, cmd: openCode, desc: "open folded code", group: "Chat" },
-    ] },
-    { enabled: () => m.typing() && slash().length > 0, bindings: [
-      { key: "up", cmd: () => { setMoved((n) => n - 1); }, desc: "pick a / command", group: "Chat" },
-      { key: "down", cmd: () => { setMoved((n) => n + 1); }, desc: "pick a / command", group: "Chat" },
-    ] },
+    {
+      enabled: () => s.screen === "chat",
+      bindings: [{ key: keys.openCode, cmd: openCode, desc: "open folded code", group: "Chat" }],
+    },
+    {
+      enabled: () => m.typing() && slash().length > 0,
+      bindings: [
+        {
+          key: "up",
+          cmd: () => {
+            setMoved((n) => n - 1);
+          },
+          desc: "pick a / command",
+          group: "Chat",
+        },
+        {
+          key: "down",
+          cmd: () => {
+            setMoved((n) => n + 1);
+          },
+          desc: "pick a / command",
+          group: "Chat",
+        },
+      ],
+    },
     // Otherwise, from the input's first or last line, they go through past prompts.
-    { enabled: () => talking() && m.typing() && !slash().length, bindings: [
-      { key: "up", cmd: () => recall(-1), desc: "past prompts", group: "Chat" },
-      { key: "down", cmd: () => recall(1), desc: "past prompts", group: "Chat" },
-    ] },
+    {
+      enabled: () => talking() && m.typing() && !slash().length,
+      bindings: [
+        { key: "up", cmd: () => recall(-1), desc: "past prompts", group: "Chat" },
+        { key: "down", cmd: () => recall(1), desc: "past prompts", group: "Chat" },
+      ],
+    },
     // Terminals send no image bytes in a paste, so ctrl+v reads the clipboard for one.
-    { enabled: () => m.typing(), bindings: [
-      { key: keys.pasteImage, cmd: () => { void pasteInto(""); }, desc: "paste an image", group: "Anywhere" },
-    ] },
+    {
+      enabled: () => m.typing(),
+      bindings: [
+        {
+          key: keys.pasteImage,
+          cmd: () => {
+            void pasteInto("");
+          },
+          desc: "paste an image",
+          group: "Anywhere",
+        },
+      ],
+    },
     // In the chat's input, ? shows the keys only while the input is empty. Otherwise it types.
-    { enabled: () => talking() && s.focus === "input", bindings: [
-      { key: keys.showKeys, cmd: () => { if (input?.plainText) return false; setHelp(true); }, desc: "this list", group: "Anywhere" },
-    ] },
+    {
+      enabled: () => talking() && s.focus === "input",
+      bindings: [
+        {
+          key: keys.showKeys,
+          cmd: () => {
+            if (input?.plainText) return false;
+            setHelp(true);
+          },
+          desc: "this list",
+          group: "Anywhere",
+        },
+      ],
+    },
     // The chat's scrolling keys, with its input focused or left, and the Orbit tab's input.
-    { enabled: () => s.screen === "chat" || (talking() && m.typing()), bindings: [
-      { key: keys.halfPageUp, cmd: () => { if (drafting() || !chat) return false; chat.scrollHalfPage(-1); } },
-      { key: keys.halfPageDown, cmd: () => { if (drafting() || !chat) return false; chat.scrollHalfPage(1); } },
-      { key: keys.pageUp, cmd: () => { if (!chat) return false; chat.scrollPage(-1); } },
-      { key: keys.pageDown, cmd: () => { if (!chat) return false; chat.scrollPage(1); } },
-      { key: keys.scrollToBottom, cmd: () => { if (drafting() || !chat) return false; chat.toEnd(); } },
-      { key: keys.scrollToTop, cmd: () => { if (drafting() || !chat) return false; chat.toTop(); } },
-      // Cmd+arrows don't type, so they scroll with text in the input too. They arrive as super only from a terminal that passes cmd through.
-      { key: "super+up", cmd: () => { if (!chat) return false; chat.toTop(); } },
-      { key: "super+down", cmd: () => { if (!chat) return false; chat.toEnd(); } },
-    ] },
+    {
+      enabled: () => s.screen === "chat" || (talking() && m.typing()),
+      bindings: [
+        {
+          key: keys.halfPageUp,
+          cmd: () => {
+            if (drafting() || !chat) return false;
+            chat.scrollHalfPage(-1);
+          },
+        },
+        {
+          key: keys.halfPageDown,
+          cmd: () => {
+            if (drafting() || !chat) return false;
+            chat.scrollHalfPage(1);
+          },
+        },
+        {
+          key: keys.pageUp,
+          cmd: () => {
+            if (!chat) return false;
+            chat.scrollPage(-1);
+          },
+        },
+        {
+          key: keys.pageDown,
+          cmd: () => {
+            if (!chat) return false;
+            chat.scrollPage(1);
+          },
+        },
+        {
+          key: keys.scrollToBottom,
+          cmd: () => {
+            if (drafting() || !chat) return false;
+            chat.toEnd();
+          },
+        },
+        {
+          key: keys.scrollToTop,
+          cmd: () => {
+            if (drafting() || !chat) return false;
+            chat.toTop();
+          },
+        },
+        // Cmd+arrows don't type, so they scroll with text in the input too. They arrive as super only from a terminal that passes cmd through.
+        {
+          key: "super+up",
+          cmd: () => {
+            if (!chat) return false;
+            chat.toTop();
+          },
+        },
+        {
+          key: "super+down",
+          cmd: () => {
+            if (!chat) return false;
+            chat.toEnd();
+          },
+        },
+      ],
+    },
     // esc closes the / list first, then leaves the input. A picker or view that's open takes esc before this.
-    { enabled: () => s.screen === "chat" && m.typing(), bindings: [
-      { key: "escape", cmd: () => (slash().length ? void setDismissed(true) : m.setFocus("rail")), desc: "leave the input", group: "Chat" },
-    ] },
-    { enabled: chatLeft, bindings: [
-      { key: keys.scrollDown, cmd: () => chat?.scrollLines(1), desc: "scroll a few lines", group: "Chat" },
-      { key: keys.scrollUp, cmd: () => chat?.scrollLines(-1), desc: "scroll a few lines", group: "Chat" },
-      { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
-      { key: "return", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
-      { key: jump.key, cmd: jumpToTop },
-      { key: keys.jumpToLatest, cmd: () => chat?.toEnd() },
-    ] },
-    { enabled: () => !m.typing(), bindings: [
-      { key: keys.showKeys, cmd: () => setHelp(true) },
-    ] },
+    {
+      enabled: () => s.screen === "chat" && m.typing(),
+      bindings: [
+        {
+          key: "escape",
+          cmd: () => (slash().length ? void setDismissed(true) : m.setFocus("rail")),
+          desc: "leave the input",
+          group: "Chat",
+        },
+      ],
+    },
+    {
+      enabled: chatLeft,
+      bindings: [
+        { key: keys.scrollDown, cmd: () => chat?.scrollLines(1), desc: "scroll a few lines", group: "Chat" },
+        { key: keys.scrollUp, cmd: () => chat?.scrollLines(-1), desc: "scroll a few lines", group: "Chat" },
+        { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
+        { key: "return", cmd: () => m.setFocus("input"), desc: "back to typing", group: "Chat" },
+        { key: jump.key, cmd: jumpToTop },
+        { key: keys.jumpToLatest, cmd: () => chat?.toEnd() },
+      ],
+    },
+    { enabled: () => !m.typing(), bindings: [{ key: keys.showKeys, cmd: () => setHelp(true) }] },
     // The key list names the Tasks keys from TASK_KEYS.
-    { enabled: reading, bindings: [
-      { key: keys.nextTask, cmd: () => moveDown(1) },
-      { key: keys.previousTask, cmd: () => moveDown(-1) },
-      { key: "down", cmd: () => moveDown(1) },
-      { key: "up", cmd: () => moveDown(-1) },
-      { key: keys.openMarked, cmd: pickOrOpen },
-      { key: keys.halfPageDown, cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))) },
-      { key: keys.halfPageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))) },
-      { key: keys.pageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
-      { key: keys.pageDown, cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
-      { key: keys.scrollToTop, cmd: () => scroller()?.scrollTo(0) },
-      { key: keys.scrollToBottom, cmd: () => scroller()?.scrollTo(Infinity) },
-      { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
-      { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
-      { key: keys.toggleQuiet, cmd: () => m.toggleQuiet() },
-      { key: keys.openWalkthrough, cmd: toggleWalkthrough },
-      { key: keys.commentOnLine, cmd: startPicking },
-      { key: keys.openCost, cmd: toggleCost },
-      { key: keys.openOrbit, cmd: openOrbit },
-      { key: keys.expandDock, cmd: toggleLead },
-      { key: keys.approve, cmd: () => decide("approve") },
-      { key: keys.reject, cmd: () => decide("reject") },
-      { key: keys.runChecksAgain, cmd: () => decide("again") },
-      // Only a repo with lifecycles: has the key.
-      ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker }] : []),
-      { key: keys.reply, cmd: reply },
-      { key: "return", cmd: reply },
-      { key: keys.openEditor, cmd: openEditor },
-      { key: "/", cmd: replyCommand },
-      { key: "escape", cmd: () => (s.breakdown ? m.toggleBreakdown() : s.walkOpen ? m.toggleWalkthrough() : s.highlight ? m.setHighlight(undefined) : narrow() ? m.list() : m.openTab("chat")) },
-    ] },
-    { enabled: picking, bindings: [
-      ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
-      { key: "escape", cmd: () => m.closePicker() },
-    ] },
+    {
+      enabled: reading,
+      bindings: [
+        { key: keys.nextTask, cmd: () => moveDown(1) },
+        { key: keys.previousTask, cmd: () => moveDown(-1) },
+        { key: "down", cmd: () => moveDown(1) },
+        { key: "up", cmd: () => moveDown(-1) },
+        { key: keys.openMarked, cmd: pickOrOpen },
+        { key: keys.halfPageDown, cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))) },
+        { key: keys.halfPageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))) },
+        { key: keys.pageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
+        { key: keys.pageDown, cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
+        { key: keys.scrollToTop, cmd: () => scroller()?.scrollTo(0) },
+        { key: keys.scrollToBottom, cmd: () => scroller()?.scrollTo(Infinity) },
+        { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
+        { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
+        { key: keys.toggleQuiet, cmd: () => m.toggleQuiet() },
+        { key: keys.openWalkthrough, cmd: toggleWalkthrough },
+        { key: keys.commentOnLine, cmd: startPicking },
+        { key: keys.openCost, cmd: toggleCost },
+        { key: keys.openOrbit, cmd: openOrbit },
+        { key: keys.expandDock, cmd: toggleLead },
+        { key: keys.approve, cmd: () => decide("approve") },
+        { key: keys.reject, cmd: () => decide("reject") },
+        { key: keys.runChecksAgain, cmd: () => decide("again") },
+        // Only a repo with lifecycles: has the key.
+        ...(s.lifecycles ? [{ key: keys.switchLifecycle, cmd: openPicker }] : []),
+        { key: keys.reply, cmd: reply },
+        { key: "return", cmd: reply },
+        { key: keys.openEditor, cmd: openEditor },
+        { key: "/", cmd: replyCommand },
+        {
+          key: "escape",
+          cmd: () =>
+            s.breakdown
+              ? m.toggleBreakdown()
+              : s.walkOpen
+                ? m.toggleWalkthrough()
+                : s.highlight
+                  ? m.setHighlight(undefined)
+                  : narrow()
+                    ? m.list()
+                    : m.openTab("chat"),
+        },
+      ],
+    },
+    {
+      enabled: picking,
+      bindings: [
+        ...Array.from({ length: PICKS }, (_, i) => ({ key: String(i + 1), cmd: () => pick(i) })),
+        { key: "escape", cmd: () => m.closePicker() },
+      ],
+    },
     // On a question its option letters answer it. This layer is after the reading one, so it gets those keys first.
-    { enabled: reading, bindings: [..."abcdefghijklmnopqrstuvwxyz"].filter((k) => !NEVER_ANSWER.includes(k)).map((key) => ({ key, cmd: () => answerQuestion(key) })) },
+    {
+      enabled: reading,
+      bindings: [..."abcdefghijklmnopqrstuvwxyz"]
+        .filter((k) => !NEVER_ANSWER.includes(k))
+        .map((key) => ({ key, cmd: () => answerQuestion(key) })),
+    },
     // The narrow Tasks tab is the list at full width: the rail's keys, with esc back to the chat.
-    { enabled: listing, bindings: [
-      { key: "up", cmd: () => moveTask(-1) },
-      { key: "down", cmd: () => moveTask(1) },
-      { key: keys.previousTask, cmd: () => moveTask(-1) },
-      { key: keys.nextTask, cmd: () => moveTask(1) },
-      { key: "return", cmd: openCurrent },
-      { key: "space", cmd: openCurrent },
-      { key: keys.openOrbit, cmd: openOrbit },
-      { key: "escape", cmd: () => m.openTab("chat") },
-    ] },
-    { enabled: () => s.screen === "tasks" && s.replying, bindings: [
-      { key: "escape", cmd: () => (s.comment ? m.stopTyping() : slash().length ? void setDismissed(true) : m.setReplying(false)) },
-    ] },
+    {
+      enabled: listing,
+      bindings: [
+        { key: "up", cmd: () => moveTask(-1) },
+        { key: "down", cmd: () => moveTask(1) },
+        { key: keys.previousTask, cmd: () => moveTask(-1) },
+        { key: keys.nextTask, cmd: () => moveTask(1) },
+        { key: "return", cmd: openCurrent },
+        { key: "space", cmd: openCurrent },
+        { key: keys.openOrbit, cmd: openOrbit },
+        { key: "escape", cmd: () => m.openTab("chat") },
+      ],
+    },
+    {
+      enabled: () => s.screen === "tasks" && s.replying,
+      bindings: [
+        {
+          key: "escape",
+          cmd: () => (s.comment ? m.stopTyping() : slash().length ? void setDismissed(true) : m.setReplying(false)),
+        },
+      ],
+    },
     // Before the picking keys, which win if yours is one of them.
-    { enabled: () => s.screen === "tasks" && s.walkOpen && !!s.comment && !s.replying, bindings: [{ key: keys.openEditor, cmd: openEditor }] },
+    {
+      enabled: () => s.screen === "tasks" && s.walkOpen && !!s.comment && !s.replying,
+      bindings: [{ key: keys.openEditor, cmd: openEditor }],
+    },
     // Picking a line to comment on takes the thread's keys, or the walkthrough's.
-    { enabled: () => s.screen === "tasks" && !!s.comment && !s.replying, bindings: [
-      { key: "j", cmd: () => movePick(1) },
-      { key: "k", cmd: () => movePick(-1) },
-      { key: "down", cmd: () => movePick(1) },
-      { key: "up", cmd: () => movePick(-1) },
-      { key: "return", cmd: writeNote },
-      { key: "escape", cmd: () => m.stopComment() },
-    ] },
+    {
+      enabled: () => s.screen === "tasks" && !!s.comment && !s.replying,
+      bindings: [
+        { key: "j", cmd: () => movePick(1) },
+        { key: "k", cmd: () => movePick(-1) },
+        { key: "down", cmd: () => movePick(1) },
+        { key: "up", cmd: () => movePick(-1) },
+        { key: "return", cmd: writeNote },
+        { key: "escape", cmd: () => m.stopComment() },
+      ],
+    },
     // The Orbit tab's own keys, while the input isn't focused.
-    { enabled: () => s.screen === "orbit" && !m.typing(), bindings: [
-      { key: keys.orbitLeft, cmd: () => moveOrbit("left"), desc: "task to the left", group: "Orbit" },
-      { key: keys.orbitDown, cmd: () => moveOrbit("down"), desc: "task below", group: "Orbit" },
-      { key: keys.orbitUp, cmd: () => moveOrbit("up"), desc: "task above", group: "Orbit" },
-      { key: keys.orbitRight, cmd: () => moveOrbit("right"), desc: "task to the right", group: "Orbit" },
-      { key: "up", cmd: () => moveOrbit("up") },
-      { key: "down", cmd: () => moveOrbit("down") },
-      { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
-      { key: "space", cmd: openOrbitTask },
-      { key: keys.openCost, cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
-      { key: keys.openReview, cmd: () => orbitThen(toReviews), desc: "open the newest reviews", group: "Orbit" },
-      { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
-      { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
-    ] },
-    { enabled: () => s.screen === "orbit" && m.typing(), bindings: [
-      { key: "escape", cmd: () => m.setFocus("rail") },
-    ] },
+    {
+      enabled: () => s.screen === "orbit" && !m.typing(),
+      bindings: [
+        { key: keys.orbitLeft, cmd: () => moveOrbit("left"), desc: "task to the left", group: "Orbit" },
+        { key: keys.orbitDown, cmd: () => moveOrbit("down"), desc: "task below", group: "Orbit" },
+        { key: keys.orbitUp, cmd: () => moveOrbit("up"), desc: "task above", group: "Orbit" },
+        { key: keys.orbitRight, cmd: () => moveOrbit("right"), desc: "task to the right", group: "Orbit" },
+        { key: "up", cmd: () => moveOrbit("up") },
+        { key: "down", cmd: () => moveOrbit("down") },
+        { key: "return", cmd: openOrbitTask, desc: "open a task's thread", group: "Orbit" },
+        { key: "space", cmd: openOrbitTask },
+        { key: keys.openCost, cmd: () => orbitThen(toggleCost), desc: "tokens and models by stage", group: "Orbit" },
+        { key: keys.openReview, cmd: () => orbitThen(toReviews), desc: "open the newest reviews", group: "Orbit" },
+        { key: keys.startTyping, cmd: () => m.setFocus("input"), desc: "type to the orchestrator", group: "Orbit" },
+        { key: "escape", cmd: () => m.openTab("chat"), desc: "back to the chat", group: "Orbit" },
+      ],
+    },
+    { enabled: () => s.screen === "orbit" && m.typing(), bindings: [{ key: "escape", cmd: () => m.setFocus("rail") }] },
     // Last, so it takes tab before an action that has it.
     { enabled: () => m.typing() && slash().length > 0, bindings: [{ key: "tab", cmd: complete }] },
   ];
   // The current screen's own keys, then Anywhere. Tasks has a layout of its own.
-  const helpGroups = () => s.screen === "tasks" ? taskKeyList(!!s.lifecycles) : keyList(layers, {
-    Chat: [...INPUT_HELP, [joinKeys([keyOf("halfPageUp"), keyOf("halfPageDown")]), "scroll half a page"], [joinKeys([keyOf("pageUp"), keyOf("pageDown")]), "scroll a page"], ["cmd+up/down", "top or latest"], [joinKeys([keyOf("scrollToTop"), keyOf("jumpToTop")]), "scroll to top"], [joinKeys([keyOf("scrollToBottom"), keyOf("jumpToLatest")]), "scroll to latest"]],
-  }, [s.screen === "orbit" ? "Orbit" : "Chat", "Anywhere"]);
+  const helpGroups = () =>
+    s.screen === "tasks"
+      ? taskKeyList(!!s.lifecycles)
+      : keyList(
+          layers,
+          {
+            Chat: [
+              ...INPUT_HELP,
+              [joinKeys([keyOf("halfPageUp"), keyOf("halfPageDown")]), "scroll half a page"],
+              [joinKeys([keyOf("pageUp"), keyOf("pageDown")]), "scroll a page"],
+              ["cmd+up/down", "top or latest"],
+              [joinKeys([keyOf("scrollToTop"), keyOf("jumpToTop")]), "scroll to top"],
+              [joinKeys([keyOf("scrollToBottom"), keyOf("jumpToLatest")]), "scroll to latest"],
+            ],
+          },
+          [s.screen === "orbit" ? "Orbit" : "Chat", "Anywhere"],
+        );
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key but its letter ends a doubled jumpToTop, even one a picker or view takes.
-    keymap.intercept("key", ({ event: e }) => { if (!isLetterPress(e, jump.key)) gPending = false; }, { priority: 130 }),
+    keymap.intercept(
+      "key",
+      ({ event: e }) => {
+        if (!isLetterPress(e, jump.key)) gPending = false;
+      },
+      { priority: 130 },
+    ),
     // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
     // The /model and /agents picker, a task's too, takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
-    keymap.intercept("key", (ctx) => {
-      if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
-      const name = ctx.event.name;
-      if (name === "up") m.moveModelPicker(-1);
-      else if (name === "down") m.moveModelPicker(1);
-      else if (name === "left") m.closePickerModels();
-      else if (name === "right") m.openPickerModels();
-      else if (name === "tab") m.cycleModelEffort(ctx.event.shift ? -1 : 1);
-      else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
-      else if (name === "escape") m.closeModelPicker();
-      else if (name === "return" || name === "enter") {
-        if (m.state.modelPicker.view !== "models") m.openPickerModels();
-        else {
-          const pick = m.enterPickerRow();
-          if (pick) { m.closeModelPicker(); props.onPick?.(pick); }
+    keymap.intercept(
+      "key",
+      (ctx) => {
+        if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
+        const name = ctx.event.name;
+        if (name === "up") m.moveModelPicker(-1);
+        else if (name === "down") m.moveModelPicker(1);
+        else if (name === "left") m.closePickerModels();
+        else if (name === "right") m.openPickerModels();
+        else if (name === "tab") m.cycleModelEffort(ctx.event.shift ? -1 : 1);
+        else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
+        else if (name === "escape") m.closeModelPicker();
+        else if (name === "return" || name === "enter") {
+          if (m.state.modelPicker.view !== "models") m.openPickerModels();
+          else {
+            const pick = m.enterPickerRow();
+            if (pick) {
+              m.closeModelPicker();
+              props.onPick?.(pick);
+            }
+          }
         }
-      }
-      ctx.consume();
-    }, { priority: 110 }),
-    // The /resume picker takes every key too: ↑/↓ move, enter resumes, esc closes.
-    keymap.intercept("key", (ctx) => {
-      const p = m.state.resumePicker;
-      if (!p || (ctx.event.ctrl && ctx.event.name === "c")) return;
-      const name = ctx.event.name;
-      if (name === "up") m.moveResumePicker(-1);
-      else if (name === "down") m.moveResumePicker(1);
-      else if (name === "escape") m.closeResumePicker();
-      else if (name === "return" || name === "enter") {
-        const pick = p.chats[p.row];
-        if (pick) { m.closeResumePicker(); props.onResume?.(pick.acp); }
-      }
-      ctx.consume();
-    }, { priority: 110 }),
-    // The code view takes every key: c copies, esc closes, and a tall block scrolls.
-    keymap.intercept("key", (ctx) => {
-      const shown = code();
-      if (!shown || (ctx.event.ctrl && ctx.event.name === "c")) return;
-      const e = ctx.event, name = e.name;
-      if (name === "escape") setCode(undefined);
-      else if (name === "c" && !e.ctrl && !e.meta) copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
-      else {
-        const step = name === "down" || name === "j" ? 1 : name === "up" || name === "k" ? -1 : 0;
-        if (step && !e.ctrl && !e.meta) setCodeScroll((n) => Math.min(codeFit(codeRowsShown().length, dims().height).max, Math.max(0, n + step)));
-      }
-      ctx.consume();
-    }, { priority: 120 }),
-    // An open question's picker takes its keys before the rest: the arrows, enter, and every key on the row you write on. In a thread, j and k and the option letters too.
-    keymap.intercept("key", (ctx) => { if (pickerKey(ctx.event)) ctx.consume(); }, { priority: 90 }),
-    keymap.intercept("key", (ctx) => {
-      if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
-      const fit = helpFit(helpGroups(), dims().width, dims().height);
-      const step = ctx.event.name === "down" || ctx.event.name === "j" ? 1 : ctx.event.name === "up" || ctx.event.name === "k" ? -1 : 0;
-      if (fit.tall && step && !ctx.event.ctrl && !ctx.event.meta) {
-        setHelpScroll((n) => Math.min(fit.max, Math.max(0, n + step)));
         ctx.consume();
-        return;
-      }
-      setHelp(false);
-      ctx.consume();
-    }, { priority: 100 }),
-    ...layers.map((l) => keymap.registerLayer({ enabled: l.enabled, bindings: l.bindings.map(({ key, cmd, desc, group }) => (desc && group ? { key, cmd, desc, group } : { key, cmd })) })),
+      },
+      { priority: 110 },
+    ),
+    // The /resume picker takes every key too: ↑/↓ move, enter resumes, esc closes.
+    keymap.intercept(
+      "key",
+      (ctx) => {
+        const p = m.state.resumePicker;
+        if (!p || (ctx.event.ctrl && ctx.event.name === "c")) return;
+        const name = ctx.event.name;
+        if (name === "up") m.moveResumePicker(-1);
+        else if (name === "down") m.moveResumePicker(1);
+        else if (name === "escape") m.closeResumePicker();
+        else if (name === "return" || name === "enter") {
+          const pick = p.chats[p.row];
+          if (pick) {
+            m.closeResumePicker();
+            props.onResume?.(pick.acp);
+          }
+        }
+        ctx.consume();
+      },
+      { priority: 110 },
+    ),
+    // The code view takes every key: c copies, esc closes, and a tall block scrolls.
+    keymap.intercept(
+      "key",
+      (ctx) => {
+        const shown = code();
+        if (!shown || (ctx.event.ctrl && ctx.event.name === "c")) return;
+        const e = ctx.event,
+          name = e.name;
+        if (name === "escape") setCode(undefined);
+        else if (name === "c" && !e.ctrl && !e.meta)
+          copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
+        else {
+          const step = name === "down" || name === "j" ? 1 : name === "up" || name === "k" ? -1 : 0;
+          if (step && !e.ctrl && !e.meta)
+            setCodeScroll((n) => Math.min(codeFit(codeRowsShown().length, dims().height).max, Math.max(0, n + step)));
+        }
+        ctx.consume();
+      },
+      { priority: 120 },
+    ),
+    // An open question's picker takes its keys before the rest: the arrows, enter, and every key on the row you write on. In a thread, j and k and the option letters too.
+    keymap.intercept(
+      "key",
+      (ctx) => {
+        if (pickerKey(ctx.event)) ctx.consume();
+      },
+      { priority: 90 },
+    ),
+    keymap.intercept(
+      "key",
+      (ctx) => {
+        if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
+        const fit = helpFit(helpGroups(), dims().width, dims().height);
+        const step =
+          ctx.event.name === "down" || ctx.event.name === "j"
+            ? 1
+            : ctx.event.name === "up" || ctx.event.name === "k"
+              ? -1
+              : 0;
+        if (fit.tall && step && !ctx.event.ctrl && !ctx.event.meta) {
+          setHelpScroll((n) => Math.min(fit.max, Math.max(0, n + step)));
+          ctx.consume();
+          return;
+        }
+        setHelp(false);
+        ctx.consume();
+      },
+      { priority: 100 },
+    ),
+    ...layers.map((l) =>
+      keymap.registerLayer({
+        enabled: l.enabled,
+        bindings: l.bindings.map(({ key, cmd, desc, group }) =>
+          desc && group ? { key, cmd, desc, group } : { key, cmd },
+        ),
+      }),
+    ),
   ];
-  onCleanup(() => { for (const d of disposers) d(); });
+  onCleanup(() => {
+    for (const d of disposers) d();
+  });
 
   // The counts change only when a task does, so they're memos: the spinner's tick reads them without walking the tasks.
-  const counts = createMemo(() => ({ running: s.tasks.filter((t) => t.status === "working").length, queued: s.tasks.filter((t) => t.status === "queued").length }));
+  const counts = createMemo(() => ({
+    running: s.tasks.filter((t) => t.status === "working").length,
+    queued: s.tasks.filter((t) => t.status === "queued").length,
+  }));
   // One timer turns the spinner in the header while tasks are working.
   const [spin, setSpin] = createSignal(0);
-  const spinTimer = setInterval(() => { if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length); }, 80);
+  const spinTimer = setInterval(() => {
+    if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length);
+  }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
-  const replyLabel = () => (s.comment?.typing && openedTask() ? commentLabel(openedTask()!.id) : talking() ? (s.plan && !bang() ? " plan question open " : "") : openedTask() ? ruleLabel(openedTask()!.id, recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!))) : "");
+  const replyLabel = () =>
+    s.comment?.typing && openedTask()
+      ? commentLabel(openedTask()!.id)
+      : talking()
+        ? s.plan && !bang()
+          ? " plan question open "
+          : ""
+        : openedTask()
+          ? ruleLabel(
+              openedTask()!.id,
+              recipientOf(openedTask()!, props.autonomy?.(), !!m.current() && isQuestion(m.current()!)),
+            )
+          : "";
   // Past one line, the rule says how many lines the input has.
-  const status = () => ruleStatus(chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0), s.tokens, s.agent ?? props.agent, s.context);
+  const status = () =>
+    ruleStatus(
+      chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0),
+      s.tokens,
+      s.agent ?? props.agent,
+      s.context,
+    );
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
-  const tabsWidth = () => Bun.stringWidth(" Chat ") + Bun.stringWidth(" Tasks" + (groups().waiting.length ? " " + icons.needsYou + " " + groups().waiting.length : "") + " ") + Bun.stringWidth(" Orbit ");
+  const tabsWidth = () =>
+    Bun.stringWidth(" Chat ") +
+    Bun.stringWidth(
+      " Tasks" + (groups().waiting.length ? " " + icons.needsYou + " " + groups().waiting.length : "") + " ",
+    ) +
+    Bun.stringWidth(" Orbit ");
   /** The header's tap target for the rail, so a phone needs no ctrl+r: on small screens that can show it. */
   const railIcon = () => s.screen !== "orbit" && dims().width >= RAIL_MIN_COLUMNS && railSize(dims().width) === "small";
   // The icon, a space either side of it to click, and one more before what follows.
   const railIconWidth = () => (railIcon() ? 4 : 0);
-  const runState = createMemo(() => headerRun(dims().width - 2 - tabsWidth() - railIconWidth() - Bun.stringWidth(keyOf("showKeys") + " keys") - 2, {
-    tokens: s.run.tokens, budget: s.run.budget, halted: s.halted, reloading: s.reloading, outOfDate: s.outOfDate, spinner: spinnerFrames[spin()]!,
-  }));
+  const runState = createMemo(() =>
+    headerRun(dims().width - 2 - tabsWidth() - railIconWidth() - Bun.stringWidth(keyOf("showKeys") + " keys") - 2, {
+      tokens: s.run.tokens,
+      budget: s.run.budget,
+      halted: s.halted,
+      reloading: s.reloading,
+      outOfDate: s.outOfDate,
+      spinner: spinnerFrames[spin()]!,
+    }),
+  );
   const ruleColour = () => (!m.typing() ? colour.faint : s.screen === "tasks" || bang() ? colour.needsYou : tint());
   // Short notices about what you just did sit on the input's rule, where you're looking.
   // A notice about what you just did takes the rule's place for a moment.
@@ -1746,151 +2586,395 @@ export function App(props: AppProps) {
     const room = chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0);
     return long.length <= room ? long : "tasks need 96 columns";
   };
-  const notice = () => (armed() ? "ctrl+c again to quit" : copied() ? "copied" : tooNarrow() ? narrowNotice() : s.hint ? clip(s.hint, chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0)) : undefined);
-  createEffect(on(() => s.hint, (hint) => {
-    if (!hint) return;
-    const timer = setTimeout(() => m.setHint(undefined), HINT_MS);
-    onCleanup(() => clearTimeout(timer));
-  }));
+  const notice = () =>
+    armed()
+      ? "ctrl+c again to quit"
+      : copied()
+        ? "copied"
+        : tooNarrow()
+          ? narrowNotice()
+          : s.hint
+            ? clip(s.hint, chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0))
+            : undefined;
+  createEffect(
+    on(
+      () => s.hint,
+      (hint) => {
+        if (!hint) return;
+        const timer = setTimeout(() => m.setHint(undefined), HINT_MS);
+        onCleanup(() => clearTimeout(timer));
+      },
+    ),
+  );
 
   return (
     <MarkdownStyles>
-    <OpenUrl.Provider value={props.onOpenUrl}>
-    <box flexDirection="column" width="100%" height="100%" onMouseDown={keepInput}>
-      <Show when={tooSmall()}>
-        <box flexGrow={1} alignItems="center" justifyContent="center">
-          <text fg={colour.dim} wrapMode="none">{clip(`Make the terminal at least ${MIN_COLUMNS} × ${MIN_ROWS}`, dims().width)}</text>
-        </box>
-      </Show>
-      {/* Hidden, not unmounted, so what you typed and where you scrolled is there when the terminal grows. */}
-      <box flexDirection="column" flexGrow={1} visible={!tooSmall()}>
-      <box flexDirection="row" height={1} flexShrink={0} paddingLeft={1} paddingRight={1}>
-        <Tab label="Chat" active={s.screen === "chat"} onClick={() => m.openTab("chat")} />
-        {/* Everything waiting needs a decision from you, so the count is red. */}
-        <Tab label="Tasks" count={groups().waiting.length} active={s.screen === "tasks"} onClick={() => m.openTab("tasks", narrow())} />
-        <Tab label="Orbit" active={s.screen === "orbit"} onClick={() => m.openTab("orbit")} />
-        <box flexGrow={1} />
-        <Show when={railIcon()}>
-          {/* preventDefault: a click here takes the focus from nothing, so a reply being typed stays typed into. */}
-          <box flexShrink={0} paddingLeft={1} paddingRight={1} marginRight={1} onMouseDown={(e: MouseEvent) => { if (e.button !== 0) return; e.preventDefault(); toggleRail(); }}>
-            <text fg={colour.dim} wrapMode="none">◧</text>
-          </box>
-        </Show>
-        <RunState parts={runState()} />
-        <Show when={runState().length}><text>{"  "}</text></Show>
-        <Keys keys={[[keyOf("showKeys"), "keys"]]} />
-      </box>
-
-      <box flexDirection="row" flexGrow={1}>
-        <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
-          <Show when={s.screen === "orbit"}>
-            <OrbitView groups={groups()} selected={orbitSelected()} asks={asks()} lifecycles={s.lifecycles} tick={spin()} spin={spinnerFrames[spin()]} width={chatWidth()} height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)} doneAt={doneAt} onSpots={(p) => { orbitSpots = p; }} />
+      <OpenUrl.Provider value={props.onOpenUrl}>
+        <box flexDirection="column" width="100%" height="100%" onMouseDown={keepInput}>
+          <Show when={tooSmall()}>
+            <box flexGrow={1} alignItems="center" justifyContent="center">
+              <text fg={colour.dim} wrapMode="none">
+                {clip(`Make the terminal at least ${MIN_COLUMNS} × ${MIN_ROWS}`, dims().width)}
+              </text>
+            </box>
           </Show>
-          {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
-          <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
-          <Show when={under() !== "chat"}>
-            <Show when={!listing()} fallback={
-              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} onToggleDone={() => m.toggleDone()} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
-            }>
-              <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
-                <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? `Every task is done. ${keyOf("toggleDone")} shows the done tasks.` : `Pick a task. ${keyOf("nextTask")}/${keyOf("previousTask")} moves between them.`) : `No tasks yet. Plan with the orchestrator. ${keyOf("nextTab")} goes back to the chat.`}</text>}>
-                  {(t) => (
-                    <>
-                      <ThreadHeader task={t()} message={m.current()} agent={(live(t()) && !viewing()) || t().status === "done" || t().status === "dropped" ? undefined : props.agentFor?.(t())} width={chatWidth()} position={showPanel() ? undefined : position()} lifecycle={lifecycle()?.name} onOpenUrl={props.onOpenUrl} />
-                      <ThreadScroll model={m} taskId={t().id} live={live(t()) ? t() : undefined} agent={props.agentFor?.(t())} width={chatWidth()} visible={!viewing()} onOpenUrl={props.onOpenUrl} onPress={pressItem} onReviews={toReviews} ref={(el) => { threadScroll = el; el.content.on("resize", landAgain); }} />
-                      {/* The thread stays mounted under it, so it comes back where you left it. */}
-                      <Show when={s.breakdown}><Breakdown task={t()} width={chatWidth()} /></Show>
-                      <Show when={s.walkOpen}><WalkthroughView steps={walkSteps()} width={chatWidth()} at={s.comment?.at} ref={(el) => (walkScroll = el)} /></Show>
-                    </>
-                  )}
+          {/* Hidden, not unmounted, so what you typed and where you scrolled is there when the terminal grows. */}
+          <box flexDirection="column" flexGrow={1} visible={!tooSmall()}>
+            <box flexDirection="row" height={1} flexShrink={0} paddingLeft={1} paddingRight={1}>
+              <Tab label="Chat" active={s.screen === "chat"} onClick={() => m.openTab("chat")} />
+              {/* Everything waiting needs a decision from you, so the count is red. */}
+              <Tab
+                label="Tasks"
+                count={groups().waiting.length}
+                active={s.screen === "tasks"}
+                onClick={() => m.openTab("tasks", narrow())}
+              />
+              <Tab label="Orbit" active={s.screen === "orbit"} onClick={() => m.openTab("orbit")} />
+              <box flexGrow={1} />
+              <Show when={railIcon()}>
+                {/* preventDefault: a click here takes the focus from nothing, so a reply being typed stays typed into. */}
+                <box
+                  flexShrink={0}
+                  paddingLeft={1}
+                  paddingRight={1}
+                  marginRight={1}
+                  onMouseDown={(e: MouseEvent) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    toggleRail();
+                  }}
+                >
+                  <text fg={colour.dim} wrapMode="none">
+                    ◧
+                  </text>
+                </box>
+              </Show>
+              <RunState parts={runState()} />
+              <Show when={runState().length}>
+                <text>{"  "}</text>
+              </Show>
+              <Keys keys={[[keyOf("showKeys"), "keys"]]} />
+            </box>
+
+            <box flexDirection="row" flexGrow={1}>
+              <box flexDirection="column" flexGrow={1} paddingLeft={1} paddingRight={1}>
+                <Show when={s.screen === "orbit"}>
+                  <OrbitView
+                    groups={groups()}
+                    selected={orbitSelected()}
+                    asks={asks()}
+                    lifecycles={s.lifecycles}
+                    tick={spin()}
+                    spin={spinnerFrames[spin()]}
+                    width={chatWidth()}
+                    height={Math.max(4, dims().height - 4 - Math.min(inputLines(), MAX_INPUT_LINES) - 1)}
+                    doneAt={doneAt}
+                    onSpots={(p) => {
+                      orbitSpots = p;
+                    }}
+                  />
                 </Show>
-              </box>
-              <Show when={openedTask()}>
-                {(t) => (
-                  <Show when={!viewing()}>
-                    <Show when={!picking()} fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}>
-                      <Dock task={t()} message={m.current()} events={s.threads[t().id]} width={chatWidth()} lifecycle={lifecycle()} autonomy={props.autonomy?.()} expanded={!!m.current() && s.leadOpen === m.current()!.id} folded={s.replying} pick={pickView()} />
+                {/* Hidden, not unmounted, so the chat and the open thread are where you left them. */}
+                <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
+                  <Show when={under() !== "chat"}>
+                    <Show
+                      when={!listing()}
+                      fallback={
+                        <Rail
+                          groups={groups()}
+                          tasks={s.tasks}
+                          asks={asks()}
+                          selected={current()}
+                          showDone={s.showDone}
+                          onToggleDone={() => m.toggleDone()}
+                          width={dims().width - 2}
+                          wide={true}
+                          spinner={spinnerFrames[spin()]}
+                          onOpen={openTask}
+                          onOpenUrl={props.onOpenUrl}
+                        />
+                      }
+                    >
+                      <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
+                        <Show
+                          when={openedTask()}
+                          fallback={
+                            <text fg={colour.dim} marginTop={1}>
+                              {s.tasks.length
+                                ? allDone()
+                                  ? `Every task is done. ${keyOf("toggleDone")} shows the done tasks.`
+                                  : `Pick a task. ${keyOf("nextTask")}/${keyOf("previousTask")} moves between them.`
+                                : `No tasks yet. Plan with the orchestrator. ${keyOf("nextTab")} goes back to the chat.`}
+                            </text>
+                          }
+                        >
+                          {(t) => (
+                            <>
+                              <ThreadHeader
+                                task={t()}
+                                message={m.current()}
+                                agent={
+                                  (live(t()) && !viewing()) || t().status === "done" || t().status === "dropped"
+                                    ? undefined
+                                    : props.agentFor?.(t())
+                                }
+                                width={chatWidth()}
+                                position={showPanel() ? undefined : position()}
+                                lifecycle={lifecycle()?.name}
+                                onOpenUrl={props.onOpenUrl}
+                              />
+                              <ThreadScroll
+                                model={m}
+                                taskId={t().id}
+                                live={live(t()) ? t() : undefined}
+                                agent={props.agentFor?.(t())}
+                                width={chatWidth()}
+                                visible={!viewing()}
+                                onOpenUrl={props.onOpenUrl}
+                                onPress={pressItem}
+                                onReviews={toReviews}
+                                ref={(el) => {
+                                  threadScroll = el;
+                                  el.content.on("resize", landAgain);
+                                }}
+                              />
+                              {/* The thread stays mounted under it, so it comes back where you left it. */}
+                              <Show when={s.breakdown}>
+                                <Breakdown task={t()} width={chatWidth()} />
+                              </Show>
+                              <Show when={s.walkOpen}>
+                                <WalkthroughView
+                                  steps={walkSteps()}
+                                  width={chatWidth()}
+                                  at={s.comment?.at}
+                                  ref={(el) => (walkScroll = el)}
+                                />
+                              </Show>
+                            </>
+                          )}
+                        </Show>
+                      </box>
+                      <Show when={openedTask()}>
+                        {(t) => (
+                          <Show when={!viewing()}>
+                            <Show
+                              when={!picking()}
+                              fallback={<LifecyclePicker view={lifecycle()!} width={chatWidth()} />}
+                            >
+                              <Dock
+                                task={t()}
+                                message={m.current()}
+                                events={s.threads[t().id]}
+                                width={chatWidth()}
+                                lifecycle={lifecycle()}
+                                autonomy={props.autonomy?.()}
+                                expanded={!!m.current() && s.leadOpen === m.current()!.id}
+                                folded={s.replying}
+                                pick={pickView()}
+                              />
+                            </Show>
+                          </Show>
+                        )}
+                      </Show>
+                      <Show
+                        when={!picking()}
+                        fallback={
+                          <box flexShrink={0} marginTop={1}>
+                            <Keys
+                              dim
+                              keys={[
+                                [
+                                  lifecycle()!.others.length > 1
+                                    ? "1-" + Math.min(PICKS, lifecycle()!.others.length)
+                                    : "1",
+                                  "pick",
+                                ],
+                                ["esc", "cancel"],
+                              ]}
+                            />
+                          </box>
+                        }
+                      >
+                        <AnswerKeys
+                          highlighted={!!s.highlight && !viewing()}
+                          comment={s.comment}
+                          message={m.current()}
+                          task={openedTask()}
+                          autonomy={props.autonomy?.()}
+                          width={chatWidth()}
+                          lifecycle={lifecycle()}
+                          writing={!!asked() && pickAt() === asked()!.asked.rows.length}
+                        />
+                      </Show>
                     </Show>
                   </Show>
-                )}
-              </Show>
-              <Show when={!picking()} fallback={
-                <box flexShrink={0} marginTop={1}><Keys dim keys={[[lifecycle()!.others.length > 1 ? "1-" + Math.min(PICKS, lifecycle()!.others.length) : "1", "pick"], ["esc", "cancel"]]} /></box>
-              }>
-                <AnswerKeys highlighted={!!s.highlight && !viewing()} comment={s.comment} message={m.current()} task={openedTask()} autonomy={props.autonomy?.()} width={chatWidth()} lifecycle={lifecycle()} writing={!!asked() && pickAt() === asked()!.asked.rows.length} />
-              </Show>
-            </Show>
-          </Show>
-            <ChatView ref={(el) => (chat = el)} model={m} width={linesWidth()} height={dims().height} shown={chatShown()} visible={under() === "chat"} startAt={props.place?.chat}
-              rowsUnder={rowsUnder()} asking={askingPlan()} pick={pickView()} fold={newestFold()} onTyping={() => m.setFocus("input")} />
-          </box>
-          <Show when={queued()}>
-            {(q) => (
-              <box id="queued-message" flexDirection="column" flexShrink={0} paddingLeft={2}>
-                <Show when={q().hidden}><text fg={colour.dim} wrapMode="none">{`↑ ${q().hidden} more line${q().hidden === 1 ? "" : "s"}`}</text></Show>
-                <Index each={q().lines}>{(l) => <text fg={colour.dim} wrapMode="none">{l() || " "}</text>}</Index>
+                  <ChatView
+                    ref={(el) => (chat = el)}
+                    model={m}
+                    width={linesWidth()}
+                    height={dims().height}
+                    shown={chatShown()}
+                    visible={under() === "chat"}
+                    startAt={props.place?.chat}
+                    rowsUnder={rowsUnder()}
+                    asking={askingPlan()}
+                    pick={pickView()}
+                    fold={newestFold()}
+                    onTyping={() => m.setFocus("input")}
+                  />
+                </box>
+                <Show when={queued()}>
+                  {(q) => (
+                    <box id="queued-message" flexDirection="column" flexShrink={0} paddingLeft={2}>
+                      <Show when={q().hidden}>
+                        <text
+                          fg={colour.dim}
+                          wrapMode="none"
+                        >{`↑ ${q().hidden} more line${q().hidden === 1 ? "" : "s"}`}</text>
+                      </Show>
+                      <Index each={q().lines}>
+                        {(l) => (
+                          <text fg={colour.dim} wrapMode="none">
+                            {l() || " "}
+                          </text>
+                        )}
+                      </Index>
+                    </box>
+                  )}
+                </Show>
+                <Show when={slash().length}>
+                  <box
+                    id={overlayId(s.screen === "tasks" ? "slash-task" : "slash")}
+                    flexDirection="column"
+                    flexShrink={0}
+                  >
+                    <Index each={slashShown().rows}>
+                      {(c) => (
+                        <text wrapMode="none" fg={colour.text}>
+                          <span style={{ fg: stageColour.plan }}>{c().on ? "›" : " "}</span>
+                          <span style={{ fg: c().on ? stageColour.plan : colour.dim }}>{c().name}</span>
+                          <span style={{ fg: c().on ? colour.text : colour.dim }}>{c().desc}</span>
+                        </text>
+                      )}
+                    </Index>
+                    <Show when={slashShown().more}>
+                      <text wrapMode="none" fg={colour.dim}>
+                        {clip(` … ${slashShown().more} more, type to narrow`, chatWidth())}
+                      </text>
+                    </Show>
+                  </box>
+                </Show>
+                <box
+                  height={Math.min(inputLines(), MAX_INPUT_LINES) + 1}
+                  flexDirection="column"
+                  flexShrink={0}
+                  onMouseDown={() => {
+                    if (talking()) m.setFocus("input");
+                    else void reply();
+                  }}
+                >
+                  {/* A box takes one top title, so the rule is two boxes side by side: the reply label, then the status. */}
+                  <box flexDirection="row" height={1} flexShrink={0}>
+                    <Show when={replyLabel()}>
+                      <box
+                        width={replyLabel().length + 4}
+                        flexShrink={0}
+                        border={["top"]}
+                        borderColor={ruleColour()}
+                        title={replyLabel()}
+                        titleColor={s.replying || talking() || bang() ? colour.needsYou : colour.dim}
+                      />
+                    </Show>
+                    <box
+                      flexGrow={1}
+                      border={["top"]}
+                      borderColor={ruleColour()}
+                      title={" " + (notice() ?? status()) + " "}
+                      titleAlignment="right"
+                      titleColor={armed() || bang() ? colour.needsYou : colour.dim}
+                    />
+                  </box>
+                  <textarea
+                    ref={(el: TextareaRenderable) => (input = el)}
+                    focused={m.typing()}
+                    textColor={m.typing() ? colour.text : colour.dim}
+                    focusedTextColor={colour.text}
+                    cursorColor={colour.text}
+                    placeholderColor={colour.dim}
+                    keyBindings={inputKeys}
+                    placeholder={
+                      !talking() ? "" : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"
+                    }
+                    onPaste={onPaste}
+                    onContentChange={onEdit}
+                    onCursorChange={() => setCursor(input?.cursorOffset ?? 0)}
+                    onSizeChange={measureInput}
+                    onSubmit={send}
+                  />
+                </box>
               </box>
-            )}
-          </Show>
-          <Show when={slash().length}>
-            <box id={overlayId(s.screen === "tasks" ? "slash-task" : "slash")} flexDirection="column" flexShrink={0}>
-              <Index each={slashShown().rows}>
-                {(c) => (
-                  <text wrapMode="none" fg={colour.text}>
-                    <span style={{ fg: stageColour.plan }}>{c().on ? "›" : " "}</span>
-                    <span style={{ fg: c().on ? stageColour.plan : colour.dim }}>{c().name}</span>
-                    <span style={{ fg: c().on ? colour.text : colour.dim }}>{c().desc}</span>
-                  </text>
-                )}
-              </Index>
-              <Show when={slashShown().more}>
-                <text wrapMode="none" fg={colour.dim}>{clip(` … ${slashShown().more} more, type to narrow`, chatWidth())}</text>
+
+              <Show when={showPanel()}>
+                <box
+                  width={rail()}
+                  flexDirection="column"
+                  border={["left"]}
+                  borderColor={colour.faint}
+                  paddingLeft={1}
+                  paddingRight={1}
+                >
+                  <Rail
+                    groups={groups()}
+                    tasks={s.tasks}
+                    asks={asks()}
+                    selected={railSelected()}
+                    showDone={s.showDone}
+                    onToggleDone={() => m.toggleDone()}
+                    width={rail() - 3}
+                    wide={true}
+                    spinner={spinnerFrames[spin()]}
+                    onOpen={openTask}
+                    onOpenUrl={props.onOpenUrl}
+                  />
+                </box>
               </Show>
             </box>
-          </Show>
-          <box height={Math.min(inputLines(), MAX_INPUT_LINES) + 1} flexDirection="column" flexShrink={0}
-            onMouseDown={() => { if (talking()) m.setFocus("input"); else void reply(); }}>
-            {/* A box takes one top title, so the rule is two boxes side by side: the reply label, then the status. */}
-            <box flexDirection="row" height={1} flexShrink={0}>
-              <Show when={replyLabel()}>
-                <box width={replyLabel().length + 4} flexShrink={0} border={["top"]} borderColor={ruleColour()} title={replyLabel()} titleColor={s.replying || talking() || bang() ? colour.needsYou : colour.dim} />
-              </Show>
-              <box flexGrow={1} border={["top"]} borderColor={ruleColour()} title={" " + (notice() ?? status()) + " "} titleAlignment="right" titleColor={armed() || bang() ? colour.needsYou : colour.dim} />
-            </box>
-            <textarea
-              ref={(el: TextareaRenderable) => (input = el)}
-              focused={m.typing()}
-              textColor={m.typing() ? colour.text : colour.dim}
-              focusedTextColor={colour.text}
-              cursorColor={colour.text}
-              placeholderColor={colour.dim}
-              keyBindings={inputKeys}
-              placeholder={!talking()
-                ? ""
-                : s.planning ? "Tell the orchestrator what to build" : "Message the orchestrator"}
-              onPaste={onPaste}
-              onContentChange={onEdit}
-              onCursorChange={() => setCursor(input?.cursorOffset ?? 0)}
-              onSizeChange={measureInput}
-              onSubmit={send}
-            />
+
+            <Show when={s.modelPicker}>
+              {(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}
+            </Show>
+            <Show when={s.resumePicker}>
+              {(p) => <ResumePicker picker={p()} width={dims().width} height={dims().height} />}
+            </Show>
+            <Show when={code()}>
+              <CodeView
+                rows={codeRowsShown()}
+                heading={codeHeading()}
+                width={dims().width}
+                height={dims().height}
+                scroll={codeScroll()}
+              />
+            </Show>
+            <Show when={help()}>
+              <Help
+                scroll={helpScroll()}
+                groups={helpGroups()}
+                width={dims().width}
+                height={dims().height}
+                id={
+                  s.screen === "orbit"
+                    ? "keys-orbit"
+                    : s.screen === "tasks"
+                      ? "keys-tasks"
+                      : showPanel()
+                        ? "keys-chat-rail"
+                        : "keys-chat"
+                }
+              />
+            </Show>
           </box>
         </box>
-
-        <Show when={showPanel()}>
-          <box width={rail()} flexDirection="column" border={["left"]} borderColor={colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} onToggleDone={() => m.toggleDone()} width={rail() - 3} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
-          </box>
-        </Show>
-      </box>
-
-      <Show when={s.modelPicker}>{(p) => <Picker picker={p()} width={dims().width} height={dims().height} />}</Show>
-      <Show when={s.resumePicker}>{(p) => <ResumePicker picker={p()} width={dims().width} height={dims().height} />}</Show>
-      <Show when={code()}><CodeView rows={codeRowsShown()} heading={codeHeading()} width={dims().width} height={dims().height} scroll={codeScroll()} /></Show>
-      <Show when={help()}><Help scroll={helpScroll()} groups={helpGroups()} width={dims().width} height={dims().height} id={s.screen === "orbit" ? "keys-orbit" : s.screen === "tasks" ? "keys-tasks" : showPanel() ? "keys-chat-rail" : "keys-chat"} /></Show>
-      </box>
-    </box>
-    </OpenUrl.Provider>
+      </OpenUrl.Provider>
     </MarkdownStyles>
   );
 }

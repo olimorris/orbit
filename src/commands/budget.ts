@@ -9,6 +9,9 @@ export async function budgetReset(repo: string): Promise<string> {
   const before = Math.max(0, total - store.baseline());
   store.saveBaseline(total);
   // A config that doesn't parse mustn't stop a reset. The line just leaves the budget out.
-  const run = await loadSettings(repo).then((s) => s.budget.totalTokens, () => undefined);
+  const run = await loadSettings(repo).then(
+    (s) => s.budget.totalTokens,
+    () => undefined,
+  );
   return `Run budget reset: counted ${short(before)} -> 0${run === undefined ? "" : ` (budget.totalTokens ${short(run)})`}.`;
 }

@@ -7,7 +7,17 @@ import { type StartAgent } from "../src/tasks/engine.ts";
 import { type Task } from "../src/tasks/store.ts";
 import * as git from "../src/tasks/git.ts";
 import type { Forge } from "../src/merge/forge.ts";
-import { setUpEngine, until, offline, counted, tempRepo, fakeAgents, harness, ownFile, done } from "./fixtures/engine.ts";
+import {
+  setUpEngine,
+  until,
+  offline,
+  counted,
+  tempRepo,
+  fakeAgents,
+  harness,
+  ownFile,
+  done,
+} from "./fixtures/engine.ts";
 import { tempDir } from "./temp.ts";
 
 const originCheck = setUpEngine();
@@ -23,7 +33,10 @@ test("a repo without a GitHub origin refuses the task, in the chat too", async (
   await originCheck.real(async () => {
     const repo = await tempRepo();
     const h = harness(repo, fakeAgents({ write: [] }));
-    for (const [setUp, wording] of [["true", "no remote named origin"], ["git remote add origin https://gitlab.com/o/r.git", "isn't on GitHub"]] as const) {
+    for (const [setUp, wording] of [
+      ["true", "no remote named origin"],
+      ["git remote add origin https://gitlab.com/o/r.git", "isn't on GitHub"],
+    ] as const) {
       await $`sh -c ${setUp}`.cwd(repo).quiet();
       const found = (await git.originProblem(repo))!;
       const message = `${found.problem} ${found.fix}`;
@@ -90,7 +103,8 @@ test("a task starts from main, not the branch of an after task whose PR merged",
   await h.engine.createTask({ title: "c", brief: "c", owned: ["src/T3.ts"], after: ["T1"] });
   await h.engine.decide(await h.specCard("T3"), "approve");
   await until(() => done(h, "T3"));
-  const has = async (id: string, file: string) => (await $`git cat-file -e ${h.tasks.get(id)!.branch}:${file}`.cwd(repo).quiet().nothrow()).exitCode === 0;
+  const has = async (id: string, file: string) =>
+    (await $`git cat-file -e ${h.tasks.get(id)!.branch}:${file}`.cwd(repo).quiet().nothrow()).exitCode === 0;
   expect(await has("T3", "src/T1.ts")).toBe(false);
 
   // With a mix, only the unmerged after task's branch is used.
@@ -115,7 +129,9 @@ test("a task whose dependency is dropped comes to you", async () => {
 test("create_task refuses a dependency that doesn't exist", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  await expect(h.engine.createTask({ title: "b", brief: "b", owned: ["src"], after: ["T9"] })).rejects.toThrow("There's no task T9");
+  await expect(h.engine.createTask({ title: "b", brief: "b", owned: ["src"], after: ["T9"] })).rejects.toThrow(
+    "There's no task T9",
+  );
 });
 
 test("send_back gives a blocked task to its worker again with the note", async () => {
@@ -125,7 +141,17 @@ test("send_back gives a blocked task to its worker again with the note", async (
   let fail = true;
   const agents: StartAgent = async (o) => {
     const s = await base(o);
-    return { ...s, async prompt(text: string) { prompts.push(text); if (fail && !o.instructions?.includes("reviewer") && !o.instructions?.includes("spec agent")) { fail = false; throw new Error("boom"); } return s.prompt(text); } };
+    return {
+      ...s,
+      async prompt(text: string) {
+        prompts.push(text);
+        if (fail && !o.instructions?.includes("reviewer") && !o.instructions?.includes("spec agent")) {
+          fail = false;
+          throw new Error("boom");
+        }
+        return s.prompt(text);
+      },
+    };
   };
   const h = harness(repo, agents);
   await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
@@ -139,7 +165,8 @@ test("send_back gives a blocked task to its worker again with the note", async (
 
 test("drop_task stops a task for good, even mid-build", async () => {
   const repo = await tempRepo();
-  const ended = { n: 0 }, started = { n: 0 };
+  const ended = { n: 0 },
+    started = { n: 0 };
   const h = harness(repo, counted(fakeAgents({ write: ownFile, slow: 200 }), ended, started));
   await h.engine.createTask({ title: "a", brief: "a", owned: ["src/T1.ts"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
@@ -161,7 +188,9 @@ test("a dropped task's item moves to Done in the roadmap file", async () => {
   await Bun.write(join(repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Plan\n\n- **T1 - a.** Do a.\n  - more\n- Other\n");
   await h.engine.dropTask("T1", "Not needed");
   const text = await Bun.file(join(repo, "docs/ROADMAP.md")).text();
-  expect(text).toBe("# Roadmap\n\n## Plan\n\n- Other\n\n## Done\n\n- **T1 - a.** Dropped: The orchestrator dropped it: Not needed.\n");
+  expect(text).toBe(
+    "# Roadmap\n\n## Plan\n\n- Other\n\n## Done\n\n- **T1 - a.** Dropped: The orchestrator dropped it: Not needed.\n",
+  );
 });
 
 test("a halt stops a task without a card, and lifting it carries the task on", async () => {
@@ -187,24 +216,41 @@ test("lifting a halt never saves a task it stopped as blocked with no halt, so t
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   const stages = ["spec", "build", "review", "merge"] as const;
-  for (const [i, stage] of stages.entries()) await h.store.save({ id: `T${i + 1}`, title: "a", stage, status: "blocked", halted: true, owned: [`src/${i}`] });
+  for (const [i, stage] of stages.entries())
+    await h.store.save({ id: `T${i + 1}`, title: "a", stage, status: "blocked", halted: true, owned: [`src/${i}`] });
   // Only how lifted() saves them is under test, so none of them goes on to work.
   h.engine["build"] = async () => {};
   h.engine["draftSpec"] = async () => {};
   h.engine["mergeStage"].run = async () => {};
   const saves: Task[] = [];
   const save = h.store.save.bind(h.store);
-  h.store.save = async (t) => { saves.push({ ...t }); await save(t); };
+  h.store.save = async (t) => {
+    saves.push({ ...t });
+    await save(t);
+  };
   await h.engine.lifted();
   expect(saves.filter((t) => t.status === "blocked" && !t.halted)).toEqual([]);
-  expect((await h.store.list()).map((t) => [t.status, t.halted])).toEqual([["working", undefined], ["queued", undefined], ["queued", undefined], ["working", undefined]]);
+  expect((await h.store.list()).map((t) => [t.status, t.halted])).toEqual([
+    ["working", undefined],
+    ["queued", undefined],
+    ["queued", undefined],
+    ["working", undefined],
+  ]);
 });
 
 test("a task a halt stopped carries on at start when the halt was lifted while Orbit was closed", async () => {
   const repo = await tempRepo();
   const prompts: string[] = [];
   const h = harness(repo, fakeAgents({ write: (p) => (prompts.push(p), []) }));
-  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by orbit halt." });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "build",
+    status: "blocked",
+    halted: true,
+    owned: ["src"],
+    note: "Stopped by orbit halt.",
+  });
   await h.engine.resume();
   expect(h.cards).toEqual([]);
   await until(() => prompts.length > 0);
@@ -215,7 +261,15 @@ test("a halted task's open question shows after a restart, and closes when the h
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   halt(repo);
-  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", halted: true, owned: ["src"], note: "Stopped by orbit halt." });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "build",
+    status: "blocked",
+    halted: true,
+    owned: ["src"],
+    note: "Stopped by orbit halt.",
+  });
   await h.engine.askUser("T1", "Q?", ["x", "y"]);
   h.cards.length = 0;
   await h.engine.resume();
@@ -238,7 +292,9 @@ test("recreate_task drops the task, copies it, and moves a queued dependent to t
   expect(r.waiting).toEqual(["T2"]);
   expect((await h.store.load("T1"))?.status).toBe("dropped");
   expect(await h.store.load("T3")).toMatchObject({ title: "a", owned: ["src/T1.ts"] });
-  expect(await h.store.read("T3", "brief.md")).toBe(`Do a.\n\nRecreated from T1, because wrong approach. Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.\n`);
+  expect(await h.store.read("T3", "brief.md")).toBe(
+    `Do a.\n\nRecreated from T1, because wrong approach. Its branch is ${old.branch}. Ask the worker to read it with git if it helps, for example \`git diff <base>...${old.branch}\`.\n`,
+  );
   // The old task's flow and the queue have settled.
   await h.engine.reload.idle("flow");
   const dep = (await h.store.load("T2"))!;

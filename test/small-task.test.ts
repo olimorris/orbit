@@ -14,9 +14,16 @@ import { initRepo } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
-const until = async (f: () => boolean, ms = 15_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(20); expect(f()).toBe(true); };
+const until = async (f: () => boolean, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(20);
+  expect(f()).toBe(true);
+};
 const servers: { stop(): void }[] = [];
-afterAll(() => { stopLog(); for (const s of servers) s.stop(); });
+afterAll(() => {
+  stopLog();
+  for (const s of servers) s.stop();
+});
 
 const logs = new Map<string, string>();
 
@@ -26,7 +33,9 @@ async function setup(w: Partial<Workflow["spec"]> = {}) {
   logs.set(repo, join(tempDir("orbit-log-"), "log.jsonl"));
   initLog(repo, {}, logs.get(repo));
   const store = new TaskStore(repo);
-  const thread: string[] = [], cards: Card[] = [], reports: string[] = [];
+  const thread: string[] = [],
+    cards: Card[] = [],
+    reports: string[] = [];
   let specSessions = 0;
   const agents: StartAgent = async (o) => ({
     async prompt() {
@@ -36,20 +45,36 @@ async function setup(w: Partial<Workflow["spec"]> = {}) {
       } else await new Promise(() => {});
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   const listener = {
-    task: () => {}, thread: (id: string, text: string) => thread.push(text), card: (c: Card) => cards.push(c), feed: () => {}, notice: () => {},
+    task: () => {},
+    thread: (id: string, text: string) => thread.push(text),
+    card: (c: Card) => cards.push(c),
+    feed: () => {},
+    notice: () => {},
     report: (_id: string, e: { kind: string }) => reports.push(e.kind),
   };
   const workflow = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, ...w } });
-  const engine = new Engine(repo, workflow, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  const engine = new Engine(repo, workflow, store, agents, listener, {
+    worker: "",
+    reviewer: "",
+    spec: "You are a spec agent",
+  });
   servers.push(serveMcp(engine, store));
   return { repo, store, engine, thread, cards, reports, sessions: () => specSessions };
 }
 
 /** Whether the task's log has the event, once the log's buffer is written. */
-const logged = async (repo: string, event: string) => { await Bun.sleep(150); return (await Bun.file(logs.get(repo)!).text().catch(() => "")).includes(`"${event}"`); };
+const logged = async (repo: string, event: string) => {
+  await Bun.sleep(150);
+  return (
+    await Bun.file(logs.get(repo)!)
+      .text()
+      .catch(() => "")
+  ).includes(`"${event}"`);
+};
 
 test("a small task whose brief passes: no spec session, spec.md is the brief, the user gets its card", async () => {
   const h = await setup();
@@ -94,10 +119,18 @@ test("a brief that fails the spec stage's checks falls back too", async () => {
   await until(() => h.sessions() >= 1);
 });
 
-for (const [name, w, small] of [["smallTasks: false ignores small", { smallTasks: false }, true], ["a task not marked small runs the spec agent", {}, false]] as const) {
+for (const [name, w, small] of [
+  ["smallTasks: false ignores small", { smallTasks: false }, true],
+  ["a task not marked small runs the spec agent", {}, false],
+] as const) {
   test(name, async () => {
     const h = await setup(w);
-    await h.engine.createTask({ title: "Tiny", brief: specMarkdown(["src/b.ts"], "FROM BRIEF"), owned: ["src"], small });
+    await h.engine.createTask({
+      title: "Tiny",
+      brief: specMarkdown(["src/b.ts"], "FROM BRIEF"),
+      owned: ["src"],
+      small,
+    });
     await until(() => h.cards.length === 1);
     expect(h.sessions()).toBe(1);
     expect(await h.store.read("T1", "spec.md")).toContain("DRAFTED");
@@ -112,19 +145,24 @@ test("useBriefForSmallTasks: read from stages.spec, and a non-boolean is a confi
   expect((await loadWorkflow(repo, home)).spec.smallTasks).toBe(false);
   expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
   await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    useBriefForSmallTasks: sometimes\n");
-  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec".*useBriefForSmallTasks must be true or false/);
+  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(
+    /stage "spec".*useBriefForSmallTasks must be true or false/,
+  );
 });
 
 test("a written lifecycle's spec stage takes useBriefForSmallTasks, and rejects a non-boolean", async () => {
   const repo = tempDir();
   const home = tempDir("orbit-home-");
   await $`mkdir -p ${repo}/.orbit`;
-  const yaml = (v: string) => `lifecycle:\n  - kind: spec\n    useBriefForSmallTasks: ${v}\n  - kind: build\n  - kind: review\n  - kind: merge\n`;
+  const yaml = (v: string) =>
+    `lifecycle:\n  - kind: spec\n    useBriefForSmallTasks: ${v}\n  - kind: build\n  - kind: review\n  - kind: merge\n`;
   await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml("false"));
   expect((await checkConfig(repo, home)).lifecycle).toEqual([]);
   expect((await loadWorkflow(repo, home)).spec.smallTasks).toBe(false);
   await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml("'no'"));
-  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(/stage "spec": useBriefForSmallTasks must be true or false/);
+  expect((await checkConfig(repo, home)).lifecycle.map((p) => p.message).join("\n")).toMatch(
+    /stage "spec": useBriefForSmallTasks must be true or false/,
+  );
 });
 
 /** A small task switched to another lifecycle while its brief's checks are held. The new spec agent's card is up. Writing `gate` lets the checks end. */
@@ -136,26 +174,45 @@ async function switched() {
   const rest = defaultWorkflow.lifecycle.slice(1);
   const feature = [stage({ checks: [`while [ ! -f ${gate} ]; do sleep 0.05; done`], advance: "approve" }), ...rest];
   const bugfix = [stage({ smallTasks: false, advance: "approve" }), ...rest];
-  const workflow: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles: { feature: { when: "New.", stages: feature }, bugfix: { when: "Fix.", stages: bugfix } } };
+  const workflow: Workflow = {
+    ...defaultWorkflow,
+    lifecycle: feature,
+    defaultLifecycle: "feature",
+    lifecycles: { feature: { when: "New.", stages: feature }, bugfix: { when: "Fix.", stages: bugfix } },
+  };
   logs.set(repo, join(tempDir("orbit-log-"), "log.jsonl"));
   initLog(repo, {}, logs.get(repo));
   const store = new TaskStore(repo);
-  const thread: string[] = [], cards: Card[] = [], prompts: string[] = [];
+  const thread: string[] = [],
+    cards: Card[] = [],
+    prompts: string[] = [];
   const agents: StartAgent = async (o) => ({
     async prompt(text: string) {
       prompts.push(text);
       await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "DRAFTED") });
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
-  const listener = { task: () => {}, thread: (_id: string, text: string) => thread.push(text), card: (c: Card) => cards.push(c), feed: () => {}, notice: () => {}, report: () => {} };
-  const engine = new Engine(repo, workflow, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  const listener = {
+    task: () => {},
+    thread: (_id: string, text: string) => thread.push(text),
+    card: (c: Card) => cards.push(c),
+    feed: () => {},
+    notice: () => {},
+    report: () => {},
+  };
+  const engine = new Engine(repo, workflow, store, agents, listener, {
+    worker: "",
+    reviewer: "",
+    spec: "You are a spec agent",
+  });
   servers.push(serveMcp(engine, store));
   const brief = specMarkdown(["src/b.ts"], "FROM BRIEF");
   await engine.createTask({ title: "Tiny", brief, owned: ["src"], small: true });
   // The brief is on disk and its check is held.
-  await until(() => !!(Bun.file(join(repo, ".orbit/state/tasks/T1/spec.md")).size));
+  await until(() => !!Bun.file(join(repo, ".orbit/state/tasks/T1/spec.md")).size);
   await engine.switchLifecycle("T1", "bugfix");
   // The new spec agent drafts while the old checks are still held.
   await until(() => prompts.length === 1 && cards.length === 1);

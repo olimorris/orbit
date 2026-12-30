@@ -71,7 +71,9 @@ export type SandboxNeeds = {
    * first, when the agent may write only the files in it.
    */
   writes?(session: {
-    cwd: string; /** The session it resumes. */ resume?: string; /** It's a worker's. */ build?: boolean;
+    cwd: string /** The session it resumes. */;
+    resume?: string /** It's a worker's. */;
+    build?: boolean;
     /** It's the orchestrator's: it may write all of its own session's folder, and nothing of a session that was there before. */
     orchestrator?: boolean;
     /** The folders the user opened, by their real paths. One can hold where sessions are saved, so the others' have to be shut again. */

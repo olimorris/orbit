@@ -9,11 +9,13 @@ const graphemes = new Intl.Segmenter();
 export const clip = (s: string, n: number) => {
   if (n <= 0) return "";
   if (Bun.stringWidth(s) <= n) return s;
-  let out = "", w = 0;
+  let out = "",
+    w = 0;
   for (const { segment: ch } of graphemes.segment(s)) {
     const cw = Bun.stringWidth(ch);
     if (w + cw > n - 1) break;
-    out += ch; w += cw;
+    out += ch;
+    w += cw;
   }
   return out + "…";
 };
@@ -46,7 +48,8 @@ export function shellTarget(command: string): { text: string; more: number } {
 
 /** How a call went: done, failed or running. */
 export type ToolState = "ok" | "fail" | "run";
-export const toolState = (status?: string): ToolState => (status === "completed" ? "ok" : status === "failed" ? "fail" : "run");
+export const toolState = (status?: string): ToolState =>
+  status === "completed" ? "ok" : status === "failed" ? "fail" : "run";
 
 /**
  * A path cut in the middle to fit n columns: as many of its leading folders as fit, then `…`, then the file. At the
@@ -102,11 +105,24 @@ export function textCut(s: string, n: number): string {
   if (Bun.stringWidth(s) <= n) return s;
   if (n <= 1) return n === 1 ? "…" : "";
   const seg = [...graphemes.segment(s)].map((x) => x.segment);
-  const tail = Math.ceil((n - 1) / 2), head = n - 1 - tail;
-  let left = "", w = 0;
-  for (const g of seg) { const gw = Bun.stringWidth(g); if (w + gw > head) break; left += g; w += gw; }
-  let right = "", rw = 0;
-  for (let i = seg.length - 1; i >= 0; i--) { const gw = Bun.stringWidth(seg[i]!); if (rw + gw > tail) break; right = seg[i] + right; rw += gw; }
+  const tail = Math.ceil((n - 1) / 2),
+    head = n - 1 - tail;
+  let left = "",
+    w = 0;
+  for (const g of seg) {
+    const gw = Bun.stringWidth(g);
+    if (w + gw > head) break;
+    left += g;
+    w += gw;
+  }
+  let right = "",
+    rw = 0;
+  for (let i = seg.length - 1; i >= 0; i--) {
+    const gw = Bun.stringWidth(seg[i]!);
+    if (rw + gw > tail) break;
+    right = seg[i] + right;
+    rw += gw;
+  }
   return left + "…" + right;
 }
 
@@ -122,11 +138,21 @@ export function fitText(text: string, n: number): string {
   for (;;) {
     const excess = Bun.stringWidth(words.join("")) - n;
     if (excess <= 0) return words.join("");
-    let at = -1, most = 0;
-    words.forEach((w, i) => { const x = Bun.stringWidth(w); if (!spent.has(i) && isPath(w) && x > most) { most = x; at = i; } });
+    let at = -1,
+      most = 0;
+    words.forEach((w, i) => {
+      const x = Bun.stringWidth(w);
+      if (!spent.has(i) && isPath(w) && x > most) {
+        most = x;
+        at = i;
+      }
+    });
     if (at < 0) break;
     const cut = pathCut(words[at]!, Math.max(1, most - excess));
-    if (!cut.includes("/…/") || Bun.stringWidth(cut) >= most) { spent.add(at); continue; }
+    if (!cut.includes("/…/") || Bun.stringWidth(cut) >= most) {
+      spent.add(at);
+      continue;
+    }
     words[at] = cut;
     spent.add(at);
   }
@@ -140,7 +166,11 @@ export function toolLine(item: ToolRef, width: number, opts: ToolOpts = {}): Too
   const time = item.at === undefined ? "" : clock(item.at) + " ";
   const state = toolState(item.status);
   // A running call's spinner is padded to the done and dropped icons, so rows line up.
-  return { time, state, text: fitText(toolText(item.title, opts), width - time.length - widest("done", "dropped") - 1) };
+  return {
+    time,
+    state,
+    text: fitText(toolText(item.title, opts), width - time.length - widest("done", "dropped") - 1),
+  };
 }
 
 /** The most columns a helper's step takes. */
@@ -172,9 +202,15 @@ export function foldSpans(tools: ToolRef[], width: number, opts: ToolOpts & { sp
   const shown = running ?? tools[tools.length - 1];
   if (!shown) return [hint];
   const state = toolState(shown.status);
-  const mark: Span = state === "ok" ? { text: icons.done, tone: "ok" } : state === "fail" ? { text: icons.dropped, tone: "fail" } : { text: opts.spin ?? "⠋" };
+  const mark: Span =
+    state === "ok"
+      ? { text: icons.done, tone: "ok" }
+      : state === "fail"
+        ? { text: icons.dropped, tone: "fail" }
+        : { text: opts.spin ?? "⠋" };
   const markWidth = iconWidth(mark.text);
-  const body = state === "ok" ? `${tools.length} tool call${tools.length === 1 ? "" : "s"}` : toolText(shown.title, opts);
+  const body =
+    state === "ok" ? `${tools.length} tool call${tools.length === 1 ? "" : "s"}` : toolText(shown.title, opts);
   const hintWidth = Bun.stringWidth(hint.text);
   if (width < hintWidth) return [{ text: clip(`${mark.text} ${body}${hint.text}`, width) }];
   // Too narrow for the text: the hint stays whole, and the text goes before the mark does.
@@ -218,10 +254,14 @@ export function markLinks(text: string): string {
   const drawn = icons.link + " ";
   const mark = drawn.replace(BLOCK_MARK, "\\");
   const link = new RegExp(`(?<!!|${escape(mark)})\\[(?!${escape(mark)}|${escape(drawn)})(?=[^\\]\\n]+\\]\\()`, "g");
-  return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(link, () => mark + "["))).join("");
+  return text
+    .split(/(`+[^`]*?`+)/)
+    .map((part, i) => (i % 2 ? part : part.replace(link, () => mark + "[")))
+    .join("");
 }
 
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?![\w-])(?:[/?#](?:[^\s)\]>"']*[^\s)\]>"'.,:;!])?)?/g;
+const PR_URL =
+  /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?![\w-])(?:[/?#](?:[^\s)\]>"']*[^\s)\]>"'.,:;!])?)?/g;
 
 /** What comes before a PR's number as shown: the link icon and a no-break space, so they never wrap apart. */
 const prMark = () => icons.link + "\u00a0";
@@ -229,7 +269,10 @@ const prMark = () => icons.link + "\u00a0";
 /** A line with each GitHub PR URL drawn as the link icon and "#N", and the URLs in the order they appear. */
 export function prLinks(text: string): { text: string; urls: string[] } {
   const urls: string[] = [];
-  const out = text.replace(PR_URL, (url, n) => { urls.push(url); return prMark() + "#" + n; });
+  const out = text.replace(PR_URL, (url, n) => {
+    urls.push(url);
+    return prMark() + "#" + n;
+  });
   return { text: out, urls };
 }
 
@@ -239,7 +282,9 @@ export type Part = { text: string; url?: string };
 /** Splits a line prLinks drew into plain pieces and numbers, each number with its URL. It may since have been cut at the end. */
 export function prParts(shown: string, urls: string[]): Part[] {
   // The odd pieces are the numbers. One cut off with … keeps what's left of it.
-  return shown.split(new RegExp(`(?<=${escape(prMark())})(#\\d*)`)).map((text, i) => (i % 2 ? { text, url: urls[(i - 1) / 2] } : { text }));
+  return shown
+    .split(new RegExp(`(?<=${escape(prMark())})(#\\d*)`))
+    .map((text, i) => (i % 2 ? { text, url: urls[(i - 1) / 2] } : { text }));
 }
 
 /** A task ID in a sentence. One inside a branch name, a path or a file's name isn't a mention. */
@@ -250,13 +295,21 @@ const MENTION = /(?<![\w/.-])T\d+(?![\w/-]|\.\w)/g;
  * and loses that PR's URL from its end. A line naming several tasks keeps bare IDs. Any other PR URL is drawn as prLinks does.
  */
 export function namedLine(text: string, tasks: { id: string; pr?: string }[]): Part[] {
-  const linked = (s: string) => { const l = prLinks(s); return prParts(l.text, l.urls); };
+  const linked = (s: string) => {
+    const l = prLinks(s);
+    return prParts(l.text, l.urls);
+  };
   const mentions = [...text.matchAll(MENTION)];
   const first = mentions[0];
   const task = first && mentions.every((x) => x[0] === first[0]) ? tasks.find((t) => t.id === first[0]) : undefined;
   const name = task ? nameParts(task) : [];
   if (!first || !task?.pr || name.length === 1) return linked(text);
-  const body = text.trimEnd().endsWith(task.pr) ? text.trimEnd().slice(0, -task.pr.length).replace(/(:| -)?\s*$/, "") : text;
+  const body = text.trimEnd().endsWith(task.pr)
+    ? text
+        .trimEnd()
+        .slice(0, -task.pr.length)
+        .replace(/(:| -)?\s*$/, "")
+    : text;
   return [...linked(body.slice(0, first.index)), ...name, ...linked(body.slice(first.index + task.id.length))];
 }
 
@@ -285,7 +338,10 @@ export const COLLAPSE_AFTER = 20;
 export function diffKinds(lines: string[]): ReturnType<typeof diffKind>[] {
   let hunk = false;
   return lines.map((l) => {
-    if (l.startsWith("@@")) { hunk = true; return "head"; }
+    if (l.startsWith("@@")) {
+      hunk = true;
+      return "head";
+    }
     if (l.startsWith("diff ")) hunk = false;
     if (!hunk) return diffKind(l);
     return l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "ctx";
@@ -308,9 +364,20 @@ export function collapsedBlocks(text: string): CollapsedBlock[] {
   const out: CollapsedBlock[] = [];
   let title: string | undefined;
   for (const b of mdBlocks(text)) {
-    if (b.kind === "prose") { title = b.text.split("\n").findLast((l) => l.trim())?.trim(); continue; }
+    if (b.kind === "prose") {
+      title = b.text
+        .split("\n")
+        .findLast((l) => l.trim())
+        ?.trim();
+      continue;
+    }
     // write_files puts a path in backticks, which the chat doesn't show.
-    if (collapsedSummary(b.lines, b.lang)) out.push({ title: title?.replace(/^(\d+\. )`([^`]*)`/, "$1$2") ?? `Block ${out.length + 1}`, lines: trimmedCode(b.lines), lang: b.lang });
+    if (collapsedSummary(b.lines, b.lang))
+      out.push({
+        title: title?.replace(/^(\d+\. )`([^`]*)`/, "$1$2") ?? `Block ${out.length + 1}`,
+        lines: trimmedCode(b.lines),
+        lang: b.lang,
+      });
     title = undefined;
   }
   return out;
@@ -321,7 +388,9 @@ export type ViewRow = { text: string; kind: "title" | "add" | "del" | "code" };
 /** Collapsed blocks as the code view draws them: each under its title, long lines wrapped to `width`. */
 export function blockRows(blocks: CollapsedBlock[], width: number): ViewRow[] {
   const wrap = (line: string, kind: ViewRow["kind"]): ViewRow[] =>
-    Bun.wrapAnsi(drawnCode(line), Math.max(1, width), { hard: true, trim: false }).split("\n").map((text) => ({ text: text || " ", kind }));
+    Bun.wrapAnsi(drawnCode(line), Math.max(1, width), { hard: true, trim: false })
+      .split("\n")
+      .map((text) => ({ text: text || " ", kind }));
   return blocks.flatMap((b, i) => {
     const kinds = b.lang === "diff" ? diffKinds(b.lines) : [];
     return [
@@ -346,12 +415,18 @@ export function tightLists(lines: string[]): string[] {
     if (l.trim()) return true;
     const before = lines.slice(0, i).findLast((x) => x.trim());
     const after = lines.slice(i + 1).find((x) => x.trim());
-    return !(before !== undefined && after !== undefined && LIST_ITEM.test(after) && (LIST_ITEM.test(before) || /^\s+\S/.test(before)));
+    return !(
+      before !== undefined &&
+      after !== undefined &&
+      LIST_ITEM.test(after) &&
+      (LIST_ITEM.test(before) || /^\s+\S/.test(before))
+    );
   });
 }
 
 /** A run of text or a fenced block. `raw` is the block with its fences, and `open` says it was never closed. */
-type Piece = { kind: "prose"; lines: string[] } | { kind: "code"; lines: string[]; lang?: string; raw: string[]; open: boolean };
+type Piece =
+  { kind: "prose"; lines: string[] } | { kind: "code"; lines: string[]; lang?: string; raw: string[]; open: boolean };
 
 /** The line that opens a fence, with its marks and its language. */
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
@@ -366,7 +441,10 @@ function pieces(text: string, fence: RegExp): Piece[] {
   for (const line of text.split("\n")) {
     if (code) {
       code.raw.push(line);
-      if (close.test(line)) { code.open = false; code = undefined; } else code.lines.push(line);
+      if (close.test(line)) {
+        code.open = false;
+        code = undefined;
+      } else code.lines.push(line);
       continue;
     }
     const open = fence.exec(line);
@@ -377,12 +455,17 @@ function pieces(text: string, fence: RegExp): Piece[] {
       continue;
     }
     const last = out.at(-1);
-    if (last?.kind === "prose") last.lines.push(line); else out.push({ kind: "prose", lines: [line] });
+    if (last?.kind === "prose") last.lines.push(line);
+    else out.push({ kind: "prose", lines: [line] });
   }
   return out;
 }
 
-const codeBlock = (p: Extract<Piece, { kind: "code" }>): MdBlock => ({ kind: "code", lines: p.lines, ...(p.lang ? { lang: p.lang } : {}) });
+const codeBlock = (p: Extract<Piece, { kind: "code" }>): MdBlock => ({
+  kind: "code",
+  lines: p.lines,
+  ...(p.lang ? { lang: p.lang } : {}),
+});
 const blank = (line: string) => !line.trim();
 
 /** Markdown's prose and fenced code blocks. `open` says the last block's fence hasn't closed, so it may still grow. */
@@ -390,7 +473,13 @@ export function mdParts(text: string): { blocks: MdBlock[]; open: boolean } {
   const all = pieces(text, FENCE);
   const last = all.at(-1);
   return {
-    blocks: all.flatMap((p): MdBlock[] => (p.kind === "code" ? [codeBlock(p)] : p.lines.every(blank) ? [] : [{ kind: "prose", text: tightLists(p.lines).join("\n") }])),
+    blocks: all.flatMap((p): MdBlock[] =>
+      p.kind === "code"
+        ? [codeBlock(p)]
+        : p.lines.every(blank)
+          ? []
+          : [{ kind: "prose", text: tightLists(p.lines).join("\n") }],
+    ),
     open: last?.kind === "code" && last.open,
   };
 }
@@ -407,7 +496,8 @@ export function typedBlocks(text: string): MdBlock[] {
   let prose: string[] = [];
   /** Adds the text so far. What's before it is always a block, and so is what's after it unless it's the message's end. */
   const flush = (end: boolean) => {
-    let from = 0, to = prose.length;
+    let from = 0,
+      to = prose.length;
     if (out.length) while (from < to && blank(prose[from]!)) from++;
     if (!end) while (to > from && blank(prose[to - 1]!)) to--;
     if (to > from) out.push({ kind: "prose", text: prose.slice(from, to).join("\n") });
@@ -416,7 +506,10 @@ export function typedBlocks(text: string): MdBlock[] {
   for (const p of pieces(text, TYPED_FENCE)) {
     if (p.kind === "prose") prose.push(...p.lines);
     else if (p.lines.every(blank)) prose.push(...p.raw);
-    else { flush(false); out.push(codeBlock(p)); }
+    else {
+      flush(false);
+      out.push(codeBlock(p));
+    }
   }
   flush(true);
   return out;

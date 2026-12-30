@@ -24,9 +24,24 @@ const home = tempDir("orbit-home-");
 spyOn(runtime, "startRuntime").mockImplementation((o) => startRuntime({ home, ...o }));
 
 // A spec agent that drafts "SPEC", a spec agent that never finishes, and an orchestrator that echoes.
-const drafts: StartAgent = async (o) => ({ async prompt() { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+const drafts: StartAgent = async (o) => ({
+  async prompt() {
+    await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") });
+    o.onEvent({ kind: "done", stopReason: "end_turn" });
+  },
+  async cancel() {},
+  close() {},
+});
 const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} });
-const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEvent({ kind: "text", text: "echo:" + text }); o.onEvent({ kind: "usage", used: 1000, size: 200000 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+const echoes: StartAgent = async (o) => ({
+  async prompt(text: string) {
+    o.onEvent({ kind: "text", text: "echo:" + text });
+    o.onEvent({ kind: "usage", used: 1000, size: 200000 });
+    o.onEvent({ kind: "done", stopReason: "end_turn" });
+  },
+  async cancel() {},
+  close() {},
+});
 
 async function tempRepo() {
   const dir = tempDir();
@@ -37,17 +52,24 @@ async function tempRepo() {
 // Each test starts a serve and a git repo, which can be slow on a busy machine. The waits below are on conditions.
 
 /** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
-const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+const until = async (f: () => boolean, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
 
 const running: { stop(): Promise<void> }[] = [];
-afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
+afterEach(async () => {
+  for (const s of running.splice(0)) await s.stop();
+});
 async function start(start: StartAgent = drafts) {
   const dir = await tempRepo();
   const s = await serve(dir, { agents: { start, orchestrator: echoes } });
   running.push(s);
   return { dir, s };
 }
-const task = (s: Awaited<ReturnType<typeof start>>["s"]) => s.runtime.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src/a.ts"] });
+const task = (s: Awaited<ReturnType<typeof start>>["s"]) =>
+  s.runtime.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src/a.ts"] });
 const idOf = (out: string) => out.match(/T1-spec-\w+/)![0];
 
 test("status, wait, decide and stop work over the socket", async () => {
@@ -67,7 +89,12 @@ test("status, wait, decide and stop work over the socket", async () => {
 
   const json = JSON.parse((await remote(dir, "status", ["--json"])).out);
   expect(json.needsYou).toBe(true);
-  expect(json.waiting[0]).toMatchObject({ task: "T1", kind: "spec", choices: ["approve", "reject"], body: expect.stringContaining("SPEC") });
+  expect(json.waiting[0]).toMatchObject({
+    task: "T1",
+    kind: "spec",
+    choices: ["approve", "reject"],
+    body: expect.stringContaining("SPEC"),
+  });
   const id = idOf(waited.out);
 
   // a wrong choice says what the message offers, and changes nothing
@@ -96,7 +123,10 @@ test("status, wait, decide and stop work over the socket", async () => {
   expect(existsSync(socket) && existsSync(info)).toBe(true);
   expect((await remote(dir, "stop", [])).out).toBe("Stopped orbit serve.");
   expect(existsSync(socket) || existsSync(info)).toBe(false);
-  expect(await remote(dir, "status", [])).toEqual({ out: "No orbit serve running in this repo. Start one with: orbit serve", code: 1 });
+  expect(await remote(dir, "status", [])).toEqual({
+    out: "No orbit serve running in this repo. Start one with: orbit serve",
+    code: 1,
+  });
 });
 
 test("news of a dropped task rides in the next chat prompt, answered in the chat, not the task's thread", async () => {
@@ -104,13 +134,22 @@ test("news of a dropped task rides in the next chat prompt, answered in the chat
   await task(s);
   const waited = await remote(dir, "wait", ["--timeout", "20"]);
   // Another task still runs, so the run isn't idle and the drop wakes nobody.
-  await new TaskStore(dir).save({ id: "T9", title: "Busy", stage: "build", step: "build", status: "working", owned: ["b"] });
+  await new TaskStore(dir).save({
+    id: "T9",
+    title: "Busy",
+    stage: "build",
+    step: "build",
+    status: "working",
+    owned: ["b"],
+  });
   await remote(dir, "decide", [idOf(waited.out), "reject"]);
   await s.runtime.engine.pump();
   await s.runtime.idle();
   expect((await remote(dir, "chat", [])).out).not.toContain("echo:[Orbit updates]");
   await remote(dir, "say", ["what now?"]);
-  expect((await remote(dir, "chat", [])).out).toContain("orchestrator: echo:[Orbit updates]\n- The user rejected T1's spec");
+  expect((await remote(dir, "chat", [])).out).toContain(
+    "orchestrator: echo:[Orbit updates]\n- The user rejected T1's spec",
+  );
   expect((await remote(dir, "thread", ["T1"])).out).not.toContain("orchestrator: echo:[Orbit updates]");
   // Chat messages answer in the chat too.
   await remote(dir, "say", ["hello"]);
@@ -191,7 +230,14 @@ test("a reply outside the spec stage waits for the orchestrator's answer", async
 test("at hands-on, a reply on a build stage goes to the worker at once, and the CLI says so", async () => {
   const dir = await tempRepo();
   await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
-  await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"] });
+  await new TaskStore(dir).save({
+    id: "T1",
+    title: "x",
+    stage: "build",
+    step: "build",
+    status: "blocked",
+    owned: ["a.txt"],
+  });
   const s = await serve(dir, { agents: { start: drafts, orchestrator: echoes } });
   running.push(s);
   const r = await remote(dir, "reply", ["T1", "use", "tabs"]);
@@ -224,7 +270,9 @@ test("serve clears a stale socket, and refuses while another serve is alive", as
 
   // the parent process is alive, so a serve that says it's running there blocks a new one
   await Bun.write(info, JSON.stringify({ pid: process.ppid, socket }));
-  await expect(serve(dir, { agents: { start: drafts, orchestrator: echoes } })).rejects.toThrow(`already running in this repo (pid ${process.ppid})`);
+  await expect(serve(dir, { agents: { start: drafts, orchestrator: echoes } })).rejects.toThrow(
+    `already running in this repo (pid ${process.ppid})`,
+  );
   // a pid that is alive with nothing listening is still "no server" to the client
   expect(await remote(dir, "status", [])).toMatchObject({ code: 1 });
 });
@@ -232,24 +280,53 @@ test("serve clears a stale socket, and refuses while another serve is alive", as
 test("with no serve, every client command says how to start one", async () => {
   const dir = await tempRepo();
   for (const cmd of ["status", "say", "thread", "chat", "decide", "reply", "wait", "stop"]) {
-    const r = await remote(dir, cmd, cmd === "say" ? ["hi"] : cmd === "decide" ? ["T1-spec-a", "approve"] : cmd === "reply" ? ["T1", "hi"] : cmd === "thread" ? ["T1"] : []);
+    const r = await remote(
+      dir,
+      cmd,
+      cmd === "say"
+        ? ["hi"]
+        : cmd === "decide"
+          ? ["T1-spec-a", "approve"]
+          : cmd === "reply"
+            ? ["T1", "hi"]
+            : cmd === "thread"
+              ? ["T1"]
+              : [],
+    );
     expect(r).toEqual({ out: "No orbit serve running in this repo. Start one with: orbit serve", code: 1 });
   }
 });
 
 test("a typed choice is the key's label, approve or reject, or a or r", () => {
   const retry = { actions: ["retry", "drop"] as [string, string] };
-  expect(["retry", "Drop", "a", "reject", "merge"].map((c) => pickChoice(retry, c))).toEqual(["approve", "reject", "approve", "reject", undefined]);
+  expect(["retry", "Drop", "a", "reject", "merge"].map((c) => pickChoice(retry, c))).toEqual([
+    "approve",
+    "reject",
+    "approve",
+    "reject",
+    undefined,
+  ]);
   expect(pickChoice({ actions: ["open PR anyway", "stop"] }, "open-pr-anyway")).toBe("approve");
   expect(pickChoice({}, "approve")).toBe("approve");
   const checks = { actions: ["open PR anyway", "stop", "run checks again"] as [string, string, string] };
-  expect(["run checks again", "run-checks-again", "e"].map((c) => pickChoice(checks, c))).toEqual(["again", "again", "again"]);
+  expect(["run checks again", "run-checks-again", "e"].map((c) => pickChoice(checks, c))).toEqual([
+    "again",
+    "again",
+    "again",
+  ]);
   expect(["run checks again", "e"].map((c) => pickChoice(retry, c))).toEqual([undefined, undefined]);
 });
 
 test("orchestrator tokens are saved, add up across restarts, and stay off the rule", async () => {
   const dir = await tempRepo();
-  const spends: StartAgent = async (o) => ({ async prompt() { o.onEvent({ kind: "tokens", input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+  const spends: StartAgent = async (o) => ({
+    async prompt() {
+      o.onEvent({ kind: "tokens", input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {},
+    close() {},
+  });
   const file = join(dir, ".orbit/state/orchestrator.json");
   const s1 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   await remote(dir, "say", ["hi"]);
@@ -258,7 +335,14 @@ test("orchestrator tokens are saved, add up across restarts, and stay off the ru
   expect(await Bun.file(file).json()).toEqual({ input: 100, output: 50, cacheRead: 1000, cacheWrite: 25 });
   await s1.stop();
   // The rule shows context tokens, so neither the saved total nor a task's tokens reach it.
-  await new TaskStore(dir).save({ id: "T9", title: "x", stage: "merge", status: "done", owned: [], tokens: { implement: { input: 5000, output: 500, cacheRead: 0 } } });
+  await new TaskStore(dir).save({
+    id: "T9",
+    title: "x",
+    stage: "merge",
+    status: "done",
+    owned: [],
+    tokens: { implement: { input: 5000, output: 500, cacheRead: 0 } },
+  });
 
   const s2 = await serve(dir, { agents: { start: drafts, orchestrator: spends } });
   running.push(s2);
@@ -286,8 +370,21 @@ test("orbit reload stops serve once nothing runs, and the next Orbit logs that i
 test("an agent command is sent exactly as typed, and the news and shell output wait for the next message", async () => {
   const prompts: { text: string; command?: boolean }[] = [];
   const offers: StartAgent = async (o) => {
-    o.onEvent({ kind: "commands", commands: [{ name: "review", desc: "review a PR" }, { name: "halt", desc: "clashes" }] });
-    return { async prompt(text: string, _images?: unknown, how?: { command?: boolean }) { prompts.push({ text, command: how?.command }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+    o.onEvent({
+      kind: "commands",
+      commands: [
+        { name: "review", desc: "review a PR" },
+        { name: "halt", desc: "clashes" },
+      ],
+    });
+    return {
+      async prompt(text: string, _images?: unknown, how?: { command?: boolean }) {
+        prompts.push({ text, command: how?.command });
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
   };
   const dir = await tempRepo();
   const s = await serve(dir, { agents: { start: drafts, orchestrator: offers } });
@@ -299,12 +396,18 @@ test("an agent command is sent exactly as typed, and the news and shell output w
   expect(prompts).toEqual([{ text: "/review 12", command: true }]);
   expect((await remote(dir, "chat", [])).out).toContain("you: /review 12");
   await s.runtime.say("hello");
-  expect(prompts[1]).toEqual({ text: "[The user ran these shell commands in the repo root]\n$ ls\na.ts\n\nhello", command: false });
+  expect(prompts[1]).toEqual({
+    text: "[The user ran these shell commands in the repo root]\n$ ls\na.ts\n\nhello",
+    command: false,
+  });
 });
 
 test("after the orchestrator fails to start, every message gets the reason again", async () => {
   let fail!: (e: Error) => void;
-  const broken: StartAgent = () => new Promise((_, reject) => { fail = reject; });
+  const broken: StartAgent = () =>
+    new Promise((_, reject) => {
+      fail = reject;
+    });
   const dir = await tempRepo();
   const s = await serve(dir, { agents: { start: drafts, orchestrator: broken } });
   running.push(s);
@@ -313,7 +416,8 @@ test("after the orchestrator fails to start, every message gets the reason again
   await until(() => s.runtime.model.state.busy);
   fail(new Error("no such agent"));
   await early;
-  const repeats = async () => (await remote(dir, "chat", [])).out.split("it didn't get your message: Error: no such agent").length - 1;
+  const repeats = async () =>
+    (await remote(dir, "chat", [])).out.split("it didn't get your message: Error: no such agent").length - 1;
   expect((await remote(dir, "chat", [])).out).toContain("Couldn't start the orchestrator: Error: no such agent");
   expect(await repeats()).toBe(0);
   await remote(dir, "say", ["one"]);
@@ -327,7 +431,14 @@ test("a question has no choices over the socket, decide refuses it, and a reply 
   const { dir, s } = await start();
   // pump() waits for start-up restoring to end. Until then T1 could be taken for the last run's, and its question posted again under a new ID.
   await s.runtime.engine.pump();
-  await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "blocked", owned: ["src/a.ts"], note: "No tests." });
+  await new TaskStore(dir).save({
+    id: "T1",
+    title: "Add a",
+    stage: "build",
+    status: "blocked",
+    owned: ["src/a.ts"],
+    note: "No tests.",
+  });
   await s.runtime.engine.askUser("T1", "Which?", ["keep", "remove"]);
   const status = (await remote(dir, "status", [])).out;
   expect(status).toContain('answer with: orbit reply T1 "<text>", a letter or words');
@@ -340,7 +451,10 @@ test("a question has no choices over the socket, decide refuses it, and a reply 
   const replied = await remote(dir, "reply", ["T1", "b, but keep the old flag"]);
   expect(replied.out).toContain("[The user replied in T1's thread]\nb, but keep the old flag");
   expect((await new TaskStore(dir).load("T1"))!.question).toBeUndefined();
-  expect(s.runtime.model.state.messages.find((m) => m.id === id)!.answer).toEqual({ kind: "reply", text: "b, but keep the old flag" });
+  expect(s.runtime.model.state.messages.find((m) => m.id === id)!.answer).toEqual({
+    kind: "reply",
+    text: "b, but keep the old flag",
+  });
   expect(s.runtime.model.waiting().map((m) => m.id.split("-")[1])).toEqual(["blocked"]);
 });
 
@@ -359,7 +473,9 @@ test("a warning offers dismiss alone, and decide removes it and leaves the task 
   const refused = await remote(dir, "decide", [id, "reject"]);
   expect(refused.code).toBe(1);
   expect(refused.out).toContain("offers: dismiss");
-  expect((await remote(dir, "decide", [id, "dismiss"])).out).toContain(`Answered ${id} with "dismiss". T1 is now at merge, done`);
+  expect((await remote(dir, "decide", [id, "dismiss"])).out).toContain(
+    `Answered ${id} with "dismiss". T1 is now at merge, done`,
+  );
   expect(store.warning("T1")).toBeUndefined();
   expect((await store.load("T1"))!.status).toBe("done");
 });
@@ -370,11 +486,20 @@ function gated() {
   const state = { starts: 0 };
   const agent: StartAgent = async (o) => {
     state.starts++;
-    return { async prompt() { await new Promise<void>((r) => ends.push(r)); await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+    return {
+      async prompt() {
+        await new Promise<void>((r) => ends.push(r));
+        await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") });
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
   };
   return { agent, ends, state };
 }
-const said = (s: Awaited<ReturnType<typeof start>>["s"], text: string) => s.runtime.model.state.items.filter((i) => i.kind === "notice" && i.text.includes(text)).length;
+const said = (s: Awaited<ReturnType<typeof start>>["s"], text: string) =>
+  s.runtime.model.state.items.filter((i) => i.kind === "notice" && i.text.includes(text)).length;
 
 test("a task created while Orbit is still restoring at start-up gets one spec turn, and only the last run's task is picked up", async () => {
   const dir = await tempRepo();
@@ -387,7 +512,10 @@ test("a task created while Orbit is still restoring at start-up gets one spec tu
     await hold.promise;
     await restore.call(this, live).then(restored.resolve, restored.reject);
   });
-  onTestFinished(() => { hold.resolve(); spy.mockRestore(); });
+  onTestFinished(() => {
+    hold.resolve();
+    spy.mockRestore();
+  });
   const g = gated();
   const s = await serve(dir, { agents: { start: g.agent, orchestrator: echoes } });
   running.push(s);
@@ -403,7 +531,8 @@ test("a task created while Orbit is still restoring at start-up gets one spec tu
   expect((await remote(dir, "restart", ["--cancel"])).code).toBe(0);
   const said = (await remote(dir, "say", ["hi"])).out;
   expect(said).toContain("Picked up from the last run: T1 carried on at spec.");
-  const carried = async (id: string) => (await remote(dir, "thread", [id])).out.includes("Orbit closed while this was at spec");
+  const carried = async (id: string) =>
+    (await remote(dir, "thread", [id])).out.includes("Orbit closed while this was at spec");
   expect([await carried("T1"), await carried("T2")]).toEqual([true, false]);
   for (const end of g.ends) end();
   await until(() => s.runtime.model.state.tasks.every((t) => t.status === "needs-you"));
@@ -485,7 +614,10 @@ test("orbit reload while a restart waits refuses, and orbit restart --cancel aft
   // Hold the parking, so the restart has committed but the server still answers.
   const hold = Promise.withResolvers<void>();
   const park = s.runtime.engine.park.bind(s.runtime.engine);
-  s.runtime.engine.park = async () => { await hold.promise; return park(); };
+  s.runtime.engine.park = async () => {
+    await hold.promise;
+    return park();
+  };
   g.ends[0]!();
   await until(() => s.runtime.restartCommitted);
   const c = await remote(dir, "restart", ["--cancel"]);
@@ -524,14 +656,26 @@ async function answering(agent: StartAgent = hangs) {
   const prompts: string[] = [];
   const ends: (() => void)[] = [];
   const orchestrator: StartAgent = async (o) => ({
-    prompt(text: string) { const n = prompts.push(text); return new Promise<void>((r) => ends.push(() => { o.onEvent({ kind: "text", text: `answer ${n}` }); r(); })); },
-    async cancel() {}, close() {},
+    prompt(text: string) {
+      const n = prompts.push(text);
+      return new Promise<void>((r) =>
+        ends.push(() => {
+          o.onEvent({ kind: "text", text: `answer ${n}` });
+          r();
+        }),
+      );
+    },
+    async cancel() {},
+    close() {},
   });
   const s = await serve(dir, { agents: { start: agent, orchestrator } });
   running.push(s);
   return { dir, s, prompts, ends };
 }
-const HELD_SAY = { out: "Orbit is waiting to restart. The orchestrator gets your message once it's back. Read the answer then with: orbit chat", code: 0 };
+const HELD_SAY = {
+  out: "Orbit is waiting to restart. The orchestrator gets your message once it's back. Read the answer then with: orbit chat",
+  code: 0,
+};
 
 test("while a restart waits, orbit say and orbit reply return at once and say where to read the answer", async () => {
   const g = gated();
@@ -544,8 +688,16 @@ test("while a restart waits, orbit say and orbit reply return at once and say wh
 
   expect(await remote(dir, "say", ["hello"])).toEqual(HELD_SAY);
   expect(JSON.parse((await remote(dir, "say", ["again", "--json"])).out)).toEqual({ reply: null, held: true });
-  expect(await remote(dir, "reply", ["T9", "why?"])).toEqual({ out: HELD_SAY.out.replace("orbit chat", "orbit thread T9"), code: 0 });
-  expect(JSON.parse((await remote(dir, "reply", ["T9", "well?", "--json"])).out)).toMatchObject({ to: "orchestrator", sent: true, reply: null, held: true });
+  expect(await remote(dir, "reply", ["T9", "why?"])).toEqual({
+    out: HELD_SAY.out.replace("orbit chat", "orbit thread T9"),
+    code: 0,
+  });
+  expect(JSON.parse((await remote(dir, "reply", ["T9", "well?", "--json"])).out)).toMatchObject({
+    to: "orchestrator",
+    sent: true,
+    reply: null,
+    held: true,
+  });
   expect(s.runtime.model.state.queued).toEqual(["hello\n\nagain"]);
   expect(prompts).toEqual([]);
 
@@ -576,10 +728,17 @@ test("a restart lets the running say print its answer, and one behind it return 
 });
 
 /** A serve with a config change waiting on the user's answer. answer gives it, and resolves to what the orchestrator was sent. */
-async function proposed(content: string, o: { file?: ConfigFile; quietMs?: number; dir?: string; start?: StartAgent } = {}) {
-  const dir = o.dir ?? await tempRepo();
+async function proposed(
+  content: string,
+  o: { file?: ConfigFile; quietMs?: number; dir?: string; start?: StartAgent } = {},
+) {
+  const dir = o.dir ?? (await tempRepo());
   const sup = supervisor([], [], { id: "acp-1" });
-  const s = await serve(dir, { agents: { start: o.start ?? drafts }, supervisor: sup.client as SupervisorClient, reloadQuietMs: o.quietMs ?? 100 });
+  const s = await serve(dir, {
+    agents: { start: o.start ?? drafts },
+    supervisor: sup.client as SupervisorClient,
+    reloadQuietMs: o.quietMs ?? 100,
+  });
   running.push(s);
   const propose = (text: string, file: ConfigFile = o.file ?? ".orbit/config.json") => {
     s.runtime.engine.askPlan("Change the config?", [YES, "No, leave it"]);
@@ -610,14 +769,23 @@ test("a yes to a config change reloads orbit serve by itself, with a turn still 
 });
 
 for (const [what, content, line] of [
-  ["only part of it needs one", JSON.stringify({ autonomy: "hands-off", roadmap: "docs/next.md" }), "autonomy takes effect now. Orbit will reload by itself to apply the rest."],
-  ["a skills entry names the orchestrator", JSON.stringify({ skills: [{ name: "pdf", roles: ["orchestrator"] }] }), "Orbit will reload by itself to apply the orchestrator's part of skills."],
-] as const) test(`a config change reloads orbit serve when ${what}`, async () => {
-  const t = await proposed(content);
-  expect(await t.answer()).toContain(line);
-  await t.s.stopped;
-  expect(t.s.reloaded()).toBe(true);
-});
+  [
+    "only part of it needs one",
+    JSON.stringify({ autonomy: "hands-off", roadmap: "docs/next.md" }),
+    "autonomy takes effect now. Orbit will reload by itself to apply the rest.",
+  ],
+  [
+    "a skills entry names the orchestrator",
+    JSON.stringify({ skills: [{ name: "pdf", roles: ["orchestrator"] }] }),
+    "Orbit will reload by itself to apply the orchestrator's part of skills.",
+  ],
+] as const)
+  test(`a config change reloads orbit serve when ${what}`, async () => {
+    const t = await proposed(content);
+    expect(await t.answer()).toContain(line);
+    await t.s.stopped;
+    expect(t.s.reloaded()).toBe(true);
+  });
 
 test("nothing reloads by itself after a no, a dismissal, a failed write, a hand edit, files outside the repo or a change that needs no reload", async () => {
   const t = await proposed(MODEL, { quietMs: 50 });
@@ -625,14 +793,20 @@ test("nothing reloads by itself after a no, a dismissal, a failed write, a hand 
   expect(await t.answer("b")).toContain("Orbit left .orbit/config.json as it was.");
   t.propose(MODEL);
   t.s.runtime.dismissQuestion();
-  for (const content of [{ autonomy: "hands-off" }, { autonomy: "hands-off", skills: [{ name: "pdf", roles: ["worker"] }] }]) {
+  for (const content of [
+    { autonomy: "hands-off" },
+    { autonomy: "hands-off", skills: [{ name: "pdf", roles: ["worker"] }] },
+  ]) {
     t.propose(JSON.stringify(content));
     t.sup.end();
     expect(await t.answer()).not.toContain("reload");
   }
   await Bun.write(config, MODEL);
   t.s.runtime.engine.askPlan("Write this file?", [YES, "No, leave it"]);
-  savePendingFiles(t.dir, { files: [{ path: join(t.dir, "../x"), real: join(t.dir, "../x"), before: null, content: "x" }], question: t.s.runtime.model.state.plan!.id });
+  savePendingFiles(t.dir, {
+    files: [{ path: join(t.dir, "../x"), real: join(t.dir, "../x"), before: null, content: "x" }],
+    question: t.s.runtime.model.state.plan!.id,
+  });
   t.sup.end();
   expect(await t.answer()).not.toContain("reload");
   // A folder is where the file would go.

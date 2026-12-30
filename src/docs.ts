@@ -64,16 +64,26 @@ function scores(texts: string[], terms: string[]): number[] {
 export async function searchDocs(query: string, max = 50): Promise<DocHit[]> {
   const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
   const docs = await Promise.all((await listDocs()).map(async (name) => ({ name, text: (await readDoc(name)) ?? "" })));
-  const score = scores(docs.map((d) => d.text.toLowerCase()), terms);
+  const score = scores(
+    docs.map((d) => d.text.toLowerCase()),
+    terms,
+  );
   const hits: (DocHit & { found: number; score: number })[] = [];
   for (const [i, { name, text }] of docs.entries()) {
     const lower = text.toLowerCase();
     const found = terms.filter((t) => lower.includes(t)).length;
     if (!found) continue;
     const lines = text.split("\n");
-    const line = lines.find((l) => terms.every((t) => l.toLowerCase().includes(t))) ?? lines.find((l) => terms.some((t) => l.toLowerCase().includes(t))) ?? name;
+    const line =
+      lines.find((l) => terms.every((t) => l.toLowerCase().includes(t))) ??
+      lines.find((l) => terms.some((t) => l.toLowerCase().includes(t))) ??
+      name;
     hits.push({ name, snippet: line.trim().slice(0, 200), found, score: score[i]! });
   }
   const most = Math.max(...hits.map((h) => h.found));
-  return hits.filter((h) => h.found === most).sort((a, b) => b.score - a.score).slice(0, max).map(({ name, snippet }) => ({ name, snippet }));
+  return hits
+    .filter((h) => h.found === most)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, max)
+    .map(({ name, snippet }) => ({ name, snippet }));
 }

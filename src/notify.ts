@@ -1,11 +1,15 @@
 /** Terminal notifications for what starts waiting on the user. The logic is here so it tests without a renderer. */
 import { askText } from "./tui/dock.ts";
 
-const ESC = "\x1b", BEL = "\x07";
+const ESC = "\x1b",
+  BEL = "\x07";
 
 /** One notification as bytes: OSC 9 (iTerm2, Ghostty, WezTerm), OSC 777 (Ghostty, kitty, VTE) and a bell for terminals with neither. */
 export function notifySequence(text: string): string {
-  const t = text.replace(/[\x00-\x1f\x7f;]+/g, " ").replace(/\s+/g, " ").trim();
+  const t = text
+    .replace(/[\x00-\x1f\x7f;]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return `${ESC}]9;${t}${BEL}${ESC}]777;notify;Orbit;${t}${BEL}${BEL}`;
 }
 
@@ -19,7 +23,10 @@ export function createNotifier(write: (bytes: string) => void) {
   return (s: NotifyInput) => {
     const ids = new Set<string>();
     const texts: string[] = [];
-    const fresh = (id: string) => { ids.add(id); return !!seen && !seen.has(id); };
+    const fresh = (id: string) => {
+      ids.add(id);
+      return !!seen && !seen.has(id);
+    };
     for (const m of s.waiting) {
       if (!fresh("m:" + m.id)) continue;
       const task = s.tasks.find((t) => t.id === m.taskId) ?? { id: m.taskId, title: "" };

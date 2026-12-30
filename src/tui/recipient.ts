@@ -10,11 +10,16 @@ export type Recipient = "spec agent" | "orchestrator" | "worker";
  * the worker on a build stage while the task is in play (the engine's `canMessage`). The orchestrator otherwise, and
  * always when it has a question open.
  */
-export function recipientOf(task: Pick<Task, "stage" | "step" | "status" | "halted" | "lifecycle">, autonomy: Autonomy | undefined, question = false): Recipient {
+export function recipientOf(
+  task: Pick<Task, "stage" | "step" | "status" | "halted" | "lifecycle">,
+  autonomy: Autonomy | undefined,
+  question = false,
+): Recipient {
   if (task.stage === "spec") return "spec agent";
   if (question) return "orchestrator";
   const live = ["working", "queued", "needs-you", "blocked"].includes(task.status);
-  if (autonomy === "hands-on" && task.stage === "build" && !task.halted && live && currentKind(task) === "build") return "worker";
+  if (autonomy === "hands-on" && task.stage === "build" && !task.halted && live && currentKind(task) === "build")
+    return "worker";
   return "orchestrator";
 }
 

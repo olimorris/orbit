@@ -7,7 +7,9 @@ import { renderUntil } from "./poll.ts";
 
 // A long chat must not make each new line cost the length of the chat (T155).
 const open: { renderer: { destroy(): void } }[] = [];
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+afterEach(() => {
+  for (const t of open.splice(0)) t.renderer.destroy();
+});
 
 function longChat(turns: number) {
   const model = createModel({ quiet: false });
@@ -32,7 +34,11 @@ test("a new chat line keeps the items array and the old sections", () => {
   expect(model.state.items).toBe(items);
   const after = reuseSections(before, chatSections(chatEntries([...model.state.items], false)));
   expect(after.slice(0, before.length - 1).every((s, i) => s === before[i])).toBe(true);
-  expect(after[before.length - 1]!.entries.slice(0, before[before.length - 1]!.entries.length).every((e, i) => e === before[before.length - 1]!.entries[i])).toBe(true);
+  expect(
+    after[before.length - 1]!.entries.slice(0, before[before.length - 1]!.entries.length).every(
+      (e, i) => e === before[before.length - 1]!.entries[i],
+    ),
+  ).toBe(true);
 });
 
 test("reuseSections hands back the old list when nothing changed", () => {
@@ -44,14 +50,29 @@ test("reuseSections hands back the old list when nothing changed", () => {
 /** The model with every read of a chat item counted, so a test can measure the work a change makes. */
 function countReads(model: ReturnType<typeof createModel>) {
   let reads = 0;
-  const items = new Proxy(model.state.items, { get: (on, key) => { if (typeof key === "string" && /^\d+$/.test(key)) reads++; return Reflect.get(on, key); } });
+  const items = new Proxy(model.state.items, {
+    get: (on, key) => {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(on, key);
+    },
+  });
   const state = new Proxy(model.state, { get: (on, key) => (key === "items" ? items : Reflect.get(on, key)) });
-  return { model: { ...model, state }, during: (change: () => void) => { reads = 0; change(); return reads; } };
+  return {
+    model: { ...model, state },
+    during: (change: () => void) => {
+      reads = 0;
+      change();
+      return reads;
+    },
+  };
 }
 
 test("a new notice in a long chat is not slow, and the folded tool lines still show", async () => {
   const { model, during } = countReads(longChat(400));
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />, { width: 120, height: 60 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />,
+    { width: 120, height: 60 },
+  );
   open.push(t);
   await renderUntil(t, (f) => f.includes("T399 passed review"));
   const perItem: number[] = [];
@@ -71,17 +92,31 @@ type Node = { getChildren(): Node[]; isDestroyed?: boolean };
 const countNodes = (n: Node): number => 1 + n.getChildren().reduce((a, c) => a + countNodes(c), 0);
 type Mounted = Awaited<ReturnType<typeof testRender>>;
 const app = async (model: ReturnType<typeof createModel>, height = 30) => {
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />, { width: 120, height, kittyKeyboard: true });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={() => {}} onReply={() => {}} />,
+    { width: 120, height, kittyKeyboard: true },
+  );
   open.push(t);
   await t.renderOnce();
   await t.renderOnce();
   return t;
 };
 // The render is last: after a sleep the renderer may be writing a frame of its own, when the screen can't be read (OutputBusy).
-const settle = async (t: Mounted, n = 6) => { for (let i = 0; i < n; i++) { await Bun.sleep(5); await t.renderOnce(); } };
+const settle = async (t: Mounted, n = 6) => {
+  for (let i = 0; i < n; i++) {
+    await Bun.sleep(5);
+    await t.renderOnce();
+  }
+};
 const scroller = (t: Mounted) => {
-  const find = (n: Node): Node | undefined => (n.constructor.name.startsWith("ScrollBoxRenderable") ? n : n.getChildren().map(find).find(Boolean));
-  return find(t.renderer.root as unknown as Node) as unknown as { scrollTop: number; scrollHeight: number; height: number; scrollTo(n: number): void };
+  const find = (n: Node): Node | undefined =>
+    n.constructor.name.startsWith("ScrollBoxRenderable") ? n : n.getChildren().map(find).find(Boolean);
+  return find(t.renderer.root as unknown as Node) as unknown as {
+    scrollTop: number;
+    scrollHeight: number;
+    height: number;
+    scrollTo(n: number): void;
+  };
 };
 
 test("a chat of 2000+ items mounts a small part of it and shows the last lines at the bottom", async () => {

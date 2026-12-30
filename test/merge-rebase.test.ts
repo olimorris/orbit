@@ -55,7 +55,9 @@ test("a PR branch with commits the task lacks isn't rebased or pushed to", async
   const s = await two(["CONFLICTING"]);
   const clone = await tmp();
   const url = (await $`git remote get-url origin`.cwd(s.repo).text()).trim();
-  await $`git clone -q -b ${s.t2.branch!} ${url} . && git config user.email o@o && git config user.name o && echo theirs > theirs.txt && git add . && git commit -qm theirs`.cwd(clone).quiet();
+  await $`git clone -q -b ${s.t2.branch!} ${url} . && git config user.email o@o && git config user.name o && echo theirs > theirs.txt && git add . && git commit -qm theirs`
+    .cwd(clone)
+    .quiet();
   await push(clone, s.t2.branch!);
   const theirs = await remote(s.repo, s.t2.branch!);
   await s.mergeT1();
@@ -100,7 +102,10 @@ test("held PRs whose base hasn't moved aren't looked at", async () => {
   try {
     await until(() => fetch.mock.calls.length >= 2);
     expect(s.views.length).toBe(views);
-  } finally { fetch.mockRestore(); s.engine.closeAll(); }
+  } finally {
+    fetch.mockRestore();
+    s.engine.closeAll();
+  }
 });
 
 test("the chat says an approval waits for the rebase, and says it's merging only when it merges", async () => {
@@ -108,8 +113,13 @@ test("the chat says an approval waits for the rebase, and says it's merging only
   // The check of T2's branch is held open, so the approval lands while T2 still shows as held.
   const { rebases } = s.engine as unknown as { rebases: { originKept(t: Task): Promise<boolean> } };
   const originKept = rebases.originKept.bind(rebases);
-  const reached = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
-  rebases.originKept = async (t) => { reached.resolve(); await go.promise; return originKept(t); };
+  const reached = Promise.withResolvers<void>(),
+    go = Promise.withResolvers<void>();
+  rebases.originKept = async (t) => {
+    reached.resolve();
+    await go.promise;
+    return originKept(t);
+  };
   const merging = (id: string) => s.notices.filter((n) => n === `Merging ${id}'s PR as you asked.`).length;
 
   await s.engine.decide(s.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
@@ -123,6 +133,8 @@ test("the chat says an approval waits for the rebase, and says it's merging only
   await until(() => s.tasks.get("T2")?.status === "done");
   expect(merging("T2")).toBe(1);
   expect(await s.store.load("T2")).toMatchObject({ note: "Merged by Orbit, as you approved." });
-  expect(s.merges.filter((m) => m.includes("/2@"))).toEqual([`https://example.test/pr/2@${await remote(s.repo, s.t2.branch!)}`]);
+  expect(s.merges.filter((m) => m.includes("/2@"))).toEqual([
+    `https://example.test/pr/2@${await remote(s.repo, s.t2.branch!)}`,
+  ]);
   expect(s.prompts.filter((p) => p.includes("Orbit is rebasing"))).toHaveLength(1);
 });

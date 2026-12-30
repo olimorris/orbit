@@ -6,7 +6,8 @@ import * as refusals from "../../src/guard/refusals.ts";
 import * as sandbox from "../../src/guard/sandbox.ts";
 
 const { machine } = sandbox;
-const SRT = "@anthropic-ai/sandbox-runtime", VERSION = "0.0.84";
+const SRT = "@anthropic-ai/sandbox-runtime",
+  VERSION = "0.0.84";
 
 /** A file of the real srt. It's found by the package's name, because a task's worktree has no node_modules of its own. */
 export const realSrt = (file: string) => Bun.resolveSync(`${SRT}/${file}`, import.meta.dir);
@@ -15,12 +16,25 @@ export const realSrt = (file: string) => Bun.resolveSync(`${SRT}/${file}`, impor
 export function fakeSrt(modules: string, version = VERSION) {
   const dir = join(modules, SRT);
   mkdirSync(join(dir, "dist"), { recursive: true });
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: SRT, version, bin: { srt: "dist/cli.js" }, engines: { node: ">=22.12.0" } }));
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: SRT, version, bin: { srt: "dist/cli.js" }, engines: { node: ">=22.12.0" } }),
+  );
   // It holds the callbacks for sites that no list names and for a rule's condition, when it's given them. The rest is the real srt's.
-  writeFileSync(join(dir, "dist/index.js"), "export const SandboxManager = { initialize: async (config, ask) => ({ ask, holds: config.network?.ruleCallbacks?.holds }) };\n");
+  writeFileSync(
+    join(dir, "dist/index.js"),
+    "export const SandboxManager = { initialize: async (config, ask) => ({ ask, holds: config.network?.ruleCallbacks?.holds }) };\n",
+  );
   mkdirSync(join(dir, "dist/sandbox"), { recursive: true });
-  for (const f of ["address", "parent-proxy", "resolved-address-guard", "tls-terminate-proxy"]) writeFileSync(join(dir, `dist/sandbox/${f}.js`), `export * from ${JSON.stringify(realSrt(`dist/sandbox/${f}.js`))};\n`);
-  writeFileSync(join(dir, "dist/cli.js"), `import { SandboxManager } from "./index.js";\nglobalThis.callbacks = await SandboxManager.initialize({});\nawait import(${JSON.stringify(join(import.meta.dir, "fake-srt.ts"))});\n`);
+  for (const f of ["address", "parent-proxy", "resolved-address-guard", "tls-terminate-proxy"])
+    writeFileSync(
+      join(dir, `dist/sandbox/${f}.js`),
+      `export * from ${JSON.stringify(realSrt(`dist/sandbox/${f}.js`))};\n`,
+    );
+  writeFileSync(
+    join(dir, "dist/cli.js"),
+    `import { SandboxManager } from "./index.js";\nglobalThis.callbacks = await SandboxManager.initialize({});\nawait import(${JSON.stringify(join(import.meta.dir, "fake-srt.ts"))});\n`,
+  );
   return dir;
 }
 
@@ -36,23 +50,54 @@ function script(path: string, text: string) {
  * npm install. reported: what macOS's log says the sandbox refused, whichever session asks. every: how many it says at a
  * time, 60 ms apart. All at once without.
  */
-export function onMachine(platform: "darwin" | "linux", srt?: "installed", { node = "26.13.1", layout = "clone", reported = [], every = 0 }: { node?: string | null; layout?: "clone" | "npm"; reported?: string[]; every?: number } = {}) {
+export function onMachine(
+  platform: "darwin" | "linux",
+  srt?: "installed",
+  {
+    node = "26.13.1",
+    layout = "clone",
+    reported = [],
+    every = 0,
+  }: { node?: string | null; layout?: "clone" | "npm"; reported?: string[]; every?: number } = {},
+) {
   const before = { ...machine };
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-srt-")));
-  onTestFinished(() => { delete machine.path; delete machine.root; delete machine.log; Object.assign(machine, before); rmSync(dir, { recursive: true, force: true }); });
-  const bin = join(dir, "bin"), root = layout === "npm" ? join(dir, "g/node_modules/@olimorris/orbit") : join(dir, "orbit");
+  onTestFinished(() => {
+    delete machine.path;
+    delete machine.root;
+    delete machine.log;
+    Object.assign(machine, before);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const bin = join(dir, "bin"),
+    root = layout === "npm" ? join(dir, "g/node_modules/@olimorris/orbit") : join(dir, "orbit");
   const modules = layout === "npm" ? join(dir, "g/node_modules") : join(root, "node_modules");
   mkdirSync(root, { recursive: true });
   mkdirSync(bin);
   writeFileSync(join(root, "package.json"), JSON.stringify({ dependencies: { [SRT]: VERSION } }));
   // Not Orbit's own copy. Running it would leave a mark.
   script(join(bin, "srt"), `touch '${join(dir, "wrong-srt-ran")}'`);
-  if (node) script(join(bin, "node"), `[ "$1" = -p ] && { echo '["${node}","${join(bin, "node")}"]'; exit; }\nexec '${process.execPath}' "$@"`);
+  if (node)
+    script(
+      join(bin, "node"),
+      `[ "$1" = -p ] && { echo '["${node}","${join(bin, "node")}"]'; exit; }\nexec '${process.execPath}' "$@"`,
+    );
   if (srt) fakeSrt(modules);
-  writeFileSync(join(dir, "reported"), ["Filtering the log data", ...reported.map((eventMessage) => JSON.stringify({ eventMessage }))].map((l) => l + "\n").join(""));
+  writeFileSync(
+    join(dir, "reported"),
+    ["Filtering the log data", ...reported.map((eventMessage) => JSON.stringify({ eventMessage }))]
+      .map((l) => l + "\n")
+      .join(""),
+  );
   const log = join(dir, "log");
-  const said = join(dir, "reported"), lines = reported.length + 1;
-  const parts = every ? Array.from({ length: Math.ceil(lines / every) }, (_, n) => `sed -n '${n * every + 1},${(n + 1) * every}p' '${said}'\nsleep 0.06`) : [`cat '${said}'`];
+  const said = join(dir, "reported"),
+    lines = reported.length + 1;
+  const parts = every
+    ? Array.from(
+        { length: Math.ceil(lines / every) },
+        (_, n) => `sed -n '${n * every + 1},${(n + 1) * every}p' '${said}'\nsleep 0.06`,
+      )
+    : [`cat '${said}'`];
   script(log, `${parts.join("\n")}\nexec sleep 60`);
   Object.assign(machine, { platform, path: bin, root, log });
   return { dir, bin, root, modules };
@@ -64,7 +109,8 @@ export function onMachine(platform: "darwin" | "linux", srt?: "installed", { nod
  * fake srt's files after a session or check. refuses: onMachine's log reports something, so a note waits only for that.
  */
 export function skipSandboxWaits(refuses = false) {
-  const { checkSandbox } = sandbox, { watchRefusals } = refusals;
+  const { checkSandbox } = sandbox,
+    { watchRefusals } = refusals;
   const tried = new Map<string, ReturnType<typeof checkSandbox>>();
   const probe = spyOn(sandbox, "checkSandbox").mockImplementation((env = process.env, off, sites) => {
     if (off || machine.platform !== "darwin") return checkSandbox(env, off, sites);
@@ -74,7 +120,16 @@ export function skipSandboxWaits(refuses = false) {
   });
   const watch = spyOn(refusals, "watchRefusals").mockImplementation((o) => {
     const real = watchRefusals(o);
-    return { ...real, settled: async (agent) => { for (const end = Date.now() + 10_000; refuses && !real.note(agent) && Date.now() < end; ) await Bun.sleep(5); return real.note(agent); } };
+    return {
+      ...real,
+      settled: async (agent) => {
+        for (const end = Date.now() + 10_000; refuses && !real.note(agent) && Date.now() < end; ) await Bun.sleep(5);
+        return real.note(agent);
+      },
+    };
   });
-  onTestFinished(() => { probe.mockRestore(); watch.mockRestore(); });
+  onTestFinished(() => {
+    probe.mockRestore();
+    watch.mockRestore();
+  });
 }

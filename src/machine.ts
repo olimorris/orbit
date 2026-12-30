@@ -55,14 +55,25 @@ export const MEMORY: Record<MemoryReading["kind"], { low: (v: number) => boolean
 export type Readings = { cpu(): CpuTimes; memory(): Promise<MemoryReading> };
 
 /** What the readings are taken from. Tests pass fakes. */
-type System = { platform: string; cores: () => { times: Record<string, number> }[]; file: (path: string) => Promise<string>; run: (cmd: string[]) => Promise<string> };
+type System = {
+  platform: string;
+  cores: () => { times: Record<string, number> }[];
+  file: (path: string) => Promise<string>;
+  run: (cmd: string[]) => Promise<string>;
+};
 
 const system: System = {
   platform: process.platform,
   cores: cpus,
   file: (path) => readFile(path, "utf8"),
   async run(cmd) {
-    const p = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: READ_TIMEOUT_MS, killSignal: "SIGKILL" });
+    const p = Bun.spawn(cmd, {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: READ_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
     const out = await new Response(p.stdout).text();
     if ((await p.exited) !== 0) throw new Error(`${cmd.join(" ")} failed.`);
     return out;
@@ -78,7 +89,11 @@ function number(text: string | undefined, what: string): number {
 
 /** The percentage of memory available, or nothing when it can't be read: only quiet needs it, so the rest of the reading still counts. */
 function percentage(read: () => number): { available?: number } {
-  try { return { available: read() }; } catch { return {}; }
+  try {
+    return { available: read() };
+  } catch {
+    return {};
+  }
 }
 
 /** This machine's own readings, on macOS and Linux. */
@@ -86,7 +101,8 @@ export function systemReadings(over: Partial<System> = {}): Readings {
   const { platform, cores, file, run } = { ...system, ...over };
   return {
     cpu() {
-      let busy = 0, total = 0;
+      let busy = 0,
+        total = 0;
       for (const { times } of cores()) {
         const all = Object.values(times).reduce((a, b) => a + b, 0);
         total += all;
@@ -98,7 +114,9 @@ export function systemReadings(over: Partial<System> = {}): Readings {
     async memory() {
       if (platform === "darwin") {
         // One line each. -i leaves out one this macOS doesn't have, so the level is still read without the percentage.
-        const [first, second] = (await run(["/usr/sbin/sysctl", "-i", "-n", "kern.memorystatus_vm_pressure_level", "kern.memorystatus_level"])).split("\n");
+        const [first, second] = (
+          await run(["/usr/sbin/sysctl", "-i", "-n", "kern.memorystatus_vm_pressure_level", "kern.memorystatus_level"])
+        ).split("\n");
         const level = number(first, "the memory pressure level");
         if (level < 1) throw new Error(`The memory pressure level is ${level}.`);
         return { kind: "level", value: level, ...percentage(() => number(second, "the memory available")) };
@@ -106,10 +124,15 @@ export function systemReadings(over: Partial<System> = {}): Readings {
       if (platform !== "linux") throw new Error(`Orbit can't read memory on ${platform}.`);
       // The file is missing, or refuses to be read, when the kernel has pressure turned off.
       const pressure = /^some avg10=([\d.]+)/m.exec(await file("/proc/pressure/memory").catch(() => ""))?.[1];
-      const info = await file("/proc/meminfo").catch((e) => { if (pressure === undefined) throw e; return ""; });
-      const kb = (key: string) => number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(info)?.[1], `${key} in /proc/meminfo`);
+      const info = await file("/proc/meminfo").catch((e) => {
+        if (pressure === undefined) throw e;
+        return "";
+      });
+      const kb = (key: string) =>
+        number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(info)?.[1], `${key} in /proc/meminfo`);
       const available = () => (kb("MemAvailable") / kb("MemTotal")) * 100;
-      if (pressure !== undefined) return { kind: "pressure", value: number(pressure, "the memory pressure"), ...percentage(available) };
+      if (pressure !== undefined)
+        return { kind: "pressure", value: number(pressure, "the memory pressure"), ...percentage(available) };
       return { kind: "available", value: available() };
     },
   };
@@ -119,25 +142,43 @@ export function systemReadings(over: Partial<System> = {}): Readings {
 async function within<T>(ms: number, reading: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([reading, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`No answer in ${ms} ms.`)), ms); })]);
-  } finally { clearTimeout(timer); }
+    return await Promise.race([
+      reading,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`No answer in ${ms} ms.`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** What can't be read on this machine, for orbit doctor. quiet: what's needed to tell that it's quiet counts too. */
-export async function unreadable(from: Readings = systemReadings(), timeout = READ_TIMEOUT_MS, quiet = false): Promise<Short[]> {
+export async function unreadable(
+  from: Readings = systemReadings(),
+  timeout = READ_TIMEOUT_MS,
+  quiet = false,
+): Promise<Short[]> {
   const out: Short[] = [];
-  try { from.cpu(); } catch { out.push("CPU"); }
+  try {
+    from.cpu();
+  } catch {
+    out.push("CPU");
+  }
   try {
     const memory = await within(timeout, from.memory());
     if (quiet && availableOf(memory) === undefined) out.push("memory");
-  } catch { out.push("memory"); }
+  } catch {
+    out.push("memory");
+  }
   return out;
 }
 
 /** The note on what waits for the machine. */
 export const waitNote = (what: Short) => `Waiting for ${what}.`;
 /** What a note says it waits for, or undefined for any other note. */
-export const waitedFor = (note: string | undefined): Short | undefined => (["memory", "CPU"] as const).find((what) => note === waitNote(what));
+export const waitedFor = (note: string | undefined): Short | undefined =>
+  (["memory", "CPU"] as const).find((what) => note === waitNote(what));
 
 /**
  * Reads the machine every few seconds, and says what it's short of. What can't be read counts as room. The readings are
@@ -163,7 +204,10 @@ export class Machine {
   readonly now: () => number;
 
   /** now: a clock that only goes forward, in ms. Tests pass a fake, and call read() themselves. */
-  constructor(private from: Readings = systemReadings(), private o: { now?: () => number; timeout?: number } = {}) {
+  constructor(
+    private from: Readings = systemReadings(),
+    private o: { now?: () => number; timeout?: number } = {},
+  ) {
     this.now = o.now ?? (() => performance.now());
   }
 
@@ -188,28 +232,37 @@ export class Machine {
   }
 
   /** Whether it's short of this now. Before the first readings, it isn't. */
-  isShort(what: Short): boolean { return this.short[what]; }
+  isShort(what: Short): boolean {
+    return this.short[what];
+  }
 
   /** The readings that say the machine is quiet: both have shown clear room for QUIET_MS. Undefined when it isn't, or can't be told. */
   quiet(): Quiet | undefined {
     const now = this.now();
     const { clearCpu: cpu, clearMemory: memory } = this;
     // Readings that stopped coming say nothing about now.
-    if (!cpu || !memory || now - this.readAt > WINDOW_MS || now - Math.max(cpu.since, memory.since) < QUIET_MS) return undefined;
+    if (!cpu || !memory || now - this.readAt > WINDOW_MS || now - Math.max(cpu.since, memory.since) < QUIET_MS)
+      return undefined;
     return { cpu: cpu.share, memory: memory.reading };
   }
 
   /** Calls fn after each reading. The returned function stops that. */
   onReading(fn: () => void): () => void {
     this.listeners.add(fn);
-    return () => { this.listeners.delete(fn); };
+    return () => {
+      this.listeners.delete(fn);
+    };
   }
 
   /** Resolves after the next reading, or once stop is aborted. */
   nextReading(stop?: AbortSignal): Promise<void> {
     if (stop?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
-      const done = () => { off(); stop?.removeEventListener("abort", done); resolve(); };
+      const done = () => {
+        off();
+        stop?.removeEventListener("abort", done);
+        resolve();
+      };
       const off = this.onReading(done);
       stop?.addEventListener("abort", done, { once: true });
     });
@@ -219,10 +272,21 @@ export class Machine {
   async read() {
     // After a gap, as when the machine slept, a row of clear readings begins again.
     if (this.now() - this.readAt > WINDOW_MS) this.clearCpu = this.clearMemory = undefined;
-    try { this.judgeCpu(this.from.cpu()); }
-    catch (e) { this.times = []; this.clearCpu = undefined; this.cantRead("CPU", e); }
-    try { this.judgeMemory(await within(this.o.timeout ?? READ_TIMEOUT_MS, this.from.memory())); }
-    catch (e) { this.lowSince = this.fineSince = undefined; this.looked = true; this.clearMemory = undefined; this.cantRead("memory", e); }
+    try {
+      this.judgeCpu(this.from.cpu());
+    } catch (e) {
+      this.times = [];
+      this.clearCpu = undefined;
+      this.cantRead("CPU", e);
+    }
+    try {
+      this.judgeMemory(await within(this.o.timeout ?? READ_TIMEOUT_MS, this.from.memory()));
+    } catch (e) {
+      this.lowSince = this.fineSince = undefined;
+      this.looked = true;
+      this.clearMemory = undefined;
+      this.cantRead("memory", e);
+    }
     this.readAt = this.now();
     for (const fn of [...this.listeners]) fn();
   }
@@ -235,7 +299,11 @@ export class Machine {
     const first = this.times[0]!;
     const total = t.total - first.total;
     // A core that goes offline takes its time with it.
-    if (total < 0) { this.times = [{ ...t, at: now }]; this.clearCpu = undefined; return; }
+    if (total < 0) {
+      this.times = [{ ...t, at: now }];
+      this.clearCpu = undefined;
+      return;
+    }
     if (total === 0) return;
     const share = (t.busy - first.busy) / total;
     this.clearCpu = share <= CPU_QUIET ? { since: this.clearCpu?.since ?? now, share } : undefined;
@@ -250,8 +318,8 @@ export class Machine {
     this.clearMemory = clear ? { since: this.clearMemory?.since ?? now, reading } : undefined;
     const { low, fine } = MEMORY[kind];
     // With no reading before it, the first one is all there is to judge by.
-    this.lowSince = low(value) ? this.lowSince ?? (this.looked ? now : -Infinity) : undefined;
-    this.fineSince = fine(value) ? this.fineSince ?? now : undefined;
+    this.lowSince = low(value) ? (this.lowSince ?? (this.looked ? now : -Infinity)) : undefined;
+    this.fineSince = fine(value) ? (this.fineSince ?? now) : undefined;
     this.looked = true;
     if (this.lowSince !== undefined && now - this.lowSince >= WINDOW_MS) this.set("memory", true, value);
     else if (this.fineSince !== undefined && now - this.fineSince >= ROOM_MS) this.set("memory", false, value);

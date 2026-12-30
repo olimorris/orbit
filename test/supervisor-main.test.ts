@@ -1,7 +1,16 @@
 // The supervisor running the real `orbit serve` as its child, with fake agents (ADR 0019).
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAgent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
@@ -21,13 +30,19 @@ import { tempDir } from "./temp.ts";
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 /** The child is a process of its own, so the preload's block on npm doesn't reach it. */
 const noNpm = fileURLToPath(new URL("no-npm.ts", import.meta.url));
-const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!(await f()) && Date.now() < end) await Bun.sleep(25); expect(!!(await f())).toBe(true); };
+const until = async (f: () => unknown, ms = 20_000) => {
+  const end = Date.now() + ms;
+  while (!(await f()) && Date.now() < end) await Bun.sleep(25);
+  expect(!!(await f())).toBe(true);
+};
 
 async function tempRepo() {
   const dir = tempDir();
   await initRepo(dir);
   // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
-  await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(dir);
+  await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(
+    dir,
+  );
   return dir;
 }
 
@@ -39,17 +54,28 @@ function agents() {
   const start = async (options: SessionOptions) => {
     let finish = () => {};
     const fake: Fake = {
-      options, prompts: [], closed: false,
-      end(text) { options.onEvent({ kind: "text", text }); options.onEvent({ kind: "done", stopReason: "end_turn" }); finish(); },
+      options,
+      prompts: [],
+      closed: false,
+      end(text) {
+        options.onEvent({ kind: "text", text });
+        options.onEvent({ kind: "done", stopReason: "end_turn" });
+        finish();
+      },
     };
     sessions.push(fake);
     return {
       // As a real agent does: it names its session, and can resume one.
       sessionId: options.resume ?? `acp-${sessions.length}`,
       resumed: !!options.resume,
-      prompt: (text: string) => { fake.prompts.push(text); return new Promise<void>((r) => (finish = r)); },
+      prompt: (text: string) => {
+        fake.prompts.push(text);
+        return new Promise<void>((r) => (finish = r));
+      },
       async cancel() {},
-      close() { fake.closed = true; },
+      close() {
+        fake.closed = true;
+      },
     };
   };
   return { sessions, start };
@@ -61,21 +87,46 @@ afterEach(async () => {
     rmSync(join(dir, "broken"), { force: true });
     // A child may still be starting.
     let over = false;
-    void done.then(() => { over = true; });
-    while (!over) { await remote(dir, "stop", []); await Bun.sleep(100); }
+    void done.then(() => {
+      over = true;
+    });
+    while (!over) {
+      await remote(dir, "stop", []);
+      await Bun.sleep(100);
+    }
     // The child made this in its own process, out of reach of the preload's cleanup.
     await removeTaskTmp(realpathSync(dir), "T1");
   }
 });
 
 /** `orbit serve` under a supervisor in this process. start: in place of the fake agents. While <repo>/broken exists, a new child fails to start. before: runs on the repo first. on: a repo to use again. */
-async function serve(source?: string, before?: (dir: string) => Promise<unknown>, on?: string, start?: (options: SessionOptions) => Promise<AgentSession>) {
+async function serve(
+  source?: string,
+  before?: (dir: string) => Promise<unknown>,
+  on?: string,
+  start?: (options: SessionOptions) => Promise<AgentSession>,
+) {
   const dir = on ?? (await tempRepo());
   await before?.(dir);
   const a = agents();
   const done = supervise({
-    repo: dir, args: ["serve"], source, start: start ?? a.start, tty: false, retryMs: 100, env: { HOME: dir },
-    command: ["sh", "-c", 'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"', process.execPath, "--preload", noNpm, cli, "serve"],
+    repo: dir,
+    args: ["serve"],
+    source,
+    start: start ?? a.start,
+    tty: false,
+    retryMs: 100,
+    env: { HOME: dir },
+    command: [
+      "sh",
+      "-c",
+      'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"',
+      process.execPath,
+      "--preload",
+      noNpm,
+      cli,
+      "serve",
+    ],
   });
   repos.push({ dir, done });
   await until(() => runningServe(dir) !== undefined && (start || a.sessions.length));
@@ -83,7 +134,8 @@ async function serve(source?: string, before?: (dir: string) => Promise<unknown>
 }
 
 const orbitUrl = (s: Fake) => s.options.mcp!.find((m) => m.name === "orbit")!.url!;
-const tools = async (url: string): Promise<string[]> => (await rpc(url, "tools/list")).result?.tools.map((t: { name: string }) => t.name) ?? [];
+const tools = async (url: string): Promise<string[]> =>
+  (await rpc(url, "tools/list")).result?.tools.map((t: { name: string }) => t.name) ?? [];
 /** That url reaches the orchestrator's tools, and neither /mcp alone nor any of the old ones do. */
 async function onlyOpens(url: string, old: string[] = []) {
   expect(await tools(url)).toContain("create_task");
@@ -121,7 +173,9 @@ test("a reload mid-turn keeps the agent's session, and the new part finishes the
   expect(pid(dir)).toBe(String(process.pid));
 
   orchestrator.end("Still here.");
-  await until(() => readFileSync(join(dir, ".orbit/state/orchestrator-queue.json"), "utf8") === '{"turns":[],"news":[]}');
+  await until(
+    () => readFileSync(join(dir, ".orbit/state/orchestrator-queue.json"), "utf8") === '{"turns":[],"news":[]}',
+  );
   expect((await remote(dir, "chat", [])).out).toContain("Still here.");
   expect(sessions).toHaveLength(1);
   expect(orchestrator.closed).toBe(false);
@@ -131,22 +185,58 @@ test("a reload mid-turn keeps the agent's session, and the new part finishes the
 
 test("the user's own MCP server carries on through a reload as the same process, answers the call it was on, and goes when Orbit stops", async () => {
   // The supervisor starts the real session code here, on a fake agent.
-  const urls: string[] = [], pids = join(tempDir("orbit-pids-"), "pids");
+  const urls: string[] = [],
+    pids = join(tempDir("orbit-pids-"), "pids");
   const start = async (o: SessionOptions) => {
     const said: string[] = [];
-    const s = await startAgent({ ...o, model: undefined, withoutSandbox: true, env: { FAKE_MODES: "read-only,workspace-write" }, command: [process.execPath, fileURLToPath(new URL("fixtures/fake-agent.ts", import.meta.url))], onEvent: (e) => { if (e.kind === "text") said.push(e.text); else if (e.kind === "notice") o.onEvent(e); } });
+    const s = await startAgent({
+      ...o,
+      model: undefined,
+      withoutSandbox: true,
+      env: { FAKE_MODES: "read-only,workspace-write" },
+      command: [process.execPath, fileURLToPath(new URL("fixtures/fake-agent.ts", import.meta.url))],
+      onEvent: (e) => {
+        if (e.kind === "text") said.push(e.text);
+        else if (e.kind === "notice") o.onEvent(e);
+      },
+    });
     await s.prompt("params");
     urls.push(JSON.parse(said.join("")).session._meta.claudeCode.options.mcpServers.notes.url);
     return s;
   };
-  const { dir, done } = await serve(undefined, async (repo) => {
-    mkdirSync(join(repo, ".config/orbit"), { recursive: true });
-    const server = (name: string, env = {}) => ({ name, command: process.execPath, args: [fileURLToPath(new URL("fixtures/mcp-server.ts", import.meta.url)), name === "notes" ? pids : ""], env });
-    writeFileSync(join(repo, ".config/orbit/config.json"), JSON.stringify({ orchestrator: { mcpServers: [server("notes"), server("broken", { FAKE_SERVER: "dies", KEY: "s3cret" })] } }));
-  }, undefined, start);
+  const { dir, done } = await serve(
+    undefined,
+    async (repo) => {
+      mkdirSync(join(repo, ".config/orbit"), { recursive: true });
+      const server = (name: string, env = {}) => ({
+        name,
+        command: process.execPath,
+        args: [fileURLToPath(new URL("fixtures/mcp-server.ts", import.meta.url)), name === "notes" ? pids : ""],
+        env,
+      });
+      writeFileSync(
+        join(repo, ".config/orbit/config.json"),
+        JSON.stringify({
+          orchestrator: { mcpServers: [server("notes"), server("broken", { FAKE_SERVER: "dies", KEY: "s3cret" })] },
+        }),
+      );
+    },
+    undefined,
+    start,
+  );
   await until(() => urls.length === 1);
-  const tool = async (name: string, args: object) => (await (await fetch(urls[0]!, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).text());
-  await until(async () => (await remote(dir, "chat", [])).out.includes('The MCP server "broken" didn\'t start: it ended with exit code 7. It said: Error: the key … was refused'));
+  const tool = async (name: string, args: object) =>
+    await (
+      await fetch(urls[0]!, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      })
+    ).text();
+  await until(async () =>
+    (await remote(dir, "chat", [])).out.includes(
+      'The MCP server "broken" didn\'t start: it ended with exit code 7. It said: Error: the key … was refused',
+    ),
+  );
 
   const slow = tool("wait", { ms: 4000 });
   await reload(dir);
@@ -154,7 +244,14 @@ test("the user's own MCP server carries on through a reload as the same process,
   expect(await tool("start", { apart: true })).toContain("result");
   expect(urls).toHaveLength(1);
   const all = readFileSync(pids, "utf8").trim().split("\n").map(Number);
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   // The server, once, and what it started.
   expect(all.map(alive)).toEqual([true, true]);
   await remote(dir, "stop", []);
@@ -185,7 +282,9 @@ test("the first reload from an Orbit with no token shuts /mcp and resumes the or
   const dir = await tempRepo();
   // Stands in for the old reloadable part: it opens /mcp, starts a session on it with no token in its meta, prompts it and reloads.
   const old = join(dir, "old.ts");
-  writeFileSync(old, `import { connect } from ${JSON.stringify(fileURLToPath(new URL("../src/supervisor/client.ts", import.meta.url)))};
+  writeFileSync(
+    old,
+    `import { connect } from ${JSON.stringify(fileURLToPath(new URL("../src/supervisor/client.ts", import.meta.url)))};
 const c = await connect(process.env.ORBIT_SUPERVISOR!);
 await c.openPath("/mcp");
 const s = await c.start({ cwd: process.cwd(), agent: "claude", role: "orchestrator", mcp: [{ name: "orbit", url: c.welcome.mcp + "/mcp" }], onEvent() {} } as never);
@@ -193,11 +292,26 @@ c.ready();
 void s.prompt("Old question").catch(() => {});
 await c.openPath("/mcp");
 process.exit(75);
-`);
+`,
+  );
   const a = agents();
   const done = supervise({
-    repo: dir, args: ["serve"], start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
-    command: ["sh", "-c", 'if [ ! -e upgraded ]; then touch upgraded; exec "$0" old.ts; fi; exec "$0" "$@"', process.execPath, "--preload", noNpm, cli, "serve"],
+    repo: dir,
+    args: ["serve"],
+    start: a.start,
+    tty: false,
+    retryMs: 100,
+    env: { HOME: dir },
+    command: [
+      "sh",
+      "-c",
+      'if [ ! -e upgraded ]; then touch upgraded; exec "$0" old.ts; fi; exec "$0" "$@"',
+      process.execPath,
+      "--preload",
+      noNpm,
+      cli,
+      "serve",
+    ],
   });
   repos.push({ dir, done });
   await until(() => runningServe(dir) !== undefined && a.sessions.length === 2);
@@ -222,13 +336,23 @@ process.exit(75);
 test("a stage agent hands in after a reload, to the same link", async () => {
   const { dir, sessions } = await serve();
   const url = sessions[0]!.options.mcp![0]!.url!;
-  await rpc(url, "tools/call", { name: "create_task", arguments: { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" } });
+  await rpc(url, "tools/call", {
+    name: "create_task",
+    arguments: { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" },
+  });
   const found = () => sessions.find((s) => s.options.role === "spec");
   await until(() => found()?.prompts.length);
   const spec = found()!;
   await reload(dir);
   const link = spec.options.mcp!.find((s) => s.name === "orbit")!.url!;
-  expect((await rpc(link, "tools/call", { name: "submit_spec", arguments: { markdown: specMarkdown(["src/a.ts"], "SPEC") } })).result.isError).toBeFalsy();
+  expect(
+    (
+      await rpc(link, "tools/call", {
+        name: "submit_spec",
+        arguments: { markdown: specMarkdown(["src/a.ts"], "SPEC") },
+      })
+    ).result.isError,
+  ).toBeFalsy();
   spec.end("Done.");
   expect((await remote(dir, "wait", ["--timeout", "20"])).out).toContain("  | SPEC");
   expect(spec.prompts).toHaveLength(1);
@@ -238,13 +362,17 @@ test("a stage agent hands in after a reload, to the same link", async () => {
 /** Starts a helper, and returns its session once its brief is sent, with what the orchestrator has been told of it. */
 async function helper(s: Awaited<ReturnType<typeof serve>>) {
   const orchestrator = s.sessions[0]!;
-  await rpc(orchestrator.options.mcp![0]!.url!, "tools/call", { name: "start_helper", arguments: { title: "Audit", brief: "Look" } });
+  await rpc(orchestrator.options.mcp![0]!.url!, "tools/call", {
+    name: "start_helper",
+    arguments: { title: "Audit", brief: "Look" },
+  });
   const found = () => s.sessions.find((x) => x.options.role === "helper");
   await until(() => found()?.prompts.length);
   const link = found()!.options.mcp![0]!.url!;
   return {
     session: found()!,
-    submit: () => rpc(link, "tools/call", { name: "submit_findings", arguments: { summary: "FOUND", findings: "All of it" } }),
+    submit: () =>
+      rpc(link, "tools/call", { name: "submit_findings", arguments: { summary: "FOUND", findings: "All of it" } }),
     told: () => orchestrator.prompts.filter((p) => p.includes('The helper "Audit"')),
   };
 }
@@ -279,7 +407,10 @@ test("a helper that hands in and ends its turn while Orbit is reloading still de
   const h = await helper(s);
   let answer: Promise<any>;
   // The hand-in is held until the new part is up, as a real one would be. The turn's end comes while it's down.
-  await whileDown(s.dir, async () => { answer = h.submit(); await Bun.sleep(100); });
+  await whileDown(s.dir, async () => {
+    answer = h.submit();
+    await Bun.sleep(100);
+  });
   expect((await answer!).result.isError).toBeFalsy();
   h.session.end("Done.");
   await until(() => h.told().length);
@@ -310,11 +441,16 @@ test("a helper that ends its turn with no hand-in while Orbit is reloading is re
 test("a halt while Orbit is reloading stops the helper, and the next start doesn't wake the orchestrator", async () => {
   const s = await serve();
   const h = await helper(s);
-  await whileDown(s.dir, async () => { halt(s.dir); await until(() => h.session.closed); });
+  await whileDown(s.dir, async () => {
+    halt(s.dir);
+    await until(() => h.session.closed);
+  });
   await Bun.sleep(300);
   expect(s.sessions.flatMap((x) => x.prompts).filter((p) => p.includes('The helper "Audit"'))).toEqual([]);
   void remote(s.dir, "say", ["hello", "--timeout", "1"]);
-  await until(() => s.sessions.some((x) => x.prompts.some((p) => p.includes('The helper "Audit" stopped before it finished'))));
+  await until(() =>
+    s.sessions.some((x) => x.prompts.some((p) => p.includes('The helper "Audit" stopped before it finished'))),
+  );
 });
 
 test("a working task keeps its shared place through a reload, even while no reloadable part is up", async () => {
@@ -372,7 +508,9 @@ test("a halt while the reloadable part is down stops every session", async () =>
 
 test("a child that exits 76 stops the supervisor with 76, and its socket folder goes", async () => {
   const dir = await tempRepo();
-  expect(await supervise({ repo: dir, args: [], command: ["sh", "-c", 'echo "$ORBIT_SUPERVISOR" > socket; exit 76'] })).toBe(76);
+  expect(
+    await supervise({ repo: dir, args: [], command: ["sh", "-c", 'echo "$ORBIT_SUPERVISOR" > socket; exit 76'] }),
+  ).toBe(76);
   const path = readFileSync(join(dir, "socket"), "utf8").trim();
   expect(path).toStartWith("/tmp/orbit-");
   expect(existsSync(join(path, ".."))).toBe(false);
@@ -382,9 +520,22 @@ test("only an orbit that nothing will restart says to start it again, and its ch
   const dir = await tempRepo();
   // Loaded by both processes. In the child, it notes what it was given and asks for a full restart.
   const preload = join(dir, "restart.ts");
-  writeFileSync(preload, 'if (process.env.ORBIT_SUPERVISOR) { await Bun.write("given", process.env.ORBIT_RESTARTS ?? "unset"); process.exit(76); }\n');
-  for (const [restarts, said] of [["1", ""], [undefined, "Start Orbit again to carry on.\n"]] as const) {
-    const env = { ...process.env, HOME: dir, BUN_OPTIONS: `--preload ${preload}`, ORBIT_RESTARTS: restarts, ORBIT_SUPERVISOR: undefined, ORBIT_SUPERVISOR_PID: undefined };
+  writeFileSync(
+    preload,
+    'if (process.env.ORBIT_SUPERVISOR) { await Bun.write("given", process.env.ORBIT_RESTARTS ?? "unset"); process.exit(76); }\n',
+  );
+  for (const [restarts, said] of [
+    ["1", ""],
+    [undefined, "Start Orbit again to carry on.\n"],
+  ] as const) {
+    const env = {
+      ...process.env,
+      HOME: dir,
+      BUN_OPTIONS: `--preload ${preload}`,
+      ORBIT_RESTARTS: restarts,
+      ORBIT_SUPERVISOR: undefined,
+      ORBIT_SUPERVISOR_PID: undefined,
+    };
     const orbit = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env, stderr: "pipe" });
     expect(await orbit.exited).toBe(76);
     expect(await new Response(orbit.stderr).text()).toBe(said);
@@ -399,13 +550,21 @@ test("bin/orbit tells only the Orbit it starts again that it was relaunched", as
   mkdirSync(join(dir, "src"));
   cpSync(fileURLToPath(new URL("../bin/orbit", import.meta.url)), join(dir, "bin/orbit"));
   // Notes what it was given, and asks for one restart.
-  writeFileSync(join(dir, "src/cli.ts"), `import { appendFileSync, readFileSync } from "node:fs";
+  writeFileSync(
+    join(dir, "src/cli.ts"),
+    `import { appendFileSync, readFileSync } from "node:fs";
 appendFileSync("given", (process.env.ORBIT_RELAUNCHED ?? "unset") + "\\n");
 process.exit(readFileSync("given", "utf8").split("\\n").length === 2 ? 76 : 0);
-`);
+`,
+  );
   const start = async () => {
     // Set around it, as by a shell that got it from somewhere, it means nothing.
-    expect(await Bun.spawn(["sh", join(dir, "bin/orbit")], { cwd: dir, env: { ...process.env, HOME: dir, ORBIT_RELAUNCHED: "1" } }).exited).toBe(0);
+    expect(
+      await Bun.spawn(["sh", join(dir, "bin/orbit")], {
+        cwd: dir,
+        env: { ...process.env, HOME: dir, ORBIT_RELAUNCHED: "1" },
+      }).exited,
+    ).toBe(0);
     return readFileSync(join(dir, "given"), "utf8");
   };
   expect(await start()).toBe("unset\n1\n");
@@ -415,7 +574,10 @@ process.exit(readFileSync("given", "utf8").split("\\n").length === 2 ? 76 : 0);
 
 test("the supervisor tells its child about a relaunch, keeps it from agents, and drops a stale reload note on a fresh start", async () => {
   const child = ["sh", "-c", 'echo "${ORBIT_RELAUNCHED-unset}" > given; exit 76'];
-  for (const [relaunched, given] of [["1", "1"], [undefined, "unset"]] as const) {
+  for (const [relaunched, given] of [
+    ["1", "1"],
+    [undefined, "unset"],
+  ] as const) {
     const dir = await tempRepo();
     // Left by a reload that ended with no new child.
     markReloaded(dir);
@@ -425,7 +587,9 @@ test("the supervisor tells its child about a relaunch, keeps it from agents, and
       // Agents are started with this process's environment.
       expect(process.env.ORBIT_RELAUNCHED).toBeUndefined();
       expect(await done).toBe(76);
-    } finally { delete process.env.ORBIT_RELAUNCHED; }
+    } finally {
+      delete process.env.ORBIT_RELAUNCHED;
+    }
     expect(readFileSync(join(dir, "given"), "utf8").trim()).toBe(given);
     expect(takeReloaded(dir)).toBe(!!relaunched);
   }
@@ -435,11 +599,25 @@ test("a supervisor with another protocol makes the reloadable part say why and e
   const dir = await tempRepo();
   const path = `/tmp/rsm-${process.pid}`;
   let out: ReturnType<typeof sender<SupervisorMessage>>;
-  const receive = receiver<ClientMessage>(() => out.send({ kind: "refused", reason: "The supervisor speaks protocol 99, not 1." }));
-  const server = Bun.listen<undefined>({ unix: path, socket: { open: (s) => { out = sender<SupervisorMessage>(s); }, data: (_, c) => receive(c) } });
+  const receive = receiver<ClientMessage>(() =>
+    out.send({ kind: "refused", reason: "The supervisor speaks protocol 99, not 1." }),
+  );
+  const server = Bun.listen<undefined>({
+    unix: path,
+    socket: {
+      open: (s) => {
+        out = sender<SupervisorMessage>(s);
+      },
+      data: (_, c) => receive(c),
+    },
+  });
   try {
     // Orbit's own checks inherit its supervisor's PID, which would make this child ignore the socket.
-    const child = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env: { ...process.env, HOME: dir, ORBIT_SUPERVISOR: path, ORBIT_SUPERVISOR_PID: undefined }, stderr: "pipe" });
+    const child = Bun.spawn([process.execPath, cli, "serve"], {
+      cwd: dir,
+      env: { ...process.env, HOME: dir, ORBIT_SUPERVISOR: path, ORBIT_SUPERVISOR_PID: undefined },
+      stderr: "pipe",
+    });
     expect(await child.exited).toBe(76);
     expect(await new Response(child.stderr).text()).toContain("protocol 99, not 1. Orbit has to start again in full.");
   } finally {
@@ -450,7 +628,11 @@ test("a supervisor with another protocol makes the reloadable part say why and e
 
 test("an orbit that only inherited the supervisor's variables doesn't join it", async () => {
   const { dir, sessions } = await serve();
-  const nested = Bun.spawn([process.execPath, cli, "serve"], { cwd: dir, env: { ...process.env, HOME: dir, ORBIT_SUPERVISOR: "/tmp/nowhere", ORBIT_SUPERVISOR_PID: "1" }, stderr: "pipe" });
+  const nested = Bun.spawn([process.execPath, cli, "serve"], {
+    cwd: dir,
+    env: { ...process.env, HOME: dir, ORBIT_SUPERVISOR: "/tmp/nowhere", ORBIT_SUPERVISOR_PID: "1" },
+    stderr: "pipe",
+  });
   expect(await nested.exited).toBe(1);
   expect(await new Response(nested.stderr).text()).toContain("already running");
   expect(sessions[0]!.closed).toBe(false);
@@ -459,10 +641,14 @@ test("an orbit that only inherited the supervisor's variables doesn't join it", 
 test("a reload after a supervisor file changed says to restart, in the chat and in status", async () => {
   // A copy to hash and edit. The code that runs is still this checkout's.
   const source = tempDir("orbit-src-");
-  for (const path of ["src", "package.json", "bun.lock"]) cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(source, path), { recursive: true });
+  for (const path of ["src", "package.json", "bun.lock"])
+    cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(source, path), { recursive: true });
   const { dir } = await serve(source);
   const notice = "Reloaded. The supervisor changed too (src/acp/session.ts). Run /restart to use it.";
-  const said = async () => [(await remote(dir, "status", [])).out, (await remote(dir, "chat", [])).out].map((out) => out.includes("The supervisor changed"));
+  const said = async () =>
+    [(await remote(dir, "status", [])).out, (await remote(dir, "chat", [])).out].map((out) =>
+      out.includes("The supervisor changed"),
+    );
 
   appendFileSync(join(source, "src/tui/app.tsx"), "\n// edited\n");
   await reload(dir);

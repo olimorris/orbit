@@ -12,5 +12,10 @@ export function tempBase(system: string): string {
   if (!/^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(realpathSync(system))) return system;
   // Beside the path as given: the real one is longer, and a unix socket's has little room.
   const cache = join(dirname(system), "C");
-  try { accessSync(cache, constants.W_OK); return cache; } catch { return system; }
+  try {
+    accessSync(cache, constants.W_OK);
+    return cache;
+  } catch {
+    return system;
+  }
 }

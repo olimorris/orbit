@@ -10,18 +10,35 @@ export const stageFile = (name: string) => `verdicts-${name}.json`;
 /** A review stage's latest verdicts, how often it has judged the task, and why it leaves the PR held. */
 export type StageReview = { verdicts: Verdict[]; reviews?: number; held?: string };
 
-export async function latestVerdicts(store: { read(id: string, name: string): Promise<string | undefined> }, id: string): Promise<Verdict[]> {
+export async function latestVerdicts(
+  store: { read(id: string, name: string): Promise<string | undefined> },
+  id: string,
+): Promise<Verdict[]> {
   return JSON.parse((await store.read(id, VERDICTS)) ?? "[]");
 }
 
-export type Verdict = { reviewer: string; verdict: "approve" | "changes"; risk: "low" | "medium" | "high"; summary: string; findings: string[] };
+export type Verdict = {
+  reviewer: string;
+  verdict: "approve" | "changes";
+  risk: "low" | "medium" | "high";
+  summary: string;
+  findings: string[];
+};
 
 /** Cuts text to n characters, with an ellipsis. */
 export const trim = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 /** Each reviewer's verdict, risk, summary and findings, trimmed, for the orchestrator to read. */
 export function verdictText(verdicts: Verdict[]): string {
-  return verdicts.map((v) => [`- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${trim(v.summary, 300)}`, ...v.findings.slice(0, 8).map((f) => "  - " + trim(f, 300)), ...(v.findings.length > 8 ? [`  - and ${v.findings.length - 8} more`] : [])].join("\n")).join("\n");
+  return verdicts
+    .map((v) =>
+      [
+        `- ${v.reviewer}: ${v.verdict}, ${v.risk} risk. ${trim(v.summary, 300)}`,
+        ...v.findings.slice(0, 8).map((f) => "  - " + trim(f, 300)),
+        ...(v.findings.length > 8 ? [`  - and ${v.findings.length - 8} more`] : []),
+      ].join("\n"),
+    )
+    .join("\n");
 }
 
 /** What a reviewer is told about the done checks. Review only starts once every one has passed. */
@@ -54,7 +71,8 @@ export function workerSkills(dir: string): WorkerSkills {
 export function saveWorkerSkills(dir: string, change: (now: WorkerSkills) => Partial<WorkerSkills>) {
   const now = workerSkills(dir);
   const next = { ...now, ...change(now) };
-  if (JSON.stringify(next) !== JSON.stringify(now)) writeFileSync(join(dir, WORKER_SKILLS), JSON.stringify(next, null, 2));
+  if (JSON.stringify(next) !== JSON.stringify(now))
+    writeFileSync(join(dir, WORKER_SKILLS), JSON.stringify(next, null, 2));
 }
 
 /** The description in a SKILL.md, on one line. */
@@ -62,7 +80,11 @@ function skillDescription(file: string): string | undefined {
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
   let found: unknown;
   // Many skills have an unquoted ": " in the description. YAML refuses that, but agents take it.
-  try { found = parse(front)?.description; } catch { found = /^description:[ \t]*(.*)$/m.exec(front)?.[1]; }
+  try {
+    found = parse(front)?.description;
+  } catch {
+    found = /^description:[ \t]*(.*)$/m.exec(front)?.[1];
+  }
   return typeof found === "string" ? found.replace(/\s+/g, " ").trim() || undefined : undefined;
 }
 
@@ -78,7 +100,11 @@ export function workerSkillsText({ given, opened }: WorkerSkills, folders: strin
     const file = skillFile(name, folders);
     const seen = opened.includes(name) || (!!file && openedFiles.has(file));
     const about = file && skillDescription(file);
-    return [`- \`${name}\`: ${seen ? "opened" : "not opened"}`, ...(about ? [`  Description: ${about}`] : []), ...(file ? [`  File: ${file}`] : [])].join("\n");
+    return [
+      `- \`${name}\`: ${seen ? "opened" : "not opened"}`,
+      ...(about ? [`  Description: ${about}`] : []),
+      ...(file ? [`  File: ${file}`] : []),
+    ].join("\n");
   });
   return `\n\n## Skills that came with the worker's model
 The worker had these skills because of the model it runs on. They aren't always needed, so skipping one isn't a fault by itself.

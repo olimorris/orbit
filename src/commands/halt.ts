@@ -3,9 +3,11 @@ import { halt, lift, loadHalt } from "../halt/state.ts";
 /** orbit halt, and orbit halt --lift. Returns the lines to print. */
 export function haltCommand(repo: string, args: string[]): string[] {
   if (args.includes("--lift") || args.includes("--off")) {
-    return [lift(repo)
-      ? "Lifted the halt. Orbit merges by merge.maxRisk in .orbit/workflow.yaml again. Tasks it stopped carry on from where they were."
-      : "Orbit isn't halted, so there was nothing to lift."];
+    return [
+      lift(repo)
+        ? "Lifted the halt. Orbit merges by merge.maxRisk in .orbit/workflow.yaml again. Tasks it stopped carry on from where they were."
+        : "Orbit isn't halted, so there was nothing to lift.",
+    ];
   }
   const already = loadHalt(repo);
   if (!already) halt(repo);

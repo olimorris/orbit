@@ -15,7 +15,11 @@ test("an option's letter answers a question as a typed reply does", async () => 
   await t.press("b");
   expect(t.replies).toEqual(["T1: b"]);
   expect(t.model.waiting()).toEqual([]);
-  expect(t.model.state.threads.T1!.at(-1)).toMatchObject({ kind: "answer", id: "T1-question-a", answer: { kind: "reply", text: "b" } });
+  expect(t.model.state.threads.T1!.at(-1)).toMatchObject({
+    kind: "answer",
+    id: "T1-question-a",
+    answer: { kind: "reply", text: "b" },
+  });
   expect(t.model.state.replying).toBe(false);
   t.renderer.destroy();
 });
@@ -79,28 +83,65 @@ test("i, j, k and q never answer a question: j and k move, i writes, and enter p
 test("a question's key row shows the picker's keys, and shortens to fit", async () => {
   const row = async (options: string[], width: number) => {
     const t = await openQuestion(options, width);
-    const line = t.captureCharFrame().split("\n").find((l) => /↑\/↓ move/.test(l))!.trim();
+    const line = t
+      .captureCharFrame()
+      .split("\n")
+      .find((l) => /↑\/↓ move/.test(l))!
+      .trim();
     t.renderer.destroy();
     return line;
   };
-  expect(await row(["keep it", "warn", "remove it"], 130)).toStartWith("↑/↓ move   enter pick   a/b/c answer   i write your own");
-  expect(await row(["keep it", "warn", "remove it", "rename it", "drop it"], 130)).toStartWith("↑/↓ move   enter pick   a-e answer   i write your own");
+  expect(await row(["keep it", "warn", "remove it"], 130)).toStartWith(
+    "↑/↓ move   enter pick   a/b/c answer   i write your own",
+  );
+  expect(await row(["keep it", "warn", "remove it", "rename it", "drop it"], 130)).toStartWith(
+    "↑/↓ move   enter pick   a-e answer   i write your own",
+  );
   expect(await row(["keep it", "warn", "remove it"], 60)).toStartWith("↑/↓ move   enter pick   a/b/c answer   i write");
   // Short of room, the forms drop their words and then the move key.
-  const message = { id: "T1-question-a", taskId: "T1", stage: "build", from: "x", title: "x", summary: "Which?\na) one\nb) two" } as Message;
+  const message = {
+    id: "T1-question-a",
+    taskId: "T1",
+    stage: "build",
+    from: "x",
+    title: "x",
+    summary: "Which?\na) one\nb) two",
+  } as Message;
   expect(answerKeys({ message }, 44).map(([k]) => k)).toEqual(["↑/↓", "enter", "a/b", "i"]);
   expect(answerKeys({ message }, 40).map(([k]) => k)).toEqual(["enter", "a/b", "i"]);
-  expect(answerKeys({ message, writing: true }, 80)).toEqual([["enter", "send"], ["esc", "back"], ["↑/↓", "move"]]);
+  expect(answerKeys({ message, writing: true }, 80)).toEqual([
+    ["enter", "send"],
+    ["esc", "back"],
+    ["↑/↓", "move"],
+  ]);
 });
 
 test("a question has no a and r choices, and the dock shows it in full", async () => {
-  const summary = "The old flag is still read.\nTwo scripts pass it.\nWhat should happen?\na) keep it\nb) warn\nc) remove it\nd) rename it";
+  const summary =
+    "The old flag is still read.\nTwo scripts pass it.\nWhat should happen?\na) keep it\nb) warn\nc) remove it\nd) rename it";
   const model = createModel();
   model.upsertTask({ ...base });
-  model.message({ id: "T1-question-a", taskId: "T1", stage: "review", from: "Orchestrator", title: "T1 Add a - question", summary });
+  model.message({
+    id: "T1-question-a",
+    taskId: "T1",
+    stage: "review",
+    from: "Orchestrator",
+    title: "T1 Add a - question",
+    summary,
+  });
   model.openThread("T1");
   const decided: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, choice) => decided.push(id + " " + choice)} />, { width: 130, height: 40 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+        onDecide={(id, choice) => decided.push(id + " " + choice)}
+      />
+    ),
+    { width: 130, height: 40 },
+  );
   await settle(t);
   const frame = t.captureCharFrame();
   for (const line of summary.split("\n")) expect(frame).toContain(line);

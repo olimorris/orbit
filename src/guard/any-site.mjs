@@ -10,12 +10,26 @@ import { pathToFileURL } from "node:url";
 // The files cli.js itself loads, so the manager changed here is the one it starts.
 const dist = dirname(realpathSync(process.argv[1]));
 const from = (file) => import(pathToFileURL(join(dist, file)).href);
-const [{ SandboxManager }, { createResolvedAddressGuard }, { isLoopbackName }, { canonicalizeHost }, { closeAfterFlush }] = await Promise.all(
-  ["index.js", "sandbox/resolved-address-guard.js", "sandbox/address.js", "sandbox/parent-proxy.js", "sandbox/tls-terminate-proxy.js"].map(from));
+const [
+  { SandboxManager },
+  { createResolvedAddressGuard },
+  { isLoopbackName },
+  { canonicalizeHost },
+  { closeAfterFlush },
+] = await Promise.all(
+  [
+    "index.js",
+    "sandbox/resolved-address-guard.js",
+    "sandbox/address.js",
+    "sandbox/parent-proxy.js",
+    "sandbox/tls-terminate-proxy.js",
+  ].map(from),
+);
 
 const guard = createResolvedAddressGuard();
 const { initialize } = SandboxManager;
-for (const needed of [initialize, guard.permits, isLoopbackName, canonicalizeHost, closeAfterFlush]) if (typeof needed !== "function") throw new Error("srt doesn't have what Orbit needs to open every site");
+for (const needed of [initialize, guard.permits, isLoopbackName, canonicalizeHost, closeAfterFlush])
+  if (typeof needed !== "function") throw new Error("srt doesn't have what Orbit needs to open every site");
 
 /**
  * srt checks where a site's name leads, but not an address it's given or `localhost`: it takes a yes to those as meant. So
@@ -35,7 +49,8 @@ SandboxManager.initialize = (config, _ask, ...rest) => initialize(config, anySit
 const { emit } = Server.prototype;
 Server.prototype.emit = function (event, ...args) {
   if (event === "connect") {
-    const socket = args[1], { destroy } = socket;
+    const socket = args[1],
+      { destroy } = socket;
     socket.destroy = (error) => {
       socket.destroy = destroy;
       if (error || !socket.writableEnded || socket.writableFinished) return socket.destroy(error);

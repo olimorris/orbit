@@ -17,12 +17,16 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 async function setup() {
   const repo = tempDir();
   // Git's background maintenance would still be changing .git while a test deletes it.
-  await $`git init -q -b main && git config maintenance.auto false && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
+  await $`git init -q -b main && git config maintenance.auto false && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(
+    repo,
+  );
   const store = new TaskStore(repo);
   const updates: string[] = [];
   const cards: string[] = [];
@@ -30,16 +34,39 @@ async function setup() {
   const answered: string[] = [];
   /** Lines in task threads, as "<task> <stage>: <text>". */
   const lines: string[] = [];
-  const specCard = async (id: string) => { for (let i = 0; i < 200 && !cards.some((c) => c.startsWith(id + "-spec-")); i++) await Bun.sleep(25); return cards.findLast((c) => c.startsWith(id + "-spec-"))!; };
-  const noAgents: StartAgent = async (o) => ({ async prompt(_t: string) { await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, noAgents,
-    { task: () => {}, card: (c) => cards.push(c.id), feed: () => {}, notice: () => {}, update: (u, wake, id) => updates.push(`${wake ? "[wake] " : ""}${id ?? "-"}: ${u}`),
-      answered: (id, t) => answered.push(id + " " + t), thread: (id, t, stage) => lines.push(`${id} ${stage}: ${t}`) },
-    { worker: "", reviewer: "" });
+  const specCard = async (id: string) => {
+    for (let i = 0; i < 200 && !cards.some((c) => c.startsWith(id + "-spec-")); i++) await Bun.sleep(25);
+    return cards.findLast((c) => c.startsWith(id + "-spec-"))!;
+  };
+  const noAgents: StartAgent = async (o) => ({
+    async prompt(_t: string) {
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC") });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {},
+    close() {},
+  });
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    noAgents,
+    {
+      task: () => {},
+      card: (c) => cards.push(c.id),
+      feed: () => {},
+      notice: () => {},
+      update: (u, wake, id) => updates.push(`${wake ? "[wake] " : ""}${id ?? "-"}: ${u}`),
+      answered: (id, t) => answered.push(id + " " + t),
+      thread: (id, t, stage) => lines.push(`${id} ${stage}: ${t}`),
+    },
+    { worker: "", reviewer: "" },
+  );
   const server = createServer(engine, store);
   servers.push(serveMcp(engine, store));
   let id = 0;
-  const rpc = async (method: string, params: object = {}) => (await server.respond({ id: ++id, method, params })) as any;
+  const rpc = async (method: string, params: object = {}) =>
+    (await server.respond({ id: ++id, method, params })) as any;
   return { engine, server, rpc, updates, answered, lines, specCard, store };
 }
 const args = { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" };
@@ -48,7 +75,9 @@ test("create_task answers at once with the task's ID, and Orbit queues the news 
   const { engine, rpc, updates, specCard } = await setup();
   const r = await rpc("tools/call", { name: "create_task", arguments: args });
   expect(r.result.resultType).toBeUndefined();
-  expect(r.result.content[0].text).toBe(`Created T1. It's at spec, working. Added T1 to docs/ROADMAP.md under "Tasks". Orbit tells you when it stops.`);
+  expect(r.result.content[0].text).toBe(
+    `Created T1. It's at spec, working. Added T1 to docs/ROADMAP.md under "Tasks". Orbit tells you when it stops.`,
+  );
   expect(updates).toEqual([]);
   await engine.decide(await specCard("T1"), "reject");
   expect(updates).toEqual(["T1: The user rejected T1's spec. Ask what they want changed, then create a new task."]);
@@ -61,7 +90,10 @@ test("create_task takes small, and its description says the brief is the spec", 
   expect(small.type).toBe("boolean");
   expect(small.description).toMatch(/spec template/);
   expect(small.description).toMatch(/uses that brief as the spec/);
-  const r = await rpc("tools/call", { name: "create_task", arguments: { ...args, brief: specMarkdown(["src/a.ts"], "BRIEF"), small: true } });
+  const r = await rpc("tools/call", {
+    name: "create_task",
+    arguments: { ...args, brief: specMarkdown(["src/a.ts"], "BRIEF"), small: true },
+  });
   expect(r.error).toBeUndefined();
   expect(await specCard("T1")).toContain("T1-spec-");
 });
@@ -69,17 +101,30 @@ test("create_task takes small, and its description says the brief is the spec", 
 test("create_task takes skills, says who gets them, and refuses one that can't load without a roadmap line", async () => {
   const { rpc, store } = await setup();
   const tool = (await rpc("tools/list")).result.tools.find((t: any) => t.name === "create_task");
-  expect(tool.description).toContain("each goes to the worker alone, unless you name its roles, and then only those roles get it");
+  expect(tool.description).toContain(
+    "each goes to the worker alone, unless you name its roles, and then only those roles get it",
+  );
   expect(tool.inputSchema.required).not.toContain("skills");
   expect(tool.inputSchema.properties.skills.items.required).toEqual(["name"]);
-  expect(tool.inputSchema.properties.skills.items.properties.roles.items.enum).toEqual(["spec", "report", "worker", "reviewer"]);
-  const bad = await rpc("tools/call", { name: "create_task", arguments: { ...args, skills: [{ name: "tools:lint" }] } });
+  expect(tool.inputSchema.properties.skills.items.properties.roles.items.enum).toEqual([
+    "spec",
+    "report",
+    "worker",
+    "reviewer",
+  ]);
+  const bad = await rpc("tools/call", {
+    name: "create_task",
+    arguments: { ...args, skills: [{ name: "tools:lint" }] },
+  });
   expect(bad.result.isError).toBe(true);
   expect(bad.result.content[0].text).toContain('"tools:lint"');
   expect(await store.list()).toEqual([]);
   expect(existsSync(join(store.repo, "docs/ROADMAP.md"))).toBe(false);
   await Bun.write(join(store.repo, ".claude/skills/pdf/SKILL.md"), "x");
-  const ok = await rpc("tools/call", { name: "create_task", arguments: { ...args, skills: [{ name: "pdf" }, { name: "pdf", roles: ["reviewer"] }] } });
+  const ok = await rpc("tools/call", {
+    name: "create_task",
+    arguments: { ...args, skills: [{ name: "pdf" }, { name: "pdf", roles: ["reviewer"] }] },
+  });
   expect(ok.result.content[0].text).toContain("Created T1");
   expect((await store.load("T1"))!.skills).toEqual([{ name: "pdf", roles: ["worker", "reviewer"] }]);
 });
@@ -88,12 +133,40 @@ test("server/discover offers no tasks extension, and tools load up front", async
   const { rpc } = await setup();
   expect((await rpc("server/discover")).result.capabilities.extensions).toBeUndefined();
   const tools = (await rpc("tools/list")).result.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["create_task", "start_helper", "stop_helper", "send_back", "approve_spec", "revise_spec", "review_spec", "add_owned_paths", "overrule", "waive", "ask_user", "update_config", "propose_model", "write_files", "close_question", "update_memory", "prioritise", "drop_task", "recreate_task", "update_roadmap", "list_tasks", "knowledge_search", "knowledge_read", "knowledge_add", "docs_search", "docs_read"]);
+  expect(tools.map((t: any) => t.name)).toEqual([
+    "create_task",
+    "start_helper",
+    "stop_helper",
+    "send_back",
+    "approve_spec",
+    "revise_spec",
+    "review_spec",
+    "add_owned_paths",
+    "overrule",
+    "waive",
+    "ask_user",
+    "update_config",
+    "propose_model",
+    "write_files",
+    "close_question",
+    "update_memory",
+    "prioritise",
+    "drop_task",
+    "recreate_task",
+    "update_roadmap",
+    "list_tasks",
+    "knowledge_search",
+    "knowledge_read",
+    "knowledge_add",
+    "docs_search",
+    "docs_read",
+  ]);
   expect(tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
 });
 
 test("a project save keeps .orbit/memory.md out of git, and also works outside a git repo", async () => {
-  const git = await setup(), plain = await setup();
+  const git = await setup(),
+    plain = await setup();
   await rm(join(plain.store.repo, ".git"), { recursive: true });
   expect(existsSync(join(plain.store.repo, ".git"))).toBe(false);
   await Bun.write(join(git.store.repo, ".git/info/exclude"), "");
@@ -107,7 +180,9 @@ test("a project save keeps .orbit/memory.md out of git, and also works outside a
 
 test("bad arguments say what's wrong, and a failing tool says why in its result", async () => {
   const { rpc } = await setup();
-  expect((await rpc("tools/call", { name: "create_task", arguments: { title: "x" } })).error.message).toBe("missing argument: brief");
+  expect((await rpc("tools/call", { name: "create_task", arguments: { title: "x" } })).error.message).toBe(
+    "missing argument: brief",
+  );
   const r = await rpc("tools/call", { name: "send_back", arguments: { id: "T9", note: "n" } });
   expect(r.result.isError).toBe(true);
   expect(r.result.content[0].text).toContain("There's no task T9");
@@ -116,16 +191,21 @@ test("bad arguments say what's wrong, and a failing tool says why in its result"
   expect(bad.result.content[0].text).toContain("There's no task T9");
 });
 
-const task = (id: string, o: object = {}) => ({ id, title: "Task " + id, stage: "build", status: "working", owned: ["src/" + id + ".ts"], ...o }) as any;
-const call = async (rpc: any, name: string, a: object = {}, meta: object = {}) => (await rpc("tools/call", { name, arguments: a, ...meta }));
+const task = (id: string, o: object = {}) =>
+  ({ id, title: "Task " + id, stage: "build", status: "working", owned: ["src/" + id + ".ts"], ...o }) as any;
+const call = async (rpc: any, name: string, a: object = {}, meta: object = {}) =>
+  await rpc("tools/call", { name, arguments: a, ...meta });
 
 test("list_tasks says when there are none, then lists each task with its dependencies, PR and note", async () => {
   const { rpc, store } = await setup();
   expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("No tasks yet.");
   await store.save(task("T1", { status: "done", pr: "http://pr/1" }));
   await store.save(task("T2", { status: "blocked", after: ["T1"], note: "Review failed" }));
-  const open = "T2 Task T2: build, blocked, after T1 - Review failed Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 2.";
-  expect((await call(rpc, "list_tasks", { all: true })).result.content[0].text).toBe("T1 Task T1: build, done, PR http://pr/1\n" + open);
+  const open =
+    "T2 Task T2: build, blocked, after T1 - Review failed Moves: send_back, add_owned_paths, ask_user, waive, prioritise, drop_task, recreate_task. Send-backs left: 2.";
+  expect((await call(rpc, "list_tasks", { all: true })).result.content[0].text).toBe(
+    "T1 Task T1: build, done, PR http://pr/1\n" + open,
+  );
   const left = "Left out 1 done or dropped task. Call list_tasks with all: true to see it.";
   expect((await call(rpc, "list_tasks")).result.content[0].text).toBe(open + "\n" + left);
   expect((await call(rpc, "list_tasks", { all: false })).result.content[0].text).toBe(open + "\n" + left);
@@ -147,20 +227,28 @@ test("list_tasks with only done and dropped tasks says there are no open ones", 
   const { rpc, store } = await setup();
   await store.save(task("T1", { status: "done" }));
   await store.save(task("T2", { status: "dropped" }));
-  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe("No open tasks.\nLeft out 2 done or dropped tasks. Call list_tasks with all: true to see them.");
-  expect((await call(rpc, "list_tasks", { all: true })).result.content[0].text).toBe("T1 Task T1: build, done\nT2 Task T2: build, dropped");
+  expect((await call(rpc, "list_tasks")).result.content[0].text).toBe(
+    "No open tasks.\nLeft out 2 done or dropped tasks. Call list_tasks with all: true to see them.",
+  );
+  expect((await call(rpc, "list_tasks", { all: true })).result.content[0].text).toBe(
+    "T1 Task T1: build, done\nT2 Task T2: build, dropped",
+  );
 });
 
 test("drop_task drops a task, and says why it can't when it is gone or already over", async () => {
   const { rpc, store } = await setup();
   await store.save(task("T1", { status: "blocked" }));
   await store.save(task("T2", { status: "done" }));
-  expect((await call(rpc, "drop_task", { id: "T1", reason: "user said so" })).result.content[0].text).toBe("Dropped T1.");
+  expect((await call(rpc, "drop_task", { id: "T1", reason: "user said so" })).result.content[0].text).toBe(
+    "Dropped T1.",
+  );
   expect((await store.load("T1"))!.status).toBe("dropped");
   const again = (await call(rpc, "drop_task", { id: "T2", reason: "x" })).result;
   expect(again.isError).toBe(true);
   expect(again.content[0].text).toBe("T2 is already done.");
-  expect((await call(rpc, "drop_task", { id: "T9", reason: "x" })).result.content[0].text).toContain("There's no task T9");
+  expect((await call(rpc, "drop_task", { id: "T9", reason: "x" })).result.content[0].text).toContain(
+    "There's no task T9",
+  );
 });
 
 test("send_back refuses a task that can't go back, and sends a stopped one back with its note", async () => {
@@ -187,7 +275,8 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
   await store.save(task("T1", { status: "blocked", note: "Needs b" }));
   await store.save(task("T2", { status: "working" }));
   await store.save(task("T3", { status: "needs-you", stage: "spec" }));
-  const add = async (a: object) => (await call(rpc, "add_owned_paths", { id: "T1", paths: ["src/b.ts"], reason: "It needs b", ...a })).result;
+  const add = async (a: object) =>
+    (await call(rpc, "add_owned_paths", { id: "T1", paths: ["src/b.ts"], reason: "It needs b", ...a })).result;
   const refused = async (a: object, why: string) => {
     const r = await add(a);
     expect(r.isError).toBe(true);
@@ -208,11 +297,21 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
 
   const ok = await add({ paths: ["src/b.ts", "src/T1.ts", "./docs/", "src/b.ts"] });
   expect(ok.isError).toBeUndefined();
-  expect(ok.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts, docs. It keeps its status: send_back it next so its worker carries on.");
-  expect(await store.load("T1")).toMatchObject({ owned: ["src/T1.ts", "src/b.ts", "docs"], status: "blocked", note: "Needs b" });
+  expect(ok.content[0].text).toBe(
+    "T1 now owns: src/T1.ts, src/b.ts, docs. It keeps its status: send_back it next so its worker carries on.",
+  );
+  expect(await store.load("T1")).toMatchObject({
+    owned: ["src/T1.ts", "src/b.ts", "docs"],
+    status: "blocked",
+    note: "Needs b",
+  });
   expect(answered).toEqual(["T1 added owned paths src/b.ts, docs: It needs b"]);
   const events = await Bun.file(join(store.repo, ".orbit/state/tasks/T1/events.jsonl")).text();
-  const choice = events.trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.type === "choice");
+  const choice = events
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .find((e) => e.type === "choice");
   expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs"] });
 });
 
@@ -221,8 +320,14 @@ test("add_owned_paths widens a task waiting on the user, which keeps its status 
   await store.save(task("T1", { stage: "review", status: "needs-you", note: "Reviewers still want changes" }));
   const r = (await call(rpc, "add_owned_paths", { id: "T1", paths: ["src/b.ts"], reason: "It needs b" })).result;
   expect(r.isError).toBeUndefined();
-  expect(r.content[0].text).toBe("T1 now owns: src/T1.ts, src/b.ts. It keeps its status: send_back it next so its worker carries on.");
-  expect(await store.load("T1")).toMatchObject({ owned: ["src/T1.ts", "src/b.ts"], status: "needs-you", note: "Reviewers still want changes" });
+  expect(r.content[0].text).toBe(
+    "T1 now owns: src/T1.ts, src/b.ts. It keeps its status: send_back it next so its worker carries on.",
+  );
+  expect(await store.load("T1")).toMatchObject({
+    owned: ["src/T1.ts", "src/b.ts"],
+    status: "needs-you",
+    note: "Reviewers still want changes",
+  });
   expect(answered).toEqual([]);
   expect(lines).toEqual(["T1 review: The orchestrator added owned paths src/b.ts: It needs b"]);
 });
@@ -241,7 +346,9 @@ test("list_tasks ends each open task with its moves and send-backs left, and sen
   ]);
   const refused = (await call(rpc, "send_back", { id: "T4", note: "n" })).result;
   expect(refused.isError).toBe(true);
-  expect(refused.content[0].text).toBe("T4 has been sent back 2 times. Ask the user to retry it in its thread, or drop it.");
+  expect(refused.content[0].text).toBe(
+    "T4 has been sent back 2 times. Ask the user to retry it in its thread, or drop it.",
+  );
 });
 
 test("waive records the criterion on the spec, and refuses what it can't waive", async () => {
@@ -251,10 +358,15 @@ test("waive records the criterion on the spec, and refuses what it can't waive",
   await store.save(task("T2", { stage: "spec", status: "needs-you" }));
   await store.save(task("T3", { status: "done" }));
   await store.save(task("T4", { status: "dropped" }));
-  const waive = async (a: object) => (await call(rpc, "waive", { id: "T1", criterion: "1. a", reason: "Not worth it", ...a })).result;
+  const waive = async (a: object) =>
+    (await call(rpc, "waive", { id: "T1", criterion: "1. a", reason: "Not worth it", ...a })).result;
   for (const [a, why] of [
-    [{ id: "T9" }, "There's no task T9"], [{ id: "T2" }, "still at spec"], [{ id: "T3" }, "already done"], [{ id: "T4" }, "already dropped"],
-    [{ criterion: " " }, "needs the criterion"], [{ reason: "" }, "needs a written reason"],
+    [{ id: "T9" }, "There's no task T9"],
+    [{ id: "T2" }, "still at spec"],
+    [{ id: "T3" }, "already done"],
+    [{ id: "T4" }, "already dropped"],
+    [{ criterion: " " }, "needs the criterion"],
+    [{ reason: "" }, "needs a written reason"],
   ] as const) {
     const r = await waive(a);
     expect(r.isError).toBe(true);
@@ -269,23 +381,41 @@ test("waive records the criterion on the spec, and refuses what it can't waive",
   expect(ok.content[0].text).toBe("Recorded the waiver on T1. It's still at merge, needs-you.");
   const spec = (await store.read("T1", "spec.md"))!;
   expect(spec.match(/## Waived criteria/g)).toHaveLength(1);
-  expect(parseWaivers(spec)).toEqual([{ criterion: "1. a", reason: "Not worth it" }, { criterion: "2. b", reason: "Done elsewhere" }]);
+  expect(parseWaivers(spec)).toEqual([
+    { criterion: "1. a", reason: "Not worth it" },
+    { criterion: "2. b", reason: "Done elsewhere" },
+  ]);
   expect(await store.load("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
   // The lines go under the task's own stage, merge, not build.
-  expect(lines).toEqual(['T1 merge: The orchestrator waived "1. a": Not worth it', 'T1 merge: The orchestrator waived "2. b": Done\nelsewhere']);
+  expect(lines).toEqual([
+    'T1 merge: The orchestrator waived "1. a": Not worth it',
+    'T1 merge: The orchestrator waived "2. b": Done\nelsewhere',
+  ]);
   // A waiting message keeps its choices.
   expect(answered).toEqual([]);
-  const events = (await store.read("T1", "events.jsonl"))!.trim().split("\n").map((l) => JSON.parse(l));
-  expect(events.filter((e) => e.type === "choice")).toMatchObject([{ move: "waive", text: "Not worth it", criterion: "1. a" }, { move: "waive", criterion: "2. b" }]);
+  const events = (await store.read("T1", "events.jsonl"))!
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  expect(events.filter((e) => e.type === "choice")).toMatchObject([
+    { move: "waive", text: "Not worth it", criterion: "1. a" },
+    { move: "waive", criterion: "2. b" },
+  ]);
 });
 
 test("overrule records a reviewer's overrule, and refuses a task that isn't waiting at review", async () => {
   const { rpc, store } = await setup();
   // With no worktree, the overrule's PR step would run git where `bun test` was started.
   await store.save(task("T1", { stage: "review", status: "needs-you", worktree: store.repo }));
-  await store.write("T1", "review.json", JSON.stringify([{ reviewer: "claude", verdict: "changes", risk: "low", summary: "s", findings: [] }]));
+  await store.write(
+    "T1",
+    "review.json",
+    JSON.stringify([{ reviewer: "claude", verdict: "changes", risk: "low", summary: "s", findings: [] }]),
+  );
   await store.save(task("T2", { status: "working" }));
-  expect((await call(rpc, "overrule", { task: "T2", reviewer: "claude", reason: "x" })).result.content[0].text).toContain("only a task whose reviewers still want changes");
+  expect(
+    (await call(rpc, "overrule", { task: "T2", reviewer: "claude", reason: "x" })).result.content[0].text,
+  ).toContain("only a task whose reviewers still want changes");
   const ok = await call(rpc, "overrule", { task: "T1", reviewer: "claude", reason: "Wrong about tabs" });
   expect(ok.result.content[0].text).toContain("Overruled claude on T1");
   expect((await store.load("T1"))!.overruled).toBe("claude overruled: Wrong about tabs");
@@ -293,18 +423,29 @@ test("overrule records a reviewer's overrule, and refuses a task that isn't wait
 
 test("create_task needs at least one owned path", async () => {
   const { rpc } = await setup();
-  expect((await call(rpc, "create_task", { ...args, owned: [] })).error).toEqual({ code: -32602, message: "owned needs at least one path." });
+  expect((await call(rpc, "create_task", { ...args, owned: [] })).error).toEqual({
+    code: -32602,
+    message: "owned needs at least one path.",
+  });
 });
 
 test("the server checks arguments, and names the protocol and methods it knows", async () => {
   const { rpc, server } = await setup();
   expect((await call(rpc, "nope")).error.message).toBe("unknown tool: nope");
   expect((await call(rpc, "list_tasks", { extra: "x" })).error.message).toBe("unknown argument: extra");
-  expect((await call(rpc, "create_task", { ...args, owned: "src/a.ts" })).error.message).toBe("owned must be an array of strings");
-  expect((await call(rpc, "create_task", { ...args, owned: [1] })).error.message).toBe("owned must be an array of strings");
+  expect((await call(rpc, "create_task", { ...args, owned: "src/a.ts" })).error.message).toBe(
+    "owned must be an array of strings",
+  );
+  expect((await call(rpc, "create_task", { ...args, owned: [1] })).error.message).toBe(
+    "owned must be an array of strings",
+  );
   expect((await call(rpc, "create_task", { ...args, title: 5 })).error.message).toBe("title must be a string");
-  expect((await rpc("tools/call", { name: "list_tasks", arguments: [] })).error.message).toBe("arguments must be an object");
-  expect((await rpc("tools/call", { name: "list_tasks", arguments: "x" })).error.message).toBe("arguments must be an object");
+  expect((await rpc("tools/call", { name: "list_tasks", arguments: [] })).error.message).toBe(
+    "arguments must be an object",
+  );
+  expect((await rpc("tools/call", { name: "list_tasks", arguments: "x" })).error.message).toBe(
+    "arguments must be an object",
+  );
   expect((await rpc("tools/call", { name: "list_tasks" })).result.content[0].text).toBe("No tasks yet.");
   expect((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion).toBe("2025-06-18");
   expect((await rpc("initialize", { protocolVersion: "1999-01-01" })).result.protocolVersion).toBe("2025-11-25");
@@ -317,7 +458,10 @@ test("the server checks arguments, and names the protocol and methods it knows",
 
 test("MCP tasks are gone: tasks/get and follow_task are unknown", async () => {
   const { rpc } = await setup();
-  expect((await rpc("tasks/get", { taskId: "x" })).error).toEqual({ code: -32601, message: "method not found: tasks/get" });
+  expect((await rpc("tasks/get", { taskId: "x" })).error).toEqual({
+    code: -32601,
+    message: "method not found: tasks/get",
+  });
   expect((await call(rpc, "follow_task", { id: "T1" })).error.message).toBe("unknown tool: follow_task");
 });
 
@@ -332,11 +476,13 @@ test("serveMcp answers POSTs over HTTP, and refuses other methods and bad JSON",
     expect((await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status).toBe(202);
     const bad = await post("{nope");
     expect(bad.status).toBe(400);
-    expect((await bad.json() as any).error.code).toBe(-32700);
+    expect(((await bad.json()) as any).error.code).toBe(-32700);
     const get = await fetch(url);
     expect(get.status).toBe(405);
     expect(get.headers.get("Allow")).toBe("POST");
-  } finally { stop(); }
+  } finally {
+    stop();
+  }
 });
 
 test("the router picks the tools by path, and answers 404 for an unknown stage token, with no HTTP", async () => {
@@ -345,7 +491,8 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   link.base = "http://unused";
   const router = createRouter(engine, store, link);
   const mcp = new URL(link.open().url).pathname;
-  const list = async (path: string) => ((await router.handle(path, { id: 1, method: "tools/list" })).body as any).result.tools.map((t: any) => t.name);
+  const list = async (path: string) =>
+    ((await router.handle(path, { id: 1, method: "tools/list" })).body as any).result.tools.map((t: any) => t.name);
   const knowledge = ["knowledge_search", "knowledge_read", "knowledge_add"];
   expect(await list("/knowledge")).toEqual(knowledge);
   expect(await list(mcp)).toContain("create_task");
@@ -356,15 +503,32 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   expect(await list("/knowledge")).not.toContain("write_files");
   expect(await list(mcp)).toContain("update_memory");
   expect(await list("/knowledge")).not.toContain("update_memory");
-  for (const path of ["/mcp", "/anything"]) expect((await router.handle(path, { id: 1, method: "tools/list" })).status).toBe(404);
+  for (const path of ["/mcp", "/anything"])
+    expect((await router.handle(path, { id: 1, method: "tools/list" })).status).toBe(404);
 
   engine.stages.base = "http://unused";
   const grant = engine.stages.open("T1", "implement", "s1");
   const staged = await list(`/stage/${grant.token}`);
   expect(staged).toContain("submit_build");
-  const build = ((await router.handle(`/stage/${grant.token}`, { id: 2, method: "tools/list" })).body as any).result.tools.find((t: any) => t.name === "submit_build");
-  expect(build.inputSchema.properties.walkthrough).toMatchObject({ type: "array", items: { type: "object", required: ["title", "why", "refs"], properties: { title: { type: "string" }, why: { type: "string" }, refs: { type: "array", items: { type: "string" } } } } });
-  expect(build.inputSchema.properties.prDescription).toMatchObject({ type: "string", description: expect.stringContaining("Tick a checkbox only when it's true and you did that thing.") });
+  const build = (
+    (await router.handle(`/stage/${grant.token}`, { id: 2, method: "tools/list" })).body as any
+  ).result.tools.find((t: any) => t.name === "submit_build");
+  expect(build.inputSchema.properties.walkthrough).toMatchObject({
+    type: "array",
+    items: {
+      type: "object",
+      required: ["title", "why", "refs"],
+      properties: {
+        title: { type: "string" },
+        why: { type: "string" },
+        refs: { type: "array", items: { type: "string" } },
+      },
+    },
+  });
+  expect(build.inputSchema.properties.prDescription).toMatchObject({
+    type: "string",
+    description: expect.stringContaining("Tick a checkbox only when it's true and you did that thing."),
+  });
   expect(build.inputSchema.required).toEqual(["summary"]);
   expect(staged).not.toContain("create_task");
   expect(staged).not.toContain("docs_search");
@@ -376,7 +540,11 @@ test("the router picks the tools by path, and answers 404 for an unknown stage t
   engine.stages.revoke(grant.token);
   expect(await router.handle(`/stage/${grant.token}`, { id: 7, method: "ping" })).toEqual({
     status: 404,
-    body: { jsonrpc: "2.0", id: 7, error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." } },
+    body: {
+      jsonrpc: "2.0",
+      id: 7,
+      error: { code: -32001, message: "This stage link isn't open. Its session is over, or the link is wrong." },
+    },
   });
   expect(await router.handle(mcp, { method: "notifications/initialized" })).toEqual({ status: 202 });
 });
@@ -403,7 +571,9 @@ test("update_roadmap keeps Orbit's status lines for done and dropped tasks", asy
   const r = await rpc("tools/call", { name: "update_roadmap", arguments: { markdown: md } });
   expect(r.result.isError).toBeFalsy();
   const text = await Bun.file(join(store.repo, "docs/ROADMAP.md")).text();
-  expect(text).toBe("# Roadmap\n\n## Plan\n\n- **T3 - Three.** Later.\n\n## Done\n\n- **T1 - One.** PR #7.\n- **T2 - Two.** Dropped: Not needed.\n");
+  expect(text).toBe(
+    "# Roadmap\n\n## Plan\n\n- **T3 - Three.** Later.\n\n## Done\n\n- **T1 - One.** PR #7.\n- **T2 - Two.** Dropped: Not needed.\n",
+  );
 });
 
 test("close_question closes the plan question and leaves a waiting config change unwritten", async () => {
@@ -430,7 +600,13 @@ test("close_question closes the plan question and leaves a waiting config change
 
 test("ask_user with no id opens one plan question, and with an id asks about that task", async () => {
   const { rpc, store } = await setup();
-  const ask = async (extra: object) => (await rpc("tools/call", { name: "ask_user", arguments: { question: "One PR or two?", options: ["one", "two"], ...extra } })).result;
+  const ask = async (extra: object) =>
+    (
+      await rpc("tools/call", {
+        name: "ask_user",
+        arguments: { question: "One PR or two?", options: ["one", "two"], ...extra },
+      })
+    ).result;
   const schema = (await rpc("tools/list")).result.tools.find((t: any) => t.name === "ask_user");
   expect(schema.inputSchema.required).toEqual(["question", "options"]);
   expect(schema.description).not.toContain("Needs you");
@@ -450,7 +626,9 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
   expect(asked.isError).toBeUndefined();
   expect(asked.content[0].text).not.toContain("Needs you");
   expect(asked.content[0].text).toContain("show in the chat, so don't repeat them");
-  expect(asked.content[0].text).toContain("Background, terms and reasoning go in your reply, which the user reads first");
+  expect(asked.content[0].text).toContain(
+    "Background, terms and reasoning go in your reply, which the user reads first",
+  );
   expect(store.planQuestion()!.text).toBe("One PR or two?\na) one\nb) two");
 
   const again = await ask({ question: "And the name?" });
@@ -461,7 +639,9 @@ test("ask_user with no id opens one plan question, and with an id asks about tha
 
   // A task's own question isn't held up by the plan's.
   await store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned: ["src"] });
-  expect((await ask({ id: "T1" })).content[0].text).toBe("Asked the user in T1's thread. In the chat, say only that T1 needs an answer there.");
+  expect((await ask({ id: "T1" })).content[0].text).toBe(
+    "Asked the user in T1's thread. In the chat, say only that T1 needs an answer there.",
+  );
   expect((await store.load("T1"))!.question?.text).toBe("One PR or two?\na) one\nb) two");
 });
 
@@ -474,7 +654,9 @@ test("create_task makes the roadmap, then adds each line to its section", async 
   const r = await call(rpc, "create_task", { ...args, title: "Add b.", summary: "Adds b.", section: "Chat input" });
   expect(r.result.content[0].text).toContain('Added T2 to docs/ROADMAP.md under "Chat input".');
   await call(rpc, "create_task", { ...args, title: "Add c", summary: "Adds c" });
-  expect(await roadmapOf(store)).toBe("# Roadmap\n\n## Tasks\n\n- **T1 - Add a.** Adds a.\n- **T3 - Add c.** Adds c.\n\n## Chat input\n\n- **T2 - Add b.** Adds b.\n");
+  expect(await roadmapOf(store)).toBe(
+    "# Roadmap\n\n## Tasks\n\n- **T1 - Add a.** Adds a.\n- **T3 - Add c.** Adds c.\n\n## Chat input\n\n- **T2 - Add b.** Adds b.\n",
+  );
 });
 
 test("create_task calls made together each keep their line", async () => {
@@ -505,10 +687,15 @@ test("recreate_task gives the copy the old task's line, and moves the old one to
   const { rpc, store } = await setup();
   await store.save(task("T1", { status: "blocked" }));
   await store.write("T1", "brief.md", "Do it.");
-  await Bun.write(join(store.repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Chat input\n\n- **T1 - Task T1.** Does it.\n- Keep\n");
+  await Bun.write(
+    join(store.repo, "docs/ROADMAP.md"),
+    "# Roadmap\n\n## Chat input\n\n- **T1 - Task T1.** Does it.\n- Keep\n",
+  );
   const text = (await call(rpc, "recreate_task", { id: "T1", reason: "fresh start" })).result.content[0].text;
   expect(text).toContain('Added T2 to docs/ROADMAP.md under "Chat input".');
-  expect(await roadmapOf(store)).toBe("# Roadmap\n\n## Chat input\n\n- **T2 - Task T1.** Does it.\n- Keep\n\n## Done\n\n- **T1 - Task T1.** Dropped: The orchestrator dropped it: recreated as T2: fresh start.\n");
+  expect(await roadmapOf(store)).toBe(
+    "# Roadmap\n\n## Chat input\n\n- **T2 - Task T1.** Does it.\n- Keep\n\n## Done\n\n- **T1 - Task T1.** Dropped: The orchestrator dropped it: recreated as T2: fresh start.\n",
+  );
 });
 
 test("recreate_task adds a line when the old task has none in the plan", async () => {
@@ -516,7 +703,9 @@ test("recreate_task adds a line when the old task has none in the plan", async (
   await store.save(task("T1", { status: "blocked" }));
   await store.write("T1", "brief.md", "Do it.");
   await call(rpc, "recreate_task", { id: "T1", reason: "x", summary: "Does it again", section: "Chat input" });
-  expect(await roadmapOf(store)).toStartWith("# Roadmap\n\n## Chat input\n\n- **T2 - Task T1.** Does it again.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ");
+  expect(await roadmapOf(store)).toStartWith(
+    "# Roadmap\n\n## Chat input\n\n- **T2 - Task T1.** Does it again.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ",
+  );
 });
 
 test("recreate_task with a new title puts it on the copy's roadmap line", async () => {
@@ -525,7 +714,9 @@ test("recreate_task with a new title puts it on the copy's roadmap line", async 
   await store.write("T1", "brief.md", "Do it.");
   await Bun.write(join(store.repo, "docs/ROADMAP.md"), "# Roadmap\n\n## Chat input\n\n- **T1 - Task T1.** Does it.\n");
   await call(rpc, "recreate_task", { id: "T1", reason: "x", title: "Better" });
-  expect(await roadmapOf(store)).toStartWith("# Roadmap\n\n## Chat input\n\n- **T2 - Better.** Does it.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ");
+  expect(await roadmapOf(store)).toStartWith(
+    "# Roadmap\n\n## Chat input\n\n- **T2 - Better.** Does it.\n\n## Done\n\n- **T1 - Task T1.** Dropped: ",
+  );
 });
 
 test("create_task's reviewSpec and review_spec save the request, and false or nothing saves none", async () => {
@@ -540,9 +731,13 @@ test("create_task's reviewSpec and review_spec save the request, and false or no
     expect(await store.load(id)).toMatchObject({ stage: "spec", status: "needs-you" });
     expect((await store.load(id))!.reviewSpec).toBeUndefined();
   }
-  expect((await call(rpc, "review_spec", { id: "T2" })).result.content[0].text).toBe("T2's spec is waiting for the user to approve it in its thread.");
+  expect((await call(rpc, "review_spec", { id: "T2" })).result.content[0].text).toBe(
+    "T2's spec is waiting for the user to approve it in its thread.",
+  );
   expect((await store.load("T2"))!.reviewSpec).toBe(true);
-  expect((await call(rpc, "create_task", { ...args, reviewSpec: "yes" })).error.message).toBe("reviewSpec must be true or false");
+  expect((await call(rpc, "create_task", { ...args, reviewSpec: "yes" })).error.message).toBe(
+    "reviewSpec must be true or false",
+  );
 });
 
 test("review_spec on a task past spec, done, dropped or missing says so and changes nothing", async () => {
@@ -551,7 +746,12 @@ test("review_spec on a task past spec, done, dropped or missing says so and chan
   await store.save({ id: "T2", title: "b", stage: "merge", status: "done", owned: ["src/b.ts"] });
   await store.save({ id: "T3", title: "c", stage: "spec", status: "dropped", owned: ["src/c.ts"] });
   const before = await store.list();
-  for (const [id, why] of [["T1", "past its spec"], ["T2", "T2 is done"], ["T3", "T3 is dropped"], ["T9", "There's no task T9"]] as const) {
+  for (const [id, why] of [
+    ["T1", "past its spec"],
+    ["T2", "T2 is done"],
+    ["T3", "T3 is dropped"],
+    ["T9", "There's no task T9"],
+  ] as const) {
     const r = (await call(rpc, "review_spec", { id })).result;
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toContain(why);

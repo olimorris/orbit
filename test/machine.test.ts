@@ -31,11 +31,17 @@ test("CPU is short from 90% over 15 seconds, and has room again only at 70%", as
   expect(machine.isShort("memory")).toBe(false);
 });
 
-for (const [kind, room, low, between] of [["level", 1, 2, undefined], ["pressure", 2, 10, 5], ["available", 20.1, 9.9, 15]] as const) {
+for (const [kind, room, low, between] of [
+  ["level", 1, 2, undefined],
+  ["pressure", 2, 10, 5],
+  ["available", 20.1, 9.9, 15],
+] as const) {
   test(`memory (${kind}) is short after 15 seconds of low readings, and has room again after 30 seconds of fine ones`, async () => {
     const { machine, is, pass } = fakeMachine({ memory: { kind, value: room } });
     const short = () => machine.isShort("memory");
-    const set = (value: number) => { is.memory = { kind, value } as MemoryReading; };
+    const set = (value: number) => {
+      is.memory = { kind, value } as MemoryReading;
+    };
     await pass(3_000);
     set(low);
     // The first low reading, then 12 seconds more: a spike holds nothing.
@@ -89,11 +95,17 @@ test("a reading that fails or hangs counts as room and is logged once, and the o
   level(2);
   await pass(18_000);
   expect([machine.isShort("memory"), machine.isShort("CPU")]).toEqual([true, false]);
-  is.memory = async () => { throw new Error("gone"); };
+  is.memory = async () => {
+    throw new Error("gone");
+  };
   await pass(9_000);
   expect(machine.isShort("memory")).toBe(false);
   flushLog();
-  const read = () => readFileSync(file, "utf8").trim().split("\n").filter((l) => l.includes("read_"));
+  const read = () =>
+    readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .filter((l) => l.includes("read_"));
   // The log also writes in the background, so an earlier line can still be on its way.
   await pollUntil(() => read().length >= 2);
   const failures = read();
@@ -124,13 +136,20 @@ test("waiting for a reading ends when it's stopped", async () => {
   await machine.nextReading(stop.signal);
 });
 
-const files = (all: Record<string, string>) => async (path: string) => { if (!(path in all)) throw new Error("ENOENT"); return all[path]!; };
+const files = (all: Record<string, string>) => async (path: string) => {
+  if (!(path in all)) throw new Error("ENOENT");
+  return all[path]!;
+};
 const PRESSURE = "some avg10=12.34 avg60=1.00 avg300=0.10 total=123\nfull avg10=99.00 avg60=0.00 avg300=0.00 total=1\n";
 const MEMINFO = "MemTotal:       16000000 kB\nMemFree:          100000 kB\nMemAvailable:    4000000 kB\n";
 
 test("Linux memory is the pressure file's some avg10, or what's available when there's no such file", async () => {
   const linux = (all: Record<string, string>) => systemReadings({ platform: "linux", file: files(all) }).memory();
-  expect(await linux({ "/proc/pressure/memory": PRESSURE, "/proc/meminfo": MEMINFO })).toEqual({ kind: "pressure", value: 12.34, available: 25 });
+  expect(await linux({ "/proc/pressure/memory": PRESSURE, "/proc/meminfo": MEMINFO })).toEqual({
+    kind: "pressure",
+    value: 12.34,
+    available: 25,
+  });
   // Without the percentage, the pressure still counts.
   expect(await linux({ "/proc/pressure/memory": PRESSURE })).toEqual({ kind: "pressure", value: 12.34 });
   expect(await linux({ "/proc/meminfo": MEMINFO })).toEqual({ kind: "available", value: 25 });
@@ -157,7 +176,9 @@ test("unreadable names what can't be read, and this machine can be", async () =>
   expect(await unreadable()).toEqual([]);
   const broken = systemReadings({ platform: "linux", file: files({}), cores: () => [] });
   expect(await unreadable(broken)).toEqual(["CPU", "memory"]);
-  expect(await unreadable({ cpu: () => ({ busy: 0, total: 1 }), memory: () => new Promise(() => {}) }, 20)).toEqual(["memory"]);
+  expect(await unreadable({ cpu: () => ({ busy: 0, total: 1 }), memory: () => new Promise(() => {}) }, 20)).toEqual([
+    "memory",
+  ]);
 });
 
 test("for quiet, memory with no percentage available is unreadable too", async () => {
@@ -195,8 +216,23 @@ test("quiet takes a minute in which every CPU and memory reading is clear", asyn
 });
 
 for (const [name, clear, not] of [
-  ["macOS", { kind: "level", value: 1, available: 40 }, [{ kind: "level", value: 1, available: 39 }, { kind: "level", value: 1 }]],
-  ["Linux with a pressure file", { kind: "pressure", value: 2, available: 40 }, [{ kind: "pressure", value: 2.1, available: 90 }, { kind: "pressure", value: 0, available: 39 }, { kind: "pressure", value: 0 }]],
+  [
+    "macOS",
+    { kind: "level", value: 1, available: 40 },
+    [
+      { kind: "level", value: 1, available: 39 },
+      { kind: "level", value: 1 },
+    ],
+  ],
+  [
+    "Linux with a pressure file",
+    { kind: "pressure", value: 2, available: 40 },
+    [
+      { kind: "pressure", value: 2.1, available: 90 },
+      { kind: "pressure", value: 0, available: 39 },
+      { kind: "pressure", value: 0 },
+    ],
+  ],
   ["Linux without one", { kind: "available", value: 40 }, [{ kind: "available", value: 39 }]],
 ] as [string, MemoryReading, MemoryReading[]][]) {
   test(`on ${name}, memory is clear only with 40% available and no pressure`, async () => {
@@ -213,7 +249,16 @@ for (const [name, clear, not] of [
 
 test("a failed reading ends quiet, and so do readings that stop coming", async () => {
   const { machine, is, pass, goQuiet } = fakeMachine();
-  for (const fail of [() => { is.cpu = new Error("no times"); }, () => { is.memory = async () => { throw new Error("gone"); }; }]) {
+  for (const fail of [
+    () => {
+      is.cpu = new Error("no times");
+    },
+    () => {
+      is.memory = async () => {
+        throw new Error("gone");
+      };
+    },
+  ]) {
     await goQuiet();
     expect(machine.quiet()).toBeDefined();
     fail();
@@ -221,7 +266,10 @@ test("a failed reading ends quiet, and so do readings that stop coming", async (
     expect(machine.quiet()).toBeUndefined();
   }
   let now = 0;
-  const m = new Machine({ cpu: () => ({ busy: 0, total: now + 1 }), memory: async () => ({ kind: "available", value: 90 }) }, { now: () => now });
+  const m = new Machine(
+    { cpu: () => ({ busy: 0, total: now + 1 }), memory: async () => ({ kind: "available", value: 90 }) },
+    { now: () => now },
+  );
   for (; now <= 66_000; now += 3_000) await m.read();
   expect(m.quiet()).toBeDefined();
   now += 60_000;
@@ -232,5 +280,6 @@ test("a failed reading ends quiet, and so do readings that stop coming", async (
 
 test("only a machine wait's own note is read back as one", () => {
   for (const what of ["memory", "CPU"] as const) expect(waitedFor(waitNote(what))).toBe(what);
-  for (const note of [undefined, "", "Waiting for T3 to finish.", "Waiting for a free worker. 3 are busy."]) expect(waitedFor(note)).toBeUndefined();
+  for (const note of [undefined, "", "Waiting for T3 to finish.", "Waiting for a free worker. 3 are busy."])
+    expect(waitedFor(note)).toBeUndefined();
 });

@@ -9,7 +9,17 @@ import * as sync from "../src/merge/sync.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
-import { setUpEngine, until, offline, tempRepo, fakeAgents, harness, done, noCommitAgents, approved } from "./fixtures/engine.ts";
+import {
+  setUpEngine,
+  until,
+  offline,
+  tempRepo,
+  fakeAgents,
+  harness,
+  done,
+  noCommitAgents,
+  approved,
+} from "./fixtures/engine.ts";
 import { tempDir } from "./temp.ts";
 
 setUpEngine();
@@ -31,7 +41,16 @@ for (const agent of ["claude", "codex"] as const) {
     const repo = await tempRepo();
     const thread: string[] = [];
     const workflow = { owned: { alsoEditable: ["test/**"] }, implement: { agent } };
-    const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, thread, workflow);
+    const h = harness(
+      repo,
+      fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }),
+      3,
+      undefined,
+      {},
+      offline,
+      thread,
+      workflow,
+    );
     await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
     await h.engine.decide(await h.specCard("T1"), "approve");
     await until(() => h.tasks.get("T1")?.status === "done");
@@ -52,41 +71,63 @@ test("owned.alsoEditable keeps a matching file the worker changes while resolvin
   await $`git clone -q ${repo} ${origin}`.quiet();
   await $`git config user.email t@t && git config user.name t`.cwd(origin).quiet();
   await githubOrigin(repo, origin);
-  const agents = fakeAgents({ write: (prompt) => (prompt.includes("Orbit is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]) });
+  const agents = fakeAgents({
+    write: (prompt) => (prompt.includes("Orbit is rebasing") ? ["test/b.test.ts", "docs/c.md"] : ["README.md"]),
+  });
   const conflicting: StartAgent = async (o) => {
     const s = await agents(o);
-    return { ...s, prompt: async (text: string) => {
-      if (text.includes("Orbit is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
-      else if (o.instructions?.includes("You are a worker")) await $`echo main > README.md && git commit -qam main`.cwd(origin).quiet();
-      return s.prompt(text);
-    } };
+    return {
+      ...s,
+      prompt: async (text: string) => {
+        if (text.includes("Orbit is rebasing")) await Bun.write(join(o.cwd, "README.md"), "both\n");
+        else if (o.instructions?.includes("You are a worker"))
+          await $`echo main > README.md && git commit -qam main`.cwd(origin).quiet();
+        return s.prompt(text);
+      },
+    };
   };
   const thread: string[] = [];
   const forge: Forge = { ...offline, open: async () => "https://example.test/pr/1" };
-  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, { owned: { alsoEditable: ["test/**"] } });
+  const h = harness(repo, conflicting, 3, undefined, { advance: "auto" }, forge, thread, {
+    owned: { alsoEditable: ["test/**"] },
+  });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["README.md"] });
   await until(() => h.notices.some((n) => n.includes("draft PR opened")));
   expect(h.tasks.get("T1")?.owned).toEqual(["README.md", "test/b.test.ts"]);
   expect(await $`git show orbit/t1-add-a:test/b.test.ts`.cwd(repo).text()).toBe("x\n");
   expect((await $`git ls-tree -r --name-only orbit/t1-add-a`.cwd(repo).text()).split("\n")).not.toContain("docs/c.md");
-  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual(["T1: Orbit added test/b.test.ts to the task's owned paths: they match owned.alsoEditable."]);
+  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual([
+    "T1: Orbit added test/b.test.ts to the task's owned paths: they match owned.alsoEditable.",
+  ]);
   expect(await h.store.read("T1", "events.jsonl")).toContain('"type":"also_editable"');
 });
 
 test("at default settings a worker may change an existing test outside its owned paths", async () => {
   const repo = await tempRepo();
   const thread: string[] = [];
-  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "tests/interactions/test_a.lua"] }), 3, undefined, {}, offline, thread);
+  const h = harness(
+    repo,
+    fakeAgents({ write: ["src/a.ts", "tests/interactions/test_a.lua"] }),
+    3,
+    undefined,
+    {},
+    offline,
+    thread,
+  );
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(h.tasks.get("T1")?.owned).toEqual(["src", "tests/interactions/test_a.lua"]);
-  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual(["T1: Orbit added tests/interactions/test_a.lua to the task's owned paths: they match owned.alsoEditable."]);
+  expect(thread.filter((l) => l.includes("owned.alsoEditable"))).toEqual([
+    "T1: Orbit added tests/interactions/test_a.lua to the task's owned paths: they match owned.alsoEditable.",
+  ]);
 });
 
 test("with owned.alsoEditable empty a test outside the owned paths is put back", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, [], { owned: { alsoEditable: [] } });
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "test/b.test.ts"] }), 3, undefined, {}, offline, [], {
+    owned: { alsoEditable: [] },
+  });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);
@@ -96,7 +137,9 @@ test("with owned.alsoEditable empty a test outside the owned paths is put back",
 
 test("owned.alsoEditable leaves a file that matches nothing to be put back", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], { owned: { alsoEditable: ["test/**"] } });
+  const h = harness(repo, fakeAgents({ write: ["src/a.ts", "docs/b.md"] }), 3, undefined, {}, offline, [], {
+    owned: { alsoEditable: ["test/**"] },
+  });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);
@@ -131,7 +174,9 @@ test("widened owned paths reach a new worker session, the old one closes, and an
         o.onEvent({ kind: "done", stopReason: "end_turn" });
       },
       async cancel() {},
-      close() { w.closed = true; },
+      close() {
+        w.closed = true;
+      },
     };
   };
   const h = harness(repo, agents, 3, undefined, {}, offline, [], { owned: { alsoEditable: [] } });
@@ -189,13 +234,19 @@ test("paths added after the spec reach the first review and the re-review, with 
   await h.engine.sendBack("T1", "Carry on");
   await until(() => prompts.length === 2);
   expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
-  for (const prompt of prompts) expect(prompt).toContain("## Added owned paths\nThe orchestrator added these to the task's owned paths. Don't count edits there as outside the spec.\n\n- `a.ts`\n  Reason: R\n- `b.ts`\n  Reason: S");
+  for (const prompt of prompts)
+    expect(prompt).toContain(
+      "## Added owned paths\nThe orchestrator added these to the task's owned paths. Don't count edits there as outside the spec.\n\n- `a.ts`\n  Reason: R\n- `b.ts`\n  Reason: S",
+    );
   await until(() => done(h, "T1"));
 });
 
 test("changes outside owned paths are put back and never committed: the worker gets one prompt, then the task blocks", async () => {
   const repo = await tempRepo();
-  const h = await approved(repo, noCommitAgents(["src/a.ts", "docs/b.md"], () => new Error("unused")));
+  const h = await approved(
+    repo,
+    noCommitAgents(["src/a.ts", "docs/b.md"], () => new Error("unused")),
+  );
   await h.reach("T1", "blocked");
   expect(h.tasks.get("T1")?.note).toContain("docs/b.md");
   expect(await Bun.file(join(h.tasks.get("T1")!.worktree!, "docs/b.md")).exists()).toBe(false);
@@ -205,12 +256,34 @@ test("changes outside owned paths are put back and never committed: the worker g
 test("owned paths follow a file renamed on main, for open tasks only", async () => {
   const thread: string[] = [];
   const h = harness(await tempRepo(), fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
-  const mk = (id: string, status: Task["status"], owned: string[]): Task => ({ id, title: id, stage: "build", status, owned });
-  for (const t of [mk("T1", "blocked", ["SPEC.md", "src", "gone.md"]), mk("T2", "done", ["SPEC.md"]), mk("T3", "blocked", ["SPEC.md", "docs/SPEC.md"]), mk("T4", "dropped", ["SPEC.md"])]) await h.store.save(t);
-  const spy = spyOn(sync, "syncBase").mockResolvedValue({ moved: true, files: [], renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }] });
+  const mk = (id: string, status: Task["status"], owned: string[]): Task => ({
+    id,
+    title: id,
+    stage: "build",
+    status,
+    owned,
+  });
+  for (const t of [
+    mk("T1", "blocked", ["SPEC.md", "src", "gone.md"]),
+    mk("T2", "done", ["SPEC.md"]),
+    mk("T3", "blocked", ["SPEC.md", "docs/SPEC.md"]),
+    mk("T4", "dropped", ["SPEC.md"]),
+  ])
+    await h.store.save(t);
+  const spy = spyOn(sync, "syncBase").mockResolvedValue({
+    moved: true,
+    files: [],
+    renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }],
+  });
   try {
-    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(mk("T9", "done", []), "main", "abc");
-  } finally { spy.mockRestore(); }
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(
+      mk("T9", "done", []),
+      "main",
+      "abc",
+    );
+  } finally {
+    spy.mockRestore();
+  }
   expect((await h.store.load("T1"))!.owned).toEqual(["docs/SPEC.md", "src", "gone.md"]);
   expect((await h.store.load("T2"))!.owned).toEqual(["SPEC.md"]);
   expect((await h.store.load("T3"))!.owned).toEqual(["docs/SPEC.md"]);
@@ -225,10 +298,20 @@ test("a running task's own copy keeps the renamed owned path when it saves", asy
   const h = harness(await tempRepo(), fakeAgents({ write: [] }));
   const running: Task = { id: "T1", title: "T1", stage: "build", status: "working", owned: ["SPEC.md"] };
   await h.store.save({ ...running });
-  const spy = spyOn(sync, "syncBase").mockResolvedValue({ moved: true, files: [], renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }] });
+  const spy = spyOn(sync, "syncBase").mockResolvedValue({
+    moved: true,
+    files: [],
+    renames: [{ from: "SPEC.md", to: "docs/SPEC.md" }],
+  });
   try {
-    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ ...running, id: "T9", owned: [] }, "main", "abc");
-  } finally { spy.mockRestore(); }
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(
+      { ...running, id: "T9", owned: [] },
+      "main",
+      "abc",
+    );
+  } finally {
+    spy.mockRestore();
+  }
   await h.engine.moves.change(running, { note: "going" });
   expect((await h.store.load("T1"))!.owned).toEqual(["docs/SPEC.md"]);
   expect(running.owned).toEqual(["docs/SPEC.md"]);
@@ -264,7 +347,11 @@ async function reviewedWith(docs: string[]) {
     };
   };
   const h = harness(repo, agents);
-  (h.engine as any).workflow = { ...defaultWorkflow, reviewers: [{ agent: "claude" }], done: { checks: [], criteria: [], docsToKeepCurrent: docs } };
+  (h.engine as any).workflow = {
+    ...defaultWorkflow,
+    reviewers: [{ agent: "claude" }],
+    done: { checks: [], criteria: [], docsToKeepCurrent: docs },
+  };
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["lib"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
@@ -274,7 +361,9 @@ async function reviewedWith(docs: string[]) {
 test("done.docsToKeepCurrent stays owned after the spec's paths replace the rough ones, and the reviewers check it", async () => {
   const { owned, prompt } = await reviewedWith(["README.md", "docs/API.md"]);
   expect(owned).toEqual(["src", "README.md", "docs/API.md"]);
-  expect(prompt).toContain("## Definition of done\n- The spec's acceptance criteria\n- Each of these docs must change in the same PR as any change it describes: README.md, docs/API.md.\n\n## Checks");
+  expect(prompt).toContain(
+    "## Definition of done\n- The spec's acceptance criteria\n- Each of these docs must change in the same PR as any change it describes: README.md, docs/API.md.\n\n## Checks",
+  );
 });
 
 test("with no done.docsToKeepCurrent, the owned paths and the review prompt are unchanged", async () => {

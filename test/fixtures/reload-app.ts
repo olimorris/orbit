@@ -18,7 +18,10 @@ const start = async (options: SessionOptions) => ({
   async prompt() {
     const n = ++replies;
     const lines = Array.from({ length: 12 }, (_, i) => `Reply ${n} line ${i + 1}.`).join("\n\n");
-    options.onEvent({ kind: "text", text: `${lines}\n\n\`\`\`ts\nconst n = ${n};\n\`\`\`\n\n| a | b |\n| --- | --- |\n| ${n} | wide 日本 |` });
+    options.onEvent({
+      kind: "text",
+      text: `${lines}\n\n\`\`\`ts\nconst n = ${n};\n\`\`\`\n\n| a | b |\n| --- | --- |\n| ${n} | wide 日本 |`,
+    });
     options.onEvent({ kind: "done", stopReason: "end_turn" });
   },
   async cancel() {},
@@ -26,27 +29,37 @@ const start = async (options: SessionOptions) => ({
 });
 const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const child = [
-  'if [ -e slow ]; then sleep 1; fi',
-  'if [ -e restart ]; then exit 76; fi',
-  'if [ -e old ]; then unset ORBIT_SCREEN ORBIT_TTY; fi',
+  "if [ -e slow ]; then sleep 1; fi",
+  "if [ -e restart ]; then exit 76; fi",
+  "if [ -e old ]; then unset ORBIT_SCREEN ORBIT_TTY; fi",
   'if [ -e broken ]; then echo "SyntaxError: the new code is broken" >&2; exit 1; fi',
   'exec "$0" "$@"',
 ].join("; ");
 // Git finds no repo where Orbit's own source is, as in an npm install. In a clone that's behind origin, as CI's is, Orbit
 // would say so in the chat at any moment, and it would fetch over the network to find out.
 const bin = mkdtempSync(join(tmpdir(), "rg-"));
-writeFileSync(join(bin, "git"), `#!/bin/sh
+writeFileSync(
+  join(bin, "git"),
+  `#!/bin/sh
 [ "$(pwd -P)" = "$ORBIT_TEST_SOURCE" ] && { echo "fatal: not a git repository" >&2; exit 128; }
 exec "$ORBIT_TEST_GIT" "$@"
-`, { mode: 0o755 });
+`,
+  { mode: 0o755 },
+);
 const env = {
-  HOME: repo, PATH: `${bin}:${process.env.PATH}`, ORBIT_TEST_GIT: Bun.which("git")!,
+  HOME: repo,
+  PATH: `${bin}:${process.env.PATH}`,
+  ORBIT_TEST_GIT: Bun.which("git")!,
   ORBIT_TEST_SOURCE: realpathSync(file("../..")),
 };
 // As src/cli.ts does: the agent sessions' own handler would exit before the supervisor's.
 for (const sig of ["SIGHUP", "SIGTERM"] as const) process.removeAllListeners(sig);
 const code = await supervise({
-  repo, args: [], start: start as never, tty: true, env,
+  repo,
+  args: [],
+  start: start as never,
+  tty: true,
+  env,
   command: ["sh", "-c", child, process.execPath, "--preload", file("../no-npm.ts"), file("../../src/cli.ts")],
 });
 console.log(`\nSUPERVISOR EXIT ${code}`);

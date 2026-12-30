@@ -24,15 +24,35 @@ async function setup(level: Autonomy) {
   const news: { text: string; wake?: boolean; stopped?: string }[] = [];
   const delegated: string[] = [];
   const on: Listener = {
-    task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
+    task: () => {},
+    card: (c) => cards.push(c),
+    feed: () => {},
+    notice: (n) => notices.push(n),
     update: (text, wake, _id, _hold, stopped) => news.push({ text, wake, stopped }),
     delegated: (id, yes) => delegated.push(`${id} ${yes ? "on" : "off"}`),
   };
   let now = level;
   const moves = new Moves({ repo, store, on, forge: {} as Forge, cleanUp: async () => {}, level: () => now });
-  return { store, moves, cards, notices, news, delegated, set: (l: Autonomy) => { now = l; } };
+  return {
+    store,
+    moves,
+    cards,
+    notices,
+    news,
+    delegated,
+    set: (l: Autonomy) => {
+      now = l;
+    },
+  };
 }
-const task = (o: Partial<Task> = {}): Task => ({ id: "T1", title: "Add a", stage: "build", status: "working", owned: ["src/a.ts"], ...o });
+const task = (o: Partial<Task> = {}): Task => ({
+  id: "T1",
+  title: "Add a",
+  stage: "build",
+  status: "working",
+  owned: ["src/a.ts"],
+  ...o,
+});
 
 /** A task that's saved already, as every task a move is made on is. */
 async function saved(h: { store: TaskStore }, o: Partial<Task> = {}): Promise<Task> {
@@ -50,7 +70,12 @@ for (const level of ["hands-on", "balanced"] as const) {
     await h.moves.create(a);
     await h.moves.block(a, "No disk");
     await h.moves.needsYou(await saved(h, { id: "T2" }), "review", "Reviewers still want changes", "findings", "news");
-    await h.moves.hold(await saved(h, { id: "T3", pr: "http://pr/3" }), { note: "risk", gate, text: "held", news: "held news" });
+    await h.moves.hold(await saved(h, { id: "T3", pr: "http://pr/3" }), {
+      note: "risk",
+      gate,
+      text: "held",
+      news: "held news",
+    });
     expect(kinds(h)).toEqual(["blocked", "review", "merge"]);
     expect(h.cards.every((c) => !c.waits)).toBe(true);
     expect(h.news.every((n) => n.wake && !n.stopped && !n.text.includes(DECIDES))).toBe(true);
@@ -75,8 +100,20 @@ test("at hands-off a blocked task a move can clear goes to the orchestrator firs
 
 test("at hands-off reviewers who still want changes, and checks that still fail, go to the orchestrator first", async () => {
   const h = await setup("hands-off");
-  await h.moves.needsYou(await saved(h, { id: "T1", stage: "review" }), "review", "Reviewers still want changes", "findings", "T1 needs the user: Reviewers still want changes.");
-  await h.moves.needsYou(await saved(h, { id: "T2" }), "build", "Checks still fail after 2 rounds", "bad", "T2 needs the user: checks.");
+  await h.moves.needsYou(
+    await saved(h, { id: "T1", stage: "review" }),
+    "review",
+    "Reviewers still want changes",
+    "findings",
+    "T1 needs the user: Reviewers still want changes.",
+  );
+  await h.moves.needsYou(
+    await saved(h, { id: "T2" }),
+    "build",
+    "Checks still fail after 2 rounds",
+    "bad",
+    "T2 needs the user: checks.",
+  );
   expect(h.cards).toEqual([]);
   expect(h.delegated).toEqual(["T1 on", "T2 on"]);
   expect(h.news.map((n) => n.text.includes(DECIDES) && !!n.stopped)).toEqual([true, true]);
@@ -95,7 +132,13 @@ test("when the orchestrator's turn ends with the task still stopped, its card po
   await h.moves.handBack([{ id: "T1", stopped: h.news[0]!.stopped! }]);
   expect(h.cards).toHaveLength(1);
   // A needs-you stop keeps its own summary and actions.
-  await h.moves.needsYou(await saved(h, { id: "T2", stage: "review" }), "review", "Reviewers still want changes", "the findings", "news");
+  await h.moves.needsYou(
+    await saved(h, { id: "T2", stage: "review" }),
+    "review",
+    "Reviewers still want changes",
+    "the findings",
+    "news",
+  );
   await h.moves.handBack([{ id: "T2", stopped: h.news[1]!.stopped! }]);
   expect(h.cards[1]).toMatchObject({ summary: "the findings", actions: ["open PR anyway", "stop"] });
 });
@@ -164,7 +207,13 @@ test("at hands-off a block no move can clear posts its card at once", async () =
   const b = task({ id: "T2", sentBack: MAX_ROUNDS });
   await h.moves.create(b);
   await h.moves.block(b, "No disk");
-  await h.moves.needsYou(await saved(h, { id: "T3", sentBack: MAX_ROUNDS }), "review", "Reviewers still want changes", "f", "news");
+  await h.moves.needsYou(
+    await saved(h, { id: "T3", sentBack: MAX_ROUNDS }),
+    "review",
+    "Reviewers still want changes",
+    "f",
+    "news",
+  );
   expect(kinds(h)).toEqual(["blocked", "blocked", "review"]);
   expect(h.delegated).toEqual([]);
   // A block before the spec is approved can't be sent back either.
@@ -188,7 +237,12 @@ test("turning the level down stops new orchestrator-first handling, and a task i
 
 test("at hands-off a held PR's card waits: posted at once, with the orchestrator told as usual", async () => {
   const h = await setup("hands-off");
-  await h.moves.hold(await saved(h, { stage: "merge", pr: "http://pr/1" }), { note: "risk", gate, text: "held", news: "held news" });
+  await h.moves.hold(await saved(h, { stage: "merge", pr: "http://pr/1" }), {
+    note: "risk",
+    gate,
+    text: "held",
+    news: "held news",
+  });
   expect(h.cards).toHaveLength(1);
   expect(h.cards[0]).toMatchObject({ waits: true, actions: ["merge", "leave it"] });
   expect(h.news).toEqual([{ text: "held news", wake: true, stopped: undefined }]);
@@ -197,7 +251,9 @@ test("at hands-off a held PR's card waits: posted at once, with the orchestrator
 test("after a restart a stopped task the orchestrator hadn't dealt with gets its card back, as Now", async () => {
   const h = await setup("hands-off");
   await h.moves.restore(await saved(h, { status: "blocked", note: "No disk" }));
-  await h.moves.restore(await saved(h, { id: "T2", stage: "review", status: "needs-you", note: "Reviewers still want changes" }));
+  await h.moves.restore(
+    await saved(h, { id: "T2", stage: "review", status: "needs-you", note: "Reviewers still want changes" }),
+  );
   expect(kinds(h)).toEqual(["blocked", "review"]);
   expect(h.cards.every((c) => !c.waits)).toBe(true);
 });
@@ -214,17 +270,37 @@ test("a task the orchestrator holds is not in Needs you, and is again once hande
 
 test("waiting with no signal reports only once nothing is running", () => {
   // A held PR waits while a task is worked or the orchestrator is busy.
-  expect(programStatus({ busy: false, working: 2, waiting: 0, waits: 1 })).toMatchObject({ state: "working", message: "2 tasks running" });
-  expect(programStatus({ busy: true, working: 0, waiting: 0, waits: 1 })).toMatchObject({ state: "working", message: "thinking" });
+  expect(programStatus({ busy: false, working: 2, waiting: 0, waits: 1 })).toMatchObject({
+    state: "working",
+    message: "2 tasks running",
+  });
+  expect(programStatus({ busy: true, working: 0, waiting: 0, waits: 1 })).toMatchObject({
+    state: "working",
+    message: "thinking",
+  });
   // Nothing left running: it signals.
-  expect(programStatus({ busy: false, working: 0, waiting: 0, waits: 1 })).toMatchObject({ state: "blocked", message: "1 task needs you" });
+  expect(programStatus({ busy: false, working: 0, waiting: 0, waits: 1 })).toMatchObject({
+    state: "blocked",
+    message: "1 task needs you",
+  });
   // A card that signals wins over work.
-  expect(programStatus({ busy: false, working: 1, waiting: 1, waits: 1 })).toMatchObject({ state: "blocked", message: "1 task needs you" });
+  expect(programStatus({ busy: false, working: 1, waiting: 1, waits: 1 })).toMatchObject({
+    state: "blocked",
+    message: "1 task needs you",
+  });
 });
 
-const idle: StartAgent = async (o) => ({ async prompt() { o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
+const idle: StartAgent = async (o) => ({
+  async prompt() {
+    o.onEvent({ kind: "done", stopReason: "end_turn" });
+  },
+  async cancel() {},
+  close() {},
+});
 const running: { stop(): Promise<void> }[] = [];
-afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
+afterEach(async () => {
+  for (const s of running.splice(0)) await s.stop();
+});
 
 test("status().needsYou counts a held PR only once nothing is running, and the level is read from the config each time", async () => {
   const dir = tempDir("orbit-interrupt-serve-");
@@ -235,7 +311,16 @@ test("status().needsYou counts a held PR only once nothing is running, and the l
   running.push({ stop: async () => runtime.stop() });
   const s = { runtime };
   const { model, engine } = runtime;
-  const held = { id: "T1-merge-x", taskId: "T1", stage: "merge", from: "Orbit", title: "T1 - PR held for you", summary: "held", actions: ["merge", "leave it"], waits: true } as const;
+  const held = {
+    id: "T1-merge-x",
+    taskId: "T1",
+    stage: "merge",
+    from: "Orbit",
+    title: "T1 - PR held for you",
+    summary: "held",
+    actions: ["merge", "leave it"],
+    waits: true,
+  } as const;
   const merge = task({ id: "T1", stage: "merge", status: "needs-you", pr: "http://pr/1" });
   // T2 is being worked.
   model.setTasks([merge, task({ id: "T2" })]);
@@ -248,7 +333,15 @@ test("status().needsYou counts a held PR only once nothing is running, and the l
   expect(status(s.runtime).needsYou).toBe(true);
   // An ordinary card signals at once.
   model.setTasks([merge, task({ id: "T2" })]);
-  model.message({ id: "T2-blocked-x", taskId: "T2", stage: "build", from: "Orbit", title: "T2 - blocked", summary: "x", actions: ["retry", "drop"] });
+  model.message({
+    id: "T2-blocked-x",
+    taskId: "T2",
+    stage: "build",
+    from: "Orbit",
+    title: "T2 - blocked",
+    summary: "x",
+    actions: ["retry", "drop"],
+  });
   view = status(s.runtime);
   expect(view.needsYou).toBe(true);
   expect(engine.autonomy()).toBe("balanced");
@@ -261,14 +354,31 @@ test("status().needsYou counts a held PR only once nothing is running, and the l
 test("at hands-off a task over its token budget posts its blocked card at once, and the engine wakes the orchestrator without the decide line", async () => {
   const dir = tempDir("orbit-interrupt-budget-");
   await $`git init -q -b main`.cwd(dir);
-  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off", budget: { tokensPerTask: 1000 } }));
+  await Bun.write(
+    join(dir, ".orbit/config.json"),
+    JSON.stringify({ autonomy: "hands-off", budget: { tokensPerTask: 1000 } }),
+  );
   const store = new TaskStore(dir);
-  await store.save({ id: "T1", title: "Old", stage: "build", status: "queued", owned: ["a"], tokens: { implement: { input: 5000, output: 0, cacheRead: 0 } } });
+  await store.save({
+    id: "T1",
+    title: "Old",
+    stage: "build",
+    status: "queued",
+    owned: ["a"],
+    tokens: { implement: { input: 5000, output: 0, cacheRead: 0 } },
+  });
   await store.write("T1", "spec.md", "# Old");
-  const rt = await startRuntime({ cwd: dir, demo: false, home: tempDir("orbit-interrupt-home-"), agents: { start: idle, orchestrator: idle } });
+  const rt = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: tempDir("orbit-interrupt-home-"),
+    agents: { start: idle, orchestrator: idle },
+  });
   try {
     await rt.engine.pump();
     expect(rt.model.waiting().map((m) => cardKind(m.id))).toEqual(["blocked"]);
     expect(rt.model.state.delegated).toEqual([]);
-  } finally { rt.stop(); }
+  } finally {
+    rt.stop();
+  }
 });

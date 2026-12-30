@@ -29,7 +29,10 @@ test("a full chat still shows the Tasks count, and your message brings you back 
   await renderOnce();
   await renderOnce();
   expect(captureCharFrame().split("\n")[0]).toContain("Tasks ◆ 3");
-  for (let i = 0; i < 3; i++) { await mockMouse.scroll(20, 5, "up"); await renderOnce(); }
+  for (let i = 0; i < 3; i++) {
+    await mockMouse.scroll(20, 5, "up");
+    await renderOnce();
+  }
   model.say("my question");
   await renderOnce();
   await renderOnce();
@@ -45,7 +48,11 @@ test("the chat stays put while you're scrolled up, and follows again at the bott
   const read = t.captureCharFrame();
   expect(read).not.toContain("line 29");
   // The panel and the input's rule carry spinners, so only the chat's scrolled rows are compared.
-  const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 130 - 36)).filter((l) => /line \d+/.test(l));
+  const rows = (f: string) =>
+    f
+      .split("\n")
+      .map((l) => l.slice(0, 130 - 36))
+      .filter((l) => /line \d+/.test(l));
   expect(rows(read)).not.toEqual([]);
   t.model.notice("a new notice");
   t.model.stream("streamed reply");
@@ -68,7 +75,11 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
   test(`a thread scrolled up with ${how} stays put, follows again at the bottom, and your reply jumps there`, async () => {
     const t = await setup(130);
     const add = (text: string) => t.model.addThread("T3", { kind: "say", from: "orchestrator", text });
-    const shown = async () => { await settle(t); await settle(t); return t.captureCharFrame(); };
+    const shown = async () => {
+      await settle(t);
+      await settle(t);
+      return t.captureCharFrame();
+    };
     const up = async () => {
       if (how === "ctrl+u") t.mockInput.pressKey("u", { ctrl: true });
       else for (let i = 0; i < 10; i++) await t.mockMouse.scroll(20, 8, "up");
@@ -83,7 +94,11 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
     expect(read).not.toContain("line 59");
     add("a new event");
     // The header above the thread may change, so only the scrolled rows are compared.
-    const rows = (f: string) => f.split("\n").map((l) => l.slice(0, 94)).filter((l) => /line \d+|a new event/.test(l));
+    const rows = (f: string) =>
+      f
+        .split("\n")
+        .map((l) => l.slice(0, 94))
+        .filter((l) => /line \d+|a new event/.test(l));
     expect(rows(await shown())).toEqual(rows(read));
     for (let i = 0; i < 40; i++) await t.mockMouse.scroll(20, 8, "down");
     expect(await shown()).toContain("a new event");
@@ -104,12 +119,23 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
 
 test("background steps share one block, apart from what you read", async () => {
   const { groupItems } = await import("../src/tui/lines.tsx");
-  expect(groupItems(["you", "tool", "notice", "record", "orchestrator", "notice", "warning"]))
-    .toEqual([{ activity: false, items: [0] }, { activity: true, items: [1, 2, 3] }, { activity: false, items: [4] }, { activity: true, items: [5] }, { activity: false, items: [6] }]);
+  expect(groupItems(["you", "tool", "notice", "record", "orchestrator", "notice", "warning"])).toEqual([
+    { activity: false, items: [0] },
+    { activity: true, items: [1, 2, 3] },
+    { activity: false, items: [4] },
+    { activity: true, items: [5] },
+    { activity: false, items: [6] },
+  ]);
 });
 
 /** Where each of the words starts on screen. */
-const columns = (frame: string, words: string[]) => words.map((w) => frame.split("\n").find((l) => l.includes(w))?.indexOf(w));
+const columns = (frame: string, words: string[]) =>
+  words.map((w) =>
+    frame
+      .split("\n")
+      .find((l) => l.includes(w))
+      ?.indexOf(w),
+  );
 
 test("every line of your multi-line message lines up under the first, in the chat and a thread", async () => {
   const long = "wrapstart " + "word ".repeat(40) + "wrapend";
@@ -154,7 +180,10 @@ test("markdown renders", async () => {
 test("! runs a shell command and shows it in the chat's dimmed block, and the orchestrator hears of it with your next message", async () => {
   const model = createModel();
   const sent: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, { width: 130, height: 24 });
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} />, {
+    width: 130,
+    height: 24,
+  });
   await t.renderOnce();
   await t.mockInput.typeText("!echo orbit-shell");
   await settle(t);
@@ -173,10 +202,26 @@ test("! runs a shell command and shows it in the chat's dimmed block, and the or
 test("! turns the input rule's labels yellow, and clearing it turns them dim again", async () => {
   const { colour } = await import("../src/tui/theme.ts");
   const model = createModel();
-  model.upsertTask({ id: "T1", title: "Add login", stage: "build", status: "blocked", owned: [], tokens: { build: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } });
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 24 });
+  model.upsertTask({
+    id: "T1",
+    title: "Add login",
+    stage: "build",
+    status: "blocked",
+    owned: [],
+    tokens: { build: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 24,
+  });
   await t.renderOnce();
-  const tokens = () => t.captureSpans().lines.flatMap((l) => l.spans).filter((x) => x.text.includes("tokens")).at(-1)!.fg.toInts();
+  const tokens = () =>
+    t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .filter((x) => x.text.includes("tokens"))
+      .at(-1)!
+      .fg.toInts();
   const ints = (hex: string) => RGBA.fromHex(hex).toInts();
   expect(tokens()).toEqual(ints(colour.dim));
   await t.mockInput.typeText("!");
@@ -218,7 +263,9 @@ test("Orbit's lines in the chat mark good outcomes with a check and bad ones wit
 
 test("a notice that wraps keeps its later rows under its first word", async () => {
   const t = await setup(60, 30);
-  t.model.notice("The spec agent drafted T168's spec. It's queued: waiting for T162, which owns some of the same paths.");
+  t.model.notice(
+    "The spec agent drafted T168's spec. It's queued: waiting for T162, which owns some of the same paths.",
+  );
   await settle(t);
   const rows = t.captureCharFrame().split("\n");
   const i = rows.findIndex((r) => r.includes("· The spec agent"));
@@ -233,8 +280,17 @@ test("a notice that wraps keeps its later rows under its first word", async () =
 test("the orchestrator's thread history skips progress lines, and labels and trims results", () => {
   const m = createModel();
   m.addThread("T1", { kind: "brief", text: "Do a." });
-  m.addThread("T1", { kind: "result", stage: "review", role: "review", reviewer: "codex", verdict: "changes", risk: "medium", text: "x".repeat(2000) });
-  for (let i = 0; i < 20; i++) m.addThread("T1", { kind: "progress", stage: "build", role: "implement", text: "Step " + i });
+  m.addThread("T1", {
+    kind: "result",
+    stage: "review",
+    role: "review",
+    reviewer: "codex",
+    verdict: "changes",
+    risk: "medium",
+    text: "x".repeat(2000),
+  });
+  for (let i = 0; i < 20; i++)
+    m.addThread("T1", { kind: "progress", stage: "build", role: "implement", text: "Step " + i });
   const history = m.history("T1");
   expect(history).toBe("Brief: Do a.\n\nReview from codex · changes · medium risk:\n" + "x".repeat(1500) + "…");
 });
@@ -242,12 +298,16 @@ test("the orchestrator's thread history skips progress lines, and labels and tri
 test("a run of the same notice for different tasks is one line, and a different one starts a new line", async () => {
   const m = createModel({ planning: false });
   m.notice("The spec agent drafted T1's spec. A worker is starting.");
-  for (const id of ["T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"]) m.notice(`The spec agent drafted ${id}'s spec. It's queued: waiting for a free worker. 2 are busy.`);
+  for (const id of ["T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"])
+    m.notice(`The spec agent drafted ${id}'s spec. It's queued: waiting for a free worker. 2 are busy.`);
   m.notice("T5 merged: https://x/pull/5", "good");
-  expect(m.state.items.map((x) => x.kind === "notice" ? x.ids?.length ?? 1 : 0)).toEqual([1, 11, 1]);
+  expect(m.state.items.map((x) => (x.kind === "notice" ? (x.ids?.length ?? 1) : 0))).toEqual([1, 11, 1]);
   const t = await testRender(() => <App model={m} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 20 });
   await t.renderOnce();
-  const rows = t.captureCharFrame().split("\n").filter((l) => l.includes("spec agent drafted"));
+  const rows = t
+    .captureCharFrame()
+    .split("\n")
+    .filter((l) => l.includes("spec agent drafted"));
   expect(rows).toHaveLength(2);
   expect(rows[1]).toMatch(/· T2 T3 .* \+\d+ · The spec agent drafted its spec\. It's queued/);
 });
@@ -262,7 +322,12 @@ test("the chat is in sections by turn: YOU, ORCHESTRATOR with its reply's tokens
   t.model.setBusy(false);
   t.model.notice("T1 merged: https://x/pull/1", "good");
   await settle(t);
-  const main = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()).join("\n");
+  const main = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.split("│")[0]!.trimEnd())
+      .join("\n");
   const f = main();
   expect(f).toMatch(/^ YOU {2}\d\d:\d\d$/m);
   // Your ! command sits under YOU, its output under it.
@@ -287,7 +352,10 @@ test("a reply's tokens show once, on the last section of its turn", async () => 
   t.model.replyTokens(41_800);
   t.model.setBusy(false);
   await settle(t);
-  const heads = t.captureCharFrame().split("\n").filter((l) => /ORCHESTRATOR/.test(l));
+  const heads = t
+    .captureCharFrame()
+    .split("\n")
+    .filter((l) => /ORCHESTRATOR/.test(l));
   expect(heads).toHaveLength(2);
   expect(heads[0]).not.toContain("tokens");
   expect(heads[1]).toContain("42k tokens");
@@ -314,10 +382,15 @@ test("a record, notice or warning that lands mid-reply goes below the reply, whi
   t.model.setBusy(false);
   await settle(t);
   expect(t.captureCharFrame()).not.toContain(para(0));
-  const lines = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trim());
+  const lines = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.split("│")[0]!.trim());
   for (let i = 0; i < 100; i++) await t.mockMouse.scroll(20, 5, "up");
   await settle(t);
-  for (let i = 0; i < 100 && !lines().some((l) => l.startsWith("ORCHESTRATOR")); i++) await t.mockMouse.scroll(20, 5, "down");
+  for (let i = 0; i < 100 && !lines().some((l) => l.startsWith("ORCHESTRATOR")); i++)
+    await t.mockMouse.scroll(20, 5, "down");
   const head = lines().findIndex((l) => l.startsWith("ORCHESTRATOR"));
   expect(lines()[head + 1]).toBe(para(0));
   const seen: string[] = [];
@@ -356,20 +429,46 @@ test("the chat records your answers in plain words, naming the task", async () =
 test("a speaker's run keeps one heading across the unread marker, and the lines after it keep their bar", async () => {
   const { speakerGroups } = await import("../src/tui/thread.tsx");
   const kinds = ["move", "orchestrator", "new", "orchestrator", "you"];
-  const groups = speakerGroups([{ activity: true, items: [0] }, { activity: false, items: [1] }, { activity: false, items: [2] }, { activity: false, items: [3] }, { activity: false, items: [4] }], kinds);
+  const groups = speakerGroups(
+    [
+      { activity: true, items: [0] },
+      { activity: false, items: [1] },
+      { activity: false, items: [2] },
+      { activity: false, items: [3] },
+      { activity: false, items: [4] },
+    ],
+    kinds,
+  );
   expect(groups.filter((g) => g.voice === "orchestrator").map((g) => !!g.continued)).toEqual([false, true]);
   expect(groups.filter((g) => g.voice === "you").map((g) => !!g.continued)).toEqual([false]);
 
   const model = createModel({ quiet: false });
-  model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
+  model.upsertTask({
+    id: "T3",
+    title: "Add a",
+    stage: "merge",
+    status: "needs-you",
+    owned: [],
+    pr: "https://github.com/you/repo/pull/222",
+  });
   model.addThread("T3", { kind: "move", stage: "build", text: "Moved to build", at: 1 });
   model.addThread("T3", { kind: "say", at: 2, from: "orchestrator", text: "Seen before." });
   model.addThread("T3", { kind: "say", at: 3, from: "orchestrator", text: "Unread after." });
-  model.message({ id: "T3-merge-a", taskId: "T3", stage: "merge", from: "Orbit", title: "T3 Add a - PR held for you", summary: "held" });
+  model.message({
+    id: "T3-merge-a",
+    taskId: "T3",
+    stage: "merge",
+    from: "Orbit",
+    title: "T3 Add a - PR held for you",
+    summary: "held",
+  });
   // The thread was last open after the first line.
   model.loadSeen({ T3: 2 });
   model.openThread("T3");
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />, { width: 100, height: 40 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} autonomy={() => "hands-on"} />,
+    { width: 100, height: 40 },
+  );
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).toContain("Seen before.");
@@ -400,7 +499,12 @@ test("a PR's URL in a notice, record or warning shows as ↗ #N, and a click on 
   model.record("handled", "T56 - see " + url(114) + ".");
   model.warn("T57 is stuck on " + url(115));
   const opened: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => (
+      <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />
+    ),
+    { width: 130, height: 30 },
+  );
   try {
     await settle(t);
     const frame = t.captureCharFrame();
@@ -423,15 +527,23 @@ test("a PR's URL in a notice, record or warning shows as ↗ #N, and a click on 
     }
     expect(model.state.items.map((i) => (i as { text: string }).text).join(" ")).toContain(url(113));
     expect(model.state.focus).toBe("input");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("a wrapped record lines up under its text, and its PR number still opens on a later line", async () => {
   const model = createModel();
   const pr = "https://github.com/o/r/pull/113";
-  model.record("handled", "T55 " + "Document what an ACP agent does without asking - ".repeat(2) + "it was merged outside Orbit: " + pr);
+  model.record(
+    "handled",
+    "T55 " + "Document what an ACP agent does without asking - ".repeat(2) + "it was merged outside Orbit: " + pr,
+  );
   const opened: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 70, height: 30 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />,
+    { width: 70, height: 30 },
+  );
   try {
     await settle(t);
     const rows = t.captureCharFrame().split("\n");
@@ -443,7 +555,9 @@ test("a wrapped record lines up under its text, and its PR number still opens on
     await t.mockMouse.click(rows[last]!.indexOf("#113") + 1, last);
     await settle(t);
     expect(opened).toEqual([pr]);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("a merged run of notices shows ↗ #N too, and its number opens the PR", async () => {
@@ -452,7 +566,10 @@ test("a merged run of notices shows ↗ #N too, and its number opens the PR", as
   model.notice("T1: merged " + pr, "good");
   model.notice("T2: merged " + pr, "good");
   const opened: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} />,
+    { width: 130, height: 30 },
+  );
   try {
     await settle(t);
     const rows = t.captureCharFrame().split("\n");
@@ -461,7 +578,9 @@ test("a merged run of notices shows ↗ #N too, and its number opens the PR", as
     await t.mockMouse.click(rows[at]!.indexOf("#9"), at);
     await settle(t);
     expect(opened).toEqual([pr]);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("a moved reply streams above the divider, without being last, and only new lines have the bar", async () => {
@@ -477,9 +596,15 @@ test("a moved reply streams above the divider, without being last, and only new 
   model.threadStream("T3", "Yes, it passed.");
   const last = () => threadItems(model.state.threads.T3!, model.state.messages, [], 4);
   expect(last().find((i) => i.kind === "orchestrator")!.tail).toBe(true);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 40 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 100,
+    height: 40,
+  });
   await settle(t);
-  const lines = t.captureCharFrame().split("\n").map((l) => l.split("│  ")[0]!);
+  const lines = t
+    .captureCharFrame()
+    .split("\n")
+    .map((l) => l.split("│  ")[0]!);
   const at = (text: string) => lines.findIndex((l) => l.includes(text));
   expect(at("Yes, it passed.")).toBeGreaterThan(at("did it pass?"));
   expect(at("Yes, it passed.")).toBeLessThan(at("── build"));
@@ -490,23 +615,46 @@ test("a moved reply streams above the divider, without being last, and only new 
 
 test("a chat line about one task has its PR number at the first mention, and one naming several keeps bare IDs", () => {
   const pr = "https://github.com/o/r/pull/441";
-  const tasks = [{ id: "T259", pr }, { id: "T260", pr: "https://github.com/o/r/pull/442" }, { id: "T3" }, { id: "T4", pr: "https://github.com/o/r/pulls" }];
-  const text = (s: string) => namedLine(s, tasks).map((p) => p.text).join("");
-  const links = (s: string) => namedLine(s, tasks).filter((p) => p.url).map((p) => [p.text, p.url]);
+  const tasks = [
+    { id: "T259", pr },
+    { id: "T260", pr: "https://github.com/o/r/pull/442" },
+    { id: "T3" },
+    { id: "T4", pr: "https://github.com/o/r/pulls" },
+  ];
+  const text = (s: string) =>
+    namedLine(s, tasks)
+      .map((p) => p.text)
+      .join("");
+  const links = (s: string) =>
+    namedLine(s, tasks)
+      .filter((p) => p.url)
+      .map((p) => [p.text, p.url]);
   // Its own PR's URL goes from the end, with what led to it.
   expect(text(`T259 merged: ${pr}`)).toBe("T259 (#441) merged");
   expect(text(`T259 draft PR opened - ${pr}`)).toBe("T259 (#441) draft PR opened");
   expect(links(`T259 merged: ${pr}`)).toEqual([["#441", pr]]);
   // Another PR's URL stays, and so does its own mid-line.
   expect(text("T259 waits on https://github.com/o/r/pull/9")).toBe("T259 (#441) waits on ↗\u00a0#9");
-  expect(links(`T259: ${pr} is held`)).toEqual([["#441", pr], ["#441", pr]]);
+  expect(links(`T259: ${pr} is held`)).toEqual([
+    ["#441", pr],
+    ["#441", pr],
+  ]);
   // Only the first mention, wherever it is.
   expect(text("You approved T259's spec. T259 starts.")).toBe("You approved T259 (#441)'s spec. T259 starts.");
   // A branch or path isn't a mention, nor does it make a line name two tasks.
-  expect(text("Kept orbit/T259 and .orbit/worktrees/T259/src and T259-notes.md and T259.md")).toBe("Kept orbit/T259 and .orbit/worktrees/T259/src and T259-notes.md and T259.md");
+  expect(text("Kept orbit/T259 and .orbit/worktrees/T259/src and T259-notes.md and T259.md")).toBe(
+    "Kept orbit/T259 and .orbit/worktrees/T259/src and T259-notes.md and T259.md",
+  );
   expect(text("Kept .orbit/worktrees/T260 for T259.")).toBe("Kept .orbit/worktrees/T260 for T259 (#441).");
   // Several tasks, no PR, a PR with no number to read, and a task Orbit doesn't have.
-  for (const line of ["T259's checks fail too. Orbit created T260 to fix it.", "T259, T3: merged", "T3 is blocked.", "T4 merged: https://github.com/o/r/pulls", "T99 merged"]) expect(text(line)).toBe(line);
+  for (const line of [
+    "T259's checks fail too. Orbit created T260 to fix it.",
+    "T259, T3: merged",
+    "T3 is blocked.",
+    "T4 merged: https://github.com/o/r/pulls",
+    "T99 merged",
+  ])
+    expect(text(line)).toBe(line);
   // "(#12)" someone wrote isn't a link.
   expect(links("T3: fix the gate (#12)")).toEqual([]);
 });
@@ -520,11 +668,23 @@ test("notices, records and warnings show the PR number, and only it is underline
   model.notice("The spec agent drafted T51's spec.");
   model.notice("The spec agent drafted T52's spec.");
   model.notice("T54 is blocked.", "bad");
-  const task = (n: number, url?: string): Task => ({ id: "T" + n, title: "Title", stage: "merge", status: "done", owned: [], pr: url });
+  const task = (n: number, url?: string): Task => ({
+    id: "T" + n,
+    title: "Title",
+    stage: "merge",
+    status: "done",
+    owned: [],
+    pr: url,
+  });
   model.setTasks([task(51, pr(151)), task(52, pr(152)), task(53, pr(153)), task(54)]);
   const saved = JSON.stringify(model.state.items);
   const opened: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />, { width: 100, height: 30 });
+  const t = await testRender(
+    () => (
+      <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenUrl={(u) => opened.push(u)} onCopy={() => {}} />
+    ),
+    { width: 100, height: 30 },
+  );
   try {
     await settle(t);
     const rows = () => t.captureCharFrame().split("\n");
@@ -534,7 +694,12 @@ test("notices, records and warnings show the PR number, and only it is underline
     expect(rows().some((l) => l.includes("T51 T52 · The spec agent drafted its spec."))).toBe(true);
     for (const n of [151, 152, 153]) {
       const at = rows().findIndex((l) => l.includes("#" + n));
-      expect(t.captureSpans().lines[at]!.spans.filter((s) => s.attributes & TextAttributes.UNDERLINE).map((s) => s.text)).toEqual(["#" + n]);
+      expect(
+        t
+          .captureSpans()
+          .lines[at]!.spans.filter((s) => s.attributes & TextAttributes.UNDERLINE)
+          .map((s) => s.text),
+      ).toEqual(["#" + n]);
       const col = rows()[at]!.indexOf("#" + n);
       for (const x of [col - 1, col, col + 3, col + 4]) await t.mockMouse.click(x, at);
       await t.mockMouse.click(col, at, 2);
@@ -546,14 +711,19 @@ test("notices, records and warnings show the PR number, and only it is underline
     await settle(t);
     expect(rows().some((l) => l.includes("✗ T54 (#154) is blocked."))).toBe(true);
     expect(JSON.stringify(model.state.items)).toBe(saved);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("a helper's line ends with its step, which gives way before the title, and the time stays whole", () => {
-  const line = (step: string | undefined, width: number, title = "Architecture review") => helperText(title, "3m12s", step, width);
+  const line = (step: string | undefined, width: number, title = "Architecture review") =>
+    helperText(title, "3m12s", step, width);
   expect(line("Read src/runtime.ts", 80)).toBe("Architecture review · 3m12s · Read src/runtime.ts");
   // A shell call is only its command, on one line.
-  expect(line("Run cd /tmp/x && bun test\n  test/a.test.ts", 80)).toBe("Architecture review · 3m12s · bun test test/a.test.ts");
+  expect(line("Run cd /tmp/x && bun test\n  test/a.test.ts", 80)).toBe(
+    "Architecture review · 3m12s · bun test test/a.test.ts",
+  );
   for (const none of [undefined, "", "  "]) expect(line(none, 80)).toBe("Architecture review · 3m12s");
   // At most 40 columns, however wide the terminal is.
   const long = "Run grep -rn " + "needle ".repeat(20) + "src";
@@ -568,21 +738,37 @@ test("a helper's line ends with its step, which gives way before the title, and 
   expect(line("Run ls", 31)).toBe("Architecture review · 3m12s");
   expect(line(long, 27)).toBe("Architecture review · 3m12s");
   expect(line(long, 26)).toBe("Architecture revi… · 3m12s");
-  for (const title of ["Architecture review", "設計レビュー".repeat(4)]) for (let w = 12; w < 100; w++) {
-    expect(Bun.stringWidth(line(long, w, title))).toBeLessThanOrEqual(w);
-    expect(line(long, w, title)).toContain(" · 3m12s");
-  }
+  for (const title of ["Architecture review", "設計レビュー".repeat(4)])
+    for (let w = 12; w < 100; w++) {
+      expect(Bun.stringWidth(line(long, w, title))).toBeLessThanOrEqual(w);
+      expect(line(long, w, title)).toContain(" · 3m12s");
+    }
 });
 
 test("each running helper's line follows its own step, with no separator before the first", async () => {
   const model = createModel();
   model.say("Audit it");
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 100,
+    height: 30,
+  });
   const at = Date.now() - 3_900_000;
-  const lines = async () => { await settle(t); return still(t.captureCharFrame()).split("\n").filter((l) => l.includes("1h05m")).map((l) => l.trim()); };
-  model.setHelpers([{ id: "a", title: "Review", at }, { id: "b", title: "Audit", at }]);
+  const lines = async () => {
+    await settle(t);
+    return still(t.captureCharFrame())
+      .split("\n")
+      .filter((l) => l.includes("1h05m"))
+      .map((l) => l.trim());
+  };
+  model.setHelpers([
+    { id: "a", title: "Review", at },
+    { id: "b", title: "Audit", at },
+  ]);
   expect(await lines()).toEqual(["⠋ Review · 1h05m", "⠋ Audit · 1h05m"]);
-  model.setHelpers([{ id: "a", title: "Review", at, step: "Read src/a.ts" }, { id: "b", title: "Audit", at, step: "Run bun test" }]);
+  model.setHelpers([
+    { id: "a", title: "Review", at, step: "Read src/a.ts" },
+    { id: "b", title: "Audit", at, step: "Run bun test" },
+  ]);
   expect(await lines()).toEqual(["⠋ Review · 1h05m · Read src/a.ts", "⠋ Audit · 1h05m · bun test"]);
   model.setHelpers([{ id: "b", title: "Audit", at, step: "Grep needle" }]);
   expect(await lines()).toEqual(["⠋ Audit · 1h05m · Grep needle"]);

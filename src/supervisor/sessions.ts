@@ -1,6 +1,13 @@
 // The supervisor's session store (ADR 0019): it holds the agent sessions, drives them for one client at a time, and keeps
 // what they say until a client acks it, so a client that reconnects misses nothing.
-import { GuardError, startAgent, type AgentCommand, type AgentEvent, type AgentSession, type SessionOptions } from "../acp/session.ts";
+import {
+  GuardError,
+  startAgent,
+  type AgentCommand,
+  type AgentEvent,
+  type AgentSession,
+  type SessionOptions,
+} from "../acp/session.ts";
 import { logError } from "../log.ts";
 import { PROTOCOL, type ClientMessage, type SessionMeta, type SupervisorMessage } from "./wire.ts";
 
@@ -29,17 +36,20 @@ type Session = {
 
 const sizeOf = (message: Kept) => Buffer.byteLength(JSON.stringify(message));
 const entry = (message: Kept, sent: boolean): Entry => ({ message, size: sizeOf(message), sent });
-const isText = (m: Kept): m is Extract<Kept, { kind: "event" }> & { event: Extract<AgentEvent, { kind: "text" }> } => m.kind === "event" && m.event.kind === "text";
+const isText = (m: Kept): m is Extract<Kept, { kind: "event" }> & { event: Extract<AgentEvent, { kind: "text" }> } =>
+  m.kind === "event" && m.event.kind === "text";
 
-export function sessionStore(opts: {
-  start?: (options: SessionOptions) => Promise<AgentSession>;
-  /** The most one session's buffer holds, in bytes. */
-  limit?: number;
-  /** What welcome says beside the sessions. */
-  welcome?: () => { mcp: string; changed: string[] };
-  /** Called once stop has closed every session. */
-  onStop?: () => void;
-} = {}) {
+export function sessionStore(
+  opts: {
+    start?: (options: SessionOptions) => Promise<AgentSession>;
+    /** The most one session's buffer holds, in bytes. */
+    limit?: number;
+    /** What welcome says beside the sessions. */
+    welcome?: () => { mcp: string; changed: string[] };
+    /** Called once stop has closed every session. */
+    onStop?: () => void;
+  } = {},
+) {
   const { start = startAgent, limit = LIMIT } = opts;
   const sessions = new Map<string, Session>();
   let client: Connection | undefined;
@@ -65,8 +75,20 @@ export function sessionStore(opts: {
   function keep(s: Session, message: Kept) {
     const last = s.buffer.at(-1);
     // With no client, text chunks are joined. A joined chunk stays small, so a full buffer doesn't lose all of it at once.
-    if (!client && last && !last.sent && !last.gap && isText(message) && isText(last.message) && last.message.turn === message.turn && last.size + message.event.text.length <= limit / 10) {
-      const joined = entry({ ...last.message, event: { kind: "text", text: last.message.event.text + message.event.text } }, false);
+    if (
+      !client &&
+      last &&
+      !last.sent &&
+      !last.gap &&
+      isText(message) &&
+      isText(last.message) &&
+      last.message.turn === message.turn &&
+      last.size + message.event.text.length <= limit / 10
+    ) {
+      const joined = entry(
+        { ...last.message, event: { kind: "text", text: last.message.event.text + message.event.text } },
+        false,
+      );
       s.buffer[s.buffer.length - 1] = joined;
       s.size += joined.size - last.size;
     } else {
@@ -82,8 +104,12 @@ export function sessionStore(opts: {
   function ack(upTo: number) {
     acked = Math.max(acked, upTo);
     for (const s of sessions.values()) {
-      const done = new Set(s.buffer.flatMap((e) => (e.message.kind === "turn.end" && e.message.seq <= acked ? [e.message.turn] : [])));
-      s.buffer = s.buffer.filter((e) => (e.message.turn === undefined ? e.message.seq > acked : !done.has(e.message.turn)));
+      const done = new Set(
+        s.buffer.flatMap((e) => (e.message.kind === "turn.end" && e.message.seq <= acked ? [e.message.turn] : [])),
+      );
+      s.buffer = s.buffer.filter((e) =>
+        e.message.turn === undefined ? e.message.seq > acked : !done.has(e.message.turn),
+      );
       s.size = s.buffer.reduce((sum, e) => sum + e.size, 0);
     }
   }
@@ -93,7 +119,15 @@ export function sessionStore(opts: {
       kind: "welcome",
       protocol: PROTOCOL,
       ...(opts.welcome?.() ?? { mcp: "", changed: [] }),
-      sessions: [...sessions.values()].map((s) => ({ session: s.id, meta: s.meta, turn: s.turn, images: s.agent?.images, options: s.agent?.options, commands: s.commands, sessionId: s.agent?.sessionId })),
+      sessions: [...sessions.values()].map((s) => ({
+        session: s.id,
+        meta: s.meta,
+        turn: s.turn,
+        images: s.agent?.images,
+        options: s.agent?.options,
+        commands: s.commands,
+        sessionId: s.agent?.sessionId,
+      })),
     });
     const kept = [...sessions.values()].flatMap((s) => s.buffer).sort((a, b) => a.message.seq - b.message.seq);
     for (const e of kept) {
@@ -129,7 +163,13 @@ export function sessionStore(opts: {
       s.agent.close();
       throw new Error("The session was closed while it was starting.");
     }
-    return { images: s.agent.images, options: s.agent.options, sessionId: s.agent.sessionId, resumed: s.agent.resumed, resumeFailed: s.agent.resumeFailed };
+    return {
+      images: s.agent.images,
+      options: s.agent.options,
+      sessionId: s.agent.sessionId,
+      resumed: s.agent.resumed,
+      resumeFailed: s.agent.resumeFailed,
+    };
   }
 
   async function runTurn(s: Session, m: Extract<ClientMessage, { kind: "session.prompt" }>) {
@@ -158,8 +198,11 @@ export function sessionStore(opts: {
     if (m.kind === "ack") return ack(m.seq);
     if (!("req" in m)) return;
     // Only to the client that asked: a later one numbers its own requests.
-    const reply = (message: SupervisorMessage) => { if (client === from) from.send(message); };
-    const ok = (more: Omit<Extract<SupervisorMessage, { kind: "ok" }>, "kind" | "req"> = {}) => reply({ kind: "ok", req: m.req, ...more });
+    const reply = (message: SupervisorMessage) => {
+      if (client === from) from.send(message);
+    };
+    const ok = (more: Omit<Extract<SupervisorMessage, { kind: "ok" }>, "kind" | "req"> = {}) =>
+      reply({ kind: "ok", req: m.req, ...more });
     try {
       switch (m.kind) {
         case "session.start":
@@ -169,7 +212,8 @@ export function sessionStore(opts: {
           return ok();
         case "session.prompt": {
           const s = find(m.session);
-          if (s.turn !== undefined) throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
+          if (s.turn !== undefined)
+            throw new Error("The agent is already working on a prompt. Prompts run one at a time.");
           s.turn = m.turn;
           ok();
           return void runTurn(s, m);
@@ -198,7 +242,12 @@ export function sessionStore(opts: {
           throw new Error(`The supervisor can't do "${m.kind}" yet.`);
       }
     } catch (e) {
-      reply({ kind: "failed", req: m.req, error: e instanceof Error ? e.message : String(e), ...(e instanceof GuardError ? { guard: true } : {}) });
+      reply({
+        kind: "failed",
+        req: m.req,
+        error: e instanceof Error ? e.message : String(e),
+        ...(e instanceof GuardError ? { guard: true } : {}),
+      });
     }
   }
 

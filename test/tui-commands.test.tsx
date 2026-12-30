@@ -10,14 +10,37 @@ import { filePrompts, memoryPrompts, type Prompt, type Prompts } from "../src/tu
 import { createModel, recordDecision } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { colour } from "../src/tui/theme.ts";
-import { closeRenders, darkTerminal, open, testRender, type Setup, toTasks, settle, landOnSpec } from "./fixtures/tui.tsx";
+import {
+  closeRenders,
+  darkTerminal,
+  open,
+  testRender,
+  type Setup,
+  toTasks,
+  settle,
+  landOnSpec,
+} from "./fixtures/tui.tsx";
 import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
 
 test("/ lists the commands, and a one-word match runs the first; anything else is a message", async () => {
-  expect(slashMatches("/").map((c) => c.name)).toEqual(["reload", "restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit"]);
+  expect(slashMatches("/").map((c) => c.name)).toEqual([
+    "reload",
+    "restart",
+    "new",
+    "clear",
+    "model",
+    "agents",
+    "resume",
+    "setup",
+    "halt",
+    "summary",
+    "mcp",
+    "keys",
+    "quit",
+  ]);
   expect(slashMatches("/re").map((c) => c.name)).toEqual(["reload", "restart", "resume"]);
   expect(slashMatches("/reload now")).toEqual([]);
   expect(slashMatches("/src/app.tsx")).toEqual([]);
@@ -26,7 +49,10 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
   const model = createModel();
   const sent: string[] = [];
   const commands: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />,
+    { width: 130, height: 30 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("/re");
   await settle(t);
@@ -73,14 +99,20 @@ test("the empty chat points to /setup on one line, only while the hint is on, an
   const hint = "/setup plans this repo's config with you.";
   for (const width of [60, 80, 130]) {
     const model = createModel();
-    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 30 });
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+      width,
+      height: 30,
+    });
     await settle(t);
     expect(t.captureCharFrame()).toContain("Plan with the orchestrator.");
     expect(t.captureCharFrame()).not.toContain("/setup");
     model.setSetupHint(true);
     await settle(t);
     expect(t.captureCharFrame()).toContain(hint);
-    const span = t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(hint))!;
+    const span = t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .find((s) => s.text.includes(hint))!;
     expect(span.fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
     model.say("hello");
     await settle(t);
@@ -91,10 +123,20 @@ test("the empty chat points to /setup on one line, only while the hint is on, an
 
 test("/resume and /new show in the / menu, and Orbit's win over the agent's own", async () => {
   const model = createModel();
-  model.setCommands([{ name: "resume", desc: "agent's resume" }, { name: "new", desc: "agent's new" }, { name: "clear", desc: "agent's clear" }, { name: "compact", desc: "agent's compact" }]);
+  model.setCommands([
+    { name: "resume", desc: "agent's resume" },
+    { name: "new", desc: "agent's new" },
+    { name: "clear", desc: "agent's clear" },
+    { name: "compact", desc: "agent's compact" },
+  ]);
   const commands: [string, string | undefined][] = [];
   const sent: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => (
+      <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />
+    ),
+    { width: 130, height: 30 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("/");
   await settle(t);
@@ -122,9 +164,15 @@ test("/resume and /new show in the / menu, and Orbit's win over the agent's own"
 test("the /resume picker moves with ↑/↓, enter resumes the row, esc closes without resuming", async () => {
   const model = createModel();
   const picked: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onResume={(a) => picked.push(a)} />, { width: 80, height: 24 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onResume={(a) => picked.push(a)} />,
+    { width: 80, height: 24 },
+  );
   await t.renderOnce();
-  model.openResumePicker([{ acp: "a1", at: Date.UTC(2026, 11, 14, 12, 0), first: "first thing" }, { acp: "a2", at: Date.UTC(2026, 11, 13, 12, 0), first: "second thing " + "x".repeat(120) }]);
+  model.openResumePicker([
+    { acp: "a1", at: Date.UTC(2026, 11, 14, 12, 0), first: "first thing" },
+    { acp: "a2", at: Date.UTC(2026, 11, 13, 12, 0), first: "second thing " + "x".repeat(120) },
+  ]);
   await settle(t);
   const f = t.captureCharFrame();
   expect(f).toContain("Resume a conversation");
@@ -140,7 +188,10 @@ test("the /resume picker moves with ↑/↓, enter resumes the row, esc closes w
   await renderUntil(t, () => model.state.resumePicker === undefined);
   expect(model.state.resumePicker).toBeUndefined();
   expect(picked).toEqual([]);
-  model.openResumePicker([{ acp: "a1", at: 1, first: "one" }, { acp: "a2", at: 0, first: "two" }]);
+  model.openResumePicker([
+    { acp: "a1", at: 1, first: "one" },
+    { acp: "a2", at: 0, first: "two" },
+  ]);
   await settle(t);
   t.mockInput.pressKey("ARROW_DOWN");
   t.mockInput.pressEnter();
@@ -151,7 +202,10 @@ test("the /resume picker moves with ↑/↓, enter resumes the row, esc closes w
 
 test("the /resume picker with nothing to resume says so", async () => {
   const model = createModel();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 24 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 80,
+    height: 24,
+  });
   await t.renderOnce();
   model.openResumePicker([]);
   await settle(t);
@@ -163,7 +217,12 @@ test("/mcp with arguments is a command, never a message, and / lists it", async 
   const model = createModel();
   const sent: string[] = [];
   const commands: [string, string | undefined][] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => (
+      <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />
+    ),
+    { width: 130, height: 30 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("/");
   await settle(t);
@@ -175,7 +234,10 @@ test("/mcp with arguments is a command, never a message, and / lists it", async 
   await t.mockInput.typeText("/mcp");
   t.mockInput.pressEnter();
   await settle(t);
-  expect(commands).toEqual([["mcp", "add docs https://example.com/mcp"], ["mcp", undefined]]);
+  expect(commands).toEqual([
+    ["mcp", "add docs https://example.com/mcp"],
+    ["mcp", undefined],
+  ]);
   expect(sent).toEqual([]);
   await t.mockInput.typeText("/quit now");
   t.mockInput.pressEnter();
@@ -187,7 +249,12 @@ test("/restart is a command, and /restart cancel is the same command with cancel
   const model = createModel();
   const sent: string[] = [];
   const commands: [string, string | undefined][] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => (
+      <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n, a) => commands.push([n, a])} />
+    ),
+    { width: 130, height: 30 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("/restart");
   t.mockInput.pressEnter();
@@ -195,7 +262,10 @@ test("/restart is a command, and /restart cancel is the same command with cancel
   await t.mockInput.typeText("/restart cancel");
   t.mockInput.pressEnter();
   await settle(t);
-  expect(commands).toEqual([["restart", undefined], ["restart", "cancel"]]);
+  expect(commands).toEqual([
+    ["restart", undefined],
+    ["restart", "cancel"],
+  ]);
   expect(sent).toEqual([]);
 });
 
@@ -203,24 +273,89 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
   const model = createModel({ planning: false });
   const sent: string[] = [];
   const commands: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 30 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />,
+    { width: 100, height: 30 },
+  );
   await t.renderOnce();
   /** The listed rows, each marked with › when highlighted. */
-  const rows = () => t.captureCharFrame().split("\n").flatMap((l) => { const x = /^\s*?(›| )\/([\w:-]+)\s{2,}[a-zA-Z]/.exec(l); return x ? [(x[1] === "›" ? "›" : "") + x[2]] : []; });
-  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
-  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+  const rows = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .flatMap((l) => {
+        const x = /^\s*?(›| )\/([\w:-]+)\s{2,}[a-zA-Z]/.exec(l);
+        return x ? [(x[1] === "›" ? "›" : "") + x[2]] : [];
+      });
+  const type = async (text: string) => {
+    await t.mockInput.typeText(text);
+    await settle(t);
+  };
+  const enter = async () => {
+    t.mockInput.pressEnter();
+    await settle(t);
+  };
 
   await type("/");
-  expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit"]);
+  expect(rows()).toEqual([
+    "›reload",
+    "restart",
+    "new",
+    "clear",
+    "model",
+    "agents",
+    "resume",
+    "setup",
+    "halt",
+    "summary",
+    "mcp",
+    "keys",
+    "quit",
+  ]);
   // The list arrives while you're typing.
-  model.setCommands([{ name: "review", desc: "review\na PR" }, { name: "halt", desc: "the agent's halt" }, { name: "re", desc: "short" }]);
+  model.setCommands([
+    { name: "review", desc: "review\na PR" },
+    { name: "halt", desc: "the agent's halt" },
+    { name: "re", desc: "short" },
+  ]);
   await settle(t);
   // Orbit's own fill the list, so the agent's are below it.
-  expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit"]);
+  expect(rows()).toEqual([
+    "›reload",
+    "restart",
+    "new",
+    "clear",
+    "model",
+    "agents",
+    "resume",
+    "setup",
+    "halt",
+    "summary",
+    "mcp",
+    "keys",
+    "quit",
+  ]);
   expect(t.captureCharFrame()).toContain("… 2 more");
   t.mockInput.pressArrow("up");
   await settle(t);
-  expect(rows()).toEqual(["restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit", "review", "›re"].slice(-13));
+  expect(rows()).toEqual(
+    [
+      "restart",
+      "new",
+      "clear",
+      "model",
+      "agents",
+      "resume",
+      "setup",
+      "halt",
+      "summary",
+      "mcp",
+      "keys",
+      "quit",
+      "review",
+      "›re",
+    ].slice(-13),
+  );
   expect(t.captureCharFrame()).toContain("review a PR");
   expect(t.captureCharFrame()).not.toContain("the agent's halt");
   t.mockInput.pressArrow("down");
@@ -258,20 +393,53 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
   await type("/");
   t.mockInput.pressArrow("up");
   await settle(t);
-  expect(rows()).toEqual(["restart", "new", "clear", "model", "agents", "resume", "setup", "halt", "summary", "mcp", "keys", "quit", "›compact"]);
+  expect(rows()).toEqual([
+    "restart",
+    "new",
+    "clear",
+    "model",
+    "agents",
+    "resume",
+    "setup",
+    "halt",
+    "summary",
+    "mcp",
+    "keys",
+    "quit",
+    "›compact",
+  ]);
 });
 
 test("up and down move through the / list, which scrolls to the highlight", async () => {
   const model = createModel({ planning: false });
   model.setCommands(Array.from({ length: 10 }, (_, i) => ({ name: `extra${i}`, desc: "more" })));
   const commands: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 20 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onCommand={(n) => commands.push(n)} />,
+    { width: 100, height: 20 },
+  );
   await t.renderOnce();
-  const rows = () => t.captureCharFrame().split("\n").flatMap((l) => { const x = /^\s*?(›| )\/([\w:-]+)\s{2,}[a-zA-Z]/.exec(l); return x ? [(x[1] === "›" ? "›" : "") + x[2]] : []; });
+  const rows = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .flatMap((l) => {
+        const x = /^\s*?(›| )\/([\w:-]+)\s{2,}[a-zA-Z]/.exec(l);
+        return x ? [(x[1] === "›" ? "›" : "") + x[2]] : [];
+      });
   const on = () => rows().filter((r) => r.startsWith("›"));
-  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
-  const press = async (...keys: ("up" | "down")[]) => { for (const k of keys) t.mockInput.pressArrow(k); await settle(t); };
-  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+  const type = async (text: string) => {
+    await t.mockInput.typeText(text);
+    await settle(t);
+  };
+  const press = async (...keys: ("up" | "down")[]) => {
+    for (const k of keys) t.mockInput.pressArrow(k);
+    await settle(t);
+  };
+  const enter = async () => {
+    t.mockInput.pressEnter();
+    await settle(t);
+  };
 
   // 23 commands, 6 rows.
   await type("/");
@@ -313,8 +481,16 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
 
 test("a long / list is capped and cut to fit", async () => {
   const model = createModel();
-  model.setCommands(Array.from({ length: 40 }, (_, i) => ({ name: `plugin-name:a-very-long-command-name-${i}`, desc: "long ".repeat(60) })));
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 60, height: 30 });
+  model.setCommands(
+    Array.from({ length: 40 }, (_, i) => ({
+      name: `plugin-name:a-very-long-command-name-${i}`,
+      desc: "long ".repeat(60),
+    })),
+  );
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 60,
+    height: 30,
+  });
   await t.renderOnce();
   await t.mockInput.typeText("/");
   await settle(t);
@@ -330,14 +506,34 @@ test("a long / list is capped and cut to fit", async () => {
 async function promptChat(props: { prompts?: Prompts } = {}) {
   const model = createModel({ planning: false });
   const sent: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} {...props} />, { width: 100, height: 24 });
+  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} {...props} />, {
+    width: 100,
+    height: 24,
+  });
   await t.renderOnce();
   const input = () => t.renderer.currentFocusedEditor!;
-  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
-  const press = async (...keys: ("up" | "down")[]) => { for (const k of keys) { t.mockInput.pressArrow(k); await settle(t); } };
-  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
-  const send = async (text: string) => { await type(text); await enter(); };
-  const newline = async () => { t.mockInput.pressKey("j", { ctrl: true }); await settle(t); };
+  const type = async (text: string) => {
+    await t.mockInput.typeText(text);
+    await settle(t);
+  };
+  const press = async (...keys: ("up" | "down")[]) => {
+    for (const k of keys) {
+      t.mockInput.pressArrow(k);
+      await settle(t);
+    }
+  };
+  const enter = async () => {
+    t.mockInput.pressEnter();
+    await settle(t);
+  };
+  const send = async (text: string) => {
+    await type(text);
+    await enter();
+  };
+  const newline = async () => {
+    t.mockInput.pressKey("j", { ctrl: true });
+    await settle(t);
+  };
   return { ...t, model, sent, input, text: () => input().plainText, type, press, enter, send, newline };
 }
 
@@ -465,7 +661,18 @@ async function setupPrompts(prompts: Prompts) {
   loadDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   const replies: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} prompts={prompts} onReply={(_id, text) => replies.push(text)} />, { width: 130, height: 30 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+        prompts={prompts}
+        onReply={(_id, text) => replies.push(text)}
+      />
+    ),
+    { width: 130, height: 30 },
+  );
   await t.renderOnce();
   return { ...t, replies };
 }
@@ -500,10 +707,17 @@ test("a prompt with a long paste follows the older lines, and a line of any othe
   prompts.add("[Pasted Text #1]", ["long"]);
   prompts.add("[Pasted Text #1]", ["other"]);
   prompts.add("last");
-  const added = '{"text":"[Pasted Text #1]","longPastes":["long"]}\n{"text":"[Pasted Text #1]","longPastes":["other"]}\n"last"\n';
+  const added =
+    '{"text":"[Pasted Text #1]","longPastes":["long"]}\n{"text":"[Pasted Text #1]","longPastes":["other"]}\n"last"\n';
   expect(await Bun.file(path).text()).toBe(old + added);
   await Bun.write(path, `${old}null\n3\n{"text":"x"}\n{"text":"x","longPastes":[1]}\n${added}`);
-  expect(filePrompts(repo).all()).toEqual(["one", "[Pasted Text #1]", { text: "[Pasted Text #1]", longPastes: ["long"] }, { text: "[Pasted Text #1]", longPastes: ["other"] }, "last"]);
+  expect(filePrompts(repo).all()).toEqual([
+    "one",
+    "[Pasted Text #1]",
+    { text: "[Pasted Text #1]", longPastes: ["long"] },
+    { text: "[Pasted Text #1]", longPastes: ["other"] },
+    "last",
+  ]);
 });
 
 test("resumeLine pads the number so 10+ rows keep their columns", async () => {
@@ -517,7 +731,10 @@ test("resumeLine pads the number so 10+ rows keep their columns", async () => {
 });
 
 test("a mid-line /word lists only agent commands, and tab completes just that word", async () => {
-  const agent = [{ name: "worthwhile-tests", desc: "tests" }, { name: "reload-skill", desc: "x" }];
+  const agent = [
+    { name: "worthwhile-tests", desc: "tests" },
+    { name: "reload-skill", desc: "x" },
+  ];
   expect(slashMatches("please use /wor", agent).map((c) => c.name)).toEqual(["worthwhile-tests"]);
   expect(slashMatches("fix this /reload", agent).map((c) => c.name)).toEqual(["reload-skill"]);
   expect(slashMatches("fix this /reload", []).length).toBe(0);
@@ -528,7 +745,10 @@ test("a mid-line /word lists only agent commands, and tab completes just that wo
   model.setCommands(agent);
   const sent: string[] = [];
   const commands: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 24 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />,
+    { width: 100, height: 24 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("please use /wor");
   await settle(t);
@@ -558,13 +778,29 @@ test("a mid-line /word lists only agent commands, and tab completes just that wo
 });
 
 test("a ! shell line's /word isn't completed, and a long paste before a mid-line /word doesn't shift the completion", async () => {
-  const agent = [{ name: "readme", desc: "r" }, { name: "worthwhile-tests", desc: "tests" }];
+  const agent = [
+    { name: "readme", desc: "r" },
+    { name: "worthwhile-tests", desc: "tests" },
+  ];
   expect(slashMatches("!ls /", agent)).toEqual([]);
   const model = createModel();
   model.setCommands(agent);
   const sent: string[] = [];
   const ran: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onShell={async (c) => { ran.push(c); return { code: 0, output: "" }; }} />, { width: 100, height: 24 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={(x) => sent.push(x)}
+        onQuit={() => {}}
+        onShell={async (c) => {
+          ran.push(c);
+          return { code: 0, output: "" };
+        }}
+      />
+    ),
+    { width: 100, height: 24 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("!ls /");
   await settle(t);
@@ -589,29 +825,53 @@ async function threadCommands(id: string, width = 130, height = 40) {
   const model = createModel({ quiet: false });
   loadDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
-  model.setCommands([{ name: "compact", desc: "agent's compact" }, { name: "cost-report", desc: "agent's report" }]);
+  model.setCommands([
+    { name: "compact", desc: "agent's compact" },
+    { name: "cost-report", desc: "agent's report" },
+  ]);
   const calls: string[] = [];
-  const t = await testRender(() => (
-    <App model={model} onSubmit={(x) => calls.push("submit " + x)} onQuit={() => {}} onCommand={(n) => calls.push("chat /" + n)} onChangeModel={(x) => calls.push("model " + x)}
-      onReply={(x, text) => calls.push(`reply ${x}: ${text}`)} onDecide={(x, choice) => { calls.push(`${choice} ${x}`); recordDecision(model, x, choice); }} />
-  ), { width, height });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={(x) => calls.push("submit " + x)}
+        onQuit={() => {}}
+        onCommand={(n) => calls.push("chat /" + n)}
+        onChangeModel={(x) => calls.push("model " + x)}
+        onReply={(x, text) => calls.push(`reply ${x}: ${text}`)}
+        onDecide={(x, choice) => {
+          calls.push(`${choice} ${x}`);
+          recordDecision(model, x, choice);
+        }}
+      />
+    ),
+    { width, height },
+  );
   open.push(t);
   model.openThread(id);
   await settle(t);
   const press = async (...keys: string[]) => {
     for (const key of keys) {
-      if (key === "esc") { t.mockInput.pressEscape(); await Bun.sleep(50); }
-      else if (key === "enter") t.mockInput.pressEnter();
+      if (key === "esc") {
+        t.mockInput.pressEscape();
+        await Bun.sleep(50);
+      } else if (key === "enter") t.mockInput.pressEnter();
       else if (key === "tab") t.mockInput.pressTab();
       else if (key === "up" || key === "down") t.mockInput.pressArrow(key);
       else t.mockInput.pressKey(key);
       await settle(t);
     }
   };
-  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
+  const type = async (text: string) => {
+    await t.mockInput.typeText(text);
+    await settle(t);
+  };
   /** The list's rows: each command's name, with › before the highlighted one. */
   const rows = () => {
-    const lines = t.captureCharFrame().split("\n").map((l) => l.trim());
+    const lines = t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.trim());
     return lines.flatMap((l) => /^(›?\/[a-z-]+) {2,}[^\s│]/.exec(l)?.[1] ?? []);
   };
   const input = () => t.renderer.currentFocusedEditor?.plainText;
@@ -649,8 +909,22 @@ test("each command is listed only when it can run on the open task", async () =>
   expect(await listed("T7", (m) => m.setLifecycles([]))).toEqual(["/model", "/cost"]);
   // Blocked with only retry and drop, then with checks to run again.
   expect(await listed("T6")).not.toContain("/checks");
-  expect(await listed("T6", (m) => m.message({ id: "T6-again", taskId: "T6", stage: "build", from: "Orbit", title: "x", summary: "x", actions: ["open PR anyway", "stop", "run checks again"] }))).toContain("/checks");
-  expect(await listed("T6", (m) => m.upsertTask({ ...m.state.tasks.find((x) => x.id === "T6")!, status: "dropped" }))).not.toContain("/model");
+  expect(
+    await listed("T6", (m) =>
+      m.message({
+        id: "T6-again",
+        taskId: "T6",
+        stage: "build",
+        from: "Orbit",
+        title: "x",
+        summary: "x",
+        actions: ["open PR anyway", "stop", "run checks again"],
+      }),
+    ),
+  ).toContain("/checks");
+  expect(
+    await listed("T6", (m) => m.upsertTask({ ...m.state.tasks.find((x) => x.id === "T6")!, status: "dropped" })),
+  ).not.toContain("/model");
 });
 
 test("a thread's / list filters, moves, completes with tab and closes with the first esc", async () => {
@@ -706,7 +980,10 @@ test("each command does its key's job on the open task and clears the reply, lea
   const view = async (id: string, name: string, key: string, open: "walkOpen" | "breakdown") => {
     for (const first of [undefined, key]) {
       const t = await threadCommands(id);
-      if (first) { await t.press(first); expect(t.model.state[open]).toBe(true); }
+      if (first) {
+        await t.press(first);
+        expect(t.model.state[open]).toBe(true);
+      }
       await t.press("/");
       await t.type(name);
       await t.press("enter");
@@ -715,7 +992,10 @@ test("each command does its key's job on the open task and clears the reply, lea
       expect(t.calls).toEqual([]);
     }
   };
-  for (const [name, mark] of [["spec", "spec:2"], ["review", "result:"]] as const) {
+  for (const [name, mark] of [
+    ["spec", "spec:2"],
+    ["review", "result:"],
+  ] as const) {
     const t = await threadCommands("T3");
     await t.press("/");
     await t.type(name);
@@ -734,7 +1014,15 @@ test("each command does its key's job on the open task and clears the reply, lea
   expect(t.model.state.picking).toBe("T7");
   expect(t.model.state.replying).toBe(false);
   const c = await threadCommands("T6");
-  c.model.message({ id: "T6-again", taskId: "T6", stage: "build", from: "Orbit", title: "x", summary: "x", actions: ["open PR anyway", "stop", "run checks again"] });
+  c.model.message({
+    id: "T6-again",
+    taskId: "T6",
+    stage: "build",
+    from: "Orbit",
+    title: "x",
+    summary: "x",
+    actions: ["open PR anyway", "stop", "run checks again"],
+  });
   await c.press("/");
   await c.type("checks");
   await c.press("enter");
@@ -778,7 +1066,14 @@ test("other text that starts with / is a reply, and / in a note or your own answ
   expect(t.calls[0]).toEndWith("/cost");
   // A question's own-answer row.
   const q = await threadCommands("T6");
-  q.model.message({ id: "T6-question-1", taskId: "T6", stage: "build", from: "Orchestrator", title: "x", summary: "Which?\n\na) One\nb) Two" });
+  q.model.message({
+    id: "T6-question-1",
+    taskId: "T6",
+    stage: "build",
+    from: "Orchestrator",
+    title: "x",
+    summary: "Which?\n\na) One\nb) Two",
+  });
   await settle(q);
   await q.press("down", "down", "/");
   expect(q.model.state.replying).toBe(false);

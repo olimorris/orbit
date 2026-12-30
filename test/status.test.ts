@@ -6,13 +6,24 @@ test("idle when nothing is going on", () => {
 });
 
 test("working counts tasks, or says thinking for the orchestrator alone", () => {
-  expect(programStatus({ busy: false, working: 3, waiting: 0 })).toMatchObject({ state: "working", message: "3 tasks running" });
+  expect(programStatus({ busy: false, working: 3, waiting: 0 })).toMatchObject({
+    state: "working",
+    message: "3 tasks running",
+  });
   expect(programStatus({ busy: true, working: 1, waiting: 0 })).toMatchObject({ message: "1 task running" });
-  expect(programStatus({ busy: true, working: 0, waiting: 0 })).toMatchObject({ state: "working", message: "thinking" });
+  expect(programStatus({ busy: true, working: 0, waiting: 0 })).toMatchObject({
+    state: "working",
+    message: "thinking",
+  });
 });
 
 test("needing you wins over working", () => {
-  expect(programStatus({ busy: true, working: 3, waiting: 2 })).toEqual({ state: "blocked", kind: "question", app: "orbit", message: "2 tasks need you" });
+  expect(programStatus({ busy: true, working: 3, waiting: 2 })).toEqual({
+    state: "blocked",
+    kind: "question",
+    app: "orbit",
+    message: "2 tasks need you",
+  });
   expect(programStatus({ busy: false, working: 0, waiting: 1 })).toMatchObject({ message: "1 task needs you" });
 });
 

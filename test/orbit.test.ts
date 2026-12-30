@@ -19,7 +19,11 @@ describe("rings", () => {
   });
 
   test("two report stages are two rings", () => {
-    const rings = ringsFor(size, named(["spec", "spec"], ["research", "report"], ["design", "report"], ["build", "build"], ["merge", "merge"]), RESERVE);
+    const rings = ringsFor(
+      size,
+      named(["spec", "spec"], ["research", "report"], ["design", "report"], ["build", "build"], ["merge", "merge"]),
+      RESERVE,
+    );
     expect(rings.map((r) => r.name)).toEqual(["spec", "research", "design", "build", "merge"]);
     expect(rings[1]!.kind).toBe("report");
     expect(rings[2]!.kind).toBe("report");
@@ -55,7 +59,12 @@ describe("rings", () => {
   });
 
   test("rings never touch where the area fits", () => {
-    for (const s of [{ cols: 130, rows: 36 }, { cols: 170, rows: 45 }, { cols: 100, rows: 30 }, { cols: 90, rows: 24 }]) {
+    for (const s of [
+      { cols: 130, rows: 36 },
+      { cols: 170, rows: 45 },
+      { cols: 100, rows: 30 },
+      { cols: 90, rows: 24 },
+    ]) {
       if (!fits(s, stages)) continue;
       const rings = ringsFor(s, stages, RESERVE);
       const cells = rings.map((r) => new Set(plotRing(r).map(cellKey)));
@@ -75,12 +84,22 @@ describe("fits", () => {
     expect(fits({ cols: 20, rows: 36 }, named(["spec", "spec"]))).toBe(false);
   });
   test("eight stages fit at 130x36 and 170x45, and not in a short area", () => {
-    const eight = named(["spec", "spec"], ["research", "report"], ["threat-model", "report"], ["build", "build"], ["notes", "report"], ["security", "review"], ["review", "review"], ["merge", "merge"]);
+    const eight = named(
+      ["spec", "spec"],
+      ["research", "report"],
+      ["threat-model", "report"],
+      ["build", "build"],
+      ["notes", "report"],
+      ["security", "review"],
+      ["review", "review"],
+      ["merge", "merge"],
+    );
     expect(fits(size, eight)).toBe(true);
     expect(fits({ cols: 170, rows: 45 }, eight)).toBe(true);
     expect(fits({ cols: 130, rows: 20 }, eight)).toBe(false);
   });
-  test("fewer stages fit where five don't", () => expect(fits({ cols: 130, rows: 14 }, named(["spec", "spec"], ["merge", "merge"]))).toBe(true));
+  test("fewer stages fit where five don't", () =>
+    expect(fits({ cols: 130, rows: 14 }, named(["spec", "spec"], ["merge", "merge"]))).toBe(true));
 });
 
 describe("braille", () => {
@@ -88,7 +107,13 @@ describe("braille", () => {
     expect(toBraille([{ x: 0, y: 0 }]).get("0,0")).toBe("⠁");
     expect(toBraille([{ x: 1, y: 3 }]).get("0,0")).toBe("⢀");
     expect(toBraille([{ x: 3, y: 5 }]).get("1,1")).toBe("⠐");
-    expect(toBraille([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }]).get("0,0")).toBe("⠋");
+    expect(
+      toBraille([
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 0, y: 1 },
+      ]).get("0,0"),
+    ).toBe("⠋");
   });
 });
 

@@ -12,7 +12,9 @@ const BIN = "claude-agent-acp";
 const fakeAgent = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
 
 const made: string[] = [];
-afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 async function script(path: string, body: string) {
   await Bun.write(path, `#!/bin/sh\n${body}\n`);
@@ -24,15 +26,22 @@ async function setup(bundled = "0.119.2") {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "orbit-ad-")));
   made.push(tmp);
   const where = { home: join(tmp, "home"), root: join(tmp, "orbit"), path: join(tmp, "bin"), cwd: tmp };
-  await Bun.write(join(where.root, "node_modules", PKG, "package.json"), JSON.stringify({ name: PKG, version: bundled }));
+  await Bun.write(
+    join(where.root, "node_modules", PKG, "package.json"),
+    JSON.stringify({ name: PKG, version: bundled }),
+  );
   await script(join(where.root, "node_modules/.bin", BIN), "");
   const dir = adapterDir("claude", where.home);
   return {
-    where, dir,
+    where,
+    dir,
     /** A shim, like mise's: only --version says what it runs. */
     onPath: (version: string) => script(join(where.path, BIN), `echo "${BIN} ${version}"`),
     own: (version: string) => script(installedBin("claude", join(dir, version)), ""),
-    runs: async () => { const { runs } = await pickAdapter("claude", where); return `${runs.from} ${runs.version}`; },
+    runs: async () => {
+      const { runs } = await pickAdapter("claude", where);
+      return `${runs.from} ${runs.version}`;
+    },
   };
 }
 
@@ -62,7 +71,10 @@ test("the highest version runs, whichever copy it is, compared as versions", asy
 test("a PATH copy whose version can't be read is reported and never runs", async () => {
   const s = await setup();
   await script(join(s.where.path, BIN), "exit 1");
-  expect(await pickAdapter("claude", s.where)).toMatchObject({ runs: { from: "bundled" }, unreadable: join(s.where.path, BIN) });
+  expect(await pickAdapter("claude", s.where)).toMatchObject({
+    runs: { from: "bundled" },
+    unreadable: join(s.where.path, BIN),
+  });
 });
 
 test("a newer version is installed, answers over ACP, and the next start runs it with the earlier ones untouched", async () => {
@@ -78,16 +90,32 @@ test("nothing is installed when a copy here is as new as npm's", async () => {
   const s = await setup();
   await s.onPath("0.120.0");
   let installs = 0;
-  expect(await updateAdapter("claude", { ...s.where, steps: steps("0.120.0", { install: async () => { installs++; } }) })).toBeUndefined();
+  expect(
+    await updateAdapter("claude", {
+      ...s.where,
+      steps: steps("0.120.0", {
+        install: async () => {
+          installs++;
+        },
+      }),
+    }),
+  ).toBeUndefined();
   expect(installs).toBe(0);
 });
 
 test("no network, a failed install, a failed start or a bad version leaves the version it had", async () => {
-  const fail = async () => { throw new Error("no"); };
+  const fail = async () => {
+    throw new Error("no");
+  };
   const cases: Partial<AdapterSteps>[] = [
     steps("0.120.0", { latest: fail }),
     // It fails with its bin already in place.
-    steps("0.120.0", { install: async (dir) => { await script(installedBin("claude", dir), ""); await fail(); } }),
+    steps("0.120.0", {
+      install: async (dir) => {
+        await script(installedBin("claude", dir), "");
+        await fail();
+      },
+    }),
     // It installs, but exits instead of answering.
     steps("0.120.0", { install: (dir) => script(installedBin("claude", dir), "echo broken >&2; exit 1") }),
     steps("../../../evil"),
@@ -107,7 +135,14 @@ test("no network, a failed install, a failed start or a bad version leaves the v
 test("while a version is being installed or tested, it isn't picked", async () => {
   const s = await setup();
   const seen: string[] = [];
-  await updateAdapter("claude", { ...s.where, steps: steps("0.120.0", { answers: async () => { seen.push(await s.runs()); } }) });
+  await updateAdapter("claude", {
+    ...s.where,
+    steps: steps("0.120.0", {
+      answers: async () => {
+        seen.push(await s.runs());
+      },
+    }),
+  });
   expect(seen).toEqual(["bundled 0.119.2"]);
   expect(await s.runs()).toBe("orbit 0.120.0");
 });
@@ -117,7 +152,12 @@ test("two Orbits can install the same version at once", async () => {
   let waiting = 0;
   let go = () => {};
   const both = new Promise<void>((r) => (go = r));
-  const together = steps("0.120.0", { answers: async () => { if (++waiting === 2) go(); await both; } });
+  const together = steps("0.120.0", {
+    answers: async () => {
+      if (++waiting === 2) go();
+      await both;
+    },
+  });
   const update = () => updateAdapter("claude", { ...s.where, steps: together });
   expect(await Promise.all([update(), update()])).toEqual(["0.120.0", "0.120.0"]);
   expect(readdirSync(s.dir)).toEqual(["0.120.0"]);
@@ -136,7 +176,16 @@ test("an install left half done by an Orbit that exited is removed, and a live o
 test("the watcher looks up both adapters and no other agent, checks again, and one failing doesn't stop the other", async () => {
   const s = await setup();
   const looked: string[] = [];
-  const w = watchAdapters({ ...s.where, every: 20, steps: { latest: async (pkg) => { looked.push(pkg); throw new Error("offline"); } } });
+  const w = watchAdapters({
+    ...s.where,
+    every: 20,
+    steps: {
+      latest: async (pkg) => {
+        looked.push(pkg);
+        throw new Error("offline");
+      },
+    },
+  });
   await w.ready;
   const both = [PKG, "@agentclientprotocol/codex-acp"];
   expect(looked.slice(0, 2)).toEqual(both);
@@ -144,14 +193,32 @@ test("the watcher looks up both adapters and no other agent, checks again, and o
   w.stop();
   expect(looked.slice(2, 4)).toEqual(both);
   for (const kind of ["gemini", "antigravity"] as AgentKind[]) {
-    expect(await updateAdapter(kind, { ...s.where, steps: { latest: async () => { throw new Error("looked up"); } } })).toBeUndefined();
+    expect(
+      await updateAdapter(kind, {
+        ...s.where,
+        steps: {
+          latest: async () => {
+            throw new Error("looked up");
+          },
+        },
+      }),
+    ).toBeUndefined();
   }
 });
 
 test("stopping during an install puts nothing in place", async () => {
   const s = await setup();
   let stop = () => {};
-  const w = watchAdapters({ ...s.where, steps: steps("0.120.0", { install: async (dir) => { await script(installedBin("claude", dir), ""); stop(); }, answers: async () => {} }) });
+  const w = watchAdapters({
+    ...s.where,
+    steps: steps("0.120.0", {
+      install: async (dir) => {
+        await script(installedBin("claude", dir), "");
+        stop();
+      },
+      answers: async () => {},
+    }),
+  });
   stop = w.stop;
   await w.ready;
   expect(readdirSync(s.dir)).toEqual([]);

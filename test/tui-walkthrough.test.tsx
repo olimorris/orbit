@@ -3,7 +3,18 @@ import { RGBA } from "@opentui/core";
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { renderUntil } from "./poll.ts";
 import { colour } from "../src/tui/theme.ts";
-import { closeRenders, darkTerminal, BRIEF, setup, type Setup, still, settle, walkthroughWith, fakeDownloads, inkOf } from "./fixtures/tui.tsx";
+import {
+  closeRenders,
+  darkTerminal,
+  BRIEF,
+  setup,
+  type Setup,
+  still,
+  settle,
+  walkthroughWith,
+  fakeDownloads,
+  inkOf,
+} from "./fixtures/tui.tsx";
 
 closeRenders();
 darkTerminal();
@@ -20,7 +31,16 @@ test("a held PR offers w, which opens its walkthrough in the thread's place unti
   // The walkthrough's last line, with the dock gone.
   await renderUntil(t, (f) => f.includes("src/tui/spinner.tsx") && !f.includes("┃"));
   const open = t.captureCharFrame();
-  const at = ["1. Say why a task waits", "A queued task sat in the list", "src/engine/queue.ts", "return tasks.find", "for (const t of tasks) {", "2. Keep shared docs out of the overlap check", "3. Show the reason in the task list", "src/tui/spinner.tsx"].map((x) => open.indexOf(x));
+  const at = [
+    "1. Say why a task waits",
+    "A queued task sat in the list",
+    "src/engine/queue.ts",
+    "return tasks.find",
+    "for (const t of tasks) {",
+    "2. Keep shared docs out of the overlap check",
+    "3. Show the reason in the task list",
+    "src/tui/spinner.tsx",
+  ].map((x) => open.indexOf(x));
   expect(at.every((x) => x >= 0)).toBe(true);
   expect(at).toEqual([...at].sort((a, b) => a - b));
   // The dock and the thread are gone.
@@ -61,29 +81,60 @@ test("a walkthrough's removed -- line is red and its added ++ line green, not di
   useMode("dark");
   const t = await setup(130, 40);
   const task = t.model.state.tasks.find((x) => x.id === "T9")!;
-  t.model.upsertTask({ ...task, walkthrough: [{ title: "Count", why: "Up.", blocks: [{ path: "a.sql", lines: ["--- old comment", "+++i;"] }] }] });
+  t.model.upsertTask({
+    ...task,
+    walkthrough: [{ title: "Count", why: "Up.", blocks: [{ path: "a.sql", lines: ["--- old comment", "+++i;"] }] }],
+  });
   t.model.openThread("T9");
   await settle(t);
   t.mockInput.pressKey("w");
   await settle(t);
   // The sign and the row's background carry the colour. The code is in the text colour, as this type has no parser.
-  const spans = (text: string) => t.captureSpans().lines.find((l) => l.spans.map((x) => x.text).join("").includes(text))!.spans;
-  for (const [line, tone] of [["--- old comment", colour.blocked], ["+++i;", stageColour.merge]] as const) {
+  const spans = (text: string) =>
+    t.captureSpans().lines.find((l) =>
+      l.spans
+        .map((x) => x.text)
+        .join("")
+        .includes(text),
+    )!.spans;
+  for (const [line, tone] of [
+    ["--- old comment", colour.blocked],
+    ["+++i;", stageColour.merge],
+  ] as const) {
     const sign = spans(line).find((x) => x.text.endsWith("│ " + line[0]))!;
     expect(sign.fg.toInts()).toEqual(RGBA.fromHex(tone).toInts());
     expect(sign.bg.toInts()).toEqual(RGBA.fromHex(mix(colour.background!, tone, 0.18)).toInts());
-    expect(spans(line).find((x) => x.text.includes(line.slice(1)))!.fg.toInts()).toEqual(RGBA.fromHex(colour.text!).toInts());
+    expect(
+      spans(line)
+        .find((x) => x.text.includes(line.slice(1)))!
+        .fg.toInts(),
+    ).toEqual(RGBA.fromHex(colour.text!).toInts());
   }
 });
 
 test("a walkthrough's diff has line numbers, full-width backgrounds, syntax colours and the changed words", async () => {
   const { colour, stageColour, mix, readable } = await import("../src/tui/theme.ts");
-  const t = await walkthroughWith([{ path: "a.ts", lines: [" const a = 1;", "-const total = count(first);", "+const total = count(second);"], numbers: [8, 9, 120] }], "const");
+  const t = await walkthroughWith(
+    [
+      {
+        path: "a.ts",
+        lines: [" const a = 1;", "-const total = count(first);", "+const total = count(second);"],
+        numbers: [8, 9, 120],
+      },
+    ],
+    "const",
+  );
   expect(t.is("const", "keyword")).toBe(true);
-  const rows = t.rows().filter((r) => r.includes("const")).map((r) => r.slice(r.indexOf("│ ")));
+  const rows = t
+    .rows()
+    .filter((r) => r.includes("const"))
+    .map((r) => r.slice(r.indexOf("│ ")));
   expect(rows.map((r) => r.slice(0, 7))).toEqual(["│   8  ", "│   9 -", "│ 120 +"]);
   const bg = (hex: string) => String(RGBA.fromHex(hex).toInts());
-  for (const [word, tone] of [["first", colour.blocked], ["second", stageColour.merge]] as const) {
+  for (const [word, tone] of [
+    ["first", colour.blocked],
+    ["second", stageColour.merge],
+  ] as const) {
     const strong = mix(colour.background!, tone, 0.45);
     expect(String(t.find(word)!.bg.toInts())).toBe(bg(strong));
     expect(String(t.find(word)!.fg.toInts())).toBe(bg(readable(colour.text!, strong)));
@@ -96,7 +147,8 @@ test("a walkthrough's diff has line numbers, full-width backgrounds, syntax colo
 });
 
 for (const [path, line, keyword] of [
-  ["a.tsx", "const a = <b>x</b>;", "const"], ["a.js", "const a = 1;", "const"],
+  ["a.tsx", "const a = <b>x</b>;", "const"],
+  ["a.js", "const a = 1;", "const"],
   ["a.zig", "const a = 1;", "const"],
   // Markdown colours the code fenced inside it.
   ["a.md", "```ts\nconst a = 1;\n```", "const"],
@@ -113,32 +165,66 @@ test("a changed word keeps a contrast of 4.5 on its tint, a string on an added l
   const { colour, contrast, usePalette, syntaxColour, stageColour } = await import("../src/tui/theme.ts");
   const before = { colour: { ...colour }, syntax: { ...syntaxColour }, stage: { ...stageColour } };
   const { setColour, setSyntaxColour, setStageColour } = await import("../src/tui/theme.ts");
-  onTestFinished(() => { setColour(before.colour); setSyntaxColour(before.syntax); setStageColour(before.stage); });
-  const t = await walkthroughWith([{ path: "a.ts", lines: ["-const total = count('first');", "+const total = count('second');"] }], "const");
-  const palette = (red: string, green: string) => Array.from({ length: 16 }, (_, i) => (i === 1 ? red : i === 2 ? green : null));
-  const hex = (c: { toInts(): number[] }) => "#" + c.toInts().slice(0, 3).map((n) => n.toString(16).padStart(2, "0")).join("");
+  onTestFinished(() => {
+    setColour(before.colour);
+    setSyntaxColour(before.syntax);
+    setStageColour(before.stage);
+  });
+  const t = await walkthroughWith(
+    [{ path: "a.ts", lines: ["-const total = count('first');", "+const total = count('second');"] }],
+    "const",
+  );
+  const palette = (red: string, green: string) =>
+    Array.from({ length: 16 }, (_, i) => (i === 1 ? red : i === 2 ? green : null));
+  const hex = (c: { toInts(): number[] }) =>
+    "#" +
+    c
+      .toInts()
+      .slice(0, 3)
+      .map((n) => n.toString(16).padStart(2, "0"))
+      .join("");
   // One Light, then One Dark.
-  for (const [red, green, fg, bg] of [["#e45649", "#50a14f", "#383a42", "#fafafa"], ["#e06c75", "#98c379", "#abb2bf", "#282c34"]] as const) {
+  for (const [red, green, fg, bg] of [
+    ["#e45649", "#50a14f", "#383a42", "#fafafa"],
+    ["#e06c75", "#98c379", "#abb2bf", "#282c34"],
+  ] as const) {
     usePalette(palette(red, green), fg, bg);
     await settle(t);
-    for (const word of ["first", "second"]) expect(contrast(hex(t.find(word)!.fg), hex(t.find(word)!.bg))).toBeGreaterThanOrEqual(4.5);
+    for (const word of ["first", "second"])
+      expect(contrast(hex(t.find(word)!.fg), hex(t.find(word)!.bg))).toBeGreaterThanOrEqual(4.5);
   }
 });
 
 test("with downloads off, a walkthrough's Lua and Python diffs have everything but syntax colours, and make no request", async () => {
   const request = spyOn(globalThis, "fetch");
-  onTestFinished(() => { request.mockRestore(); });
+  onTestFinished(() => {
+    request.mockRestore();
+  });
   const { colour, stageColour, mix, useMode } = await import("../src/tui/theme.ts");
   useMode("dark");
   const t = await setup(130, 40);
-  const blocks = [{ path: "a.lua", lines: ["+local a = 1"], numbers: [7] }, { path: "a.py", lines: ["+def f(): pass"], numbers: [9] }];
-  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, walkthrough: [{ title: "Change", why: "Why.", blocks }] });
+  const blocks = [
+    { path: "a.lua", lines: ["+local a = 1"], numbers: [7] },
+    { path: "a.py", lines: ["+def f(): pass"], numbers: [9] },
+  ];
+  t.model.upsertTask({
+    ...t.model.state.tasks.find((x) => x.id === "T9")!,
+    walkthrough: [{ title: "Change", why: "Why.", blocks }],
+  });
   t.model.openThread("T9");
   await settle(t);
   t.mockInput.pressKey("w");
   await settle(t);
-  for (const [number, code] of [["7", "local a = 1"], ["9", "def f(): pass"]] as const) {
-    const line = t.captureSpans().lines.find((l) => l.spans.map((s) => s.text).join("").includes(`│ ${number} +${code}`))!.spans;
+  for (const [number, code] of [
+    ["7", "local a = 1"],
+    ["9", "def f(): pass"],
+  ] as const) {
+    const line = t.captureSpans().lines.find((l) =>
+      l.spans
+        .map((s) => s.text)
+        .join("")
+        .includes(`│ ${number} +${code}`),
+    )!.spans;
     const drawn = line.find((s) => s.text.includes(code))!;
     expect(drawn.fg.toInts()).toEqual(RGBA.fromHex(colour.text!).toInts());
     expect(drawn.bg.toInts()).toEqual(RGBA.fromHex(mix(colour.background!, stageColour.merge, 0.18)).toInts());
@@ -147,7 +233,10 @@ test("with downloads off, a walkthrough's Lua and Python diffs have everything b
 });
 
 async function openWalkthrough(t: Setup, blocks: { path: string; lines: string[]; numbers?: number[] }[]) {
-  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, walkthrough: [{ title: "Change", why: "Why.", blocks }] });
+  t.model.upsertTask({
+    ...t.model.state.tasks.find((x) => x.id === "T9")!,
+    walkthrough: [{ title: "Change", why: "Why.", blocks }],
+  });
   t.model.openThread("T9");
   await settle(t);
   t.mockInput.pressKey("w");
@@ -159,15 +248,24 @@ test("an open diff gains its syntax colours when its parser is ready, with no ke
   useMode("dark");
   const net = await fakeDownloads();
   const t = await setup(130, 40);
-  await openWalkthrough(t, [{ path: "arrives.py", lines: ["+return first"], numbers: [1] }, { path: "too.py", lines: ["+return second"], numbers: [1] }]);
-  const text = String(RGBA.fromHex(colour.text!).toInts()), keyword = String(RGBA.fromHex(syntaxColour.keyword!).toInts());
+  await openWalkthrough(t, [
+    { path: "arrives.py", lines: ["+return first"], numbers: [1] },
+    { path: "too.py", lines: ["+return second"], numbers: [1] },
+  ]);
+  const text = String(RGBA.fromHex(colour.text!).toInts()),
+    keyword = String(RGBA.fromHex(syntaxColour.keyword!).toInts());
   // Both files are asked for only after some file work of the parsers' own.
   await renderUntil(t, (f) => f.includes("+return first") && net.urls.length === 2);
   expect(inkOf(t, "return first")).toBe(text);
   expect(net.urls).toHaveLength(2);
   net.answer();
   // Only rendering from here on: no key is pressed.
-  const inks = () => t.captureSpans().lines.flatMap((l) => l.spans).filter((s) => s.text.trim() === "return").map((s) => String(s.fg.toInts()));
+  const inks = () =>
+    t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .filter((s) => s.text.trim() === "return")
+      .map((s) => String(s.fg.toInts()));
   await renderUntil(t, () => inks().length === 2);
   expect(inks()).toEqual([keyword, keyword]);
   expect(net.urls).toHaveLength(2);
@@ -177,7 +275,8 @@ test("a failed parser download leaves the diff as it was and shows nothing", asy
   const net = await fakeDownloads(500);
   const t = await setup(130, 40);
   await openWalkthrough(t, [{ path: "fails.py", lines: ["+return third"], numbers: [1] }]);
-  const spans = () => JSON.stringify(t.captureSpans().lines.filter((l) => l.spans.some((s) => s.text.includes("return third"))));
+  const spans = () =>
+    JSON.stringify(t.captureSpans().lines.filter((l) => l.spans.some((s) => s.text.includes("return third"))));
   const before = { frame: still(t.captureCharFrame()), spans: spans() };
   net.answer();
   expect(await net.done()).toBeUndefined();

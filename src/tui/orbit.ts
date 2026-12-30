@@ -35,7 +35,10 @@ const outerRadius = ({ cols, rows }: Size) => Math.min(rows / 2 - 0.5, (cols / 2
  * The stages that get a ring (ADR 0054): each of the default lifecycle's, then one for each kind it lacks that a live
  * task's saved stages have. An added one is named for its kind, and goes before the first ring of a later kind.
  */
-export function ringStages(defaults: readonly RingStage[], live: readonly { lifecycle?: readonly RingStage[] }[]): RingStage[] {
+export function ringStages(
+  defaults: readonly RingStage[],
+  live: readonly { lifecycle?: readonly RingStage[] }[],
+): RingStage[] {
   const out = [...defaults];
   stageKinds.forEach((kind, i) => {
     if (defaults.some((s) => s.kind === kind) || !live.some((t) => t.lifecycle?.some((s) => s.kind === kind))) return;
@@ -50,7 +53,15 @@ export function ringsFor(size: Size, stages: readonly RingStage[], reserve: numb
   const outer = outerRadius(size);
   const step = stages.length > 1 ? (outer - INNER_ROWS) / (stages.length - 1) : 0;
   const stretch = stretchFor(size, reserve);
-  return stages.map(({ name, kind, added }, i) => ({ name, kind, ...(added ? { added } : {}), radius: INNER_ROWS + step * i, stretch, cx: size.cols, cy: size.rows * 2 }));
+  return stages.map(({ name, kind, added }, i) => ({
+    name,
+    kind,
+    ...(added ? { added } : {}),
+    radius: INNER_ROWS + step * i,
+    stretch,
+    cx: size.cols,
+    cy: size.rows * 2,
+  }));
 }
 
 /** How far the rings stretch sideways: the outer ring's half-width grows to the width left after the right reserve (columns from the right edge), never below round. */

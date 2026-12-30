@@ -13,8 +13,14 @@ import { fromSeed, initBare } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
-afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = tempDir("orbit-rebase-"); dirs.push(d); return d; };
+afterAll(async () => {
+  for (const d of dirs) await rm(d, { recursive: true, force: true });
+});
+const tmp = async () => {
+  const d = tempDir("orbit-rebase-");
+  dirs.push(d);
+  return d;
+};
 
 /** A handover pausing the work, as the engine's Paused is. */
 class Handover extends Error {}
@@ -25,20 +31,38 @@ type Worker = (wt: string, turn: RebaseTurn) => Promise<void>;
  * The task's branch, one commit ahead of main, both on a bare origin. A second clone stands for others landing work on
  * main. checks: what the checks find, given how many times they ran.
  */
-async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: number, wt: string) => Promise<string[]> | string[]; handover?: () => boolean } = {}) {
+async function setup(
+  o: {
+    owned?: string[];
+    worker?: Worker;
+    checks?: (runs: number, wt: string) => Promise<string[]> | string[];
+    handover?: () => boolean;
+  } = {},
+) {
   const wt = await tmp();
   const bare = await tmp();
   const other = await tmp();
   await fromSeed("branch", [wt, bare, other], async (wt, bare, other) => {
     await initBare(bare!);
-    await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && echo a > a.txt && git add . && git commit -qm init`.cwd(wt!).quiet();
+    await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && echo a > a.txt && git add . && git commit -qm init`
+      .cwd(wt!)
+      .quiet();
     await $`git remote add origin ${bare} && git push -q origin main`.cwd(wt!).quiet();
     await $`git clone -q ${bare} ${other} && git config user.email o@o && git config user.name o`.cwd(other!).quiet();
     await $`git checkout -qb orbit/t1`.cwd(wt!).quiet();
   });
   const base = (await $`git rev-parse HEAD`.cwd(wt).text()).trim();
   const store = new TaskStore(await tmp());
-  const task: Task = { id: "T1", title: "Change a", stage: "merge", status: "working", owned: o.owned ?? ["a.txt"], worktree: wt, branch: "orbit/t1", base };
+  const task: Task = {
+    id: "T1",
+    title: "Change a",
+    stage: "merge",
+    status: "working",
+    owned: o.owned ?? ["a.txt"],
+    worktree: wt,
+    branch: "orbit/t1",
+    base,
+  };
   await store.save(task);
   const turns: RebaseTurn[] = [];
   const thread: string[] = [];
@@ -46,12 +70,27 @@ async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: num
   let runs = 0;
   const rebase: Rebase = new Rebase({
     store,
-    moves: new Moves({ repo: store.repo, store, on: { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, forge: {} as Forge, cleanUp: async () => {} }),
+    moves: new Moves({
+      repo: store.repo,
+      store,
+      on: { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+      forge: {} as Forge,
+      cleanUp: async () => {},
+    }),
     on: { notice: (n) => notices.push(n), thread: (_id, text) => thread.push(text) },
-    worker: { turn: async (_t, turn) => { turns.push(turn); await o.worker?.(wt, turn); return "Done."; } },
+    worker: {
+      turn: async (_t, turn) => {
+        turns.push(turn);
+        await o.worker?.(wt, turn);
+        return "Done.";
+      },
+    },
     widen: async (_t, files) => files,
     checks: {
-      run: async () => { const n = runs++; return (await o.checks?.(n, wt)) ?? []; },
+      run: async () => {
+        const n = runs++;
+        return (await o.checks?.(n, wt)) ?? [];
+      },
       // As the engine commits: owned files, the extra ones, and what a rebase resolved outside the owned paths.
       commit: async (t, extra) => {
         const allowed = [...extra, ...(await rebase.resolvedOutside(t))];
@@ -63,13 +102,35 @@ async function setup(o: { owned?: string[]; worker?: Worker; checks?: (runs: num
     maxRounds: 2,
   });
   /** A commit on the task's branch. */
-  const mine = async (file: string, text: string) => { await Bun.write(join(wt, file), text); await $`git add . && git commit -qm mine`.cwd(wt).quiet(); };
+  const mine = async (file: string, text: string) => {
+    await Bun.write(join(wt, file), text);
+    await $`git add . && git commit -qm mine`.cwd(wt).quiet();
+  };
   /** Someone else's commit, landed on main on origin. */
-  const theirs = async (file: string, text: string) => { await Bun.write(join(other, file), text); await $`git add . && git commit -qm theirs && git push -q origin main`.cwd(other).quiet(); };
+  const theirs = async (file: string, text: string) => {
+    await Bun.write(join(other, file), text);
+    await $`git add . && git commit -qm theirs && git push -q origin main`.cwd(other).quiet();
+  };
   const read = (file: string) => Bun.file(join(wt, file)).text();
   const head = async () => (await $`git rev-parse HEAD`.cwd(wt).text()).trim();
   const log = async () => (await $`git log --format=%s`.cwd(wt).text()).trim().split("\n");
-  return { wt, bare, other, store, task, rebase, turns, thread, notices, mine, theirs, read, head, log, runs: () => runs };
+  return {
+    wt,
+    bare,
+    other,
+    store,
+    task,
+    rebase,
+    turns,
+    thread,
+    notices,
+    mine,
+    theirs,
+    read,
+    head,
+    log,
+    runs: () => runs,
+  };
 }
 
 /** A worker that resolves each conflict by writing "both". */
@@ -93,7 +154,8 @@ test("with origin's branch still at the task's base, the branch and its uncommit
   const h = await setup();
   await h.mine("a.txt", "mine\n");
   await Bun.write(join(h.wt, "README.md"), "edited\n");
-  const head = await h.head(), base = h.task.base;
+  const head = await h.head(),
+    base = h.task.base;
   expect(await h.rebase.onto(h.task, "main")).toBe(true);
   expect(await h.head()).toBe(head);
   expect(h.task.base).toBe(base);
@@ -112,7 +174,11 @@ test("a conflict goes to the worker, the rebase carries on, and the checks run o
   await h.theirs("a.txt", "theirs\n");
   expect(await h.rebase.onto(h.task, "main")).toBe(true);
   expect(h.turns).toHaveLength(1);
-  expect(h.turns[0]!).toMatchObject({ extra: ["a.txt"], joined: false, flow: { then: "conflict", onto: "origin/main", files: ["a.txt"], round: 0 } });
+  expect(h.turns[0]!).toMatchObject({
+    extra: ["a.txt"],
+    joined: false,
+    flow: { then: "conflict", onto: "origin/main", files: ["a.txt"], round: 0 },
+  });
   expect(h.turns[0]!.prompt).toContain("conflict markers: a.txt");
   expect(await h.read("a.txt")).toBe("both\n");
   expect(await git.rebasing(h.wt)).toBe(false);
@@ -138,7 +204,9 @@ test("checks that still fail after the worker's fix rounds throw, and stay owed"
   const h = await setup({ worker: resolves, checks: () => ["`ci` failed"] });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
-  await expect(h.rebase.onto(h.task, "main")).rejects.toThrow("Checks still fail after rebasing orbit/t1 and 2 fix rounds");
+  await expect(h.rebase.onto(h.task, "main")).rejects.toThrow(
+    "Checks still fail after rebasing orbit/t1 and 2 fix rounds",
+  );
   expect(h.turns.map((t) => t.flow.then)).toEqual(["conflict", "rebaseCheck", "rebaseCheck"]);
   expect(h.turns[1]!).toMatchObject({ extra: ["a.txt"], joined: false, flow: { then: "rebaseCheck", round: 0 } });
   expect(h.turns[1]!.prompt).toContain("`ci` failed");
@@ -163,10 +231,12 @@ test("a file resolved outside the owned paths is reported, and the next commit m
 });
 
 test("in a conflict turn, what was already uncommitted stays and what the worker changes elsewhere is put back", async () => {
-  const h = await setup({ worker: async (wt, turn) => {
-    await resolves(wt, turn);
-    await Bun.write(join(wt, "new folder/not mine.txt"), "x\n");
-  } });
+  const h = await setup({
+    worker: async (wt, turn) => {
+      await resolves(wt, turn);
+      await Bun.write(join(wt, "new folder/not mine.txt"), "x\n");
+    },
+  });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
   await Bun.write(join(h.wt, "from setup.txt"), "setup\n");
@@ -176,9 +246,18 @@ test("in a conflict turn, what was already uncommitted stays and what the worker
 });
 
 test("a worker that commits or pushes in a conflict turn fails the rebase, and the branch stays as it was", async () => {
-  const commits: Worker = async (wt, turn) => { await resolves(wt, turn); await $`git add a.txt && git commit -qm sneaky`.cwd(wt).quiet(); };
-  const pushes: Worker = async (wt, turn) => { await resolves(wt, turn); await $`git push -q origin HEAD:refs/heads/orbit/t1`.cwd(wt).quiet(); };
-  for (const [worker, why] of [[commits, "The worker moved the branch orbit/t1"], [pushes, "The worker pushed orbit/t1"]] as const) {
+  const commits: Worker = async (wt, turn) => {
+    await resolves(wt, turn);
+    await $`git add a.txt && git commit -qm sneaky`.cwd(wt).quiet();
+  };
+  const pushes: Worker = async (wt, turn) => {
+    await resolves(wt, turn);
+    await $`git push -q origin HEAD:refs/heads/orbit/t1`.cwd(wt).quiet();
+  };
+  for (const [worker, why] of [
+    [commits, "The worker moved the branch orbit/t1"],
+    [pushes, "The worker pushed orbit/t1"],
+  ] as const) {
     const h = await setup({ worker });
     await h.mine("a.txt", "mine\n");
     await h.theirs("a.txt", "theirs\n");
@@ -194,10 +273,14 @@ test("a branch whose origin copy has commits the task lacks isn't rebased or pus
   await h.mine("a.txt", "mine\n");
   await $`git push -q -u origin orbit/t1`.cwd(h.wt).quiet();
   // Someone else pushes to the task's branch on origin.
-  await $`git fetch -q origin && git checkout -q orbit/t1 && echo extra > d.txt && git add . && git commit -qm extra && git push -q origin orbit/t1`.cwd(h.other).quiet();
+  await $`git fetch -q origin && git checkout -q orbit/t1 && echo extra > d.txt && git add . && git commit -qm extra && git push -q origin orbit/t1`
+    .cwd(h.other)
+    .quiet();
   const pushed = (await $`git rev-parse orbit/t1`.cwd(h.other).text()).trim();
   expect(await h.rebase.originKept(h.task)).toBe(false);
-  expect(h.thread).toEqual(["orbit/t1 on origin has commits the task's branch lacks, so Orbit didn't rebase the PR or push to it. It stays as it was."]);
+  expect(h.thread).toEqual([
+    "orbit/t1 on origin has commits the task's branch lacks, so Orbit didn't rebase the PR or push to it. It stays as it was.",
+  ]);
   expect((await $`git ls-remote origin orbit/t1`.cwd(h.wt).text()).split("\t")[0]).toBe(pushed);
   // One that only lags behind the task's branch is fine.
   const fresh = await setup();
@@ -210,7 +293,13 @@ test("a branch whose origin copy has commits the task lacks isn't rebased or pus
 test("after a reload in the conflict turn, the rebase carries on from it without a new prompt", async () => {
   // The old Orbit hands over during the worker's turn: the rebase stays stopped.
   let paused = true;
-  const h = await setup({ handover: () => true, worker: async (wt, turn) => { if (paused) throw new Handover("Orbit is reloading"); await resolves(wt, turn); } });
+  const h = await setup({
+    handover: () => true,
+    worker: async (wt, turn) => {
+      if (paused) throw new Handover("Orbit is reloading");
+      await resolves(wt, turn);
+    },
+  });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
   await expect(h.rebase.onto(h.task, "main")).rejects.toBeInstanceOf(Handover);
@@ -248,11 +337,13 @@ test("after a reload in a turn fixing the checks, the checks carry on from the n
 
 test("an owned path renamed on main during the worker's turn counts under its new name", async () => {
   let h: Awaited<ReturnType<typeof setup>>;
-  h = await setup({ worker: async (wt, turn) => {
-    await resolves(wt, turn);
-    await Bun.write(join(wt, "new.txt"), "x\n");
-    await h.store.change("T1", () => ({ owned: ["a.txt", "new.txt"] }));
-  } });
+  h = await setup({
+    worker: async (wt, turn) => {
+      await resolves(wt, turn);
+      await Bun.write(join(wt, "new.txt"), "x\n");
+      await h.store.change("T1", () => ({ owned: ["a.txt", "new.txt"] }));
+    },
+  });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
   expect(await h.rebase.onto(h.task, "main")).toBe(true);

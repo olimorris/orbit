@@ -24,12 +24,21 @@ export async function prunePlan(repo: string, days: number, now = Date.now()): P
   const needed = new Set(all.filter((t) => !finished(t)).flatMap((t) => t.after ?? []));
   const old = all.filter((t) => {
     if (!finished(t) || needed.has(t.id) || store.warning(t.id) !== undefined) return false;
-    try { return now - statSync(join(store.dir(t.id), "task.json")).mtimeMs > days * DAY; } catch { return false; }
+    try {
+      return now - statSync(join(store.dir(t.id), "task.json")).mtimeMs > days * DAY;
+    } catch {
+      return false;
+    }
   });
   const worktrees: string[] = [];
   const branches: string[] = [];
   if (old.length) {
-    const have = new Set((await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()).split("\n").map((b) => b.trim()).filter(Boolean));
+    const have = new Set(
+      (await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text())
+        .split("\n")
+        .map((b) => b.trim())
+        .filter(Boolean),
+    );
     for (const t of old) {
       if (t.worktree && existsSync(t.worktree)) worktrees.push(t.worktree);
       if (t.branch && have.has(t.branch)) branches.push(t.branch);
@@ -40,7 +49,7 @@ export async function prunePlan(repo: string, days: number, now = Date.now()): P
 
 /** Lines that say what prune removes, for the confirmation. */
 export function describe(repo: string, p: PrunePlan): string[] {
-  const rel = (s: string) => s.startsWith(repo + "/") ? s.slice(repo.length + 1) : s;
+  const rel = (s: string) => (s.startsWith(repo + "/") ? s.slice(repo.length + 1) : s);
   return [
     "orbit prune removes:",
     ...p.tasks.map((t) => `  task ${t.id} ${t.title}`),
@@ -58,21 +67,27 @@ export async function runPrune(repo: string, p: PrunePlan): Promise<string[]> {
   await store.lastId();
   for (const w of p.worktrees) {
     const r = await $`git worktree remove --force ${w}`.cwd(repo).quiet().nothrow();
-    out.push(r.exitCode === 0 ? `Removed worktree ${w}` : `Couldn't remove worktree ${w}: ${r.stderr.toString().trim()}`);
+    out.push(
+      r.exitCode === 0 ? `Removed worktree ${w}` : `Couldn't remove worktree ${w}: ${r.stderr.toString().trim()}`,
+    );
   }
   await $`git worktree prune`.cwd(repo).quiet().nothrow();
   for (const b of p.branches) {
     const r = await $`git branch -D ${b}`.cwd(repo).quiet().nothrow();
     out.push(r.exitCode === 0 ? `Deleted branch ${b}` : `Couldn't delete branch ${b}: ${r.stderr.toString().trim()}`);
   }
-  for (const t of p.tasks) { rmSync(store.dir(t.id), { recursive: true, force: true }); out.push(`Deleted task ${t.id}`); }
+  for (const t of p.tasks) {
+    rmSync(store.dir(t.id), { recursive: true, force: true });
+    out.push(`Deleted task ${t.id}`);
+  }
   return out;
 }
 
 /** orbit prune: refuses while Orbit runs in the repo. */
 export async function prune(repo: string, p: PrunePlan): Promise<string[]> {
   const other = runningOrbit(repo);
-  if (other !== undefined) throw new Error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then prune.`);
+  if (other !== undefined)
+    throw new Error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then prune.`);
   return runPrune(repo, p);
 }
 

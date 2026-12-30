@@ -6,8 +6,14 @@ import { halt, haltFile, haltRefusal, lift, loadHalt } from "../src/halt/state.t
 import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
-const repo = async () => { const d = tempDir("orbit-halt-"); dirs.push(d); return d; };
-afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
+const repo = async () => {
+  const d = tempDir("orbit-halt-");
+  dirs.push(d);
+  return d;
+};
+afterEach(async () => {
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+});
 
 test("nothing is halted until orbit halt writes halt.json", async () => {
   const dir = await repo();

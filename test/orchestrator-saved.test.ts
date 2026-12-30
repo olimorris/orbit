@@ -27,10 +27,16 @@ const json = (dir: string, name: string) => JSON.parse(readFileSync(at(dir, name
 /** Writes state files as an earlier Orbit left them. */
 function seed(dir: string, files: Record<string, unknown>) {
   mkdirSync(at(dir, "orchestrator-chats"), { recursive: true });
-  for (const [name, value] of Object.entries(files)) writeFileSync(at(dir, name), typeof value === "string" ? value : JSON.stringify(value));
+  for (const [name, value] of Object.entries(files))
+    writeFileSync(at(dir, name), typeof value === "string" ? value : JSON.stringify(value));
 }
 
-type Setup = { supervised?: boolean; held?: { session: string; turn?: string }; agent?: AgentRef["agent"]; flush?: (model: ReturnType<typeof createModel>) => void };
+type Setup = {
+  supervised?: boolean;
+  held?: { session: string; turn?: string };
+  agent?: AgentRef["agent"];
+  flush?: (model: ReturnType<typeof createModel>) => void;
+};
 function conversation(dir: string, { supervised = true, held, agent = "claude", flush }: Setup = {}) {
   const model = createModel();
   const settings: AgentRef = { agent };
@@ -41,9 +47,24 @@ function conversation(dir: string, { supervised = true, held, agent = "claude", 
 
 const you = (text: string) => ({ kind: "you", text, at: 1 });
 /** chat.json as Orbit writes it today. */
-const CHAT = { session: "s1", acp: "acp-1", items: [you("hello"), { kind: "orchestrator", text: "Hi.", at: 2 }], turn: 3, images: 2 };
+const CHAT = {
+  session: "s1",
+  acp: "acp-1",
+  items: [you("hello"), { kind: "orchestrator", text: "Hi.", at: 2 }],
+  turn: 3,
+  images: 2,
+};
 const { images: _, ...OLD_CHAT } = CHAT;
-const past = (acp: string, when: number, more: object = {}) => ({ acp, agent: "claude", at: when, first: `first of ${acp}`, items: [you(`first of ${acp}`)], turn: 1, images: 4, ...more });
+const past = (acp: string, when: number, more: object = {}) => ({
+  acp,
+  agent: "claude",
+  at: when,
+  first: `first of ${acp}`,
+  items: [you(`first of ${acp}`)],
+  turn: 1,
+  images: 4,
+  ...more,
+});
 
 test("a chat comes back by the supervisor's session after a reload, with nothing to resume", () => {
   const dir = repo();
@@ -98,7 +119,9 @@ test("when the session file and the chat disagree, the chat's session is resumed
   expect(c.restoreChat()).toBe("acp-1");
   expect(texts()).toEqual(["hello", "Hi."]);
   flushLog();
-  expect(readFileSync(at(dir, "log.jsonl"), "utf8")).toMatch(/"event":"orchestrator_session_mismatch","saved":"wrong","chat":"acp-1"/);
+  expect(readFileSync(at(dir, "log.jsonl"), "utf8")).toMatch(
+    /"event":"orchestrator_session_mismatch","saved":"wrong","chat":"acp-1"/,
+  );
 });
 
 test("past chats are this agent's only, newest first, without the current one", async () => {
@@ -115,7 +138,13 @@ test("past chats are this agent's only, newest first, without the current one", 
   });
   const { c, model, texts } = conversation(dir);
   await c.started({ id: "s1", sessionId: "now" });
-  expect(c.past()).toEqual([30, 20, 10].map((when, i) => ({ acp: ["new", "mid", "old"][i]!, at: when, first: `first of ${["new", "mid", "old"][i]}` })));
+  expect(c.past()).toEqual(
+    [30, 20, 10].map((when, i) => ({
+      acp: ["new", "mid", "old"][i]!,
+      at: when,
+      first: `first of ${["new", "mid", "old"][i]}`,
+    })),
+  );
   // One saved without images opens too.
   expect(c.switchTo("old")).toMatchObject({ acp: "old", first: "first of old" });
   expect(texts()).toEqual(["first of old"]);
@@ -125,7 +154,13 @@ test("past chats are this agent's only, newest first, without the current one", 
 test("leaving a chat saves it for /resume with its streamed text, empties it, and saves nothing until the next session", async () => {
   const dir = repo();
   let streamed: string | undefined = " And the rest.";
-  const { c, model } = conversation(dir, { flush: (m) => { const text = streamed; streamed = undefined; if (text) m.stream(text); } });
+  const { c, model } = conversation(dir, {
+    flush: (m) => {
+      const text = streamed;
+      streamed = undefined;
+      if (text) m.stream(text);
+    },
+  });
   streamed = undefined;
   await c.started({ id: "s1", sessionId: "acp/1" });
   model.say("  hello\n" + "x".repeat(80));
@@ -134,9 +169,23 @@ test("leaving a chat saves it for /resume with its streamed text, empties it, an
   c.leave();
   expect(model.state.items).toEqual([]);
   const saved = json(dir, "orchestrator-chats/acp%2F1.json");
-  expect(saved).toEqual({ acp: "acp/1", agent: "claude", at: expect.any(Number), first: "hello " + "x".repeat(53) + "…", items: expect.any(Array), turn: expect.any(Number), images: 0 });
+  expect(saved).toEqual({
+    acp: "acp/1",
+    agent: "claude",
+    at: expect.any(Number),
+    first: "hello " + "x".repeat(53) + "…",
+    items: expect.any(Array),
+    turn: expect.any(Number),
+    images: 0,
+  });
   expect(saved.items.at(-1)).toMatchObject({ kind: "orchestrator", text: "Hi. And the rest." });
-  expect(json(dir, "chat.json")).toEqual({ session: "s1", acp: "acp/1", items: saved.items, turn: saved.turn, images: 0 });
+  expect(json(dir, "chat.json")).toEqual({
+    session: "s1",
+    acp: "acp/1",
+    items: saved.items,
+    turn: saved.turn,
+    images: 0,
+  });
 
   model.notice("Between sessions.");
   c.handingOver();
@@ -158,7 +207,11 @@ test("switching to a chat that's gone changes nothing", async () => {
 
 test("a /resume that fails takes its chat off the screen, and a failed resume at start-up keeps it", async () => {
   const dir = repo();
-  seed(dir, { "chat.json": CHAT, "orchestrator-session.json": { sessionId: "acp-1", agent: "claude" }, "orchestrator-chats/old.json": past("old", 10) });
+  seed(dir, {
+    "chat.json": CHAT,
+    "orchestrator-session.json": { sessionId: "acp-1", agent: "claude" },
+    "orchestrator-chats/old.json": past("old", 10),
+  });
   const { c, texts } = conversation(dir);
   const failed = { id: "s2", sessionId: "acp-2", resumeFailed: "not found" };
   const line = "Couldn't resume the orchestrator's session: not found. Started a fresh one.";
@@ -197,11 +250,19 @@ test("changes to the chat are saved together, half a second after the first", as
 /** A queue with one of each kind the endings tell apart. */
 const QUEUE: Saved = {
   turns: [
-    { text: "typed prompt", typed: "typed" }, { text: "/help", command: true, typed: "/help" }, { text: "a thread reply", thread: "T1" },
-    { text: "a plan answer", typed: "yes", closed: true }, { text: "in the chat already" }, { text: "/review", command: true, yours: true },
-    { text: "/compact", command: true }, {},
+    { text: "typed prompt", typed: "typed" },
+    { text: "/help", command: true, typed: "/help" },
+    { text: "a thread reply", thread: "T1" },
+    { text: "a plan answer", typed: "yes", closed: true },
+    { text: "in the chat already" },
+    { text: "/review", command: true, yours: true },
+    { text: "/compact", command: true },
+    {},
   ],
-  news: [{ text: "T1 stopped", task: "T1" }, { text: "dismissed", quiet: true }],
+  news: [
+    { text: "T1 stopped", task: "T1" },
+    { text: "dismissed", quiet: true },
+  ],
   running: { thread: "T2" },
 };
 function endsWith(ending: Ending, queue: Saved = QUEUE) {
@@ -222,7 +283,12 @@ test("a quit deletes the queue file", () => {
 test("a restart keeps every turn with your words and quiet news, and drops wake-ups, other news and its own /compact", () => {
   const dir = endsWith("restart");
   expect(json(dir, "orchestrator-queue.json")).toEqual({ turns: QUEUE.turns.slice(0, 6), news: [QUEUE.news[1]] });
-  expect(has(endsWith("restart", { turns: [{}, { text: "/compact", command: true }], news: [{ text: "T1 stopped" }] }), "orchestrator-queue.json")).toBe(false);
+  expect(
+    has(
+      endsWith("restart", { turns: [{}, { text: "/compact", command: true }], news: [{ text: "T1 stopped" }] }),
+      "orchestrator-queue.json",
+    ),
+  ).toBe(false);
 });
 
 test("a reload keeps the whole queue, still saves its changes, and the next runtime reads it", () => {
@@ -239,7 +305,10 @@ test("a reload keeps the whole queue, still saves its changes, and the next runt
 });
 
 test("once a reload has stopped it, each event is saved at once, and after a quit none is", async () => {
-  for (const [ending, last] of [["reload", "late"], ["quit", "hello"]] as const) {
+  for (const [ending, last] of [
+    ["reload", "late"],
+    ["quit", "hello"],
+  ] as const) {
     const dir = repo();
     const { c, model } = conversation(dir);
     await c.started({ id: "s1", sessionId: "acp-1" });
@@ -264,7 +333,10 @@ test("without a supervisor only the session ID and the /model pick are written",
   c.pickedModel({ agent: "claude", model: "opus" });
   c.leave();
   c.stop("reload", QUEUE);
-  expect(readdirSync(join(dir, ".orbit/state")).sort()).toEqual(["orchestrator-pick.json", "orchestrator-session.json"]);
+  expect(readdirSync(join(dir, ".orbit/state")).sort()).toEqual([
+    "orchestrator-pick.json",
+    "orchestrator-session.json",
+  ]);
 });
 
 test("a /model pick comes back after a reload, and any other start forgets it", () => {
@@ -307,7 +379,14 @@ test("a missing compact command is said once a session, across a reload", async 
 
 test("state files that can't be read or written stop nothing, and are logged", async () => {
   const dir = repo();
-  seed(dir, { "chat.json": "{", "orchestrator-session.json": "{", "orchestrator-queue.json": "{", "orchestrator-pick.json": "{", "orchestrator-fingerprint.json": "{", "orchestrator-no-compact.json": "{" });
+  seed(dir, {
+    "chat.json": "{",
+    "orchestrator-session.json": "{",
+    "orchestrator-queue.json": "{",
+    "orchestrator-pick.json": "{",
+    "orchestrator-fingerprint.json": "{",
+    "orchestrator-no-compact.json": "{",
+  });
   const log = join(dir, "log.jsonl");
   initLog(dir, {}, log);
   const { c } = conversation(dir, { held: { session: "s1" } });
@@ -328,7 +407,23 @@ test("state files that can't be read or written stop nothing, and are logged", a
   b.pickedModel({ agent: "claude" });
   b.firstNoCompact();
   flushLog();
-  const wheres = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l).where);
-  for (const where of ["read_orchestrator_queue", "read_orchestrator_pick", "read_chat", "read_fingerprint", "read_orchestrator_session", "save_chat", "save_past_chat", "save_orchestrator_session", "save_fingerprint", "save_orchestrator_queue", "save_orchestrator_pick", "save_no_compact"])
+  const wheres = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l).where);
+  for (const where of [
+    "read_orchestrator_queue",
+    "read_orchestrator_pick",
+    "read_chat",
+    "read_fingerprint",
+    "read_orchestrator_session",
+    "save_chat",
+    "save_past_chat",
+    "save_orchestrator_session",
+    "save_fingerprint",
+    "save_orchestrator_queue",
+    "save_orchestrator_pick",
+    "save_no_compact",
+  ])
     expect(wheres).toContain(where);
 });

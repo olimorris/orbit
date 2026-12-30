@@ -8,8 +8,14 @@ import { classifyRun, judgeFile, parseProof, proofLine, prove, type ProofResult 
 import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
-afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const temp = async () => { const d = tempDir("orbit-proof-"); dirs.push(d); return d; };
+afterAll(async () => {
+  for (const d of dirs) await rm(d, { recursive: true, force: true });
+});
+const temp = async () => {
+  const d = tempDir("orbit-proof-");
+  dirs.push(d);
+  return d;
+};
 
 const config = { command: "bun test {file}", testFiles: ["test/**/*.test.ts"], exemptCommitTypes: [] as string[] };
 
@@ -17,7 +23,10 @@ const config = { command: "bun test {file}", testFiles: ["test/**/*.test.ts"], e
 async function scratch(base: Record<string, string>, head: Record<string, string>) {
   const repo = await temp();
   const put = async (files: Record<string, string>) => {
-    for (const [f, text] of Object.entries(files)) { await mkdir(dirname(join(repo, f)), { recursive: true }); await Bun.write(join(repo, f), text); }
+    for (const [f, text] of Object.entries(files)) {
+      await mkdir(dirname(join(repo, f)), { recursive: true });
+      await Bun.write(join(repo, f), text);
+    }
   };
   await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(repo);
   await put({ "README.md": "hi", ...base });
@@ -30,11 +39,18 @@ async function scratch(base: Record<string, string>, head: Record<string, string
 
 const headOf = async (repo: string) => (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
 
-async function proveIn(s: { repo: string; baseSha: string }, o: { type?: string; exempt?: string[]; minutes?: number } = {}) {
+async function proveIn(
+  s: { repo: string; baseSha: string },
+  o: { type?: string; exempt?: string[]; minutes?: number } = {},
+) {
   const dir = await temp();
   return prove({
-    config: { ...config, exemptCommitTypes: o.exempt ?? [] }, commits: git.conventional, task: { id: "T1", title: "Add sub", type: o.type ?? "feat" },
-    worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
+    config: { ...config, exemptCommitTypes: o.exempt ?? [] },
+    commits: git.conventional,
+    task: { id: "T1", title: "Add sub", type: o.type ?? "feat" },
+    worktree: s.repo,
+    head: await headOf(s.repo),
+    base: s.baseSha,
     onBase: (f) => git.withCheckout(s.repo, join(dir, "base"), s.baseSha, () => f(join(dir, "base"))),
     run: (cwd, cmd) => git.runCheck(cwd, cmd, undefined, o.minutes),
   });
@@ -57,7 +73,10 @@ test("a test that fails for real on the base and passes on the branch passes the
 
 test("a failed assertion on the base is a real red", async () => {
   const t = `import { test, expect } from "bun:test";\nimport { add } from "../src/lib.ts";\ntest("add", () => expect(add(1, 1)).toBe(2));\n`;
-  const s = await scratch({ "src/lib.ts": "export const add = (a: number, b: number) => a;\n" }, { "src/lib.ts": lib, "test/add.test.ts": t });
+  const s = await scratch(
+    { "src/lib.ts": "export const add = (a: number, b: number) => a;\n" },
+    { "src/lib.ts": lib, "test/add.test.ts": t },
+  );
   const r = await proveIn(s);
   expect(r.status).toBe("pass");
   expect(r.files[0]!.base[0]!.kind).toBe("red");
@@ -120,7 +139,10 @@ test("a test that fails on the branch every run fails the proof", async () => {
 
 test("a changed test counts, and a test file the branch deleted doesn't", async () => {
   const old = `import { test, expect } from "bun:test";\ntest("old", () => expect(1).toBe(1));\n`;
-  const s = await scratch({ "src/lib.ts": lib, "test/old.test.ts": old, "test/gone.test.ts": old }, { "src/lib.ts": libSub, "test/old.test.ts": subTest });
+  const s = await scratch(
+    { "src/lib.ts": lib, "test/old.test.ts": old, "test/gone.test.ts": old },
+    { "src/lib.ts": libSub, "test/old.test.ts": subTest },
+  );
   await $`git rm -q test/gone.test.ts && git commit -qm rm`.cwd(s.repo);
   const r = await proveIn(s);
   expect(r.status).toBe("pass");
@@ -145,8 +167,20 @@ test("an exempt task's tests aren't run", async () => {
   const s = await scratch({ "src/lib.ts": lib }, { "test/x.test.ts": "throw new Error('never')" });
   let ran = 0;
   const r = await prove({
-    config: { ...config, exemptCommitTypes: ["docs"] }, commits: git.conventional, task: { id: "T1", title: "Add notes", type: "docs" }, worktree: s.repo, head: await headOf(s.repo), base: s.baseSha,
-    onBase: async () => { ran++; throw new Error("no checkout"); }, run: async () => { ran++; return { ok: true, output: "" }; },
+    config: { ...config, exemptCommitTypes: ["docs"] },
+    commits: git.conventional,
+    task: { id: "T1", title: "Add notes", type: "docs" },
+    worktree: s.repo,
+    head: await headOf(s.repo),
+    base: s.baseSha,
+    onBase: async () => {
+      ran++;
+      throw new Error("no checkout");
+    },
+    run: async () => {
+      ran++;
+      return { ok: true, output: "" };
+    },
   });
   expect(r.status).toBe("exempt");
   expect(ran).toBe(0);
@@ -155,13 +189,26 @@ test("an exempt task's tests aren't run", async () => {
 test("classifyRun reads bun test output, and fails closed on what it can't read", () => {
   expect(classifyRun({ ok: true, output: " 1 pass\n 0 fail\nRan 1 test across 1 file.\n" }).kind).toBe("green");
   expect(classifyRun({ ok: true, output: " 0 pass\n 0 fail\nRan 0 tests across 1 file.\n" }).kind).toBe("broken");
-  expect(classifyRun({ ok: false, output: "error: expect(received).toBe(expected)\n(fail) x [0.1ms]\n 1 fail\n" }).kind).toBe("red");
-  expect(classifyRun({ ok: false, output: "SyntaxError: Export named 'sub' not found in module '/x/lib.ts'.\n" }).kind).toBe("red");
-  expect(classifyRun({ ok: false, output: "error: Cannot find module '../src/nope.ts' from '/x/a.test.ts'\n" }).kind).toBe("red");
+  expect(
+    classifyRun({ ok: false, output: "error: expect(received).toBe(expected)\n(fail) x [0.1ms]\n 1 fail\n" }).kind,
+  ).toBe("red");
+  expect(
+    classifyRun({ ok: false, output: "SyntaxError: Export named 'sub' not found in module '/x/lib.ts'.\n" }).kind,
+  ).toBe("red");
+  expect(
+    classifyRun({ ok: false, output: "error: Cannot find module '../src/nope.ts' from '/x/a.test.ts'\n" }).kind,
+  ).toBe("red");
   expect(classifyRun({ ok: false, output: "error: Unexpected end of file\n" }).kind).toBe("broken");
   expect(classifyRun({ ok: false, output: "something else entirely" }).kind).toBe("broken");
-  expect(classifyRun({ ok: false, output: "(fail) x\nTimed out after 15 minutes, so Orbit stopped it.\n" }).kind).toBe("broken");
-  expect(judgeFile([{ kind: "red" }, { kind: "red" }, { kind: "red" }], [{ kind: "green" }, { kind: "green" }, { kind: "green" }])).toBeUndefined();
+  expect(classifyRun({ ok: false, output: "(fail) x\nTimed out after 15 minutes, so Orbit stopped it.\n" }).kind).toBe(
+    "broken",
+  );
+  expect(
+    judgeFile(
+      [{ kind: "red" }, { kind: "red" }, { kind: "red" }],
+      [{ kind: "green" }, { kind: "green" }, { kind: "green" }],
+    ),
+  ).toBeUndefined();
 });
 
 test("a saved proof reads back, and anything else doesn't", () => {
@@ -181,8 +228,14 @@ async function repoWith(workflow?: string) {
 }
 
 test("proof: reads command, testFiles and exemptCommitTypes", async () => {
-  const dir = await repoWith(`proof:\n  command: bun test {file}\n  testFiles: ["test/**/*.test.ts"]\n  exemptCommitTypes: [docs]\n`);
-  expect((await loadWorkflow(dir, dir)).proof).toEqual({ command: "bun test {file}", testFiles: ["test/**/*.test.ts"], exemptCommitTypes: ["docs"] });
+  const dir = await repoWith(
+    `proof:\n  command: bun test {file}\n  testFiles: ["test/**/*.test.ts"]\n  exemptCommitTypes: [docs]\n`,
+  );
+  expect((await loadWorkflow(dir, dir)).proof).toEqual({
+    command: "bun test {file}",
+    testFiles: ["test/**/*.test.ts"],
+    exemptCommitTypes: ["docs"],
+  });
   expect((await checkConfig(dir, dir)).lifecycle).toEqual([]);
   // exemptCommitTypes defaults to none: there's no built-in docs exemption.
   const bare = await repoWith(`proof:\n  command: bun test {file}\n  testFiles: ["test/**"]\n`);
@@ -204,7 +257,10 @@ test("a malformed proof: block is a config error, never a silent off", async () 
     ["proof:\n  command: bun test\n  testFiles: [a]\n", "must hold {file}"],
     ["proof:\n  command: bun test {file}\n", "proof.testFiles must be a list"],
     ["proof:\n  command: bun test {file}\n  testFiles: []\n", "proof.testFiles must be a list"],
-    ["proof:\n  command: bun test {file}\n  testFiles: [a]\n  exemptCommitTypes: docs\n", "proof.exemptCommitTypes must be a list"],
+    [
+      "proof:\n  command: bun test {file}\n  testFiles: [a]\n  exemptCommitTypes: docs\n",
+      "proof.exemptCommitTypes must be a list",
+    ],
     ["proof:\n  command: bun test {file}\n  testFiles: [a]\n  extra: 1\n", "unknown key extra"],
   ];
   for (const [yaml, said] of bad) {
@@ -220,7 +276,10 @@ test("a malformed proof: block is a config error, never a silent off", async () 
 
 test("with two test files, the reason names the bad one and not the proven one", async () => {
   const passing = `import { test, expect } from "bun:test";\nimport { add } from "../src/lib.ts";\ntest("add", () => expect(add(1, 1)).toBe(2));\n`;
-  const s = await scratch({ "src/lib.ts": lib }, { "src/lib.ts": libSub, "test/sub.test.ts": subTest, "test/add.test.ts": passing });
+  const s = await scratch(
+    { "src/lib.ts": lib },
+    { "src/lib.ts": libSub, "test/sub.test.ts": subTest, "test/add.test.ts": passing },
+  );
   const r = await proveIn(s);
   expect(r.status).toBe("fail");
   expect(r.reason).toContain("test/add.test.ts");
@@ -228,7 +287,8 @@ test("with two test files, the reason names the bad one and not the proven one",
 });
 
 test("base results red, broken, red are broken, not flaky", () => {
-  const run = (kind: "red" | "broken" | "green") => ({ kind, detail: kind === "broken" ? "didn't run cleanly" : "" }) as any;
+  const run = (kind: "red" | "broken" | "green") =>
+    ({ kind, detail: kind === "broken" ? "didn't run cleanly" : "" }) as any;
   const reason = judgeFile([run("red"), run("broken"), run("red")], [run("green"), run("green"), run("green")]);
   expect(reason).toContain("broken on the base commit");
   expect(reason).not.toContain("flaky");

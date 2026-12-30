@@ -5,9 +5,33 @@ import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
 import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
-import { choiceOrder, isQuestion, resultLabel, skillsGiven, type Answer, type Choice, type Message, type NewThreadEvent, type PlanQuestion, type SentBack, type ThreadEvent } from "../tasks/thread.ts";
+import {
+  choiceOrder,
+  isQuestion,
+  resultLabel,
+  skillsGiven,
+  type Answer,
+  type Choice,
+  type Message,
+  type NewThreadEvent,
+  type PlanQuestion,
+  type SentBack,
+  type ThreadEvent,
+} from "../tasks/thread.ts";
 import type { LifecycleChoice } from "./stages.ts";
-import { chooseSeat, cursorOf, effortOf, groupFor, listSize, modelAt, modelRows, pickOf, type Pick as ModelPick, type PickGroup, type PickerState } from "./picker.ts";
+import {
+  chooseSeat,
+  cursorOf,
+  effortOf,
+  groupFor,
+  listSize,
+  modelAt,
+  modelRows,
+  pickOf,
+  type Pick as ModelPick,
+  type PickGroup,
+  type PickerState,
+} from "./picker.ts";
 import type { ResumeChat, ResumeState } from "./resume.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 export type Tone = "good" | "bad";
@@ -54,10 +78,21 @@ export function agentCommand(text: string, commands: SlashCommand[]): SlashComma
 }
 
 /** A task's live feed. A tool call carries when the TUI first saw it. */
-export type Feed = Exclude<FeedItem, { kind: "tool" }> | { kind: "tool"; id: string; title: string; status?: string; toolKind?: string; locations?: { path: string; line?: number | null }[]; at?: number };
+export type Feed =
+  | Exclude<FeedItem, { kind: "tool" }>
+  | {
+      kind: "tool";
+      id: string;
+      title: string;
+      status?: string;
+      toolKind?: string;
+      locations?: { path: string; line?: number | null }[];
+      at?: number;
+    };
 
 /** The lines a tool call group is made of beside the calls: a turn's or thread's folded calls as counts by verb, and "↑ N earlier". */
-export type ToolSummary = { kind: "fold"; tools: { title: string; status?: string }[] } | { kind: "earlier"; n: number };
+export type ToolSummary =
+  { kind: "fold"; tools: { title: string; status?: string }[] } | { kind: "earlier"; n: number };
 
 export type ChatItem =
   | { kind: "you"; text: string; at?: number }
@@ -99,7 +134,7 @@ export type State = {
   /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
   run: { tokens: number; budget?: number };
   /** The orchestrator's helpers still running, oldest first: one line each at the end of the chat. Not saved. */
-  helpers: { id: string; title: string; at: number; /** Its latest tool call's title. */ step?: string }[];
+  helpers: { id: string; title: string; at: number /** Its latest tool call's title. */; step?: string }[];
   /** Orbit is handing over to a new one. Not saved. */
   reloading: boolean;
   /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
@@ -157,7 +192,12 @@ export type State = {
    * Commenting on a line of an open spec or walkthrough (n). at is the picked line, -1 until its rows have drawn. typing
    * is the line your note is about. version is the spec you're picking from. steps is the walkthrough, kept while you type.
    */
-  comment: { at: number; version?: number; typing?: { source: string; quote: string }; steps?: WalkthroughStep[] } | null;
+  comment: {
+    at: number;
+    version?: number;
+    typing?: { source: string; quote: string };
+    steps?: WalkthroughStep[];
+  } | null;
   /** The tab the Orbit tab opened from, which l goes back to. Not saved. */
   orbitFrom: Screen;
   /** The ID of the open message whose long lead shows in full (x). Another message starts folded. Not saved. */
@@ -173,24 +213,67 @@ export type State = {
 };
 
 /** What's saved of the model for a reload: the tab, task and views you have open, and the figures only an agent's next report would bring back. */
-const KEPT = ["screen", "thread", "focus", "replying", "selectedTask", "showTools", "quiet", "showDone", "breakdown", "highlight", "opened", "walkOpen", "comment", "orbitFrom", "leadOpen", "listed", "since", "tokens", "context", "replies", "run", "commands"] as const satisfies (keyof State)[];
+const KEPT = [
+  "screen",
+  "thread",
+  "focus",
+  "replying",
+  "selectedTask",
+  "showTools",
+  "quiet",
+  "showDone",
+  "breakdown",
+  "highlight",
+  "opened",
+  "walkOpen",
+  "comment",
+  "orbitFrom",
+  "leadOpen",
+  "listed",
+  "since",
+  "tokens",
+  "context",
+  "replies",
+  "run",
+  "commands",
+] as const satisfies (keyof State)[];
 /** quietInConfig is what tui.threads said when that Orbit started, so a change to it is seen. */
 export type SavedState = Partial<Pick<State, (typeof KEPT)[number]>> & { quietInConfig?: boolean };
 
 /** What the chat says about an answer, in the past tense, by the label of the key you pressed. */
-export const past: Record<string, string> = { approve: "approved", reject: "rejected", dismiss: "dismissed", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped", yes: "chose to turn the sandbox off", no: "chose to keep the sandbox on" };
+export const past: Record<string, string> = {
+  approve: "approved",
+  reject: "rejected",
+  dismiss: "dismissed",
+  retry: "retried",
+  drop: "dropped",
+  "open PR anyway": "opening the PR anyway",
+  stop: "stopped",
+  yes: "chose to turn the sandbox off",
+  no: "chose to keep the sandbox on",
+};
 
 /** What the chat's one-line record says about an answer. */
 /** What a message asks you to approve, from its ID: T3-spec-1 is a spec. */
-const messageNoun = (id: string) => ({ spec: "spec", review: "review", merge: "merge" } as Record<string, string>)[cardKind(id) ?? ""];
+const messageNoun = (id: string) =>
+  (({ spec: "spec", review: "review", merge: "merge" }) as Record<string, string>)[cardKind(id) ?? ""];
 
 /** An answer in plain words, after "You": a's and r's labels say what you chose, not what you did. */
 export function answerWords(text: string, id: string): string {
   const noun = messageNoun(id) ?? "message";
   const words: Record<string, string> = {
-    approved: "approved the " + noun, rejected: "rejected the " + noun, approve: "approved the " + noun, reject: "rejected the " + noun,
-    merge: "approved the merge", "leave it": "left the PR for you to merge", retry: "retried it", drop: "dropped it",
-    "open PR anyway": "opened the PR anyway", stop: "stopped it", "run checks again": "ran the checks again", dismissed: "dismissed the warning",
+    approved: "approved the " + noun,
+    rejected: "rejected the " + noun,
+    approve: "approved the " + noun,
+    reject: "rejected the " + noun,
+    merge: "approved the merge",
+    "leave it": "left the PR for you to merge",
+    retry: "retried it",
+    drop: "dropped it",
+    "open PR anyway": "opened the PR anyway",
+    stop: "stopped it",
+    "run checks again": "ran the checks again",
+    dismissed: "dismissed the warning",
   };
   return words[text] ?? text;
 }
@@ -227,15 +310,53 @@ const taskIds = (text: string) => [...new Set(text.match(/\bT\d+\b/g) ?? [])];
  */
 export function noticeShape(text: string): string {
   const own = text.replace(/^(T\d+, )*T\d+: /, "");
-  return own.replace(/\bT\d+'s\b/g, "its").replace(/\bT\d+\b/g, "it").replace(/^./, (c) => c.toUpperCase());
+  return own
+    .replace(/\bT\d+'s\b/g, "its")
+    .replace(/\bT\d+\b/g, "it")
+    .replace(/^./, (c) => c.toUpperCase());
 }
 
 /** A message with the shell commands you ran before it, from takeShell, in front. */
-export const withShellOutput = (ran: string, text: string) => (ran ? "[The user ran these shell commands in the repo root]\n" + ran + "\n\n" + text : text);
+export const withShellOutput = (ran: string, text: string) =>
+  ran ? "[The user ran these shell commands in the repo root]\n" + ran + "\n\n" + text : text;
 
 export function createModel(init: Partial<State> = {}) {
   const [state, set] = createStore<State>({
-    planning: true, busy: false, tokens: 0, halted: false, delegated: [], run: { tokens: 0 }, helpers: [], reloading: false, outOfDate: false, listed: false, commands: [], items: [], queued: [], replies: {}, messages: [], screen: "chat", thread: null, threads: {}, tasks: [], focus: "input", replying: false, selectedTask: null, feeds: {}, showTools: false, quiet: true, showDone: false, breakdown: false, opened: {}, walkOpen: false, comment: null, orbitFrom: "chat", picking: null, seen: {}, since: {}, ...init,
+    planning: true,
+    busy: false,
+    tokens: 0,
+    halted: false,
+    delegated: [],
+    run: { tokens: 0 },
+    helpers: [],
+    reloading: false,
+    outOfDate: false,
+    listed: false,
+    commands: [],
+    items: [],
+    queued: [],
+    replies: {},
+    messages: [],
+    screen: "chat",
+    thread: null,
+    threads: {},
+    tasks: [],
+    focus: "input",
+    replying: false,
+    selectedTask: null,
+    feeds: {},
+    showTools: false,
+    quiet: true,
+    showDone: false,
+    breakdown: false,
+    opened: {},
+    walkOpen: false,
+    comment: null,
+    orbitFrom: "chat",
+    picking: null,
+    seen: {},
+    since: {},
+    ...init,
   });
 
   /** Moves the picker's cursor to the 0-based row, kept to the view's list. */
@@ -260,7 +381,18 @@ export function createModel(init: Partial<State> = {}) {
     // Tasks with an open message, then tasks whose status says they need you, so a blocked task never sits under Running.
     const asks = waitingTasks();
     const paused = (t: Task) => t.status === "blocked" && !!t.halted;
-    const ids = [...asks, ...state.tasks.filter((t) => (t.status === "needs-you" || t.status === "blocked") && !paused(t) && !asks.includes(t.id) && !state.delegated.includes(t.id)).map((t) => t.id)];
+    const ids = [
+      ...asks,
+      ...state.tasks
+        .filter(
+          (t) =>
+            (t.status === "needs-you" || t.status === "blocked") &&
+            !paused(t) &&
+            !asks.includes(t.id) &&
+            !state.delegated.includes(t.id),
+        )
+        .map((t) => t.id),
+    ];
     const finished = (t: Task) => t.status === "done" || t.status === "dropped";
     return {
       waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
@@ -271,14 +403,30 @@ export function createModel(init: Partial<State> = {}) {
     };
   };
   /** The tasks with a row in the list, top to bottom: j and k walk these. */
-  const taskOrder = () => { const g = taskGroups(); return [...g.waiting, ...g.running, ...g.queued, ...(state.showDone ? g.finished : [])]; };
+  const taskOrder = () => {
+    const g = taskGroups();
+    return [...g.waiting, ...g.running, ...g.queued, ...(state.showDone ? g.finished : [])];
+  };
   /** Saves when you last had a task's thread open. Set by the app that owns the files. */
   let persistSeen: ((taskId: string, at: number) => void) | undefined;
   /** The thread you have open now, if the Tasks tab is up. */
   const opened = () => (state.screen === "tasks" ? state.thread : null);
-  const markSeen = (id: string) => { const at = Date.now(); set("seen", id, at); persistSeen?.(id, at); };
+  const markSeen = (id: string) => {
+    const at = Date.now();
+    set("seen", id, at);
+    persistSeen?.(id, at);
+  };
   /** Call before the open thread changes: what's in it now counts as seen. Leaving the list, its row is the task you're on. */
-  const leave = () => { if (state.screen === "tasks" && state.listed && state.selectedTask) set("thread", state.selectedTask); set("highlight", undefined); set("breakdown", false); set("walkOpen", false); set("picking", null); set("comment", null); const id = opened(); if (id && !state.listed) markSeen(id); };
+  const leave = () => {
+    if (state.screen === "tasks" && state.listed && state.selectedTask) set("thread", state.selectedTask);
+    set("highlight", undefined);
+    set("breakdown", false);
+    set("walkOpen", false);
+    set("picking", null);
+    set("comment", null);
+    const id = opened();
+    if (id && !state.listed) markSeen(id);
+  };
   /** Call after the open thread changes: "new" starts where you last left it, and what's in it now counts as seen. */
   const enter = () => {
     const id = opened();
@@ -298,7 +446,10 @@ export function createModel(init: Partial<State> = {}) {
     set("threads", taskId, (xs = []) => [...xs, event]);
     persist?.(taskId, event);
   };
-  const latest = (taskId: string) => waiting().filter((x) => x.taskId === taskId).at(-1);
+  const latest = (taskId: string) =>
+    waiting()
+      .filter((x) => x.taskId === taskId)
+      .at(-1);
   /** The orchestrator's turn now, or its last one. */
   let turn = 0;
   /** The turn the chat's last streamed text came from. A reply that joins text from another turn starts a new paragraph. */
@@ -319,8 +470,14 @@ export function createModel(init: Partial<State> = {}) {
   let changed: (() => void) | undefined;
   /** What tui.threads said as Orbit started. f changes only the state. */
   let quietInConfig: boolean | undefined;
-  const fillTimes = () => { while (itemAt.length < state.items.length) itemAt.push(Date.now()); };
-  const touched = (i: number) => { fillTimes(); itemAt[i] = Date.now(); changed?.(); };
+  const fillTimes = () => {
+    while (itemAt.length < state.items.length) itemAt.push(Date.now());
+  };
+  const touched = (i: number) => {
+    fillTimes();
+    itemAt[i] = Date.now();
+    changed?.();
+  };
   /** The open plan question's index, which is always the last, or -1 when none is open. */
   const openQuestionAt = () => {
     const i = state.items.length - 1;
@@ -328,7 +485,10 @@ export function createModel(init: Partial<State> = {}) {
     return state.plan && x?.kind === "question" && x.id === state.plan.id ? i : -1;
   };
   /** Where the next item goes: the end of the chat, or just above the open plan question. */
-  const nextAt = () => { const open = openQuestionAt(); return open === -1 ? state.items.length : open; };
+  const nextAt = () => {
+    const open = openQuestionAt();
+    return open === -1 ? state.items.length : open;
+  };
   /**
    * The index of the reply the orchestrator's next words join, or -1 when they start a new one. It's the last item, or,
    * mid-turn, the last one above the notices, records and warnings that have landed since. An open plan question doesn't count.
@@ -349,7 +509,13 @@ export function createModel(init: Partial<State> = {}) {
     fillTimes();
     const was = state.items.findIndex((x) => x.kind === "question" && x.id === q.id);
     if (was === -1) set("items", state.items.length, { kind: "question", id: q.id, text: q.text, at: q.at });
-    else set("items", produce((items) => { items.push(...items.splice(was, 1)); }));
+    else
+      set(
+        "items",
+        produce((items) => {
+          items.push(...items.splice(was, 1));
+        }),
+      );
     itemAt.push(was === -1 ? q.at : itemAt.splice(was, 1)[0]!);
     changed?.();
   };
@@ -361,10 +527,13 @@ export function createModel(init: Partial<State> = {}) {
   const push = (item: ChatItem) => {
     const at = nextAt();
     fillTimes();
-    set("items", produce((items) => {
-      if (at < items.length) items.push(items[at]!);
-      items[at] = item;
-    }));
+    set(
+      "items",
+      produce((items) => {
+        if (at < items.length) items.push(items[at]!);
+        items[at] = item;
+      }),
+    );
     itemAt.splice(at, 0, Date.now());
     changed?.();
   };
@@ -378,7 +547,11 @@ export function createModel(init: Partial<State> = {}) {
     set("focus", "rail");
     set("replying", false);
   };
-  const toChat = () => { leave(); set("screen", "chat"); set("focus", "input"); };
+  const toChat = () => {
+    leave();
+    set("screen", "chat");
+    set("focus", "input");
+  };
   /** Tasks opens reading, on the task you were last on, or the first time on the task waiting longest, so a and r work at once. */
   const toTasks = (list: boolean) => {
     // The task you were last on stays, even if it's folded away. taskOrder starts with the one waiting longest.
@@ -388,7 +561,9 @@ export function createModel(init: Partial<State> = {}) {
     set("replying", false);
     // In a narrow terminal Tasks opens on the list, so no thread is being read yet.
     set("listed", list);
-    if (list) { if (first) set("selectedTask", first); } else enter();
+    if (list) {
+      if (first) set("selectedTask", first);
+    } else enter();
   };
   return {
     state,
@@ -399,11 +574,17 @@ export function createModel(init: Partial<State> = {}) {
     addThread,
     /** A one-line record in the chat of something you did in a thread. */
     record,
-    onChat(fn: () => void) { changed = fn; },
+    onChat(fn: () => void) {
+      changed = fn;
+    },
     /** The chat to save across a reload: its items, and the turn counter they were numbered by. */
-    chat(): SavedChat { return { items: state.items, turn, images }; },
+    chat(): SavedChat {
+      return { items: state.items, turn, images };
+    },
     /** What to save for the next Orbit on a reload. */
-    view(): SavedState { return { ...Object.fromEntries(KEPT.map((k) => [k, unwrap(state)[k]])), quietInConfig }; },
+    view(): SavedState {
+      return { ...Object.fromEntries(KEPT.map((k) => [k, unwrap(state)[k]])), quietInConfig };
+    },
     /** Puts back what view() gave the last Orbit. What an agent has reported since then wins, as does a changed tui.threads, and a task that's gone isn't opened. */
     loadView(v: SavedState) {
       const has = (id?: string | null) => !!id && state.tasks.some((t) => t.id === id);
@@ -411,7 +592,15 @@ export function createModel(init: Partial<State> = {}) {
         const { tokens, context, replies, run, commands, leadOpen: _, quietInConfig: was, ...rest } = v;
         if (was !== quietInConfig) delete rest.quiet;
         for (const [k, value] of Object.entries(rest)) if (value !== undefined) set(k as "quiet", value as boolean);
-        if (!has(state.thread)) set({ thread: null, replying: false, breakdown: false, walkOpen: false, comment: null, highlight: undefined });
+        if (!has(state.thread))
+          set({
+            thread: null,
+            replying: false,
+            breakdown: false,
+            walkOpen: false,
+            comment: null,
+            highlight: undefined,
+          });
         if (!has(state.selectedTask)) set("selectedTask", null);
         // An open ask is posted again with a new ID, so its lead is found by its task.
         const ask = v.leadOpen && state.thread ? latest(state.thread) : undefined;
@@ -426,11 +615,21 @@ export function createModel(init: Partial<State> = {}) {
       });
     },
     /** The number for the next pasted image. */
-    nextImage() { images++; changed?.(); return images; },
+    nextImage() {
+      images++;
+      changed?.();
+      return images;
+    },
     /** A restored draft holds image n: the next one comes after it. */
-    reachImage(n: number) { held = Math.max(held, n); if (n > images) images = n; },
+    reachImage(n: number) {
+      held = Math.max(held, n);
+      if (n > images) images = n;
+    },
     /** A fresh conversation: the next image is 1 again (or after a draft's own images). */
-    resetImages() { images = held; changed?.(); },
+    resetImages() {
+      images = held;
+      changed?.();
+    },
     /** Puts a saved chat in front. rejoining: its last turn is still in hand, so the next setBusy(true) carries it on. The open plan question stays last, so the saved copy of it is left out. */
     loadChat(chat: SavedChat, rejoining = false) {
       turn = rejoining ? chat.turn - 1 : chat.turn;
@@ -441,18 +640,47 @@ export function createModel(init: Partial<State> = {}) {
       leftOut = chat.items.length - items.length;
     },
     /** Takes a loaded chat of n items out again, when it turned out to belong to another session, or the whole chat when n is all of it. */
-    unloadChat(n: number) { if (n < state.items.length) n -= leftOut; leftOut = 0; images = held; itemAt.splice(0, n); set("items", (xs) => xs.slice(n)); changed?.(); postPlan(); },
-    onSeen(fn: (taskId: string, at: number) => void) { persistSeen = fn; },
+    unloadChat(n: number) {
+      if (n < state.items.length) n -= leftOut;
+      leftOut = 0;
+      images = held;
+      itemAt.splice(0, n);
+      set("items", (xs) => xs.slice(n));
+      changed?.();
+      postPlan();
+    },
+    onSeen(fn: (taskId: string, at: number) => void) {
+      persistSeen = fn;
+    },
     /** Puts back when each thread was last open, as saved. */
-    loadSeen(seen: Record<string, number>) { set("seen", (s) => ({ ...s, ...seen })); },
-    onThread(fn: (taskId: string, e: ThreadEvent) => void) { persist = fn; },
+    loadSeen(seen: Record<string, number>) {
+      set("seen", (s) => ({ ...s, ...seen }));
+    },
+    onThread(fn: (taskId: string, e: ThreadEvent) => void) {
+      persist = fn;
+    },
     /** Keys type into the input: the chat's input has focus, or you're writing a reply in a thread. */
-    typing() { return state.screen === "tasks" ? state.replying : state.focus === "input"; },
+    typing() {
+      return state.screen === "tasks" ? state.replying : state.focus === "input";
+    },
     /** A reply is written under the thread, so starting one closes the breakdown. */
-    setReplying(b: boolean) { set("replying", b); if (b) { set("highlight", undefined); set("breakdown", false); set("walkOpen", false); set("picking", null); set("comment", null); } },
+    setReplying(b: boolean) {
+      set("replying", b);
+      if (b) {
+        set("highlight", undefined);
+        set("breakdown", false);
+        set("walkOpen", false);
+        set("picking", null);
+        set("comment", null);
+      }
+    },
     /** n: start picking a line of a spec version or the walkthrough. */
-    startComment(from: { version: number } | { steps: WalkthroughStep[] }) { set("comment", { at: -1, ...from }); },
-    pickLine(at: number) { if (state.comment) set("comment", "at", at); },
+    startComment(from: { version: number } | { steps: WalkthroughStep[] }) {
+      set("comment", { at: -1, ...from });
+    },
+    pickLine(at: number) {
+      if (state.comment) set("comment", "at", at);
+    },
     /** enter on a line: the input takes your note, and the line stays picked. */
     typeComment(line: { source: string; quote: string }) {
       if (!state.comment) return;
@@ -461,26 +689,64 @@ export function createModel(init: Partial<State> = {}) {
       set("comment", "typing", line);
     },
     /** esc from the note, back to picking. */
-    stopTyping() { if (!state.comment) return; set("comment", "typing", undefined); set("replying", false); },
+    stopTyping() {
+      if (!state.comment) return;
+      set("comment", "typing", undefined);
+      set("replying", false);
+    },
     /** esc from picking, back to what it was picked in. */
-    stopComment() { set("comment", null); },
+    stopComment() {
+      set("comment", null);
+    },
     /** A sent comment closes the walkthrough it was made in, and clears the thread's mark. */
-    closeComment() { set("highlight", undefined); set("comment", null); set("walkOpen", false); },
-    setLifecycles(all: LifecycleChoice[]) { set("lifecycles", all); },
+    closeComment() {
+      set("highlight", undefined);
+      set("comment", null);
+      set("walkOpen", false);
+    },
+    setLifecycles(all: LifecycleChoice[]) {
+      set("lifecycles", all);
+    },
     /** s: pick another lifecycle for this task, in place of the dock. */
-    openPicker(id: string) { set("highlight", undefined); set("picking", id); set("comment", null); set("breakdown", false); set("walkOpen", false); },
-    closePicker() { set("picking", null); },
+    openPicker(id: string) {
+      set("highlight", undefined);
+      set("picking", id);
+      set("comment", null);
+      set("breakdown", false);
+      set("walkOpen", false);
+    },
+    closePicker() {
+      set("picking", null);
+    },
     /** c: the open thread's tokens and models by stage, and back. */
-    toggleBreakdown() { set("comment", null); set("breakdown", !state.breakdown); set("walkOpen", false); },
+    toggleBreakdown() {
+      set("comment", null);
+      set("breakdown", !state.breakdown);
+      set("walkOpen", false);
+    },
     /** x: the open message's long lead in full, and folded again. */
-    toggleLead(id: string) { set("leadOpen", state.leadOpen === id ? undefined : id); },
-    setHighlight(key?: string) { set("highlight", key); },
+    toggleLead(id: string) {
+      set("leadOpen", state.leadOpen === id ? undefined : id);
+    },
+    setHighlight(key?: string) {
+      set("highlight", key);
+    },
     /** Opens or folds a long thread item. */
-    setOpen(id: string, open: boolean) { set("opened", id, open); },
+    setOpen(id: string, open: boolean) {
+      set("opened", id, open);
+    },
     /** The thread on its own, as an item in it is about to be shown. */
-    closeViews() { set("comment", null); set("breakdown", false); set("walkOpen", false); },
+    closeViews() {
+      set("comment", null);
+      set("breakdown", false);
+      set("walkOpen", false);
+    },
     /** w: a held PR's walkthrough in place of the thread, and back. */
-    toggleWalkthrough() { set("comment", null); set("walkOpen", !state.walkOpen); set("breakdown", false); },
+    toggleWalkthrough() {
+      set("comment", null);
+      set("walkOpen", !state.walkOpen);
+      set("breakdown", false);
+    },
     /** l: the whole run as rings, in place of the main pane, and back. */
     /** l: the Orbit tab, with the orbit keys. It remembers the tab it came from. */
     openOrbit,
@@ -493,23 +759,46 @@ export function createModel(init: Partial<State> = {}) {
       if (back === "tasks" && !state.listed) enter();
     },
     /** A turn runs from busy to idle. Busy again while busy, as a message sent mid-turn does, is the same turn. */
-    setBusy(b: boolean) { if (b && !state.busy) turn++; set("busy", b); },
-    setTokens(n: number) { set("tokens", n); },
-    setContext(percent: number | undefined) { set("context", percent); },
-    setHalted(h: boolean) { set("halted", h); },
+    setBusy(b: boolean) {
+      if (b && !state.busy) turn++;
+      set("busy", b);
+    },
+    setTokens(n: number) {
+      set("tokens", n);
+    },
+    setContext(percent: number | undefined) {
+      set("context", percent);
+    },
+    setHalted(h: boolean) {
+      set("halted", h);
+    },
     /** At hands-off the orchestrator has a stopped task first (on), until its turn ends (off). */
     delegate(taskId: string, on: boolean) {
       if (on === state.delegated.includes(taskId)) return;
       set("delegated", (ids) => (on ? [...ids, taskId] : ids.filter((id) => id !== taskId)));
     },
     /** The run's tokens and budget, for the header. */
-    setRun(tokens: number, budget?: number) { set("run", { tokens, ...(budget ? { budget } : {}) }); },
+    setRun(tokens: number, budget?: number) {
+      set("run", { tokens, ...(budget ? { budget } : {}) });
+    },
     /** Matched by ID, so a new step changes a line's text and doesn't redraw the line. */
-    setHelpers(running: State["helpers"]) { set("helpers", reconcile(running, { key: "id" })); },
-    setReloading(b: boolean) { set("reloading", b); },
-    setOutOfDate(b: boolean) { set("outOfDate", b); },
+    setHelpers(running: State["helpers"]) {
+      set("helpers", reconcile(running, { key: "id" }));
+    },
+    setReloading(b: boolean) {
+      set("reloading", b);
+    },
+    setOutOfDate(b: boolean) {
+      set("outOfDate", b);
+    },
     /** From a narrow thread back to the list. The task stays selected. */
-    list() { if (state.screen !== "tasks" || state.listed) return; leave(); if (state.thread) set("selectedTask", state.thread); set("replying", false); set("listed", true); },
+    list() {
+      if (state.screen !== "tasks" || state.listed) return;
+      leave();
+      if (state.thread) set("selectedTask", state.thread);
+      set("replying", false);
+      set("listed", true);
+    },
     /** The rail shows again, from a resize or ctrl+r: the thread the list hid is on screen. */
     unlist() {
       if (!state.listed) return;
@@ -520,16 +809,35 @@ export function createModel(init: Partial<State> = {}) {
       enter();
     },
     /** The orchestrator agent's whole list. Orbit's commands win a name clash. */
-    setCommands(commands: SlashCommand[]) { set("commands", commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name))); },
-    setAgent(name: string) { set("agent", name); },
+    setCommands(commands: SlashCommand[]) {
+      set(
+        "commands",
+        commands.filter((c) => !SLASH_COMMANDS.some((r) => r.name === c.name)),
+      );
+    },
+    setAgent(name: string) {
+      set("agent", name);
+    },
     /** Opens the /model and /agents picker, on its view. */
-    openModelPicker(picker: PickerState) { set("modelPicker", picker); },
-    closeModelPicker() { set("modelPicker", undefined); },
-    setSetupHint(on: boolean) { set("setupHint", on); },
-    setHint(text: string | undefined) { set("hint", text); },
+    openModelPicker(picker: PickerState) {
+      set("modelPicker", picker);
+    },
+    closeModelPicker() {
+      set("modelPicker", undefined);
+    },
+    setSetupHint(on: boolean) {
+      set("setupHint", on);
+    },
+    setHint(text: string | undefined) {
+      set("hint", text);
+    },
     /** Opens the /resume picker on its past conversations, newest first. */
-    openResumePicker(chats: ResumeChat[]) { set("resumePicker", { chats, row: 0 }); },
-    closeResumePicker() { set("resumePicker", undefined); },
+    openResumePicker(chats: ResumeChat[]) {
+      set("resumePicker", { chats, row: 0 });
+    },
+    closeResumePicker() {
+      set("resumePicker", undefined);
+    },
     moveResumePicker(by: number) {
       const p = state.resumePicker;
       if (p?.chats.length) set("resumePicker", "row", Math.min(p.chats.length - 1, Math.max(0, p.row + by)));
@@ -540,9 +848,15 @@ export function createModel(init: Partial<State> = {}) {
       set("modelPicker", "groups", (g) => g.agent === agent, patch);
     },
     /** ↑ and ↓ in the view's list. */
-    moveModelPicker(by: number) { const p = state.modelPicker; if (p) pickerTo(p, cursorOf(p) + by); },
+    moveModelPicker(by: number) {
+      const p = state.modelPicker;
+      if (p) pickerTo(p, cursorOf(p) + by);
+    },
     /** Moves to row n (1-based), kept to the list. */
-    jumpModelPicker(n: number) { const p = state.modelPicker; if (p) pickerTo(p, n - 1); },
+    jumpModelPicker(n: number) {
+      const p = state.modelPicker;
+      if (p) pickerTo(p, n - 1);
+    },
     /** → in the agents view: opens the agent's models, unless it's checking or can't run. In a task's list, the models of the worker or reviewer. */
     openPickerModels() {
       const p = state.modelPicker;
@@ -554,7 +868,8 @@ export function createModel(init: Partial<State> = {}) {
     /** ← in the models view: back to the agents, on the agent. From a task's agents, back to its workers and reviewers. */
     closePickerModels() {
       if (state.modelPicker?.task && state.modelPicker.view === "agents") set("modelPicker", { view: "seats" });
-      else if (state.modelPicker?.view === "models") set("modelPicker", { view: "agents", row: undefined, more: false });
+      else if (state.modelPicker?.view === "models")
+        set("modelPicker", { view: "agents", row: undefined, more: false });
     },
     /** enter in the models view: on a model, its pick; on "More models", unfolds the rest and moves to the first new row. */
     enterPickerRow(): ModelPick | undefined {
@@ -577,24 +892,49 @@ export function createModel(init: Partial<State> = {}) {
       const next = group.efforts[(Math.max(at, 0) + by + group.efforts.length) % group.efforts.length]!;
       set("modelPicker", "efforts", p.agent, next.value);
     },
-    say(text: string) { push({ kind: "you", text, at: Date.now() }); },
-    setQueued(texts: string[]) { set("queued", texts); },
+    say(text: string) {
+      push({ kind: "you", text, at: Date.now() });
+    },
+    setQueued(texts: string[]) {
+      set("queued", texts);
+    },
     notice(text: string, tone?: Tone) {
       // The same notice for another task, right after the last one, joins it.
       const at = nextAt() - 1;
       const last = state.items[at];
       const ids = taskIds(text);
-      if (last?.kind === "notice" && last.tone === tone && ids.length === 1 && noticeShape(last.text) === noticeShape(text)) {
+      if (
+        last?.kind === "notice" &&
+        last.tone === tone &&
+        ids.length === 1 &&
+        noticeShape(last.text) === noticeShape(text)
+      ) {
         const all = [...new Set([...(last.ids ?? taskIds(last.text)), ...ids])];
-        if (all.length > 1) { set("items", at, { kind: "notice", text: `${all.join(", ")}: ${noticeShape(text)}`, ids: all, ...(tone ? { tone } : {}), ...(last.at ? { at: last.at } : {}) }); touched(at); return; }
+        if (all.length > 1) {
+          set("items", at, {
+            kind: "notice",
+            text: `${all.join(", ")}: ${noticeShape(text)}`,
+            ids: all,
+            ...(tone ? { tone } : {}),
+            ...(last.at ? { at: last.at } : {}),
+          });
+          touched(at);
+          return;
+        }
       }
       push({ kind: "notice", text, ...(tone ? { tone } : {}), at: Date.now() });
     },
-    warn(text: string) { push({ kind: "warning", text, at: Date.now() }); },
+    warn(text: string) {
+      push({ kind: "warning", text, at: Date.now() });
+    },
     /** Adds to the tokens the orchestrator's turn in hand counted. */
-    replyTokens(n: number) { if (n > 0) set("replies", turn, (t) => (t ?? 0) + n); },
+    replyTokens(n: number) {
+      if (n > 0) set("replies", turn, (t) => (t ?? 0) + n);
+    },
     /** The chat items that changed after `since` (ms), oldest first. All of them without it. */
-    chatSince(since?: number): ChatItem[] { return since === undefined ? [...state.items] : state.items.filter((_, i) => (itemAt[i] ?? 0) > since); },
+    chatSince(since?: number): ChatItem[] {
+      return since === undefined ? [...state.items] : state.items.filter((_, i) => (itemAt[i] ?? 0) > since);
+    },
     /** A command you ran with !. The orchestrator hears of it with your next message. */
     shell(command: string, output: string, code: number) {
       const lines = output.replace(/\n+$/, "").split("\n");
@@ -603,9 +943,16 @@ export function createModel(init: Partial<State> = {}) {
       push({ kind: "shell", command, output: kept, code, at: Date.now() });
     },
     /** The commands you ran since your last message, and what they printed. Taken once: "" until you run another. */
-    takeShell(): string { return ran.splice(0).map((r) => "$ " + r.command + (r.output ? "\n" + r.output : "")).join("\n\n"); },
+    takeShell(): string {
+      return ran
+        .splice(0)
+        .map((r) => "$ " + r.command + (r.output ? "\n" + r.output : ""))
+        .join("\n\n");
+    },
     /** Puts the commands you ran since your last message, and what they printed, in front of that message. */
-    withShell(text: string): string { return withShellOutput(this.takeShell(), text); },
+    withShell(text: string): string {
+      return withShellOutput(this.takeShell(), text);
+    },
     openReply,
     openQuestionAt,
     /** Appends streamed orchestrator text to its open reply, or starts a new one. */
@@ -616,17 +963,29 @@ export function createModel(init: Partial<State> = {}) {
       const apart = i !== -1 && from !== turn && text.length > 0;
       if (text.length > 0) streamedTurn = turn;
       if (x0?.kind !== "orchestrator") return push({ kind: "orchestrator", text, at: Date.now(), turn });
-      set("items", i, produce((x) => {
-        if (x.kind === "orchestrator") x.text += (apart ? (x.text.endsWith("\n\n") ? "" : x.text.endsWith("\n") ? "\n" : "\n\n") : "") + text;
-      }));
+      set(
+        "items",
+        i,
+        produce((x) => {
+          if (x.kind === "orchestrator")
+            x.text += (apart ? (x.text.endsWith("\n\n") ? "" : x.text.endsWith("\n") ? "\n" : "\n\n") : "") + text;
+        }),
+      );
       touched(i);
     },
     tool(id: string, title: string, status?: string) {
       const at = state.items.findIndex((x) => x.kind === "tool" && x.id === id);
       if (at === -1) return push({ kind: "tool", id, title, status, turn, at: Date.now() });
-      set("items", at, produce((t) => {
-        if (t.kind === "tool") { if (title) t.title = title; if (status) t.status = status; }
-      }));
+      set(
+        "items",
+        at,
+        produce((t) => {
+          if (t.kind === "tool") {
+            if (title) t.title = title;
+            if (status) t.status = status;
+          }
+        }),
+      );
       touched(at);
     },
     /** A new message, in its task's thread. It replaces an older unanswered one about the same task, which it brings up to date. */
@@ -636,11 +995,20 @@ export function createModel(init: Partial<State> = {}) {
       addThread(msg.taskId, { kind: "message", at: full.at, message: full });
     },
     /** The message you can answer: the latest one waiting in the open thread. */
-    current(): Message | undefined { return state.thread ? latest(state.thread) : undefined; },
+    current(): Message | undefined {
+      return state.thread ? latest(state.thread) : undefined;
+    },
     /** The plan question is open: it shows last in the chat, and what comes in goes above it. */
-    setPlan(question: PlanQuestion) { batch(() => { set("plan", question); postPlan(); }); },
+    setPlan(question: PlanQuestion) {
+      batch(() => {
+        set("plan", question);
+        postPlan();
+      });
+    },
     /** The plan question is closed with no answer: it draws as an answered one does, and stays where it is. */
-    closePlan() { set("plan", undefined); },
+    closePlan() {
+      set("plan", undefined);
+    },
     /**
      * Answers the plan question. The chat shows your answer under it, as your message. Returns the question, or
      * undefined when none is open.
@@ -655,7 +1023,10 @@ export function createModel(init: Partial<State> = {}) {
     /** Opens a task's thread in the Tasks tab, reading. */
     openThread(id: string) {
       const same = state.screen === "tasks" && state.thread === id && !state.listed;
-      if (!same) { leave(); set("leadOpen", undefined); }
+      if (!same) {
+        leave();
+        set("leadOpen", undefined);
+      }
       set("listed", false);
       set("thread", id);
       set("screen", "tasks");
@@ -664,15 +1035,26 @@ export function createModel(init: Partial<State> = {}) {
       if (!same) enter();
     },
     /** ctrl+t: fold or show the tool calls in the chat and every thread. */
-    toggleTools() { set("showTools", !state.showTools); },
+    toggleTools() {
+      set("showTools", !state.showTools);
+    },
     /** f: switch threads between quiet and full. */
-    toggleQuiet() { set("quiet", !state.quiet); },
+    toggleQuiet() {
+      set("quiet", !state.quiet);
+    },
     /** Shows threads quiet or full. */
-    setQuiet(quiet: boolean) { set("quiet", quiet); },
+    setQuiet(quiet: boolean) {
+      set("quiet", quiet);
+    },
     /** Opens threads quiet or full, from the personal config. */
-    configureQuiet(quiet: boolean) { quietInConfig = quiet; set("quiet", quiet); },
+    configureQuiet(quiet: boolean) {
+      quietInConfig = quiet;
+      set("quiet", quiet);
+    },
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
-    toggleDone() { set("showDone", !state.showDone); },
+    toggleDone() {
+      set("showDone", !state.showDone);
+    },
     /**
      * tab: Chat, Tasks, Orbit and round. shift+tab (back) goes the other way. Tasks opens reading, on the task you were
      * last on, or the first time on the task waiting longest, so a and r work at once.
@@ -682,14 +1064,20 @@ export function createModel(init: Partial<State> = {}) {
       const to = order[(order.indexOf(state.screen) + (back ? 2 : 1)) % order.length];
       if (to === "orbit") openOrbit();
       else if (to === "chat") toChat();
-      else { if (state.screen === "orbit") toChat(); toTasks(list); }
+      else {
+        if (state.screen === "orbit") toChat();
+        toTasks(list);
+      }
     },
     /** A click on a tab. */
     openTab(to: Screen, list = false) {
       if (state.screen === to) return;
       if (to === "orbit") openOrbit();
       else if (to === "chat") toChat();
-      else { if (state.screen === "orbit") toChat(); toTasks(list); }
+      else {
+        if (state.screen === "orbit") toChat();
+        toTasks(list);
+      }
     },
     /** j and k: to the next or previous task in the list. From a folded task, k goes to the last in view and j to the first. */
     moveTask(dir: 1 | -1) {
@@ -714,9 +1102,14 @@ export function createModel(init: Partial<State> = {}) {
       const i = state.messages.findIndex((x) => x.id === msg.id && !x.answer);
       set("messages", i, "answer", { kind, text });
       // Dismissing a warning leaves its task done.
-      if (kind !== "reply" && cardKind(msg.id) !== "warning") set("tasks", (t) => t.id === msg.taskId, "status", "working");
+      if (kind !== "reply" && cardKind(msg.id) !== "warning")
+        set("tasks", (t) => t.id === msg.taskId, "status", "working");
       addThread(msg.taskId, { kind: "answer", id: msg.id, answer: { kind, text }, at });
-      if (!quiet) record(kind, kind === "reply" ? `You replied about ${msg.taskId}` : `You ${answerWordsFor(text, msg.id, msg.taskId)}`);
+      if (!quiet)
+        record(
+          kind,
+          kind === "reply" ? `You replied about ${msg.taskId}` : `You ${answerWordsFor(text, msg.id, msg.taskId)}`,
+        );
       return msg;
     },
     /**
@@ -733,25 +1126,38 @@ export function createModel(init: Partial<State> = {}) {
       if (next !== taskId) this.openThread(next);
     },
     /** Words in a thread that answer no message: yours, or the orchestrator's. */
-    threadSay(taskId: string, from: "you" | "orchestrator", text: string) { addThread(taskId, { kind: "say", from, text }); },
+    threadSay(taskId: string, from: "you" | "orchestrator", text: string) {
+      addThread(taskId, { kind: "say", from, text });
+    },
     /** A tool call landed in a task's feed: text after it starts a new paragraph in the thread. */
-    threadBreak(taskId: string) { broken.add(taskId); },
+    threadBreak(taskId: string) {
+      broken.add(taskId);
+    },
     /** Appends the orchestrator's streamed reply to a thread. It's saved when threadEnd closes it. */
     threadStream(taskId: string, text: string) {
-      set(produce((s) => {
-        const events = (s.threads[taskId] ??= []);
-        const parts = streaming.get(taskId) ?? [];
-        const last = events[events.length - 1];
-        if (parts.at(-1) === events.length - 1 && last?.kind === "say") {
-          const t = last.text;
-          last.text += (broken.has(taskId) && t && text ? (t.endsWith("\n\n") ? "" : t.endsWith("\n") ? "\n" : "\n\n") : "") + text;
-        } else {
-          // Never earlier than the event it follows, or loading would move it in front of that.
-          events.push({ kind: "say", from: "orchestrator", text, at: Math.max(Date.now(), parts.length ? last!.at : 0) });
-          streaming.set(taskId, [...parts, events.length - 1]);
-        }
-        if (text) broken.delete(taskId);
-      }));
+      set(
+        produce((s) => {
+          const events = (s.threads[taskId] ??= []);
+          const parts = streaming.get(taskId) ?? [];
+          const last = events[events.length - 1];
+          if (parts.at(-1) === events.length - 1 && last?.kind === "say") {
+            const t = last.text;
+            last.text +=
+              (broken.has(taskId) && t && text ? (t.endsWith("\n\n") ? "" : t.endsWith("\n") ? "\n" : "\n\n") : "") +
+              text;
+          } else {
+            // Never earlier than the event it follows, or loading would move it in front of that.
+            events.push({
+              kind: "say",
+              from: "orchestrator",
+              text,
+              at: Math.max(Date.now(), parts.length ? last!.at : 0),
+            });
+            streaming.set(taskId, [...parts, events.length - 1]);
+          }
+          if (text) broken.delete(taskId);
+        }),
+      );
     },
     /** The orchestrator's turn ended, so its reply in the thread is saved, every part of it. */
     threadEnd(taskId: string) {
@@ -761,15 +1167,25 @@ export function createModel(init: Partial<State> = {}) {
     },
     /** The thread's recent history as plain text, for the orchestrator to read with your reply. */
     history(taskId: string, n = 12): string {
-      const when = (e: ThreadEvent) => e.kind === "message" ? `From ${e.message.from}: ${e.message.title}\n${e.message.summary.slice(0, 1500)}` : "";
+      const when = (e: ThreadEvent) =>
+        e.kind === "message" ? `From ${e.message.from}: ${e.message.title}\n${e.message.summary.slice(0, 1500)}` : "";
       const lines = (state.threads[taskId] ?? []).flatMap((e) => {
         if (e.kind === "brief") return ["Brief: " + e.text + (e.skills?.length ? "\n\n" + skillsGiven(e.skills) : "")];
         if (e.kind === "message") return state.messages.some((x) => x.id === e.message.id) ? [when(e)] : [];
-        if (e.kind === "answer") return [e.answer.kind === "reply" ? "You replied: " + e.answer.text : e.answer.kind === "handled" ? e.answer.text.replace(/^./, (c) => c.toUpperCase()) : "You " + e.answer.text];
-        if (e.kind === "say") return [(e.from === "you" ? "You" : e.from === "worker" ? "The worker" : "The orchestrator") + ": " + e.text];
+        if (e.kind === "answer")
+          return [
+            e.answer.kind === "reply"
+              ? "You replied: " + e.answer.text
+              : e.answer.kind === "handled"
+                ? e.answer.text.replace(/^./, (c) => c.toUpperCase())
+                : "You " + e.answer.text,
+          ];
+        if (e.kind === "say")
+          return [(e.from === "you" ? "You" : e.from === "worker" ? "The worker" : "The orchestrator") + ": " + e.text];
         // Progress lines are for you to watch: they'd push what matters out of the orchestrator's history.
         if (e.kind === "progress") return [];
-        if (e.kind === "result") return [resultLabel(e) + ":\n" + (e.text.length > 1500 ? e.text.slice(0, 1500) + "…" : e.text)];
+        if (e.kind === "result")
+          return [resultLabel(e) + ":\n" + (e.text.length > 1500 ? e.text.slice(0, 1500) + "…" : e.text)];
         return [e.text];
       });
       return lines.slice(-n).join("\n\n");
@@ -782,7 +1198,10 @@ export function createModel(init: Partial<State> = {}) {
         const byId = new Map<string, Message>();
         for (const e of events) {
           if (e.kind === "message") byId.set(e.message.id, { ...e.message });
-          else if (e.kind === "answer") { const x = byId.get(e.id); if (x) x.answer = e.answer; }
+          else if (e.kind === "answer") {
+            const x = byId.get(e.id);
+            if (x) x.answer = e.answer;
+          }
         }
         answered.push(...[...byId.values()].filter((x) => x.answer));
       }
@@ -802,42 +1221,70 @@ export function createModel(init: Partial<State> = {}) {
         if (chat !== false) record("handled", chat ?? `${x.title} - ${text}`);
       });
     },
-    setTasks(tasks: Task[]) { set("tasks", tasks); },
+    setTasks(tasks: Task[]) {
+      set("tasks", tasks);
+    },
     /** Adds or updates a task. A move to another stage, or to done or dropped, is a line in its thread. */
     upsertTask(task: Task) {
       // The engine adds to a task's tokens and models in place, which the store can't see. A copy makes them show.
       // A JSON copy, since the task may come from this store, and structuredClone can't copy its proxies.
-      const copy = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
-      const t = { ...task, ...(task.tokens ? { tokens: copy(task.tokens) } : {}), ...(task.models ? { models: copy(task.models) } : {}), ...(task.gate ? { gate: copy(task.gate) } : {}), ...(task.walkthrough ? { walkthrough: copy(task.walkthrough) } : {}), ...(task.failure ? { failure: copy(task.failure) } : {}),
+      const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+      const t = {
+        ...task,
+        ...(task.tokens ? { tokens: copy(task.tokens) } : {}),
+        ...(task.models ? { models: copy(task.models) } : {}),
+        ...(task.gate ? { gate: copy(task.gate) } : {}),
+        ...(task.walkthrough ? { walkthrough: copy(task.walkthrough) } : {}),
+        ...(task.failure ? { failure: copy(task.failure) } : {}),
         // Always set: the store keeps a field that's missing, and these go once a new commit is pushed.
-        prChecks: task.prChecks };
+        prChecks: task.prChecks,
+      };
       const i = state.tasks.findIndex((x) => x.id === t.id);
       if (i === -1) set("tasks", (xs) => [...xs, t]);
       else {
         const was = { stage: state.tasks[i]!.stage, status: state.tasks[i]!.status };
-        if (was.stage !== t.stage) addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage, what: "stage" });
-        else if (was.status !== t.status && (t.status === "done" || t.status === "dropped")) addThread(t.id, { kind: "move", stage: t.stage, text: (t.status === "done" ? "Done" : "Dropped") + (t.note ? ": " + t.note : ""), what: "ended", outcome: t.status, ...(t.note ? { note: t.note } : {}) });
+        if (was.stage !== t.stage)
+          addThread(t.id, { kind: "move", stage: t.stage, text: "Moved to " + t.stage, what: "stage" });
+        else if (was.status !== t.status && (t.status === "done" || t.status === "dropped"))
+          addThread(t.id, {
+            kind: "move",
+            stage: t.stage,
+            text: (t.status === "done" ? "Done" : "Dropped") + (t.note ? ": " + t.note : ""),
+            what: "ended",
+            outcome: t.status,
+            ...(t.note ? { note: t.note } : {}),
+          });
         set("tasks", i, t);
       }
       if (t.stage !== "plan") set("planning", false);
     },
     /** Appends to a task's live feed. Text chunks join the last text item. */
     feed(taskId: string, item: FeedItem) {
-      set(produce((s) => {
-        const f = (s.feeds[taskId] ??= []);
-        const last = f[f.length - 1];
-        if (item.kind === "text" && last?.kind === "text") last.text += item.text;
-        else if (item.kind === "tool") {
-          const t = f.find((x) => x.kind === "tool" && x.id === item.id);
-          if (t && t.kind === "tool") { if (item.title) t.title = item.title; if (item.status) t.status = item.status; if (item.toolKind) t.toolKind = item.toolKind; if (item.locations?.length) t.locations = item.locations; }
-          else f.push({ ...item, at: Date.now() });
-        } else f.push({ ...item });
-        if (f.length > 500) f.splice(0, f.length - 500);
-      }));
+      set(
+        produce((s) => {
+          const f = (s.feeds[taskId] ??= []);
+          const last = f[f.length - 1];
+          if (item.kind === "text" && last?.kind === "text") last.text += item.text;
+          else if (item.kind === "tool") {
+            const t = f.find((x) => x.kind === "tool" && x.id === item.id);
+            if (t && t.kind === "tool") {
+              if (item.title) t.title = item.title;
+              if (item.status) t.status = item.status;
+              if (item.toolKind) t.toolKind = item.toolKind;
+              if (item.locations?.length) t.locations = item.locations;
+            } else f.push({ ...item, at: Date.now() });
+          } else f.push({ ...item });
+          if (f.length > 500) f.splice(0, f.length - 500);
+        }),
+      );
     },
-    setFocus(focus: Focus) { set("focus", focus); },
+    setFocus(focus: Focus) {
+      set("focus", focus);
+    },
     /** Picks a task in the rail by its ID, as a click does. */
-    selectTask(id: string) { set("selectedTask", id); },
+    selectTask(id: string) {
+      set("selectedTask", id);
+    },
   };
 }
 export type Model = ReturnType<typeof createModel>;
@@ -870,11 +1317,17 @@ export function questionRows(text: string): { rows: [string, string][]; lines: S
   const rows: [string, string][] = [];
   const at = new Set<number>();
   // From the last "a) ", so a list in the question itself isn't read as the options.
-  const from = Math.max(0, lines.findLastIndex((l) => l.startsWith("a) ")));
+  const from = Math.max(
+    0,
+    lines.findLastIndex((l) => l.startsWith("a) ")),
+  );
   lines.forEach((line, i) => {
     if (i < from) return;
     const letter = String.fromCharCode(97 + rows.length);
-    if (line.startsWith(letter + ") ")) { rows.push([letter, line.slice(3).trim()]); at.add(i); }
+    if (line.startsWith(letter + ") ")) {
+      rows.push([letter, line.slice(3).trim()]);
+      at.add(i);
+    }
   });
   return { rows, lines: at };
 }
@@ -889,7 +1342,10 @@ export function namesOption(message: string, question: string): boolean {
   const rows = questionRows(question).rows.map(([k, text]) => [k, text.toLowerCase()] as const);
   const letter = /^([a-z])(?=$|[),])/.exec(said)?.[1];
   if (rows.some(([k, text]) => k === letter || text === said)) return true;
-  return (said === "yes" || said === "no") && rows.filter(([, text]) => new RegExp(`^${said}(?![\\w'-])`).test(text)).length === 1;
+  return (
+    (said === "yes" || said === "no") &&
+    rows.filter(([, text]) => new RegExp(`^${said}(?![\\w'-])`).test(text)).length === 1
+  );
 }
 
 /**
@@ -907,9 +1363,15 @@ export function questionOptions(msg: Pick<Message, "id" | "summary" | "answer"> 
  * message keeps its choices. Returns the waiting message the reply was about.
  */
 export function recordReply(m: Model, taskId: string, text: string): Message | undefined {
-  const msg = m.waiting().filter((x) => x.taskId === taskId).at(-1);
+  const msg = m
+    .waiting()
+    .filter((x) => x.taskId === taskId)
+    .at(-1);
   log("tui", "reply", { message: msg?.id, text }, taskId);
-  if (msg && isQuestion(msg)) { m.answer("reply", text, msg.id); return msg; }
+  if (msg && isQuestion(msg)) {
+    m.answer("reply", text, msg.id);
+    return msg;
+  }
   m.threadSay(taskId, "you", text);
   if (msg) m.record("reply", `You replied about ${taskId}`);
   return msg;

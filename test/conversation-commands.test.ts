@@ -13,7 +13,9 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const running: Runtime[] = [];
-afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+afterEach(() => {
+  for (const r of running.splice(0)) r.stop();
+});
 
 async function repo() {
   const dir = tempDir("orbit-cc-");
@@ -22,7 +24,13 @@ async function repo() {
 }
 async function start(o: Partial<Parameters<typeof startRuntime>[0]> = {}) {
   const cwd = o.cwd ?? (await repo());
-  const r = await startRuntime({ cwd, demo: false, home: cwd, probe: async () => ({ images: false, options: [] }), ...o });
+  const r = await startRuntime({
+    cwd,
+    demo: false,
+    home: cwd,
+    probe: async () => ({ images: false, options: [] }),
+    ...o,
+  });
   running.push(r);
   await r.ready;
   return r;
@@ -35,18 +43,70 @@ const KEEPS = "The orchestrator is busy, so it keeps this conversation. Try agai
 const MODEL = "The orchestrator is busy, so its model stays. Try again when it's idle.";
 /** Each way in, with its exact words. demo is undefined where the demo goes ahead. */
 const WAYS: { name: string; run: (r: Runtime) => unknown; demo?: string; reloading: string; busy: string }[] = [
-  { name: "/new", run: (r) => r.newCommand(), demo: "The demo can't start a new conversation.", reloading: "Orbit is reloading. Run /new once it's back.", busy: KEEPS },
-  { name: "/clear", run: (r) => r.newCommand("clear"), demo: "The demo can't start a new conversation.", reloading: "Orbit is reloading. Run /clear once it's back.", busy: KEEPS },
-  { name: "/resume", run: (r) => r.resumeCommand(), demo: "The demo can't resume a conversation.", reloading: "Orbit is reloading. Run /resume once it's back.", busy: KEEPS },
+  {
+    name: "/new",
+    run: (r) => r.newCommand(),
+    demo: "The demo can't start a new conversation.",
+    reloading: "Orbit is reloading. Run /new once it's back.",
+    busy: KEEPS,
+  },
+  {
+    name: "/clear",
+    run: (r) => r.newCommand("clear"),
+    demo: "The demo can't start a new conversation.",
+    reloading: "Orbit is reloading. Run /clear once it's back.",
+    busy: KEEPS,
+  },
+  {
+    name: "/resume",
+    run: (r) => r.resumeCommand(),
+    demo: "The demo can't resume a conversation.",
+    reloading: "Orbit is reloading. Run /resume once it's back.",
+    busy: KEEPS,
+  },
   // An unknown chat, so its own check would say it's gone if it came first.
-  { name: "a /resume pick", run: (r) => r.resumeSession("nope"), demo: "The demo can't resume a conversation.", reloading: "Orbit is reloading. Run /resume once it's back.", busy: KEEPS },
-  { name: "/model", run: (r) => r.modelCommand(), reloading: "Orbit is reloading. Run /model once it's back.", busy: MODEL },
-  { name: "/agents", run: (r) => r.agentsCommand(), reloading: "Orbit is reloading. Run /agents once it's back.", busy: MODEL },
-  { name: "a /model pick", run: (r) => r.pickModel({ agent: "codex", model: "gpt-5" }), demo: "The demo can't change the orchestrator's model.", reloading: "Orbit is reloading. Run /model once it's back.", busy: MODEL },
+  {
+    name: "a /resume pick",
+    run: (r) => r.resumeSession("nope"),
+    demo: "The demo can't resume a conversation.",
+    reloading: "Orbit is reloading. Run /resume once it's back.",
+    busy: KEEPS,
+  },
+  {
+    name: "/model",
+    run: (r) => r.modelCommand(),
+    reloading: "Orbit is reloading. Run /model once it's back.",
+    busy: MODEL,
+  },
+  {
+    name: "/agents",
+    run: (r) => r.agentsCommand(),
+    reloading: "Orbit is reloading. Run /agents once it's back.",
+    busy: MODEL,
+  },
+  {
+    name: "a /model pick",
+    run: (r) => r.pickModel({ agent: "codex", model: "gpt-5" }),
+    demo: "The demo can't change the orchestrator's model.",
+    reloading: "Orbit is reloading. Run /model once it's back.",
+    busy: MODEL,
+  },
   // No such command, which is /mcp add's own check.
-  { name: "/mcp add", run: (r) => r.mcpCommand("add docs no-such-command-here"), demo: "The demo can't add MCP servers.", reloading: "Orbit is reloading. Add the server once it's back.", busy: "The orchestrator is busy, so docs wasn't added. Try again when it's idle." },
+  {
+    name: "/mcp add",
+    run: (r) => r.mcpCommand("add docs no-such-command-here"),
+    demo: "The demo can't add MCP servers.",
+    reloading: "Orbit is reloading. Add the server once it's back.",
+    busy: "The orchestrator is busy, so docs wasn't added. Try again when it's idle.",
+  },
   // It's off already, which is /mcp agent's own check.
-  { name: "/mcp agent", run: (r) => r.mcpCommand("agent off"), demo: "The demo can't change MCP servers.", reloading: "Orbit is reloading. Change it once it's back.", busy: "The orchestrator is busy, so the setting wasn't changed. Try again when it's idle." },
+  {
+    name: "/mcp agent",
+    run: (r) => r.mcpCommand("agent off"),
+    demo: "The demo can't change MCP servers.",
+    reloading: "Orbit is reloading. Change it once it's back.",
+    busy: "The orchestrator is busy, so the setting wasn't changed. Try again when it's idle.",
+  },
 ];
 
 test("every command says exactly why it's refused: busy, then reloading before busy, each before its own checks", async () => {
@@ -101,7 +161,13 @@ test("a usage error comes before every refusal", async () => {
 
 const options: OfferedOption[] = [{ id: "model", category: "model", current: "opus", values: ["opus", "sonnet"] }];
 /** An orchestrator with a message, two images and a context count behind it. settable: its model can be set on the live session, by setOption. */
-async function used({ settable = false, setOption = async () => {} }: { settable?: boolean; setOption?: (what: string, value: string) => Promise<void> } = {}) {
+async function used({
+  settable = false,
+  setOption = async () => {},
+}: {
+  settable?: boolean;
+  setOption?: (what: string, value: string) => Promise<void>;
+} = {}) {
   const dir = await repo();
   const acp = { id: "acp-1", fails: undefined as string | undefined };
   const sup = supervisor([], [], acp);
@@ -126,7 +192,18 @@ async function used({ settable = false, setOption = async () => {} }: { settable
   r.model.nextImage();
   r.model.nextImage();
   sup.event({ kind: "usage", used: 500_000, size: 1_000_000 });
-  return { dir, acp, sup, r, session, seen, talk, breaks: () => { fails = true; } };
+  return {
+    dir,
+    acp,
+    sup,
+    r,
+    session,
+    seen,
+    talk,
+    breaks: () => {
+      fails = true;
+    },
+  };
 }
 const kept = (r: Runtime) => r.model.state.items.some((i) => i.kind === "you" && i.text === "hello");
 const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
@@ -135,9 +212,24 @@ const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "
 const FRESH: { name: string; run: (r: Runtime) => unknown; chat: "emptied" | "stays"; notice?: string }[] = [
   { name: "/new", run: (r) => r.newCommand(), chat: "emptied" },
   { name: "/clear", run: (r) => r.newCommand("clear"), chat: "emptied" },
-  { name: "a /model pick", run: (r) => r.pickModel({ agent: "claude", model: "sonnet" }), chat: "emptied", notice: "The orchestrator now runs sonnet. It started a fresh conversation to switch." },
-  { name: "/mcp add", run: (r) => r.mcpCommand("add docs http://docs"), chat: "stays", notice: "Added the MCP server docs. The orchestrator starts a fresh conversation to get it." },
-  { name: "/mcp agent", run: (r) => r.mcpCommand("agent on"), chat: "stays", notice: "The agent's own MCP servers are on. The orchestrator starts a fresh conversation to get them." },
+  {
+    name: "a /model pick",
+    run: (r) => r.pickModel({ agent: "claude", model: "sonnet" }),
+    chat: "emptied",
+    notice: "The orchestrator now runs sonnet. It started a fresh conversation to switch.",
+  },
+  {
+    name: "/mcp add",
+    run: (r) => r.mcpCommand("add docs http://docs"),
+    chat: "stays",
+    notice: "Added the MCP server docs. The orchestrator starts a fresh conversation to get it.",
+  },
+  {
+    name: "/mcp agent",
+    run: (r) => r.mcpCommand("agent on"),
+    chat: "stays",
+    notice: "The agent's own MCP servers are on. The orchestrator starts a fresh conversation to get them.",
+  },
 ];
 for (const { name, run, chat, notice } of FRESH) {
   test(`${name} starts a fresh session, and the chat ${chat === "stays" ? "stays" : "is saved, then emptied"}`, async () => {
@@ -169,13 +261,21 @@ test("every way to a new session clears the context count and forgets the saved 
   for (const { name, run } of [...FRESH, past]) {
     const t = await used();
     if (name === past.name) {
-      await Bun.write(join(t.dir, ".orbit/state/orchestrator-chats/acp-0.json"), JSON.stringify({ acp: "acp-0", agent: "claude", at: 1, first: "older", items: [] }));
+      await Bun.write(
+        join(t.dir, ".orbit/state/orchestrator-chats/acp-0.json"),
+        JSON.stringify({ acp: "acp-0", agent: "claude", at: 1, first: "older", items: [] }),
+      );
     }
     expect([name, existsSync(t.session)]).toEqual([name, true]);
     t.breaks();
     await run(t.r);
     await t.r.ready;
-    expect([name, existsSync(t.session), t.r.model.state.tokens, t.r.model.state.context]).toEqual([name, false, 0, undefined]);
+    expect([name, existsSync(t.session), t.r.model.state.tokens, t.r.model.state.context]).toEqual([
+      name,
+      false,
+      0,
+      undefined,
+    ]);
     expect(notices(t.r)).toContain("Couldn't start the orchestrator: Error: no agent");
   }
 });
@@ -193,9 +293,16 @@ test("a /model pick set on the live session keeps the session, the chat, the ima
 });
 
 /** The chat's messages, replies and plan questions, in order. */
-const talked = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "you" || i.kind === "orchestrator" || i.kind === "question" ? [i.text] : []));
-const resumable = (r: Runtime) => { r.resumeCommand(); return r.model.state.resumePicker!.chats.map((c) => c.first); };
-const pastChat = (dir: string, acp: string) => JSON.parse(readFileSync(join(dir, `.orbit/state/orchestrator-chats/${acp}.json`), "utf8"));
+const talked = (r: Runtime) =>
+  r.model.state.items.flatMap((i) =>
+    i.kind === "you" || i.kind === "orchestrator" || i.kind === "question" ? [i.text] : [],
+  );
+const resumable = (r: Runtime) => {
+  r.resumeCommand();
+  return r.model.state.resumePicker!.chats.map((c) => c.first);
+};
+const pastChat = (dir: string, acp: string) =>
+  JSON.parse(readFileSync(join(dir, `.orbit/state/orchestrator-chats/${acp}.json`), "utf8"));
 /** A /model pick whose setOption is still pending. */
 async function picking() {
   const set = Promise.withResolvers<void>();
@@ -281,7 +388,13 @@ test("while a /model pick is being set, every other change is refused and the fi
   for (const works of [true, false]) {
     const set = Promise.withResolvers<void>();
     const asked: string[] = [];
-    const { dir, sup, r, acp } = await used({ settable: true, setOption: (_, value) => { asked.push(value); return set.promise; } });
+    const { dir, sup, r, acp } = await used({
+      settable: true,
+      setOption: (_, value) => {
+        asked.push(value);
+        return set.promise;
+      },
+    });
     acp.id = "acp-2";
     const picked = r.pickModel({ agent: "claude", model: "sonnet" });
     const busy = (why: string) => `The orchestrator is busy, so ${why}. Try again when it's idle.`;
@@ -302,7 +415,9 @@ test("while a /model pick is being set, every other change is refused and the fi
     await r.ready;
     expect(asked).toEqual(["sonnet"]);
     expect(sup.starts.map((s) => s.model).slice(1)).toEqual(works ? [] : ["sonnet"]);
-    expect(notices(r).at(-1)).toBe(`The orchestrator now runs sonnet.${works ? "" : " It started a fresh conversation to switch."}`);
+    expect(notices(r).at(-1)).toBe(
+      `The orchestrator now runs sonnet.${works ? "" : " It started a fresh conversation to switch."}`,
+    );
     // Once it's settled, a change is taken again.
     acp.id = "acp-3";
     r.newCommand();
@@ -327,7 +442,11 @@ test("a /resume pick brings back the picked chat with its own image count", asyn
 });
 
 test("/new and /clear read the /setup hint again, and a /model pick doesn't", async () => {
-  for (const [run, again] of [[FRESH[0]!.run, true], [FRESH[1]!.run, true], [FRESH[2]!.run, false]] as const) {
+  for (const [run, again] of [
+    [FRESH[0]!.run, true],
+    [FRESH[1]!.run, true],
+    [FRESH[2]!.run, false],
+  ] as const) {
     const { r } = await used();
     r.model.setSetupHint(false);
     await run(r);

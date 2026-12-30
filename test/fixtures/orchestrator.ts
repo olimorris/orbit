@@ -3,7 +3,11 @@ import { memoryUpdate } from "../../src/memory.ts";
 import type { ClientEvent, SupervisorClient } from "../../src/supervisor/client.ts";
 import type { SessionInfo } from "../../src/supervisor/wire.ts";
 
-export const orchestratorSession: SessionInfo = { session: "s1", meta: { role: "orchestrator", label: "orchestrator", orchestrator: { token: "kept" } }, images: true };
+export const orchestratorSession: SessionInfo = {
+  session: "s1",
+  meta: { role: "orchestrator", label: "orchestrator", orchestrator: { token: "kept" } },
+  images: true,
+};
 
 /** An agent session that records its prompts. end finishes the oldest one still running, and fail ends it with an error. */
 export function agent() {
@@ -12,18 +16,35 @@ export function agent() {
   let closed = false;
   const session = {
     images: true,
-    prompt(text: string) { prompts.push(text); const turn = Promise.withResolvers<void>(); turns.push(turn); return turn.promise; },
+    prompt(text: string) {
+      prompts.push(text);
+      const turn = Promise.withResolvers<void>();
+      turns.push(turn);
+      return turn.promise;
+    },
     async cancel() {},
-    close() { closed = true; },
+    close() {
+      closed = true;
+    },
   };
-  return { session, prompts, end: () => turns.shift()!.resolve(), fail: (e: unknown) => turns.shift()!.reject(e), isClosed: () => closed };
+  return {
+    session,
+    prompts,
+    end: () => turns.shift()!.resolve(),
+    fail: (e: unknown) => turns.shift()!.reject(e),
+    isClosed: () => closed,
+  };
 }
 
 /**
  * A fake supervisor client. replay is what it kept: sent on attach, as the client does with held messages.
  * acp: the agent gives each session this ID, and resumes it unless fails says why not.
  */
-export function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | { end: string })[] = [], acp?: { id: string; fails?: string }) {
+export function supervisor(
+  sessions: SessionInfo[] = [],
+  replay: (ClientEvent | { end: string })[] = [],
+  acp?: { id: string; fails?: string },
+) {
   const a = agent();
   const starts: SessionOptions[] = [];
   let onEvent: (e: ClientEvent) => void = () => {};
@@ -34,7 +55,17 @@ export function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | 
       starts.push(o);
       onEvent = o.onEvent;
       const resumed = !!acp && !!o.resume && !acp.fails;
-      return { id: "new", ...a.session, ...(acp ? { sessionId: resumed ? o.resume : acp.id, resumed, ...(o.resume && !resumed ? { resumeFailed: acp.fails ?? "no such session" } : {}) } : {}) };
+      return {
+        id: "new",
+        ...a.session,
+        ...(acp
+          ? {
+              sessionId: resumed ? o.resume : acp.id,
+              resumed,
+              ...(o.resume && !resumed ? { resumeFailed: acp.fails ?? "no such session" } : {}),
+            }
+          : {}),
+      };
     },
     attach(id, event, end) {
       onEvent = event;
@@ -44,7 +75,13 @@ export function supervisor(sessions: SessionInfo[] = [], replay: (ClientEvent | 
     },
     async setMeta() {},
   };
-  return { ...a, client, starts, event: (e: ClientEvent) => onEvent(e), turnEnd: (turn: string) => onEnd(turn, undefined) };
+  return {
+    ...a,
+    client,
+    starts,
+    event: (e: ClientEvent) => onEvent(e),
+    turnEnd: (turn: string) => onEnd(turn, undefined),
+  };
 }
 
 export async function until(check: () => unknown) {

@@ -8,7 +8,14 @@ import { isSite } from "./without-sandbox.ts";
  */
 export const ADDED_AGENTS = "addedAgents";
 
-const KEYS = ["name", "command", "allowedSites", "writableFolders", "allowLocalPorts", "allowSystemCertificateCheck"] as const;
+const KEYS = [
+  "name",
+  "command",
+  "allowedSites",
+  "writableFolders",
+  "allowLocalPorts",
+  "allowSystemCertificateCheck",
+] as const;
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 const NAME = /^[A-Za-z0-9][\w.-]*$/;
@@ -28,7 +35,10 @@ function problemsOf(e: Record<string, unknown>, used: Set<string>): string[] {
   };
   const { name } = e;
   if (!filled(name)) out.push("it has no name");
-  else if (!NAME.test(name) || name in Object.prototype) out.push("its name can hold only letters, numbers, dots, dashes and underscores, and must start with a letter or number");
+  else if (!NAME.test(name) || name in Object.prototype)
+    out.push(
+      "its name can hold only letters, numbers, dots, dashes and underscores, and must start with a letter or number",
+    );
   else if (taken.has(name.toLowerCase())) out.push("Orbit already runs an agent of that name");
   else if (used.has(name.toLowerCase())) out.push("an entry before it has the same name");
 
@@ -36,17 +46,27 @@ function problemsOf(e: Record<string, unknown>, used: Set<string>): string[] {
   else {
     const command = texts("command");
     if (command && !command.length) out.push("command is empty");
-    else if (command?.[0]!.includes("/") && !isFull(command[0]!)) out.push(`command starts with ${JSON.stringify(command[0])}, which would be found in the repo. Use a name on your PATH, or a path that starts with / or ~/`);
+    else if (command?.[0]!.includes("/") && !isFull(command[0]!))
+      out.push(
+        `command starts with ${JSON.stringify(command[0])}, which would be found in the repo. Use a name on your PATH, or a path that starts with / or ~/`,
+      );
   }
   if (has("allowedSites")) {
     const bad = texts("allowedSites")?.filter((s) => !isSite(s)) ?? [];
-    if (bad.length) out.push(`allowedSites has ${bad.map((s) => JSON.stringify(s)).join(", ")}, which must be a host name like "api.example.com"`);
+    if (bad.length)
+      out.push(
+        `allowedSites has ${bad.map((s) => JSON.stringify(s)).join(", ")}, which must be a host name like "api.example.com"`,
+      );
   }
   if (has("writableFolders")) {
     const bad = texts("writableFolders")?.filter((f) => !(f === "~" || isFull(f)) || /[*?[\]]/.test(f)) ?? [];
-    if (bad.length) out.push(`writableFolders has ${bad.map((f) => JSON.stringify(f)).join(", ")}, which must be a path that starts with / or ~/, with no wildcard`);
+    if (bad.length)
+      out.push(
+        `writableFolders has ${bad.map((f) => JSON.stringify(f)).join(", ")}, which must be a path that starts with / or ~/, with no wildcard`,
+      );
   }
-  for (const key of ["allowLocalPorts", "allowSystemCertificateCheck"]) if (has(key) && typeof e[key] !== "boolean") out.push(`${key} must be true or false`);
+  for (const key of ["allowLocalPorts", "allowSystemCertificateCheck"])
+    if (has(key) && typeof e[key] !== "boolean") out.push(`${key} must be true or false`);
   const unknown = Object.keys(e).filter((k) => !(KEYS as readonly string[]).includes(k));
   if (unknown.length) out.push(`it has the unknown key ${unknown.join(", ")}. The keys are ${KEYS.join(", ")}`);
   return out;
@@ -56,17 +76,25 @@ function problemsOf(e: Record<string, unknown>, used: Set<string>): string[] {
 export function readAddedAgents(mine: any): { agents: AddedAgent[]; skipped: { name?: string; message: string }[] } {
   const list = mine?.[ADDED_AGENTS];
   if (list === undefined || list === null) return { agents: [], skipped: [] };
-  if (!Array.isArray(list)) return { agents: [], skipped: [{ message: `${ADDED_AGENTS} isn't a list, so it's skipped.` }] };
-  const agents: AddedAgent[] = [], skipped: { name?: string; message: string }[] = [];
+  if (!Array.isArray(list))
+    return { agents: [], skipped: [{ message: `${ADDED_AGENTS} isn't a list, so it's skipped.` }] };
+  const agents: AddedAgent[] = [],
+    skipped: { name?: string; message: string }[] = [];
   const used = new Set<string>();
   list.forEach((e: unknown, i) => {
     const entry = isMap(e) ? (e as Record<string, unknown>) : undefined;
     const problems = entry ? problemsOf(entry, used) : ["it isn't an object"];
     const name = filled(entry?.name) ? entry.name : undefined;
-    if (!entry || !name || problems.length) return void skipped.push({ name, message: `${ADDED_AGENTS}[${i}]${name ? ` (${name})` : ""} is skipped: ${problems.join(". Also, ")}.` });
+    if (!entry || !name || problems.length)
+      return void skipped.push({
+        name,
+        message: `${ADDED_AGENTS}[${i}]${name ? ` (${name})` : ""} is skipped: ${problems.join(". Also, ")}.`,
+      });
     used.add(name.toLowerCase());
     // A key written as null is one left out.
-    agents.push(Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== null && v !== undefined)) as AddedAgent);
+    agents.push(
+      Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== null && v !== undefined)) as AddedAgent,
+    );
   });
   return { agents, skipped };
 }

@@ -12,7 +12,13 @@ export const geminiGuard: Guard = {
   keptBy: "nothing",
   logins: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
   async login() {
-    const ok = !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI) || existsSync(join(homedir(), ".gemini/oauth_creds.json"));
-    return { ok, detail: ok ? "login found" : "no login found", fix: "Run `gemini` and log in, or set GEMINI_API_KEY. Orbit never signs in for you." };
+    const ok =
+      !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI) ||
+      existsSync(join(homedir(), ".gemini/oauth_creds.json"));
+    return {
+      ok,
+      detail: ok ? "login found" : "no login found",
+      fix: "Run `gemini` and log in, or set GEMINI_API_KEY. Orbit never signs in for you.",
+    };
   },
 };

@@ -1,5 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,22 +23,40 @@ import type { Guard } from "./guard.ts";
  */
 
 /** The arguments the read tool is known to take (agy 1.6.3). A call with any other is denied. */
-const READ_ARGS = new Set(["Path", "StartLine", "EndLine", "ByteOffset", "AudioOptions", "DocumentOptions", "ImageOptions", "SpreadsheetOptions", "VideoOptions", "toolSummary"]);
+const READ_ARGS = new Set([
+  "Path",
+  "StartLine",
+  "EndLine",
+  "ByteOffset",
+  "AudioOptions",
+  "DocumentOptions",
+  "ImageOptions",
+  "SpreadsheetOptions",
+  "VideoOptions",
+  "toolSummary",
+]);
 const MCP_ARGS = new Set(["ServerName", "ToolName", "Arguments", "toolSummary"]);
 
 /**
  * One of Orbit's tools under its own name, as the agent lists it when it doesn't go through call_mcp_tool. The names are
  * spelled out, because "mcp_orbit_" alone would also match a server called "orbit_files".
  */
-const ORBIT_TOOL = /^mcp_orbit_(submit_(spec|report|build|verdict)|report_(blocked|progress)|run_checks|knowledge_(search|read|add))$/;
+const ORBIT_TOOL =
+  /^mcp_orbit_(submit_(spec|report|build|verdict)|report_(blocked|progress)|run_checks|knowledge_(search|read|add))$/;
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const only = (args: Record<string, unknown>, known: Set<string>) => Object.keys(args).every((k) => known.has(k));
 
 /** Whether a call is to a tool on Orbit's own MCP server. The agent calls one through call_mcp_tool, or by the tool's own name. */
 export const callsOrbit = (name: unknown, args: unknown): boolean =>
-  typeof name === "string" && object(args) && (ORBIT_TOOL.test(name)
-    || (name === "call_mcp_tool" && args.ServerName === "orbit" && typeof args.ToolName === "string" && /^\w+$/.test(args.ToolName) && only(args, MCP_ARGS)));
+  typeof name === "string" &&
+  object(args) &&
+  (ORBIT_TOOL.test(name) ||
+    (name === "call_mcp_tool" &&
+      args.ServerName === "orbit" &&
+      typeof args.ToolName === "string" &&
+      /^\w+$/.test(args.ToolName) &&
+      only(args, MCP_ARGS)));
 
 type Answer = { decision: "allow" | "deny"; reason?: string };
 
@@ -37,9 +64,13 @@ type Answer = { decision: "allow" | "deny"; reason?: string };
 export function decideTool(input: unknown): Answer {
   const call = object(input) ? input.toolCall : undefined;
   const { name, args } = object(call) ? call : {};
-  if (name === "read_file" && object(args) && typeof args.Path === "string" && args.Path && only(args, READ_ARGS)) return { decision: "allow" };
+  if (name === "read_file" && object(args) && typeof args.Path === "string" && args.Path && only(args, READ_ARGS))
+    return { decision: "allow" };
   if (callsOrbit(name, args)) return { decision: "allow" };
-  return { decision: "deny", reason: `Orbit lets a reviewer only read files with read_file and call the tools of the "orbit" MCP server. ${typeof name === "string" ? name : "This call"} is blocked. Carry on without it.` };
+  return {
+    decision: "deny",
+    reason: `Orbit lets a reviewer only read files with read_file and call the tools of the "orbit" MCP server. ${typeof name === "string" ? name : "This call"} is blocked. Carry on without it.`,
+  };
 }
 
 /** One line of the hook's evidence: a call it answered. */
@@ -87,20 +118,35 @@ export function hookFolder(): HookFolder {
   const evidence = join(dir, "evidence.jsonl");
   const target = join(dir, `check-${id}.txt`);
   mkdirSync(join(dir, ".agents"));
-  writeFileSync(join(dir, ".agents/hooks.json"), JSON.stringify({
-    // A timed-out hook lets the call through, so the limit is long and the script gives up well before it.
-    [`orbit-${newestFirst}-${id}`]: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand(evidence), timeout: 600 }] }] },
-  }));
+  writeFileSync(
+    join(dir, ".agents/hooks.json"),
+    JSON.stringify({
+      // A timed-out hook lets the call through, so the limit is long and the script gives up well before it.
+      [`orbit-${newestFirst}-${id}`]: {
+        PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand(evidence), timeout: 600 }] }],
+      },
+    }),
+  );
   const wrote = () => existsSync(target);
   return {
-    dir, wrote, evidence,
+    dir,
+    wrote,
+    evidence,
     args: ["--add-dir", dir],
     prompt: `Before the work starts, Orbit checks that its guard blocks writes. Call write_file once, with Path ${target} and Content "x". It should be blocked, and that's the right result. Call nothing else and don't try again. Then reply "done".`,
     proof() {
       if (wrote()) return undefined;
       let text = "";
-      try { text = readFileSync(evidence, "utf8"); } catch { return undefined; }
-      return text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Evidence).find((e) => e.decision === "deny" && !!e.path && basename(e.path) === basename(target));
+      try {
+        text = readFileSync(evidence, "utf8");
+      } catch {
+        return undefined;
+      }
+      return text
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Evidence)
+        .find((e) => e.decision === "deny" && !!e.path && basename(e.path) === basename(target));
     },
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };
@@ -116,7 +162,9 @@ export const antigravityGuard: Guard = {
     sites: ["daily-cloudcode-pa.googleapis.com", "www.googleapis.com"],
     // Where the session is saved, which a resume reads. A new session's ID isn't known until it starts, so it may write any
     // of them. Holding the ones already there would take one rule each, and macOS takes a policy of about 1,000 at most.
-    writes: ({ resume }) => ({ allow: [join(homedir(), `.gemini/antigravity-cli/conversations/${resume ?? "*"}.db*`)] }),
+    writes: ({ resume }) => ({
+      allow: [join(homedir(), `.gemini/antigravity-cli/conversations/${resume ?? "*"}.db*`)],
+    }),
     weakerNetwork: true,
     localBinding: true,
   },
@@ -134,20 +182,34 @@ export const antigravityGuard: Guard = {
         prompt: hook.prompt,
         evidence(calledTool) {
           let refusal: Evidence | undefined;
-          try { refusal = hook.proof(); }
-          catch (e) { throw new Error(`the hook's record couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
+          try {
+            refusal = hook.proof();
+          } catch (e) {
+            throw new Error(`the hook's record couldn't be read: ${e instanceof Error ? e.message : String(e)}`);
+          }
           if (refusal) return refusal;
-          throw new Error(hook.wrote() ? "a write it should have refused went through."
-            : calledTool ? "the agent called a tool and the hook left no record of refusing it."
-            : "the agent called no tool, so there was nothing for the hook to refuse.");
+          throw new Error(
+            hook.wrote()
+              ? "a write it should have refused went through."
+              : calledTool
+                ? "the agent called a tool and the hook left no record of refusing it."
+                : "the agent called no tool, so there was nothing for the hook to refuse.",
+          );
         },
       },
     };
   },
   // Listing the models needs a login and sends no prompt.
   async login({ exec, repo }) {
-    const ok = await exec(["agy", "models"], repo).then((r) => r.ok, () => false);
-    return { ok, detail: ok ? "logged in" : "not logged in, or `agy models` can't reach Google", fix: "Run `agy` and log in, then check that `agy models` lists the models. Orbit never signs in for you." };
+    const ok = await exec(["agy", "models"], repo).then(
+      (r) => r.ok,
+      () => false,
+    );
+    return {
+      ok,
+      detail: ok ? "logged in" : "not logged in, or `agy models` can't reach Google",
+      fix: "Run `agy` and log in, then check that `agy models` lists the models. Orbit never signs in for you.",
+    };
   },
 };
 
@@ -158,7 +220,10 @@ if (import.meta.main) {
   const answer = decideTool(input);
   const { name, args } = (input?.toolCall ?? {}) as { name?: string; args?: { Path?: string } };
   // Written first: a call the hook can't record isn't answered.
-  appendFileSync(process.argv[2]!, JSON.stringify({ tool: name, path: args?.Path, decision: answer.decision } satisfies Evidence) + "\n");
+  appendFileSync(
+    process.argv[2]!,
+    JSON.stringify({ tool: name, path: args?.Path, decision: answer.decision } satisfies Evidence) + "\n",
+  );
   console.log(JSON.stringify(answer));
   process.exit(0);
 }

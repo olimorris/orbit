@@ -15,7 +15,15 @@ test("a task carried on after a reload is queued again, with no notice", async (
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   await h.store.save({ id: "T1", title: "first", stage: "build", status: "blocked", owned: [] });
-  await h.store.save({ id: "T2", title: "next", stage: "build", status: "working", parked: true, owned: [], after: ["T1"] });
+  await h.store.save({
+    id: "T2",
+    title: "next",
+    stage: "build",
+    status: "working",
+    parked: true,
+    owned: [],
+    after: ["T1"],
+  });
   await h.engine.resume();
   expect(await h.store.load("T2")).toMatchObject({ stage: "build", status: "queued" });
   expect(h.notices.filter((n) => n.includes("T2"))).toEqual([]);
@@ -32,7 +40,9 @@ test("resume carries an interrupted build on, and brings back waiting cards", as
   await h.store.save({ id: "T4", title: "d", stage: "merge", status: "done", owned: [] });
   await h.engine.resume();
   expect(thread).toContain("T1: Orbit closed while this was at build. It carried on from there.");
-  expect(h.updates).toContain("Picked up from the last run: T1 carried on at build; T2 is blocked at build; T3 is needs-you at spec.");
+  expect(h.updates).toContain(
+    "Picked up from the last run: T1 carried on at build; T2 is blocked at build; T3 is needs-you at spec.",
+  );
   expect(h.cards.map((c) => c.taskId).sort()).toEqual(["T2", "T3"]);
   expect(h.cards.find((c) => c.taskId === "T3")?.id).toMatch(/^T3-spec-/);
   expect(h.updates.every((u) => !u.startsWith("[wake]"))).toBe(true);
@@ -45,7 +55,16 @@ test("resume runs an interrupted merge again", async () => {
   const thread: string[] = [];
   const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, offline, thread);
   const wt = await git.addWorktree(repo, "T1", "a", []);
-  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], worktree: wt.path, branch: wt.branch, base: wt.base });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "merge",
+    status: "working",
+    owned: ["src"],
+    worktree: wt.path,
+    branch: wt.branch,
+    base: wt.base,
+  });
   await h.engine.resume();
   await h.reach("T1", "done");
   expect(thread).toContain("T1: Orbit closed while this was at merge. It carried on from there.");
@@ -58,8 +77,27 @@ test("resume finishes a task at merge whose PR is already merged, and starts the
   const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }) };
   const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, forge);
   const wt = await git.addWorktree(repo, "T1", "a", []);
-  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], worktree: wt.path, branch: wt.branch, base: wt.base, pr, prBase: "main" });
-  await h.store.save({ id: "T2", title: "next", stage: "build", status: "working", parked: true, owned: [], after: ["T1"] });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "merge",
+    status: "working",
+    owned: ["src"],
+    worktree: wt.path,
+    branch: wt.branch,
+    base: wt.base,
+    pr,
+    prBase: "main",
+  });
+  await h.store.save({
+    id: "T2",
+    title: "next",
+    stage: "build",
+    status: "working",
+    parked: true,
+    owned: [],
+    after: ["T1"],
+  });
   await h.engine.resume();
   await h.reach("T1", "done");
   expect(await h.store.load("T1")).toMatchObject({ status: "done", note: "The PR was merged outside Orbit." });
@@ -73,10 +111,18 @@ test("a task shown after its PR's checks changed carries the newest ones", async
   await h.store.save(task);
   const shown: Task["prChecks"][] = [];
   const show = h.engine["on"].task;
-  h.engine["on"].task = (t) => { shown.push(t.prChecks); show(t); };
+  h.engine["on"].task = (t) => {
+    shown.push(t.prChecks);
+    show(t);
+  };
   // The checks are read between the save and the task being shown.
   const event = h.store.event.bind(h.store);
-  h.store.event = async (id, e) => { h.store.patchPrChecks(id, (c) => { c.counts = { passed: 1, failed: 0, total: 1 }; }); await event(id, e); };
+  h.store.event = async (id, e) => {
+    h.store.patchPrChecks(id, (c) => {
+      c.counts = { passed: 1, failed: 0, total: 1 };
+    });
+    await event(id, e);
+  };
   await h.engine.moves.change(task, { note: "x" });
   expect(shown).toEqual([{ passed: 1, failed: 0, total: 1 }]);
 });
@@ -85,7 +131,14 @@ test("resume checks the waiting PRs' states at once, and closes the card of a ta
   const repo = await tempRepo();
   const pr = "https://example.test/pr/1";
   let asked = 0;
-  const forge: Forge = { ...offline, view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }), states: async (_c, prs) => { asked++; return new Map(prs.map((p) => [p, { state: "MERGED" }])); } };
+  const forge: Forge = {
+    ...offline,
+    view: async () => ({ state: "MERGED", sha: "abc", base: "main", checks: [] }),
+    states: async (_c, prs) => {
+      asked++;
+      return new Map(prs.map((p) => [p, { state: "MERGED" }]));
+    },
+  };
   const h = harness(repo, fakeAgents({ write: [] }), 3, undefined, {}, forge);
   await h.store.save({ id: "T1", title: "a", stage: "merge", status: "needs-you", owned: ["src"], pr, prBase: "main" });
   // Not before resume(), which restores the card from what it reads.
@@ -102,17 +155,34 @@ test("resume checks the waiting PRs' states at once, and closes the card of a ta
 test("after a restart a PR held for an open fix task keeps waiting, with no block and no card", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2", note: "Waiting for T2, which fixes the broken main" });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "merge",
+    status: "working",
+    owned: ["src"],
+    pr: "https://example.test/pr/1",
+    heldBy: "T2",
+    note: "Waiting for T2, which fixes the broken main",
+  });
   await h.store.save({ id: "T2", title: "fix", stage: "build", status: "queued", owned: [], mainFix: true });
   await h.engine.resume();
   expect(h.cards).toEqual([]);
-  expect((await h.store.load("T1"))).toMatchObject({ status: "working", heldBy: "T2" });
+  expect(await h.store.load("T1")).toMatchObject({ status: "working", heldBy: "T2" });
 });
 
 test("after a restart a hold on a fix task that finished meanwhile is released", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
-  await h.store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: ["src"], pr: "https://example.test/pr/1", heldBy: "T2" });
+  await h.store.save({
+    id: "T1",
+    title: "a",
+    stage: "merge",
+    status: "working",
+    owned: ["src"],
+    pr: "https://example.test/pr/1",
+    heldBy: "T2",
+  });
   await h.store.save({ id: "T2", title: "fix", stage: "merge", status: "done", owned: [], mainFix: true });
   await h.engine.resume();
   // T1 is only in the map once the release has saved it.
@@ -124,30 +194,57 @@ test("after a restart a hold on a fix task that finished meanwhile is released",
 async function mergedWith(h: ReturnType<typeof harness>, extra: object) {
   const task: Task = { id: "T9", title: "b", stage: "merge", status: "done", owned: [] };
   await h.store.save({ ...task });
-  const spy = spyOn(sync, "syncBase").mockImplementation(async () => ({ moved: false, ...extra }) as Awaited<ReturnType<typeof sync.syncBase>>);
+  const spy = spyOn(sync, "syncBase").mockImplementation(
+    async () => ({ moved: false, ...extra }) as Awaited<ReturnType<typeof sync.syncBase>>,
+  );
   try {
-    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(task, "main", "abc");
-  } finally { spy.mockRestore(); }
+    await (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(
+      task,
+      "main",
+      "abc",
+    );
+  } finally {
+    spy.mockRestore();
+  }
 }
 const heldFiles = { kept: { ref: "stash@{0}", sha: "abc123", message: "orbit: set aside", files: ["a b.ts", "c.ts"] } };
 
 test.each([
   ["held files", heldFiles, true, []],
-  ["a roadmap with markers", { marked: ["docs/ROADMAP.md"] }, false, ["`docs/ROADMAP.md` has conflict markers with both versions. Resolve them."]],
-  ["both", { ...heldFiles, marked: ["docs/ROADMAP.md"] }, true, ["`docs/ROADMAP.md` has conflict markers with both versions. Resolve them."]],
-])("after a merge, %s: held files wait on the task, and only markers are a chat notice", async (_, extra, warned, notices) => {
-  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
-  await mergedWith(h, extra);
-  expect(h.notices).toEqual(notices.map((n) => expect.stringContaining(n)));
-  for (const n of h.notices) for (const part of ["a b.ts", "stash", "git "]) expect(n).not.toContain(part);
-  expect(h.cards).toHaveLength(warned ? 1 : 0);
-  if (!warned) return;
-  const card = h.cards[0]!;
-  expect(card).toMatchObject({ taskId: "T9", from: "Orbit", actions: ["dismiss"] });
-  expect(card.waits).toBeUndefined();
-  expect(card.summary).toStartWith("`a b.ts`, `c.ts` conflicted");
-  for (const part of ['"orbit: set aside"', "git diff abc123^1 abc123 -- 'a b.ts' c.ts | git apply --3way", "git stash list", "git stash drop 'stash@{n}'"]) expect(card.summary).toContain(part);
-});
+  [
+    "a roadmap with markers",
+    { marked: ["docs/ROADMAP.md"] },
+    false,
+    ["`docs/ROADMAP.md` has conflict markers with both versions. Resolve them."],
+  ],
+  [
+    "both",
+    { ...heldFiles, marked: ["docs/ROADMAP.md"] },
+    true,
+    ["`docs/ROADMAP.md` has conflict markers with both versions. Resolve them."],
+  ],
+])(
+  "after a merge, %s: held files wait on the task, and only markers are a chat notice",
+  async (_, extra, warned, notices) => {
+    const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+    await mergedWith(h, extra);
+    expect(h.notices).toEqual(notices.map((n) => expect.stringContaining(n)));
+    for (const n of h.notices) for (const part of ["a b.ts", "stash", "git "]) expect(n).not.toContain(part);
+    expect(h.cards).toHaveLength(warned ? 1 : 0);
+    if (!warned) return;
+    const card = h.cards[0]!;
+    expect(card).toMatchObject({ taskId: "T9", from: "Orbit", actions: ["dismiss"] });
+    expect(card.waits).toBeUndefined();
+    expect(card.summary).toStartWith("`a b.ts`, `c.ts` conflicted");
+    for (const part of [
+      '"orbit: set aside"',
+      "git diff abc123^1 abc123 -- 'a b.ts' c.ts | git apply --3way",
+      "git stash list",
+      "git stash drop 'stash@{n}'",
+    ])
+      expect(card.summary).toContain(part);
+  },
+);
 
 test("a held-files warning comes back after a restart and after a question, until you dismiss it", async () => {
   const repo = await tempRepo();
@@ -198,7 +295,9 @@ test("a card posted again after a restart is marked restored, so an ask in the t
     model.loadThreads(await again.store.threads());
     model.message(posted);
     const events = model.state.threads.T1!;
-    expect(movedAt(events, model.state.messages.at(-1))).toBe(wrote ? events.findIndex((e) => e.kind === "message" && e.message.id === card.id) : undefined);
+    expect(movedAt(events, model.state.messages.at(-1))).toBe(
+      wrote ? events.findIndex((e) => e.kind === "message" && e.message.id === card.id) : undefined,
+    );
     const kinds = threadItems(events, model.state.messages, [], undefined, false, false).map((i) => i.kind);
     expect(kinds.filter((k) => k === "ask" || k === "message")).toEqual([wrote ? "ask" : "message"]);
     if (wrote) expect(kinds.indexOf("ask")).toBeLessThan(kinds.indexOf("you"));

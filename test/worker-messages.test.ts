@@ -15,18 +15,34 @@ import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
-const until = async (f: () => boolean, ms = 25_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+const until = async (f: () => boolean, ms = 25_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
 
 const offline: Forge = {
-  open: async () => { throw new Error("offline"); },
-  view: async () => { throw new Error("offline"); },
-  required: async () => { throw new Error("offline"); },
-  merge: async () => { throw new Error("offline"); },
-  close: async () => { throw new Error("offline"); },
+  open: async () => {
+    throw new Error("offline");
+  },
+  view: async () => {
+    throw new Error("offline");
+  },
+  required: async () => {
+    throw new Error("offline");
+  },
+  merge: async () => {
+    throw new Error("offline");
+  },
+  close: async () => {
+    throw new Error("offline");
+  },
 };
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 async function tempRepo() {
   const dir = tempDir("orbit-wm-");
@@ -42,9 +58,15 @@ function fake(script: Script, seen: Seen): StartAgent {
   let n = 0;
   return async (o) => ({
     async prompt(text: string) {
-      if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") });
-      else if (o.instructions?.includes("You are a reviewer")) { seen.push({ role: "reviewer", text }); await callTool(o, "submit_verdict", verdictArgs()); }
-      else { seen.push({ role: "worker", text }); await script(text, o, ++n); }
+      if (o.instructions?.includes("You are a spec agent"))
+        await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") });
+      else if (o.instructions?.includes("You are a reviewer")) {
+        seen.push({ role: "reviewer", text });
+        await callTool(o, "submit_verdict", verdictArgs());
+      } else {
+        seen.push({ role: "worker", text });
+        await script(text, o, ++n);
+      }
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
     async cancel() {},
@@ -62,12 +84,35 @@ function harness(repo: string, agents: StartAgent) {
   const shown: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }), store, agents,
-    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, answered: (id, t) => answered.push(`${id} ${t}`), said: (id, text) => { shown.push(text); void store.thread(id, { kind: "say", at: Date.now(), from: "worker", text }); }, update: (text, wake, task) => updates.push({ text, wake, task }) },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, offline);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }),
+    store,
+    agents,
+    {
+      task: (t) => tasks.set(t.id, t),
+      card: () => {},
+      feed: () => {},
+      notice: () => {},
+      answered: (id, t) => answered.push(`${id} ${t}`),
+      said: (id, text) => {
+        shown.push(text);
+        void store.thread(id, { kind: "say", at: Date.now(), from: "worker", text });
+      },
+      update: (text, wake, task) => updates.push({ text, wake, task }),
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3 },
+    offline,
+  );
   servers.push(serveMcp(engine, store));
   const reach = (id: string, status: TaskStatus) => engine.moves.next(id, (t) => t.status === status);
-  const said = async (id: string) => ((await store.read(id, "thread.jsonl")) ?? "").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === "say");
+  const said = async (id: string) =>
+    ((await store.read(id, "thread.jsonl")) ?? "")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      .filter((e) => e.kind === "say");
   return { engine, store, tasks, updates, answered, shown, reach, said };
 }
 
@@ -75,10 +120,16 @@ function harness(repo: string, agents: StartAgent) {
 async function stopped(script: Script) {
   const repo = await tempRepo();
   const seen: Seen = [];
-  const h = harness(repo, fake(async (text, o, n) => {
-    if (n === 1) { await callTool(o, "report_blocked", { reason: "I need a decision" }); return; }
-    await script(text, o, n);
-  }, seen));
+  const h = harness(
+    repo,
+    fake(async (text, o, n) => {
+      if (n === 1) {
+        await callTool(o, "report_blocked", { reason: "I need a decision" });
+        return;
+      }
+      await script(text, o, n);
+    }, seen),
+  );
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await h.reach(t.id, "blocked");
   return { ...h, seen, repo, id: t.id };
@@ -90,12 +141,20 @@ test("a message mid-turn is sent after the turn, and the hand-in that turn made 
   const seen: Seen = [];
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
-  const h = harness(await tempRepo(), fake(async (text, o, n) => {
-    if (n === 1) { await gate; await edit(o); await hand(o, "First."); return; }
-    o.onEvent({ kind: "text", text: "Tabs it is." });
-    await edit(o);
-    await hand(o, "Second.");
-  }, seen));
+  const h = harness(
+    await tempRepo(),
+    fake(async (text, o, n) => {
+      if (n === 1) {
+        await gate;
+        await edit(o);
+        await hand(o, "First.");
+        return;
+      }
+      o.onEvent({ kind: "text", text: "Tabs it is." });
+      await edit(o);
+      await hand(o, "Second.");
+    }, seen),
+  );
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => workers(seen).length === 1);
   expect(await h.engine.messageWorker(t.id, "Use tabs\nplease")).toBe(true);
@@ -123,7 +182,9 @@ test("a message mid-turn is sent after the turn, and the hand-in that turn made 
 });
 
 test("a message on a task stopped at build runs a turn, and a turn that changes no files leaves the task as it was", async () => {
-  const h = await stopped(async (_text, o) => { o.onEvent({ kind: "text", text: "Because of X." }); });
+  const h = await stopped(async (_text, o) => {
+    o.onEvent({ kind: "text", text: "Because of X." });
+  });
   const before = (await h.store.load(h.id))!;
   expect(before.status).toBe("blocked");
   expect(await h.engine.messageWorker(h.id, "Why did you stop?")).toBe(true);
@@ -144,7 +205,10 @@ test("a message on a task stopped at build runs a turn, and a turn that changes 
 });
 
 test("a message on a stopped task whose turn changes files gets the usual hand-in and flow", async () => {
-  const h = await stopped(async (_text, o) => { await edit(o); await hand(o, "Fixed it."); });
+  const h = await stopped(async (_text, o) => {
+    await edit(o);
+    await hand(o, "Fixed it.");
+  });
   await h.engine.messageWorker(h.id, "Add the file");
   await until(() => workers(h.seen).length === 2);
   await until(() => h.seen.some((s) => s.role === "reviewer"));
@@ -160,7 +224,12 @@ test("a message saved but not sent when Orbit reloads is delivered to a new work
   // Saved, and never sent: Orbit went down in between.
   first.store.addWorkerMessage(first.id, "Use tabs");
   const seen: Seen = [];
-  const h = harness(first.repo, fake(async (_text, o) => { o.onEvent({ kind: "text", text: "Noted." }); }, seen));
+  const h = harness(
+    first.repo,
+    fake(async (_text, o) => {
+      o.onEvent({ kind: "text", text: "Noted." });
+    }, seen),
+  );
   await h.engine.resume();
   await until(() => workers(seen).length === 1);
   const text = workers(seen)[0]!.text;
@@ -174,7 +243,10 @@ test("a message saved but not sent when Orbit reloads is delivered to a new work
 });
 
 test("a task that isn't on a build stage takes no message", async () => {
-  const h = harness(await tempRepo(), fake(async () => {}, []));
+  const h = harness(
+    await tempRepo(),
+    fake(async () => {}, []),
+  );
   await h.store.save({ id: "T1", title: "x", stage: "build", step: "review", status: "working", owned: ["a.txt"] });
   expect(await h.engine.canMessageWorker("T1")).toBe(false);
   expect(await h.engine.messageWorker("T1", "hi")).toBe(false);
@@ -186,18 +258,29 @@ test("a task that isn't on a build stage takes no message", async () => {
 });
 
 test("the held-PR message lists the messages to the worker, and says none when there are none", async () => {
-  const h = harness(await tempRepo(), fake(async () => {}, []));
+  const h = harness(
+    await tempRepo(),
+    fake(async () => {}, []),
+  );
   const task: Task = { id: "T1", title: "x", stage: "merge", status: "needs-you", owned: ["a.txt"] };
   await h.store.save(task);
   expect(await h.engine.moves.heldMessage(task)).toContain("### Messages to the worker\nNone.");
   h.store.addWorkerMessage("T1", "Keep it short");
   expect(await h.engine.moves.heldMessage(task)).toContain("### Messages to the worker\n- Keep it short");
-  expect(heldText({ reasons: [], checks: [], verdicts: [], waivers: [] })).toContain("### Messages to the worker\nNone.");
+  expect(heldText({ reasons: [], checks: [], verdicts: [], waivers: [] })).toContain(
+    "### Messages to the worker\nNone.",
+  );
 });
 
 test("reviewers and a later worker's prompt leave the messages section out when there are none", async () => {
   const seen: Seen = [];
-  const h = harness(await tempRepo(), fake(async (_t, o) => { await edit(o); await hand(o, "Done."); }, seen));
+  const h = harness(
+    await tempRepo(),
+    fake(async (_t, o) => {
+      await edit(o);
+      await hand(o, "Done.");
+    }, seen),
+  );
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => seen.some((s) => s.role === "reviewer"));
   expect(seen.map((s) => s.text).join("\n")).not.toContain("messages to the worker");

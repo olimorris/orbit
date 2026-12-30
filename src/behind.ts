@@ -25,7 +25,11 @@ const git = async (cwd: string, ...args: string[]) => {
 export async function runningCommit(dir = sourceDir()): Promise<string | undefined> {
   const top = await git(dir, "rev-parse", "--show-toplevel");
   if (!top) return undefined;
-  try { if (realpathSync(top) !== realpathSync(dir)) return undefined; } catch { return undefined; }
+  try {
+    if (realpathSync(top) !== realpathSync(dir)) return undefined;
+  } catch {
+    return undefined;
+  }
   return git(dir, "rev-parse", "HEAD");
 }
 
@@ -46,7 +50,9 @@ async function inspect(opts: Check): Promise<Behind> {
       if (!(await fetchBranch(repo, branch))) return;
       const count = await countBehind(repo, ours(branch), branch);
       if (count !== undefined) return { count, branch };
-    } catch { /* unknown */ }
+    } catch {
+      /* unknown */
+    }
   };
   const { running } = opts;
   return {
@@ -65,8 +71,10 @@ const onlyBehind = (r: Behind): Behind => ({
 export const checkBehind = async (opts: Check): Promise<Behind> => onlyBehind(await inspect(opts));
 
 const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
-export const orbitLine = (b: NonNullable<Behind["orbit"]>) => `Running Orbit is ${plural(b.count)} behind origin/${b.branch}. /reload to run the new code.`;
-export const mainLine = (b: NonNullable<Behind["main"]>) => `Local ${b.branch} is ${plural(b.count)} behind origin/${b.branch}. Pull it.`;
+export const orbitLine = (b: NonNullable<Behind["orbit"]>) =>
+  `Running Orbit is ${plural(b.count)} behind origin/${b.branch}. /reload to run the new code.`;
+export const mainLine = (b: NonNullable<Behind["main"]>) =>
+  `Local ${b.branch} is ${plural(b.count)} behind origin/${b.branch}. Pull it.`;
 
 /**
  * Checks now (in the background), then every 5 minutes. `notice` is called once when a check turns from not behind to
@@ -92,7 +100,11 @@ export function watchBehind(opts: { cwd: string; notice: (text: string) => void;
         if (found.count && !told[key]) opts.notice(lines[key](found));
         told[key] = found.count > 0;
       }
-    } catch { /* unknown */ } finally { busy = false; }
+    } catch {
+      /* unknown */
+    } finally {
+      busy = false;
+    }
   };
   const start = async () => {
     // Held so a timer tick can't check before the running commit is known.
@@ -108,6 +120,9 @@ export function watchBehind(opts: { cwd: string; notice: (text: string) => void;
     latest: () => latest,
     /** Resolves when the first check is done. */
     ready,
-    stop() { stopped = true; clearInterval(timer); },
+    stop() {
+      stopped = true;
+      clearInterval(timer);
+    },
   };
 }

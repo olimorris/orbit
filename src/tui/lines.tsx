@@ -1,5 +1,19 @@
 // How the chat and a thread draw messages, code blocks, tool lines and the spinner.
-import { For, Index, Match, Show, Switch, createContext, createEffect, createMemo, createSignal, onCleanup, useContext, type Accessor, type JSX } from "solid-js";
+import {
+  For,
+  Index,
+  Match,
+  Show,
+  Switch,
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  useContext,
+  type Accessor,
+  type JSX,
+} from "solid-js";
 import { SyntaxStyle, TextAttributes, type MouseEvent, type Renderable, type TextRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/solid";
 import { openInBrowser } from "./browser.ts";
@@ -9,7 +23,25 @@ import { keyOf } from "./keys.ts";
 import { noticeShape, type Answer, type ChatItem, type Model, type Task, type ToolSummary } from "./model.ts";
 import { fitIds } from "./panel.tsx";
 import { colour, stageColour } from "./theme.ts";
-import { clip, codeRows, collapsedSummary, diffKind, drawnCode, earlierText, foldSpans, markLinks, mdParts, namedLine, prLinks, prParts, toolLine, toolState, typedBlocks, type Part, type ToolRef } from "./tools.ts";
+import {
+  clip,
+  codeRows,
+  collapsedSummary,
+  diffKind,
+  drawnCode,
+  earlierText,
+  foldSpans,
+  markLinks,
+  mdParts,
+  namedLine,
+  prLinks,
+  prParts,
+  toolLine,
+  toolState,
+  typedBlocks,
+  type Part,
+  type ToolRef,
+} from "./tools.ts";
 
 /** How long ago, short: now, 4m, 2h, 3d. */
 export function ago(at: number, now = Date.now()): string {
@@ -17,8 +49,10 @@ export function ago(at: number, now = Date.now()): string {
   return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
 }
 
-export const answerMark = (k: Answer["kind"]) => (k === "yes" ? icons.done : k === "no" ? icons.dropped : k === "reply" ? "↩" : "·");
-export const answerColour = (k: Answer["kind"]) => (k === "yes" ? stageColour.merge : k === "no" ? colour.blocked : k === "reply" ? stageColour.spec : colour.dim);
+export const answerMark = (k: Answer["kind"]) =>
+  k === "yes" ? icons.done : k === "no" ? icons.dropped : k === "reply" ? "↩" : "·";
+export const answerColour = (k: Answer["kind"]) =>
+  k === "yes" ? stageColour.merge : k === "no" ? colour.blocked : k === "reply" ? stageColour.spec : colour.dim;
 
 /** Runs of one line cut to `width` with `…`, each piece keeping its colour. */
 export function clipRuns<T extends { text: string }>(runs: T[], width: number): T[] {
@@ -68,38 +102,62 @@ export function MarkdownStyles(props: { children: JSX.Element }) {
 function createMarkdownStyle() {
   const renderer = useRenderer();
   const made: SyntaxStyle[] = [];
-  onCleanup(() => { for (const s of made.splice(0)) s.destroy(); });
+  onCleanup(() => {
+    for (const s of made.splice(0)) s.destroy();
+  });
   return createMemo(() => {
     const old = made.splice(0);
-    if (old.length) renderer.requestAnimationFrame(() => { for (const o of old) o.destroy(); });
-    const s = SyntaxStyle.fromStyles({
-    default: { fg: colour.text },
-    "markup.heading": { fg: stageColour.plan, bold: true },
-    // The markdown grammar tags a heading with its level, and the style doesn't fall back to "markup.heading".
-    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => ["markup.heading." + n, { fg: stageColour.plan, bold: true }])),
-    "markup.strong": { fg: colour.text, bold: true },
-    "markup.italic": { fg: colour.text, italic: true },
-    "markup.raw": { fg: stageColour.build },
-    "markup.list": { fg: colour.dim },
-    "markup.quote": { fg: colour.dim, italic: true },
-    "markup.link": { fg: stageColour.spec, underline: true },
-    "markup.link.url": { fg: colour.dim, underline: true },
-    "markup.strikethrough": { fg: colour.dim, strikethrough: true },
-    conceal: { fg: colour.dim },
-  }, renderer.nativeScene); made.push(s); return s; });
+    if (old.length)
+      renderer.requestAnimationFrame(() => {
+        for (const o of old) o.destroy();
+      });
+    const s = SyntaxStyle.fromStyles(
+      {
+        default: { fg: colour.text },
+        "markup.heading": { fg: stageColour.plan, bold: true },
+        // The markdown grammar tags a heading with its level, and the style doesn't fall back to "markup.heading".
+        ...Object.fromEntries(
+          [1, 2, 3, 4, 5, 6].map((n) => ["markup.heading." + n, { fg: stageColour.plan, bold: true }]),
+        ),
+        "markup.strong": { fg: colour.text, bold: true },
+        "markup.italic": { fg: colour.text, italic: true },
+        "markup.raw": { fg: stageColour.build },
+        "markup.list": { fg: colour.dim },
+        "markup.quote": { fg: colour.dim, italic: true },
+        "markup.link": { fg: stageColour.spec, underline: true },
+        "markup.link.url": { fg: colour.dim, underline: true },
+        "markup.strikethrough": { fg: colour.dim, strikethrough: true },
+        conceal: { fg: colour.dim },
+      },
+      renderer.nativeScene,
+    );
+    made.push(s);
+    return s;
+  });
 }
 
-const diffFg = (line: string) => { const k = diffKind(line); return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim; };
+const diffFg = (line: string) => {
+  const k = diffKind(line);
+  return k === "add" ? stageColour.merge : k === "del" ? colour.blocked : colour.dim;
+};
 
 /**
  * A code block's rows: dim, a diff's each in its line's colour, or in the syntax colours `ink` gives a row. It's one text
  * whichever it is, so when syntax colours arrive only the colours change.
  */
-function CodeText(props: { rows: string[]; diff?: boolean; ink?: (row: string, i: number) => Ink[] | undefined; wrap: "word" | "char" }) {
+function CodeText(props: {
+  rows: string[];
+  diff?: boolean;
+  ink?: (row: string, i: number) => Ink[] | undefined;
+  wrap: "word" | "char";
+}) {
   const inks = createMemo((): Ink[] => {
     const { rows, diff, ink } = props;
     if (!diff && !ink) return [{ text: rows.join("\n"), fg: colour.dim }];
-    return rows.flatMap((r, i) => [...(i ? [{ text: "\n" }] : []), ...(ink?.(r, i) ?? [{ text: r, fg: diff ? diffFg(r) : colour.dim }])]);
+    return rows.flatMap((r, i) => [
+      ...(i ? [{ text: "\n" }] : []),
+      ...(ink?.(r, i) ?? [{ text: r, fg: diff ? diffFg(r) : colour.dim }]),
+    ]);
   });
   return (
     <text id="code-text" fg={colour.dim} wrapMode={props.wrap}>
@@ -118,11 +176,26 @@ export const codeBlocks = new WeakSet<Renderable>();
  * what it shows.
  * With `syntax`, one that folds and names a language takes the walkthrough's syntax colours once they're ready.
  */
-export function CodeBlock(props: { lines: string[]; width: number; marginTop?: number; hint?: boolean; lang?: string; /** Every line, with no fold. */ whole?: boolean; /** Every line, wrapped at words, with no syntax colours. */ wrap?: boolean; syntax?: boolean; /** More of it may still stream in, so it's not highlighted yet. */ growing?: boolean }) {
+export function CodeBlock(props: {
+  lines: string[];
+  width: number;
+  marginTop?: number;
+  hint?: boolean;
+  lang?: string /** Every line, with no fold. */;
+  whole?: boolean /** Every line, wrapped at words, with no syntax colours. */;
+  wrap?: boolean;
+  syntax?: boolean /** More of it may still stream in, so it's not highlighted yet. */;
+  growing?: boolean;
+}) {
   const shown = createMemo(() => (props.whole ? { rows: props.lines.map(drawnCode), more: 0 } : codeRows(props.lines)));
   const rows = createMemo(() => {
     const { rows, more } = shown();
-    return more ? [...rows, clip("… " + more + " more lines" + (props.hint ? ` · ${keyOf("openCode")} open` : ""), props.width - 2)] : rows;
+    return more
+      ? [
+          ...rows,
+          clip("… " + more + " more lines" + (props.hint ? ` · ${keyOf("openCode")} open` : ""), props.width - 2),
+        ]
+      : rows;
   });
   const ink = createMemo(() => {
     const marks = props.syntax ? codeSyntax(props.lang, props.lines, props.growing) : undefined;
@@ -131,21 +204,43 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
     const code = shown().rows.length;
     return (row: string, i: number) => (i < code ? codeInks(row, marks[i] ?? [], false) : undefined);
   });
-  if (props.wrap && props.lang !== "command") return (
-    <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
-      <CodeText rows={props.lines.map(drawnCode)} diff={props.lang === "diff"} wrap="word" />
-    </box>
-  );
-  if (props.lang === "command") return (
-    <box ref={(el: Renderable) => { if (rows().length) codeBlocks.add(el); }} border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
-      <text fg={colour.dim} wrapMode="word">{props.lines.join("\n")}</text>
-    </box>
-  );
+  if (props.wrap && props.lang !== "command")
+    return (
+      <box border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
+        <CodeText rows={props.lines.map(drawnCode)} diff={props.lang === "diff"} wrap="word" />
+      </box>
+    );
+  if (props.lang === "command")
+    return (
+      <box
+        ref={(el: Renderable) => {
+          if (rows().length) codeBlocks.add(el);
+        }}
+        border={["left"]}
+        borderColor={colour.dim}
+        paddingLeft={1}
+        marginTop={props.marginTop}
+      >
+        <text fg={colour.dim} wrapMode="word">
+          {props.lines.join("\n")}
+        </text>
+      </box>
+    );
   // A border isn't copied, but a drag can't start on one until the box says so. The code is one text, since a copy skips
   // an empty one, which would lose the blank lines. It wraps at the last column, not at words, so mdRows can count it.
   return (
     <Show when={rows().length}>
-      <box ref={(el: Renderable) => { codeBlocks.add(el); el.selectable = true; el.shouldStartSelection = () => true; }} border={["left"]} borderColor={colour.dim} paddingLeft={1} marginTop={props.marginTop}>
+      <box
+        ref={(el: Renderable) => {
+          codeBlocks.add(el);
+          el.selectable = true;
+          el.shouldStartSelection = () => true;
+        }}
+        border={["left"]}
+        borderColor={colour.dim}
+        paddingLeft={1}
+        marginTop={props.marginTop}
+      >
         <CodeText rows={rows()} diff={props.lang === "diff"} ink={ink()} wrap="char" />
       </box>
     </Show>
@@ -158,22 +253,62 @@ export function CodeBlock(props: { lines: string[]; width: number; marginTop?: n
  * With `syntax`, as an agent's words have, code has syntax colours. `growing` says more words may still join these, so a
  * block whose fence hasn't closed waits for them.
  */
-export function Md(props: { text: string; width: number; streaming?: boolean; marginTop?: number; hint?: number; wrap?: boolean; collapse?: string; syntax?: boolean; growing?: boolean }) {
+export function Md(props: {
+  text: string;
+  width: number;
+  streaming?: boolean;
+  marginTop?: number;
+  hint?: number;
+  wrap?: boolean;
+  collapse?: string;
+  syntax?: boolean;
+  growing?: boolean;
+}) {
   const style = useContext(MarkdownStyle);
   if (!style) throw new Error("Md needs MarkdownStyles above it");
-  const parts = createMemo(() => mdParts(props.text), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const parts = createMemo(() => mdParts(props.text), undefined, {
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  });
   return (
     <box flexDirection="column" marginTop={props.marginTop} flexShrink={0}>
       <Index each={parts().blocks}>
         {(b, i) => (
-          <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
-            <markdown content={markLinks((b() as { text: string }).text)} syntaxStyle={style()} conceal streaming={props.streaming ?? false} fg={colour.text} marginTop={i ? 1 : 0} />
-          }>
+          <Show
+            when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined}
+            fallback={
+              <markdown
+                content={markLinks((b() as { text: string }).text)}
+                syntaxStyle={style()}
+                conceal
+                streaming={props.streaming ?? false}
+                fg={colour.text}
+                marginTop={i ? 1 : 0}
+              />
+            }
+          >
             {(c) => {
               const summary = () => (props.collapse === undefined ? undefined : collapsedSummary(c().lines, c().lang));
               return (
-                <Show when={summary()} fallback={<CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} wrap={props.wrap} syntax={props.syntax} growing={props.growing && parts().open && i === parts().blocks.length - 1} />}>
-                  {(line) => <text fg={colour.dim} wrapMode="none" marginTop={i ? 1 : 0}>{clip("│ " + line() + props.collapse, props.width)}</text>}
+                <Show
+                  when={summary()}
+                  fallback={
+                    <CodeBlock
+                      lines={c().lines}
+                      width={props.width}
+                      marginTop={i ? 1 : 0}
+                      hint={props.hint === i}
+                      lang={c().lang}
+                      wrap={props.wrap}
+                      syntax={props.syntax}
+                      growing={props.growing && parts().open && i === parts().blocks.length - 1}
+                    />
+                  }
+                >
+                  {(line) => (
+                    <text fg={colour.dim} wrapMode="none" marginTop={i ? 1 : 0}>
+                      {clip("│ " + line() + props.collapse, props.width)}
+                    </text>
+                  )}
                 </Show>
               );
             }}
@@ -187,7 +322,8 @@ export function Md(props: { text: string; width: number; streaming?: boolean; ma
 export const spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /** Orbit's and the orchestrator's background steps: tool calls, notices and records of your answers. */
-const background = (k: string) => k === "tool" || k === "fold" || k === "earlier" || k === "notice" || k === "record" || k === "shell";
+const background = (k: string) =>
+  k === "tool" || k === "fold" || k === "earlier" || k === "notice" || k === "record" || k === "shell";
 
 /**
  * Splits the chat into what you read and what went on in the background. Consecutive background steps share one
@@ -210,10 +346,24 @@ export function YouLine(props: { text: string; width: number; marginTop: number;
     <box flexDirection="column" marginTop={props.marginTop} flexShrink={0}>
       <Index each={blocks()}>
         {(b, i) => (
-          <Show when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined} fallback={
-            <text id={props.id && props.id + "-" + i} fg={colour.text} marginTop={i ? 1 : 0}>{(b() as { text: string }).text}</text>
-          }>
-            {(c) => <CodeBlock lines={c().lines} width={props.width} marginTop={i ? 1 : 0} hint={props.hint === i} lang={c().lang} syntax />}
+          <Show
+            when={b().kind === "code" ? (b() as { lines: string[]; lang?: string }) : undefined}
+            fallback={
+              <text id={props.id && props.id + "-" + i} fg={colour.text} marginTop={i ? 1 : 0}>
+                {(b() as { text: string }).text}
+              </text>
+            }
+          >
+            {(c) => (
+              <CodeBlock
+                lines={c().lines}
+                width={props.width}
+                marginTop={i ? 1 : 0}
+                hint={props.hint === i}
+                lang={c().lang}
+                syntax
+              />
+            )}
           </Show>
         )}
       </Index>
@@ -222,8 +372,25 @@ export function YouLine(props: { text: string; width: number; marginTop: number;
 }
 
 /** An agent's words in a section, as Markdown. The chat and a thread draw them the same. growing: more words may still join them. */
-export function AgentLine(props: { text: string; width: number; marginTop: number; streaming?: boolean; growing?: boolean; hint?: number }) {
-  return <Md text={props.text} width={props.width} marginTop={props.marginTop} streaming={props.streaming} hint={props.hint} syntax growing={props.growing} />;
+export function AgentLine(props: {
+  text: string;
+  width: number;
+  marginTop: number;
+  streaming?: boolean;
+  growing?: boolean;
+  hint?: number;
+}) {
+  return (
+    <Md
+      text={props.text}
+      width={props.width}
+      marginTop={props.marginTop}
+      streaming={props.streaming}
+      hint={props.hint}
+      syntax
+      growing={props.growing}
+    />
+  );
 }
 
 /** The last lines of a command's output, which is all the chat shows. */
@@ -242,7 +409,11 @@ export function holdToolTick(): () => void {
   return () => {
     if (!held) return;
     held = false;
-    if (--toolHolds <= 0) { toolHolds = 0; clearInterval(toolTimer); toolTimer = undefined; }
+    if (--toolHolds <= 0) {
+      toolHolds = 0;
+      clearInterval(toolTimer);
+      toolTimer = undefined;
+    }
   };
 }
 /** Whether the shared tool-line tick is running. For tests. */
@@ -252,12 +423,25 @@ export const toolTickRunning = () => toolTimer !== undefined;
 function ToolLine(props: { item: ToolRef; width: number; task?: string }) {
   const l = () => toolLine(props.item, props.width, { task: props.task });
   // A running row reads the shared tick, so it subscribes, and a finished row doesn't.
-  const mark = () => padIcon(l().state === "ok" ? icons.done : l().state === "fail" ? icons.dropped : spinnerFrames[toolTick()]!, widest("done", "dropped"));
-  createEffect(() => { if (l().state === "run") { const stop = holdToolTick(); onCleanup(stop); } });
+  const mark = () =>
+    padIcon(
+      l().state === "ok" ? icons.done : l().state === "fail" ? icons.dropped : spinnerFrames[toolTick()]!,
+      widest("done", "dropped"),
+    );
+  createEffect(() => {
+    if (l().state === "run") {
+      const stop = holdToolTick();
+      onCleanup(stop);
+    }
+  });
   return (
     <text fg={colour.dim} wrapMode="none">
       {l().time}
-      <span style={{ fg: l().state === "ok" ? answerColour("yes") : l().state === "fail" ? colour.blocked : colour.dim }}>{mark()}</span>
+      <span
+        style={{ fg: l().state === "ok" ? answerColour("yes") : l().state === "fail" ? colour.blocked : colour.dim }}
+      >
+        {mark()}
+      </span>
       {" " + l().text}
     </text>
   );
@@ -266,11 +450,23 @@ function ToolLine(props: { item: ToolRef; width: number; task?: string }) {
 /** A turn's folded tool calls, on one line. It holds the shared tick only while a call runs. */
 function FoldLine(props: { tools: ToolRef[]; width: number; task?: string }) {
   const running = createMemo(() => props.tools.some((t) => toolState(t.status) === "run"));
-  createEffect(() => { if (running()) { const stop = holdToolTick(); onCleanup(stop); } });
-  const spans = () => foldSpans(props.tools, props.width, { task: props.task, spin: running() ? spinnerFrames[toolTick()] : undefined });
+  createEffect(() => {
+    if (running()) {
+      const stop = holdToolTick();
+      onCleanup(stop);
+    }
+  });
+  const spans = () =>
+    foldSpans(props.tools, props.width, { task: props.task, spin: running() ? spinnerFrames[toolTick()] : undefined });
   return (
     <text fg={colour.dim} wrapMode="none">
-      <For each={spans()}>{(s) => <span style={{ fg: s.tone === "fail" ? colour.blocked : s.tone === "ok" ? answerColour("yes") : colour.dim }}>{s.text}</span>}</For>
+      <For each={spans()}>
+        {(s) => (
+          <span style={{ fg: s.tone === "fail" ? colour.blocked : s.tone === "ok" ? answerColour("yes") : colour.dim }}>
+            {s.text}
+          </span>
+        )}
+      </For>
     </text>
   );
 }
@@ -279,7 +475,15 @@ function FoldLine(props: { tools: ToolRef[]; width: number; task?: string }) {
 export const OpenUrl = createContext<(url: string) => void>();
 
 /** A line of Orbit's, or the dock's PR row, with its PR links: only "#N" is underlined, and a click on it opens the PR. */
-export function LinkedText(props: { parts: Part[]; lead?: { text: string; fg: string }; fg: string; wrapMode: "none" | "word"; marginTop?: number; flexGrow?: number; flexShrink?: number }) {
+export function LinkedText(props: {
+  parts: Part[];
+  lead?: { text: string; fg: string };
+  fg: string;
+  wrapMode: "none" | "word";
+  marginTop?: number;
+  flexGrow?: number;
+  flexShrink?: number;
+}) {
   const open = useContext(OpenUrl);
   let el: TextRenderable | undefined;
   const lead = () => props.lead?.text ?? "";
@@ -302,7 +506,15 @@ export function LinkedText(props: { parts: Part[]; lead?: { text: string; fg: st
     }
   };
   return (
-    <text ref={(r: TextRenderable) => (el = r)} fg={props.fg} wrapMode={props.wrapMode} marginTop={props.marginTop} flexGrow={props.flexGrow} flexShrink={props.flexShrink} onMouseDown={click}>
+    <text
+      ref={(r: TextRenderable) => (el = r)}
+      fg={props.fg}
+      wrapMode={props.wrapMode}
+      marginTop={props.marginTop}
+      flexGrow={props.flexGrow}
+      flexShrink={props.flexShrink}
+      onMouseDown={click}
+    >
       <Show when={props.lead}>{(l) => <span style={{ fg: l().fg }}>{l().text}</span>}</Show>
       <For each={props.parts}>{(p) => <span style={{ fg: props.fg, underline: !!p.url }}>{p.text}</span>}</For>
     </text>
@@ -311,7 +523,15 @@ export function LinkedText(props: { parts: Part[]; lead?: { text: string; fg: st
 
 /** A warning in the chat. */
 export function WarningLine(props: { text: string; tasks: Task[]; marginTop: number }) {
-  return <LinkedText lead={{ text: "⚠ ", fg: colour.needsYou }} parts={namedLine(props.text, props.tasks)} fg={colour.needsYou} wrapMode="word" marginTop={props.marginTop} />;
+  return (
+    <LinkedText
+      lead={{ text: "⚠ ", fg: colour.needsYou }}
+      parts={namedLine(props.text, props.tasks)}
+      fg={colour.needsYou}
+      wrapMode="word"
+      marginTop={props.marginTop}
+    />
+  );
 }
 
 /** A run of the same notice in one line: the tasks first, as many as fit in a third of it, then what happened to each. */
@@ -344,8 +564,16 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
           // The mark is its own column, so a wrapped record's later lines sit under its text.
           return (
             <box flexDirection="row">
-              <text flexShrink={0} wrapMode="none" fg={answerColour(it().answer)}>{mark()}</text>
-              <LinkedText flexGrow={1} flexShrink={1} parts={partsAfter(mark(), it().text)} fg={colour.dim} wrapMode={wrap()} />
+              <text flexShrink={0} wrapMode="none" fg={answerColour(it().answer)}>
+                {mark()}
+              </text>
+              <LinkedText
+                flexGrow={1}
+                flexShrink={1}
+                parts={partsAfter(mark(), it().text)}
+                fg={colour.dim}
+                wrapMode={wrap()}
+              />
             </box>
           );
         }}
@@ -357,7 +585,11 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
         {(it) => <FoldLine tools={(it() as { tools: ToolRef[] }).tools} width={props.width ?? 80} task={props.task} />}
       </Match>
       <Match when={props.item.kind === "earlier" && props.item}>
-        {(it) => <text fg={colour.dim} wrapMode="none">{clip(earlierText((it() as { n: number }).n), props.width ?? 80)}</text>}
+        {(it) => (
+          <text fg={colour.dim} wrapMode="none">
+            {clip(earlierText((it() as { n: number }).n), props.width ?? 80)}
+          </text>
+        )}
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
         {(it) => {
@@ -368,7 +600,13 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
           };
           return (
             <box flexDirection="row">
-              <text flexShrink={0} wrapMode="none" fg={it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim}>{lead()}</text>
+              <text
+                flexShrink={0}
+                wrapMode="none"
+                fg={it().tone === "good" ? answerColour("yes") : it().tone === "bad" ? answerColour("no") : colour.dim}
+              >
+                {lead()}
+              </text>
               <LinkedText flexGrow={1} flexShrink={1} parts={parts()} fg={colour.dim} wrapMode={wrap()} />
             </box>
           );
@@ -378,7 +616,9 @@ export function ActivityLine(props: { item: ChatItem | ToolSummary; width?: numb
         {(it) => (
           <box flexDirection="column">
             <text fg={colour.needsYou}>{"! " + it().command}</text>
-            <Show when={it().output}><text fg={colour.dim}>{shellTail(it().output)}</text></Show>
+            <Show when={it().output}>
+              <text fg={colour.dim}>{shellTail(it().output)}</text>
+            </Show>
           </box>
         )}
       </Match>
@@ -390,13 +630,19 @@ export function Item(props: { item: ChatItem; model: Model; last: boolean; width
   return (
     <Switch>
       <Match when={props.item.kind === "orchestrator" && props.item}>
-        {(it) => <Md text={it().text} width={props.width} marginTop={1} streaming={props.last && props.model.state.busy} />}
+        {(it) => (
+          <Md text={it().text} width={props.width} marginTop={1} streaming={props.last && props.model.state.busy} />
+        )}
       </Match>
       <Match when={props.item.kind === "warning" && props.item}>
         {(it) => <WarningLine text={it().text} tasks={props.model.state.tasks} marginTop={1} />}
       </Match>
       <Match when={props.item.kind === "notice" && props.item}>
-        {(it) => <text fg={colour.dim} marginTop={1}>{it().text}</text>}
+        {(it) => (
+          <text fg={colour.dim} marginTop={1}>
+            {it().text}
+          </text>
+        )}
       </Match>
       <Match when={props.item.kind === "record" && props.item}>
         {(it) => (

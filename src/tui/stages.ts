@@ -9,7 +9,10 @@ import type { Kind } from "./theme.ts";
 const [fallback, setFallback] = createSignal<LifecycleStage[]>(defaultWorkflow.lifecycle);
 const [fallbackName, setFallbackName] = createSignal<string>();
 /** The repo's lifecycle, for a task saved before tasks kept their own. `name` is the default's under lifecycles:, unset in a repo without them. */
-export const setFallbackLifecycle = (stages: LifecycleStage[], name?: string) => { setFallback(stages); setFallbackName(name); };
+export const setFallbackLifecycle = (stages: LifecycleStage[], name?: string) => {
+  setFallback(stages);
+  setFallbackName(name);
+};
 
 /** The repo's lifecycle, the default one under lifecycles:. The orbit draws a ring for each of its stages. */
 export const repoLifecycle = (): LifecycleStage[] => fallback();
@@ -17,7 +20,8 @@ export const repoLifecycle = (): LifecycleStage[] => fallback();
 export const defaultLifecycleName = (): string | undefined => fallbackName();
 
 /** The task's stages, in order. */
-export const stagesOf = (task: Pick<Task, "lifecycle">): LifecycleStage[] => lifecycleOf(task, { lifecycle: fallback() });
+export const stagesOf = (task: Pick<Task, "lifecycle">): LifecycleStage[] =>
+  lifecycleOf(task, { lifecycle: fallback() });
 
 /** One of the repo's lifecycles:, as the switch picker lists it. */
 export type LifecycleChoice = { name: string; when: string };
@@ -27,7 +31,10 @@ export const PICKS = 9;
 export type LifecycleView = { name: string; others: LifecycleChoice[] };
 
 /** Undefined in a repo without lifecycles: (all is unset), and for a task with no lifecycle name, so nothing shows. */
-export function lifecycleView(task: Pick<Task, "lifecycleName" | "stage" | "status">, all: LifecycleChoice[] | undefined): LifecycleView | undefined {
+export function lifecycleView(
+  task: Pick<Task, "lifecycleName" | "stage" | "status">,
+  all: LifecycleChoice[] | undefined,
+): LifecycleView | undefined {
   if (!all || !task.lifecycleName) return undefined;
   const open = task.stage === "spec" && task.status !== "done" && task.status !== "dropped";
   return { name: task.lifecycleName, others: open ? all.filter((l) => l.name !== task.lifecycleName) : [] };
@@ -37,9 +44,12 @@ export function lifecycleView(task: Pick<Task, "lifecycleName" | "stage" | "stat
  * Where the task is in its list, or -1. `task.step` names the stage when it's one the task's
  * `stage` covers: build covers the report and build stages. A name on a stage of another kind doesn't count.
  */
-export function stageAt(task: Pick<Task, "lifecycle" | "stage" | "step">, list: readonly Pick<LifecycleStage, "name" | "kind">[] = stagesOf(task)): number {
+export function stageAt(
+  task: Pick<Task, "lifecycle" | "stage" | "step">,
+  list: readonly Pick<LifecycleStage, "name" | "kind">[] = stagesOf(task),
+): number {
   const building = (kind: string) => kind === "report" || kind === "build";
-  const covered = (kind: string) => task.stage === "build" ? building(kind) : kind === task.stage;
+  const covered = (kind: string) => (task.stage === "build" ? building(kind) : kind === task.stage);
   const named = (name: string) => list.findIndex((s) => s.name === name && covered(s.kind));
   const step = task.step ? named(task.step) : -1;
   if (step >= 0) return step;
@@ -61,4 +71,5 @@ export function kindOf(task: Pick<Task, "lifecycle"> | undefined, name: string):
 }
 
 /** The kind of the stage the task is in. */
-export const currentKind = (task: Pick<Task, "lifecycle" | "stage" | "step">): Kind => stagesOf(task)[stageAt(task)]?.kind ?? kindOf(task, task.stage);
+export const currentKind = (task: Pick<Task, "lifecycle" | "stage" | "step">): Kind =>
+  stagesOf(task)[stageAt(task)]?.kind ?? kindOf(task, task.stage);

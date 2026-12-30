@@ -17,8 +17,16 @@ export type Level = {
 
 /** Test files in common layouts (ADR 0031). No commas or braces: the edit hook gets the list joined with commas. */
 export const testGlobs = [
-  "test/**", "tests/**", "spec/**", "specs/**", "**/__tests__/**",
-  "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/*_spec.*", "**/test_*.*",
+  "test/**",
+  "tests/**",
+  "spec/**",
+  "specs/**",
+  "**/__tests__/**",
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/*_spec.*",
+  "**/test_*.*",
 ];
 
 /** ADR 0024's table. balanced is the defaults, every one. */

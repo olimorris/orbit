@@ -22,7 +22,10 @@ test("wide terminal shows chat, the rail and the key hint", async () => {
 
 test("the logo shows until the conversation starts", async () => {
   const model = createModel();
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 24 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 24,
+  });
   await t.renderOnce();
   expect(t.captureCharFrame()).toContain("██████");
   model.say("hi");
@@ -39,8 +42,8 @@ test("the logo blends across the lifecycle", async () => {
 
 test("the rail is 36 columns from 126, where the chat keeps 90, and gone below", async () => {
   const edge = async (width: number) => (await setup(width)).captureCharFrame().split("\n")[1]!.indexOf("│");
-  expect(130 - await edge(130)).toBe(36);
-  expect(126 - await edge(126)).toBe(36);
+  expect(130 - (await edge(130))).toBe(36);
+  expect(126 - (await edge(126))).toBe(36);
   for (const width of [125, 110, 90]) {
     const f = (await setup(width)).captureCharFrame();
     expect(f).not.toContain("Needs you  ");
@@ -88,7 +91,9 @@ test("tab opens the Tasks tab: the thread on the left, the list on the right", a
   expect(f).toContain("Running  4");
   expect(f).toContain("Done  1");
   const row = f.split("\n").find((l) => l.includes("From Reviewers"))!;
-  expect(row.indexOf("From Reviewers")).toBeLessThan(row.indexOf("◆ Needs you") === -1 ? 999 : row.indexOf("◆ Needs you"));
+  expect(row.indexOf("From Reviewers")).toBeLessThan(
+    row.indexOf("◆ Needs you") === -1 ? 999 : row.indexOf("◆ Needs you"),
+  );
 });
 
 test("j and k move between tasks, and the thread follows", async () => {
@@ -205,7 +210,11 @@ test("the input's rule names the task a reply goes to, only on the Tasks tab", a
   const { colour } = await import("../src/tui/theme.ts");
   const { RGBA } = await import("@opentui/core");
   const t = await setup(130);
-  const label = () => t.captureSpans().lines.flatMap((l) => l.spans).find((x) => x.text.includes("reply to T"));
+  const label = () =>
+    t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .find((x) => x.text.includes("reply to T"));
   expect(t.captureCharFrame()).not.toContain("reply to T");
   t.model.openThread("T3");
   await settle(t);
@@ -350,12 +359,30 @@ test("in a narrow window Tasks goes back to the row you were on in the list", as
 
 test("a newer message about a task replaces the one waiting", async () => {
   const model = createModel();
-  model.message({ id: "T1-blocked-1", taskId: "T1", stage: "build", from: "Orbit", title: "T1 a - blocked", summary: "x" });
-  model.message({ id: "T1-blocked-2", taskId: "T1", stage: "build", from: "Orbit", title: "T1 a - still blocked", summary: "y" });
+  model.message({
+    id: "T1-blocked-1",
+    taskId: "T1",
+    stage: "build",
+    from: "Orbit",
+    title: "T1 a - blocked",
+    summary: "x",
+  });
+  model.message({
+    id: "T1-blocked-2",
+    taskId: "T1",
+    stage: "build",
+    from: "Orbit",
+    title: "T1 a - still blocked",
+    summary: "y",
+  });
   expect(model.waiting().map((x) => x.title)).toEqual(["T1 a - still blocked"]);
   model.handled("T1", "the orchestrator sent back: try again");
   expect(model.waiting()).toEqual([]);
-  expect(model.state.items.at(-1)).toMatchObject({ kind: "record", answer: "handled", text: "T1 a - still blocked - the orchestrator sent back: try again" });
+  expect(model.state.items.at(-1)).toMatchObject({
+    kind: "record",
+    answer: "handled",
+    text: "T1 a - still blocked - the orchestrator sent back: try again",
+  });
 });
 
 test("i in a thread still replies, and on the Orbit tab it types to the orchestrator", async () => {
@@ -392,7 +419,10 @@ test("clicking Chat or Tasks in the header moves between them", async () => {
 
 test("clicking a task opens it", async () => {
   const t = await setup(130);
-  const row = t.captureCharFrame().split("\n").findIndex((l) => l.includes("T5 "));
+  const row = t
+    .captureCharFrame()
+    .split("\n")
+    .findIndex((l) => l.includes("T5 "));
   const col = t.captureCharFrame().split("\n")[row]!.indexOf("T5");
   await t.mockMouse.click(col, row);
   await settle(t);
@@ -405,7 +435,11 @@ test("the tab you're on sits on a band in the header, and a click switches", asy
   const { RGBA } = await import("@opentui/core");
   const t = await setup(130);
   const band = RGBA.fromHex(colour.band ?? colour.faint).toInts();
-  const span = (text: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(text))!;
+  const span = (text: string) =>
+    t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .find((s) => s.text.includes(text))!;
   expect(span("Chat").bg.toInts()).toEqual(band);
   expect(span("Tasks").bg.toInts()).not.toEqual(band);
   const rows = t.captureCharFrame().split("\n");
@@ -433,7 +467,11 @@ test("on Tasks, the open thread's row sits on the band, and j moves it", async (
   const band = RGBA.fromHex(colour.band ?? colour.faint).toInts();
   const t = await setup(130);
   await toTasks(t);
-  const at = (id: string) => t.captureSpans().lines.flatMap((l) => l.spans).find((s) => s.text.includes(id) && s.bg.toInts().join() === band.join());
+  const at = (id: string) =>
+    t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .find((s) => s.text.includes(id) && s.bg.toInts().join() === band.join());
   expect(t.model.state.thread).toBe("T3");
   expect(t.captureCharFrame()).toContain("◆ Needs you  3");
   expect(at("T3")).toBeDefined();
@@ -452,7 +490,12 @@ test("answering a message moves on to the next task that needs you, wrapping, an
   m.message({ ...base, id: "T1-m", taskId: "T1", title: "a", at: 1 });
   m.message({ ...base, id: "T2-m", taskId: "T2", title: "b", at: 2 });
   m.message({ ...base, id: "T3-m", taskId: "T3", title: "c", at: 3 });
-  const answer = () => { const id = m.state.thread!; const before = m.waitingTasks(); m.answer("yes", "approved"); m.advance(id, before); };
+  const answer = () => {
+    const id = m.state.thread!;
+    const before = m.waitingTasks();
+    m.answer("yes", "approved");
+    m.advance(id, before);
+  };
   m.openThread("T2");
   answer();
   expect(m.state.thread).toBe("T3");
@@ -478,11 +521,22 @@ test("under 126 columns no line lists tasks as mark and ID, and the line under t
   loadHeavyDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   for (const width of [110, 125]) {
-    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 30 });
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+      width,
+      height: 30,
+    });
     await t.renderOnce();
     for (const tab of [0, 1]) {
-      if (tab) { t.mockInput.pressTab(); await settle(t); }
-      expect(t.captureCharFrame().split("\n").some((l) => /◆T6 ◆T2/.test(l))).toBe(false);
+      if (tab) {
+        t.mockInput.pressTab();
+        await settle(t);
+      }
+      expect(
+        t
+          .captureCharFrame()
+          .split("\n")
+          .some((l) => /◆T6 ◆T2/.test(l)),
+      ).toBe(false);
     }
   }
 });
@@ -522,8 +576,15 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
   await toTasks(t);
   t.mockInput.pressKey("j");
   await settle(t);
-  const before = { screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length };
-  for (const [w, h] of [[59, 30], [80, 15]] as const) {
+  const before = {
+    screen: t.model.state.screen,
+    selected: t.model.state.selectedTask,
+    items: t.model.state.items.length,
+  };
+  for (const [w, h] of [
+    [59, 30],
+    [80, 15],
+  ] as const) {
     t.renderer.resize(w, h);
     await settle(t);
     const rows = t.captureCharFrame().split("\n");
@@ -540,13 +601,20 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
   const f = t.captureCharFrame();
   expect(f).toContain("◆ Needs you  3");
   expect(f).not.toContain("Make the terminal");
-  expect({ screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length }).toEqual(before);
+  expect({
+    screen: t.model.state.screen,
+    selected: t.model.state.selectedTask,
+    items: t.model.state.items.length,
+  }).toEqual(before);
 });
 
 test("the Tasks tab says ctrl+g shows the done tasks when every task is done and Done is folded", async () => {
   const model = createModel();
   model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }]);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 30,
+  });
   try {
     model.openTab("tasks");
     await settle(t);
@@ -554,8 +622,13 @@ test("the Tasks tab says ctrl+g shows the done tasks when every task is done and
     expect(f).toContain("ctrl+g shows the done tasks");
     expect(f).not.toContain("Pick a task");
     // With a task still running, the plain line stays.
-    model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }, { id: "T2", title: "Title T2", stage: "build", status: "working", owned: [] }]);
+    model.setTasks([
+      { id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] },
+      { id: "T2", title: "Title T2", stage: "build", status: "working", owned: [] },
+    ]);
     await settle(t);
     expect(t.captureCharFrame()).not.toContain("ctrl+g shows the done tasks");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });

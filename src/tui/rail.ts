@@ -16,7 +16,8 @@ export function fileRail(repo: string): RailStore {
       try {
         const saved = JSON.parse(readFileSync(file, "utf8")) as RailChoice;
         const choice: RailChoice = {};
-        for (const size of ["small", "wide"] as const) if (typeof saved?.[size] === "boolean") choice[size] = saved[size];
+        for (const size of ["small", "wide"] as const)
+          if (typeof saved?.[size] === "boolean") choice[size] = saved[size];
         return choice;
       } catch {
         return {};

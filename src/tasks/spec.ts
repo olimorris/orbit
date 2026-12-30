@@ -3,7 +3,10 @@ const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 /** The headings a spec template asks for. A heading with a placeholder in it, like "# <Task title>", is the spec's own title, so it isn't one. */
 export function requiredHeadings(template: string): string[] {
-  const all = template.split("\n").map(headingOf).filter((h): h is string => !!h && !/[<>]/.test(h));
+  const all = template
+    .split("\n")
+    .map(headingOf)
+    .filter((h): h is string => !!h && !/[<>]/.test(h));
   return [...new Set(all)];
 }
 
@@ -13,10 +16,20 @@ export function requiredHeadings(template: string): string[] {
  */
 export function checkSpec(markdown: string, template: string): string[] {
   const problems: string[] = [];
-  const have = new Set(markdown.split("\n").map(headingOf).filter((h): h is string => !!h).map(norm));
+  const have = new Set(
+    markdown
+      .split("\n")
+      .map(headingOf)
+      .filter((h): h is string => !!h)
+      .map(norm),
+  );
   const missing = requiredHeadings(template).filter((h) => norm(h) !== "owned paths" && !have.has(norm(h)));
-  if (missing.length) problems.push(`These headings from the spec template are missing: ${missing.map((h) => `"${h}"`).join(", ")}. Keep every heading the template has.`);
-  if (!parseOwnedPaths(markdown)) problems.push('"Owned paths" needs at least one path in backticks, one per bullet, like: - `src/status.ts`');
+  if (missing.length)
+    problems.push(
+      `These headings from the spec template are missing: ${missing.map((h) => `"${h}"`).join(", ")}. Keep every heading the template has.`,
+    );
+  if (!parseOwnedPaths(markdown))
+    problems.push('"Owned paths" needs at least one path in backticks, one per bullet, like: - `src/status.ts`');
   return problems;
 }
 
@@ -32,7 +45,10 @@ export function parseOwnedPaths(spec: string): string[] | undefined {
   for (const line of lines.slice(start + 1)) {
     if (/^#{1,6}\s/.test(line)) break;
     const m = /^\s*(?:[-*]|\d+\.)\s+`([^`]+)`/.exec(line);
-    const p = m?.[1]?.trim().replace(/^\.\//, "").replace(/(\/\*\*)?\/*$/, "");
+    const p = m?.[1]
+      ?.trim()
+      .replace(/^\.\//, "")
+      .replace(/(\/\*\*)?\/*$/, "");
     if (p && !p.startsWith("<") && !paths.includes(p)) paths.push(p);
   }
   return paths.length ? paths : undefined;
@@ -63,7 +79,12 @@ function addToSection(spec: string, at: (lines: string[]) => number, opening: st
 
 /** The spec with one more bullet under "Waived criteria", adding the section when it's missing. */
 export function addWaiver(spec: string, { criterion, reason }: Waiver): string {
-  return addToSection(spec, waivedAt, ["## Waived criteria", "The orchestrator waived these. Don't do this work or ask for it."], [`- ${oneLine(criterion)}`, `  Reason: ${oneLine(reason)}`]);
+  return addToSection(
+    spec,
+    waivedAt,
+    ["## Waived criteria", "The orchestrator waived these. Don't do this work or ask for it."],
+    [`- ${oneLine(criterion)}`, `  Reason: ${oneLine(reason)}`],
+  );
 }
 
 /** The waivers a spec records under "Waived criteria". */
@@ -82,18 +103,25 @@ export function parseWaivers(spec: string): Waiver[] {
 }
 
 /** Waivers as a markdown list, each with its reason. */
-export const waiverList = (waivers: Waiver[]) => waivers.map((w) => `- ${w.criterion}\n  Reason: ${w.reason}`).join("\n");
+export const waiverList = (waivers: Waiver[]) =>
+  waivers.map((w) => `- ${w.criterion}\n  Reason: ${w.reason}`).join("\n");
 
 /** A path the orchestrator added to a task's owned paths after its spec, and why. */
 export type AddedPath = { path: string; reason: string };
 
 /** What a reviewer is told about added paths, in the spec and in a re-review. */
-export const addedPathsNote = "The orchestrator added these to the task's owned paths. Don't count edits there as outside the spec.";
+export const addedPathsNote =
+  "The orchestrator added these to the task's owned paths. Don't count edits there as outside the spec.";
 
 /** The spec with these paths under "Added owned paths", adding the section when it's missing. No paths, no change. */
 export function addAddedPaths(spec: string, paths: string[], reason: string): string {
   if (!paths.length) return spec;
-  return addToSection(spec, addedAt, ["## Added owned paths", addedPathsNote], paths.flatMap((p) => [`- \`${p}\``, `  Reason: ${oneLine(reason)}`]));
+  return addToSection(
+    spec,
+    addedAt,
+    ["## Added owned paths", addedPathsNote],
+    paths.flatMap((p) => [`- \`${p}\``, `  Reason: ${oneLine(reason)}`]),
+  );
 }
 
 /** The paths a spec records under "Added owned paths". */
@@ -112,4 +140,5 @@ export function parseAddedPaths(spec: string): AddedPath[] {
 }
 
 /** Added paths as a markdown list, each with its reason. */
-export const addedPathList = (added: AddedPath[]) => added.map((a) => `- \`${a.path}\`\n  Reason: ${a.reason}`).join("\n");
+export const addedPathList = (added: AddedPath[]) =>
+  added.map((a) => `- \`${a.path}\`\n  Reason: ${a.reason}`).join("\n");
