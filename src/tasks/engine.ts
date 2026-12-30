@@ -2705,7 +2705,7 @@ export class Engine {
   /** Remembers which agent a session runs, whether its turn reported tokens, and the skills a worker opened. */
   private meter(grant: Grant, agent: AgentKind, onEvent: (e: AgentEvent) => void, stage = grant.role as string): (e: AgentEvent) => void {
     this.agents.set(grant, agent);
-    const loop: Loop = { watch: new RepeatWatch((title) => isChecksCall(title) && this.checkRuns.waited(grant.task), (title) => isChecksCall(title) && this.checkRuns.changed(grant.task)), stage };
+    const loop: Loop = { watch: new RepeatWatch((title) => isChecksCall(title) && !this.checkRuns.gotResults(grant.task), (title) => isChecksCall(title) && this.checkRuns.changed(grant.task)), stage };
     this.loops.set(grant, loop);
     return (e) => {
       if (e.kind === "tokens") this.metered.add(grant);
@@ -3056,6 +3056,7 @@ export class Engine {
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
     await this.findShut(task, ref.agent);
+    this.checkRuns.forgetCalls(task.id);
     const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
       cwd: task.worktree!,
       ...this.role(ref, "workspace-write", [...this.ownedNow(task), ...also, ...this.workflow.owned.alsoEditable]),

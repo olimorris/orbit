@@ -1,6 +1,6 @@
 // A worker's run_checks, and one that repeats itself.
 import { toolCallWaitMs } from "../src/acp/session.ts";
-import { RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
+import { CheckRuns, RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
 import { expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
+import { RepeatWatch } from "../src/tasks/repeats.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { initLog, stopLog } from "../src/log.ts";
@@ -264,6 +265,65 @@ for (const [times, event, at] of [[4, "repeat_nudge", [7]], [8, "repeat_stop", [
     expect(h.cancelledAt).toEqual([...at]);
   });
 }
+
+/** run_checks calls the supervisor refused while Orbit reloaded: the engine sees only the agent's report of each. */
+const refused = (o: StageSessionOptions, times: number) => { for (let i = 0; i < times; i++) ended(o, "failed"); };
+
+test("run_checks calls refused while Orbit reloads never count, before or after one that got results", async () => {
+  const h = await ownChecking(async (o) => {
+    refused(o, 9);
+    await rerun(o, 3);
+    refused(o, 9);
+    return false;
+  });
+  await h.built();
+  expect(await h.repeats()).toEqual([]);
+});
+
+test("refused run_checks calls don't use up a changed file", async () => {
+  const h = await ownChecking(async (o) => {
+    await rerun(o, 3);
+    await $`echo y >> src/a.ts`.cwd(o.cwd);
+    refused(o, 9);
+    await rerun(o, 3);
+    return false;
+  });
+  await h.built();
+  expect(await h.repeats()).toEqual([]);
+});
+
+test("a run_checks the agent gave up on isn't counted later, once its run has ended", async () => {
+  const h = await ownChecking(async (o, { runs, release }) => {
+    const left = callTool(o, "run_checks", {});
+    while (!runs()) await Bun.sleep(10);
+    ended(o, "failed");
+    await release();
+    await left;
+    refused(o, 9);
+    await rerun(o, 3);
+    return false;
+  }, { check: "echo run >> $RUNS; while [ ! -f $GATE ]; do sleep 0.05; done", wait: 60_000 });
+  await h.built();
+  expect(await h.repeats()).toEqual([]);
+});
+
+test("a run that saw a changed file but ended with no results leaves the change for the next one that has them", async () => {
+  const dir = await tempRepo();
+  let broken = false;
+  const checks = new CheckRuns(undefined, undefined, undefined, async () => { if (broken) throw new Error("broken"); return undefined; });
+  const watch = new RepeatWatch(() => !checks.gotResults("T1"), () => checks.changed("T1"));
+  const call = async () => {
+    await checks.run("T1", dir, ["true"], 60_000).catch(() => {});
+    return watch.feed({ kind: "tool", id: `direct-${checksCall++}`, title: "orbit: run_checks", input: {}, status: "completed" })?.act;
+  };
+  for (let i = 0; i < 3; i++) expect(await call()).toBeUndefined();
+  await Bun.write(join(dir, "new.txt"), "x");
+  broken = true;
+  expect(await call()).toBeUndefined();
+  broken = false;
+  // The next is the first of a new count, so the nudge comes 3 calls later.
+  expect([await call(), await call(), await call(), await call()]).toEqual([undefined, undefined, undefined, "nudge"]);
+});
 
 test("a file changed after a failed hand-in starts the run_checks count over too", async () => {
   const h = await ownChecking(async (o) => {

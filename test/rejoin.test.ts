@@ -538,6 +538,41 @@ test("a run_checks open at a handover is answered once the rest is done, and its
   await until(() => !groupAlive(check.runs()[0]!));
 });
 
+for (const [real, then] of [[1, "reminded"], [4, "nudged"], [8, "stopped"]] as const) {
+  test(`after a reload, replayed run_checks don't count, and a worker with ${real} finished since is ${then}`, async () => {
+    const repo = await tempRepo();
+    const workflow = checksOf("true");
+    const sup = supervisor(specsOnly);
+    const old = engineOn(repo, sup.start, workflow);
+    await old.engine.createTask(task);
+    await until(() => !!sup.of("worker")?.running);
+    const worker = sup.of("worker");
+    const ended = (id: string, seen?: true) => worker.onEvent({ kind: "tool", id, title: "orbit: run_checks", input: {}, status: "completed", ...(seen ? { seen } : {}) });
+    await Bun.write(join(worker.o.cwd, "a.txt"), "a\n");
+    await old.engine.handOver();
+    // The old engine's own reload answer. The next engine hears of these calls only from the replay.
+    for (let i = 0; i < 9; i++) expect((await callTool(worker.o, "run_checks", {})).text).toStartWith("Orbit is reloading");
+    await old.engine.park();
+    const next = engineOn(repo, sup.start, workflow);
+    await next.engine.resume(sup.live(next.engine));
+    for (let i = 0; i < 9; i++) ended(`before-${i}`, true);
+    // Refused by the supervisor while no engine was there.
+    for (let i = 0; i < 9; i++) ended(`refused-${i}`);
+    for (let i = 0; i < real; i++) {
+      expect((await callTool(worker.o, "run_checks", {})).text).toContain("passed");
+      ended(`real-${i}`);
+    }
+    sup.end(worker);
+    if (then === "stopped") {
+      await until(() => next.status("T1") === "blocked");
+      expect((await next.store.load("T1"))!.note).toContain(`ran "orbit: run_checks" 8 times with the same input`);
+      return;
+    }
+    await until(() => worker.prompts.length === 2);
+    expect(worker.prompts[1]).toContain(then === "nudged" ? "same tool call" : "You ended without calling submit_build.");
+  });
+}
+
 test("a small task's brief check stopped by a handover is run again, with no spec agent", async () => {
   const repo = await tempRepo();
   const check = await gated();
