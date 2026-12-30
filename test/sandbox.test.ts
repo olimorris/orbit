@@ -10,9 +10,9 @@ import { sandboxLine } from "../src/acp/capability.ts";
 import type { SandboxNeeds } from "../src/guard/guard.ts";
 import * as off from "../src/config/without-sandbox.ts";
 import { checkSandbox, policyFor, removeSandboxes, sandboxed } from "../src/guard/sandbox.ts";
-import { globToRegex } from "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
+import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
-import { fakeSrt, onMachine } from "./fixtures/srt.ts";
+import { fakeSrt, onMachine, realSrt } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 
 afterEach(killAgents);
@@ -263,7 +263,7 @@ test("a page arrives whole through srt's proxy when the site closes the connecti
   const check = await checkSandbox(process.env, false, true);
   if (!check.works) throw new Error(check.why);
   // srt's real proxy, on a unix socket as srt has it, and clients that start reading late. These sizes leave the end of the page waiting in the proxy.
-  const proxy = join(import.meta.dir, "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js");
+  const proxy = realSrt("dist/sandbox/http-proxy.js");
   writeFileSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/cli.js"), `
     import { connect, createServer } from "node:net";
     import { createHttpProxyServer } from ${JSON.stringify(proxy)};
