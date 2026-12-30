@@ -121,7 +121,20 @@ Every other variable is passed on, so a check that needs your own keys still get
 
 ### Turn it off for a repo
 
-If it breaks something in one repo, list that repo in your personal `config.json`, then run `/reload`:
+When the sandbox stops a task at build, Orbit asks you about it in the task's thread:
+
+> **T12 Add checkout - turn the sandbox off for this repo's workers?**
+> Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.
+> The sandbox refused the checks a write to dist/index.js. The worker says the sandbox stopped it.
+
+What Orbit saw the sandbox refuse is stated as fact. Anything else is the worker's word, so check it before you say yes.
+
+- **`a`, yes.** Orbit adds the repo to `reposWithoutWorkerSandbox` in your personal `config.json`, and nothing else in the file changes. The task carries on at once with its work so far, and uses no fix round. A worker that's already running on another task stays in the sandbox until its next session.
+- **`r`, no.** The sandbox stays on. The task shows its usual message, such as retry or drop.
+
+It asks when the worker says the task can't be done in the sandbox, or when the checks still fail after their fix rounds and Orbit saw the sandbox refuse them something. Only you can answer, at every autonomy level.
+
+It asks once for each repo. While the question is open, or after a no, other tasks get their usual message. To turn the sandbox off after a no, or before anything fails, list the repo in your personal `config.json` yourself, then run `/reload`:
 
 ```json
 { "reposWithoutWorkerSandbox": ["~/Code/legacy-app"] }

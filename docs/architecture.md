@@ -197,6 +197,21 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 
 **Turning it off.** `reposWithoutWorkerSandbox`, for workers and checks, and `reposWithoutSandbox`, for every other role, are in the personal config only. `startRuntime` reads both once. It adds `withoutSandbox` to the `SessionOptions` of each sandboxed role, which reach the supervisor with the start, and gives the first to the engine for its checks. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
 
+**Asking to turn it off** (ADR 0077). A stop at build goes through `sandboxQuestion` in the engine before its card is posted. It gives a question when the sandbox was on for the work and one of these is true:
+
+- The worker's `report_blocked` had `stoppedBySandbox`. The grant keeps that field for a worker only.
+- The checks that failed were refused something that `seenRefused` can read back from their note. `failedInSandbox` holds it, and the next agent turn or check run clears it. An error that stops the task counts only when it says the checks still fail, so a worker that didn't start never asks.
+
+`Moves.askSandbox` then saves the question as `sandboxAsk` on the task, beside the status and note the stop would have had, and posts a `sandbox` card. It refuses when another task has the question open, or when `.orbit/state/sandbox-kept.json` says you answered no. The engine posts the usual card then. The orchestrator hears of it with no wake-up, and `ask_user` can't replace it. A restart posts it again from `sandboxAsk`. A task that moves on or ends clears it.
+
+`sandboxDecided` takes the answer:
+
+- **Yes.** `takeOutWorkers` (`src/config/change.ts`) adds the repo to the personal config, reads the result back before it writes, and throws on a file it can't change safely. The engine then sets `limits.withoutWorkerSandbox`, which its checks and each new worker session read. It closes the task's worker, whose session is still inside, and queues the task. A blocked worker's owed job is in `next-job.json`, so it gets the same turn again, with a line that says it's now outside. A checks stop is queued to run its checks alone.
+- **No.** `keepSandbox` writes `sandbox-kept.json` and posts the card the stop would have had.
+- **The write failed.** The same question comes back with why.
+
+In `src/guard/commands.ts`, an agent's `orbit decide` is refused unless the word after it, `--json` aside, is a whole message ID of another kind, or the command runs in a test repo inside the session's own temp folder.
+
 **Sites.** A reviewer reaches only its guard's `sites`, and a worker those and the package registries. The other roles also reach any site, or those in `allowedSitesForSpecReportAndHelperAgents`, which travels as `allowedSites` the way `withoutSandbox` does.
 
 - `srt`'s policy file can't say "any site". Its API takes a callback for that, so `src/guard/any-site.mjs` adds one, loaded with `node --import` before `cli.js`. The check runs `srt` the same way.

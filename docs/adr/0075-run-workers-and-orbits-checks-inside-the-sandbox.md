@@ -3,6 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions", "checks", "config"]
 paths: ["src/guard/sandbox.ts", "src/guard/owned-policy.ts", "src/guard/new-folders.mjs", "src/guard/refusals.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts"]
 amends: [23, 69, 70, 73, 74]
+amended_by: [77]
 ---
 
 # Run workers and Orbit's checks inside the sandbox

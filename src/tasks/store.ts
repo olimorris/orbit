@@ -105,6 +105,10 @@ export type Task = {
   heldBy?: string;
   /** The orchestrator's open question to the user, until they reply or the orchestrator moves on. Saved so a restart shows it again. */
   question?: { id: string; text: string };
+  /** Orbit's open question about turning the sandbox off, in place of the task's usual stop message. Only the user answers it. Saved so a restart shows it again. */
+  sandboxAsk?: SandboxAsk;
+  /** The user turned the sandbox off when this task asked, so its next worker is told. Never cleared. */
+  leftSandbox?: true;
   /** What the merge gate saw when it held the PR. */
   gate?: GateEvidence;
   /** The check that failed last. */
@@ -122,6 +126,12 @@ export type Task = {
   /** How the checks on its PR's latest commit were going when Orbit last asked GitHub. Only for showing: the merge gate never reads it. From pr-checks.json. */
   prChecks?: PrChecks;
 };
+
+/**
+ * text: the question. summary: the usual message's body, for a stop whose note doesn't hold it. rebase: the task stopped
+ * in the rebase before a build, which it then owes again.
+ */
+export type SandboxAsk = { text: string; summary?: string; rebase?: true };
 
 /** The agent a waiting task can go to first, and when it's due back, in ms. */
 export type Limited = { agent: AgentRef["agent"]; until: number };
@@ -217,6 +227,8 @@ const WARNING = "warning.md";
 /** A task that ended or stopped, for the idle wake-up. what: how it ended, in words. held: the merge gate held its PR. */
 export type IdleWake = { key: string; id: string; what: string; held?: boolean };
 
+/** There once the user said no to turning the sandbox off for this repo's workers, so no task asks again. */
+const SANDBOX_KEPT = ".orbit/state/sandbox-kept.json";
 /** The usage limits Orbit knows of, by agent and model (refName), with when each resets. */
 const LIMITS = ".orbit/state/limits.json";
 const MODELS = "models.json";
@@ -385,6 +397,12 @@ export class TaskStore {
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n");
     renameSync(tmp, file);
+  }
+  /** Whether the user said no to turning the sandbox off for this repo's workers. */
+  sandboxKept(): boolean { return existsSync(join(this.repo, SANDBOX_KEPT)); }
+  saveSandboxKept(task: string) {
+    mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
+    writeFileSync(join(this.repo, SANDBOX_KEPT), JSON.stringify({ task, at: new Date().toISOString() }, null, 2) + "\n");
   }
   /** When each limited agent and model is due back, in ms, by refName. One that's due stays until its next limit. Missing or unreadable counts as none. */
   limits(): Record<string, number> {

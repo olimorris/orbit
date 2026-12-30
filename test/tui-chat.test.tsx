@@ -348,6 +348,8 @@ test("the chat records your answers in plain words, naming the task", async () =
   expect(answerWordsFor("retry", "T3-blocked-1", "T3")).toBe("retried T3");
   expect(answerWordsFor("leave it", "T3-merge-1", "T3")).toBe("left T3's PR for you to merge");
   expect(answerWordsFor("ship", "T3-x-1", "T3")).toBe("ship T3");
+  // Turning the sandbox off is about the repo, so it names no task.
+  expect(answerWordsFor("chose to turn the sandbox off", "T3-sandbox-1", "T3")).toBe("chose to turn the sandbox off");
 });
 
 test("a speaker's run keeps one heading across the unread marker, and the lines after it keep their bar", async () => {

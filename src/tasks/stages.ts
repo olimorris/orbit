@@ -35,10 +35,10 @@ const ROLE_STAGE: Record<StageRole, Stage> = { spec: "spec", research: "build", 
 export type StageEvent = Extract<NewThreadEvent, { kind: "result" | "progress" }>;
 
 /** What a session handed over: the validated arguments of its submit tool, or why it can't go on. */
-export type Handoff = { kind: "submitted"; tool: SubmitTool; value: Record<string, any> } | { kind: "blocked"; reason: string };
+export type Handoff = { kind: "submitted"; tool: SubmitTool; value: Record<string, any> } | { kind: "blocked"; reason: string; /** A worker says the sandbox is what stopped it. */ stoppedBySandbox?: true };
 
 /** items: an array's item schema, strings unless given. An array of objects isn't checked here: its tool says what it takes. */
-type Prop = { type: "string" | "array"; description: string; enum?: string[]; items?: Record<string, unknown> };
+type Prop = { type: "string" | "array" | "boolean"; description: string; enum?: string[]; items?: Record<string, unknown> };
 export type StageToolDef = { description: string; properties: Record<string, Prop>; required: string[] };
 
 export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
@@ -86,7 +86,10 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
   },
   report_blocked: {
     description: "Say you can't go on, such as when you need a file you don't own or the spec contradicts itself. The task stops and the user sees your reason. Don't use it to ask a question you can answer yourself.",
-    properties: { reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" } },
+    properties: {
+      reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" },
+      stoppedBySandbox: { type: "boolean", description: "For a worker. true only when the task can't be done inside Orbit's sandbox, such as one that needs Docker or a real browser. Orbit can then ask the user to turn it off for this repo's workers. Leave it out for anything else, even if the sandbox refused something along the way" },
+    },
     required: ["reason"],
   },
   report_progress: {
@@ -112,7 +115,7 @@ const schemas = {
     summary: text("summary"),
     findings: z.array(text("a finding"), { error: "findings must be an array of strings" }),
   }).refine((v) => v.verdict === "approve" || v.findings.length > 0, { path: ["findings"], message: 'a verdict of "changes" needs at least one finding saying what to change' }),
-  report_blocked: z.strictObject({ reason: text("reason") }),
+  report_blocked: z.strictObject({ reason: text("reason"), stoppedBySandbox: z.boolean({ error: "stoppedBySandbox must be true or false" }).optional() }),
   report_progress: z.strictObject({ text: text("text").transform((t) => t.replace(/\s+/g, " ")) }),
   run_checks: z.strictObject({}),
 };
@@ -215,8 +218,9 @@ export class Grant {
       return { ok: true, text: "Noted. Carry on." };
     }
     if (tool === BLOCKED_TOOL) {
-      this.got = { kind: "blocked", reason: checked.value.reason };
-      log("mcp", "stage_blocked", { ...at, reason: checked.value.reason }, this.task);
+      const { reason, stoppedBySandbox } = checked.value;
+      this.got = { kind: "blocked", reason, ...(stoppedBySandbox && this.role === "implement" ? { stoppedBySandbox } : {}) };
+      log("mcp", "stage_blocked", { ...at, ...this.got }, this.task);
       this.stages.onHandoff?.(this, this.got);
       return { ok: true, text: "Noted. The task stops here and the user sees your reason. End your turn." };
     }

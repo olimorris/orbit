@@ -1916,3 +1916,24 @@ test.each([["reposWithoutSandbox", false], ["reposWithoutWorkerSandbox", true]] 
   await Bun.sleep(200);
   expect(next.r.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Sandbox "))).toBe(false);
 });
+
+test("a yes to turning the sandbox off for workers is saved in the personal config, and the next worker starts outside with no reload", async () => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-")), mine = join(home, ".config/orbit/config.json");
+  onMachine("darwin", "installed");
+  mkdirSync(join(mine, ".."), { recursive: true });
+  writeFileSync(mine, '{ "keepAwake": false }\n');
+  const store = new TaskStore(dir);
+  const text = "The worker says the sandbox stopped it.";
+  await store.save({ id: "T1", title: "Add a", stage: "build", status: "blocked", note: "The worker can't go on: Needs Docker.", owned: ["src"], dependsOn: [], sandboxAsk: { text } } as unknown as Task);
+  const passed: SessionOptions[] = [];
+  const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
+  running.push(r);
+  await r.ready;
+  const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
+  const given = async () => { passed.length = 0; for (const role of ["implement", "review", "spec"]) await start({ cwd: dir, role, onEvent: () => {} }); return passed.filter((o) => o.cwd === dir).map((o) => o.withoutSandbox); };
+  expect(await given()).toEqual([false, false, false]);
+  await until(() => r.model.waiting().some((m) => m.id.startsWith("T1-sandbox-")));
+  await r.engine.decide(r.model.waiting().find((m) => m.id.startsWith("T1-sandbox-"))!.id, "approve");
+  expect(JSON.parse(readFileSync(mine, "utf8"))).toEqual({ keepAwake: false, reposWithoutWorkerSandbox: [dir] });
+  expect(await given()).toEqual([true, false, false]);
+});

@@ -10,11 +10,11 @@ import { parseWaivers } from "./spec.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
 import { agentLabel } from "../acp/agents.ts";
-import { addTokens, type GateEvidence, type Limited, type StageTokens, type Task, type TaskStore, type Tokens } from "./store.ts";
+import { addTokens, type GateEvidence, type Limited, type SandboxAsk, type StageTokens, type Task, type TaskStore, type Tokens } from "./store.ts";
 
-/** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
-export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question" | "warning";
-const KINDS: readonly string[] = ["spec", "stage", "blocked", "review", "merge", "question", "warning"] satisfies CardKind[];
+/** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, turn the sandbox off or keep it, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
+export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question" | "warning" | "sandbox";
+const KINDS: readonly string[] = ["spec", "stage", "blocked", "review", "merge", "question", "warning", "sandbox"] satisfies CardKind[];
 
 let sequence = 0;
 /** A new card's ID: "<task>-<kind>-<unique>". Every card gets its own. A revised spec reusing the first card's ID once broke approval. */
@@ -59,7 +59,7 @@ export function allowedMoves(task: Task): { moves: Move[]; sendBacksLeft: number
     send_back: pastSpec && (status === "blocked" || waitingOnUser) && sendBacksLeft > 0,
     add_owned_paths: status === "blocked" || (waitingOnUser && pastSpec),
     overrule: stage === "review" && waitingOnUser,
-    ask_user: pastSpec && status !== "queued" && status !== "working" && !task.question,
+    ask_user: pastSpec && status !== "queued" && status !== "working" && !task.question && !task.sandboxAsk,
     waive: pastSpec && open,
     prioritise: open,
     drop_task: open,
@@ -149,6 +149,8 @@ export class Moves {
   /** Set by park(): a task saved as working from then on is marked parked too. */
   private parkedAll = false;
   private waiters = new Set<Waiter>();
+  /** The task whose question about the sandbox is open, or about to be. One is open at a time. */
+  private sandboxAsker?: string;
   /** The stopped tasks the orchestrator has first, at hands-off, by task. */
   private handed = new Map<string, Handed>();
   /** Each task's last change under way. */
@@ -224,6 +226,7 @@ export class Moves {
     if (fields.status === "working") this.announced.delete(now.id);
     await this.d.store.event(now.id, { type: "task", stage: now.stage, status: now.status, note: now.note });
     log("engine", "state", { stage: now.stage, status: now.status, note: now.note, ...(fields.pr ? { pr: fields.pr } : {}) }, now.id);
+    if ("sandboxAsk" in fields && !fields.sandboxAsk && this.sandboxAsker === now.id) this.sandboxAsker = undefined;
     if (moved && (now.status === "done" || now.status === "dropped")) await this.syncRoadmap(now);
     this.d.on.task({ ...now });
     if (closed) this.d.on.answered?.(now.id, "Orbit moved the task on, so the question is closed.", "orbit");
@@ -237,8 +240,14 @@ export class Moves {
     const stageMoved = patch.stage !== undefined && patch.stage !== saved.stage;
     const moved = stageMoved || (patch.status !== undefined && patch.status !== saved.status);
     // A question is about a stopped task. Once Orbit moves the task on, it's closed.
-    const closed = !("question" in patch) && !!saved.question && (patch.status === "working" || patch.status === "queued");
-    if (closed) fields.question = undefined;
+    const movedOn = patch.status === "working" || patch.status === "queued";
+    const unasked = !("question" in patch) && !!saved.question && movedOn;
+    if (unasked) fields.question = undefined;
+    // So is Orbit's about the sandbox, with no answer. The end of a task closes it too, which its own news says.
+    const ended = patch.status === "done" || patch.status === "dropped";
+    const unsettled = !("sandboxAsk" in patch) && !!saved.sandboxAsk && (movedOn || ended);
+    if (unsettled) fields.sandboxAsk = undefined;
+    const closed = unasked || (unsettled && movedOn);
     // The dock's live line counts the time on the step from here.
     if (stageMoved || (patch.step !== undefined && patch.step !== saved.step)) fields.stepAt = Date.now();
     // The wait ends when the task starts or stops. What takes over from its card is the caller's, except a start.
@@ -309,7 +318,7 @@ export class Moves {
     this.announced.set(task.id, note);
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
     // Refused, such as for a task dropped since, so nothing stopped and nobody is told.
-    if (!(await this.change(task, { status: "blocked", note }, o.holds)) || unchanged || o.quiet) return false;
+    if (!(await this.change(task, { status: "blocked", note, sandboxAsk: undefined }, o.holds)) || unchanged || o.quiet) return false;
     const post = () => {
       this.blockedCard(task, again);
       this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
@@ -371,8 +380,51 @@ export class Moves {
 
   /** Needs you: the task waits at stage for you to open its PR anyway or stop it. news is what the orchestrator hears. */
   async needsYou(task: Task, stage: Stage, title: string, summary: string, news: string) {
-    if (!(await this.change(task, { stage, status: "needs-you", note: title }))) return;
+    if (!(await this.change(task, { stage, status: "needs-you", note: title, sandboxAsk: undefined }))) return;
     this.stopped(task, () => this.reviewCard(task, stage, title, summary), news, true);
+  }
+
+  /**
+   * The sandbox stopped the task, so it asks you whether to turn it off for this repo's workers, in place of the message
+   * the stop would have had. It goes straight to you at every level. The orchestrator hears, but isn't woken, as it can't
+   * answer. False when it can't ask, because another task is asking or you've said no: the caller stops the task as usual.
+   * quiet and holds: as in block().
+   */
+  async askSandbox(task: Task, stop: { stage: Stage; status: "blocked" | "needs-you"; note: string; ask: SandboxAsk }, o: { quiet?: boolean; holds?: Holds } = {}): Promise<boolean> {
+    // No await before it's claimed, so two tasks that stop at once can't both ask.
+    if ((this.sandboxAsker !== undefined && this.sandboxAsker !== task.id) || this.d.store.sandboxKept()) return false;
+    this.sandboxAsker = task.id;
+    const { ask, ...fields } = stop;
+    const saved = await this.change(task, { ...fields, sandboxAsk: ask }, o.holds).catch((e) => { this.sandboxAsker = undefined; throw e; });
+    if (!saved) { this.sandboxAsker = undefined; return false; }
+    log("engine", "sandbox_asked", { stage: stop.stage, note: stop.note, text: ask.text }, task.id);
+    if (stop.status === "blocked") this.announced.set(task.id, stop.note);
+    if (o.quiet) return true;
+    this.sandboxCard(task, ask);
+    this.d.on.notice(`${task.id} asks whether to turn the sandbox off. It's waiting in its thread.`, "bad");
+    this.ended(task);
+    this.d.on.update?.(`${task.id} stopped at ${stop.stage}: ${stop.note}\n\nOrbit asked the user whether to turn the sandbox off for this repo's workers. Only they can answer, so leave the task until they do.\n\n${ask.text}`, false, task.id);
+    return true;
+  }
+
+  /** You said yes, but the setting couldn't be saved. The task stays stopped, and asks again with why. */
+  async askSandboxAgain(task: Task, why: string) {
+    // Saved as it is, so what shows the task has its real status again.
+    await this.change(task, {});
+    this.d.on.thread?.(task.id, why, task.stage);
+    this.d.on.notice(`${task.id}: ${why}`, "bad");
+    this.sandboxCard(task, task.sandboxAsk!, true);
+  }
+
+  /** You said no: no task in this repo asks again, and this one shows the message it would have had. */
+  async keepSandbox(task: Task) {
+    this.d.store.saveSandboxKept(task.id);
+    const ask = task.sandboxAsk!, note = task.note ?? "";
+    if (!(await this.change(task, { sandboxAsk: undefined }))) return;
+    const blocked = task.status === "blocked";
+    if (blocked) this.blockedCard(task, false);
+    else this.reviewCard(task, task.stage, note, ask.summary ?? note);
+    this.wake(task, `The user kept the sandbox on. ${blocked ? `${task.id} is blocked at ${task.stage}: ${note}` : `${task.id} needs the user: ${note}.\n\n${(ask.summary ?? "").slice(0, 3000)}`}`);
   }
 
   /** A stage passed and its advance is approve: the task waits for you with its result. */
@@ -424,7 +476,7 @@ export class Moves {
   }
 
   /**
-   * Posts again what a stopped task waits with, as cards aren't saved: its open question, else its warning, else the
+   * Posts again what a stopped task waits with, as cards aren't saved: its open question, else its warning, else its question about the sandbox, else the
    * card of a task that was blocked, waiting on you or waiting for a usage limit. A spec card is the caller's. A halted task has no card of its own. A restored block
    * counts as told.
    */
@@ -432,8 +484,10 @@ export class Moves {
     if (task.status === "blocked" && !task.halted && task.note) this.announced.set(task.id, task.note);
     // A new ID, as every card gets its own.
     const warning = this.d.store.warning(task.id);
+    if (task.sandboxAsk) this.sandboxAsker = task.id;
     if (task.question) this.questionCard(task, cardId(task.id, "question"), task.question.text, true);
     else if (warning !== undefined) this.warningCard(task, warning, true);
+    else if (task.sandboxAsk) this.sandboxCard(task, task.sandboxAsk, true);
     else if (task.status === "queued") {
       if (task.limited) this.quotaCard(task, limitedNote(task.limited), true);
     } else if (task.status === "blocked") {
@@ -515,6 +569,10 @@ export class Moves {
 
   private warningCard(task: Task, text: string, restored = false) {
     this.card("warning", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - your edits are in a git stash`, summary: text, actions: ["dismiss"] }, restored);
+  }
+
+  private sandboxCard(task: Task, ask: SandboxAsk, restored = false) {
+    this.card("sandbox", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - turn the sandbox off for this repo's workers?`, summary: ask.text, actions: ["yes", "no"] }, restored);
   }
 
   private stageCard(task: Task, approval: Approval, restored = false) {

@@ -33,6 +33,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 | `skills` entries that name `orchestrator` | After `/reload` or a restart, in the orchestrator's next session. `/new` starts one |
 | `autonomy` | Partly now. Who gets a stopped task and where your reply in a thread goes change at once. The [switches the level fills](autonomy.md) change after `/reload` or a restart: `advance`, the merge limits, `foundIssues`, `reviewNits` and `owned.alsoEditable` |
 | `addedAgents` | After `/reload` or a restart. A session that's already open keeps the sites and folders it started with |
+| `reposWithoutWorkerSandbox` | At once when you say yes to [Orbit's question](agents.md#turn-it-off-for-a-repo), for each new worker session and check. After `/reload` or a restart when you edit the file |
 | Everything else | After `/reload` or a restart |
 
 A task keeps the stages it started with, so a change to them reaches only new tasks. See [How a task moves](lifecycles.md#how-a-task-moves).

@@ -7,6 +7,7 @@ import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { checkConfig, loadAddedAgents, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
+import { takeOutWorkers } from "./config/change.ts";
 import { isListed } from "./config/without-sandbox.ts";
 import { isSandboxed } from "./guard/sandbox.ts";
 import { homedir } from "node:os";
@@ -288,11 +289,11 @@ export async function startRuntime(opts: {
     return wrapSession(session, { setMeta });
   });
   const launch = opts.agents?.start ?? startHeld ?? startAgent;
-  // Read once, so a change counts after a reload. The session can be in the supervisor, which reads no settings.
+  // Read once, so a change counts after a reload, or for the workers' one, after a yes to the engine's question about it. The session can be in the supervisor, which reads no settings.
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
   const withoutWorkerSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutWorkerSandbox, home);
   const allowedSites = settings.allowedSitesForSpecReportAndHelperAgents ?? "any";
-  const sandboxOptions = (role?: string) => role === "implement" ? { withoutSandbox: withoutWorkerSandbox } : isSandboxed(role) ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) } : {};
+  const sandboxOptions = (role?: string) => role === "implement" ? { withoutSandbox: engine.workersOutside } : isSandboxed(role) ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) } : {};
   const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...sandboxOptions(o.role), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.
   let reloader: (() => void) | undefined;
@@ -325,6 +326,7 @@ export async function startRuntime(opts: {
     return autonomyOf(read(join(opts.cwd, ".orbit/config.json")), read(join(home, ".config/orbit/config.json")));
   };
   engine.autonomy = () => { try { return autonomyNow(); } catch { return "balanced"; } };
+  if (!opts.demo) engine.takeOutWorkers = () => takeOutWorkers(opts.cwd, home);
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);
   const helpers = opts.demo ? undefined : new Helpers({

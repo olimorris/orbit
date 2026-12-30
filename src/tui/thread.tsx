@@ -1476,8 +1476,10 @@ function answerRow(props: AnswerProps, room: number): AnswerKey[] {
       ...(props.message.actions?.[2] ? [key("runChecksAgain", props.message.actions[2])] : []), ...walk, ...swap, reply]
     : [...walk, ...swap, reply];
   const short = full.map(([k, l, does]): AnswerKey => [k, does === "reply" ? "reply" : l, does]);
-  const plainLabel: Partial<Record<ActionName, string>> = { reject: "reject", runChecksAgain: "recheck", switchLifecycle: "lifecycle", reply: "reply" };
-  const plain = full.map(([k, l, does]): AnswerKey => [k, does === "approve" ? (l === "dismiss" ? l : "approve") : plainLabel[does!] ?? l, does]);
+  // yes and no are as short as it gets.
+  const yesNo = props.message?.actions?.[0] === "yes";
+  const plainLabel: Partial<Record<ActionName, string>> = { reject: yesNo ? "no" : "reject", runChecksAgain: "recheck", switchLifecycle: "lifecycle", reply: "reply" };
+  const plain = full.map(([k, l, does]): AnswerKey => [k, does === "approve" ? (l === "dismiss" || yesNo ? l : "approve") : plainLabel[does!] ?? l, does]);
   return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
 }
 

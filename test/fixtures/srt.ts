@@ -1,9 +1,11 @@
-import { onTestFinished } from "bun:test";
+import { onTestFinished, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { machine } from "../../src/guard/sandbox.ts";
+import * as refusals from "../../src/guard/refusals.ts";
+import * as sandbox from "../../src/guard/sandbox.ts";
 
+const { machine } = sandbox;
 const SRT = "@anthropic-ai/sandbox-runtime", VERSION = "0.0.84";
 
 /** A file of the real srt. It's found by the package's name, because a task's worktree has no node_modules of its own. */
@@ -51,4 +53,19 @@ export function onMachine(platform: "darwin" | "linux", srt?: "installed", { nod
   script(log, `cat '${join(dir, "reported")}'\nexec sleep 60`);
   Object.assign(machine, { platform, path: bin, root, log });
   return { dir, bin, root, modules };
+}
+
+/**
+ * Takes the waits out of a test of the engine that runs many checks. srt is really tried once, not before each check, and
+ * nothing waits for macOS's log to catch up. refuses: onMachine's log reports something, so a note waits only for that.
+ */
+export function skipSandboxWaits(refuses = false) {
+  const { checkSandbox } = sandbox, { watchRefusals } = refusals;
+  let tried: ReturnType<typeof checkSandbox> | undefined;
+  const probe = spyOn(sandbox, "checkSandbox").mockImplementation((env, off, sites) => off || machine.platform !== "darwin" ? checkSandbox(env, off, sites) : (tried ??= checkSandbox(env, off, sites)));
+  const watch = spyOn(refusals, "watchRefusals").mockImplementation((o) => {
+    const real = watchRefusals(o);
+    return { ...real, settled: async (agent) => { for (const end = Date.now() + 10_000; refuses && !real.note(agent) && Date.now() < end; ) await Bun.sleep(5); return real.note(agent); } };
+  });
+  onTestFinished(() => { probe.mockRestore(); watch.mockRestore(); });
 }

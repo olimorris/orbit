@@ -306,6 +306,24 @@ test("a checks stop has a third key, e, which answers it and does nothing on oth
   t.renderer.destroy();
 });
 
+for (const width of [130, 60]) {
+  test(`the question about the sandbox keeps its yes and no at ${width} columns, and r answers no`, async () => {
+    const model = createModel();
+    model.upsertTask({ ...base, stage: "build", status: "blocked" });
+    model.message({ ...msg("T1-sandbox-a", "build", "T1 Add a - turn the sandbox off for this repo's workers?", "The worker says the sandbox stopped it."), actions: ["yes", "no"] });
+    model.openThread("T1");
+    const decided: string[] = [];
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onDecide={(id, choice) => { decided.push(id + " " + choice); recordDecision(model, id, choice); }} />, { width, height: 40 });
+    await settle(t);
+    expect(t.captureCharFrame()).toMatch(/a yes +r no/);
+    t.mockInput.pressKey("r");
+    await settle(t);
+    expect(decided).toEqual(["T1-sandbox-a reject"]);
+    expect(JSON.stringify(model.chatSince())).toContain("You chose to keep the sandbox on");
+    t.renderer.destroy();
+  });
+}
+
 async function convo(width: number, height = 40) {
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "needs-you", owned: [], pr: "https://github.com/you/repo/pull/222" });
