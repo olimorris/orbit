@@ -76,7 +76,8 @@ for (const how of ["ctrl+u", "the mouse wheel"] as const) {
     };
     askAgain(t.model);
     for (let i = 0; i < 60; i++) add("line " + i);
-    t.model.loadSeen({ T3: Date.now() + 1000 });
+    // Far enough ahead that a slow run's new lines still count as seen. Unread ones change the thread's height.
+    t.model.loadSeen({ T3: Date.now() + 60_000 });
     await toTasks(t);
     const read = await up();
     expect(read).not.toContain("line 59");

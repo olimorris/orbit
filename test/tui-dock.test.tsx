@@ -209,7 +209,7 @@ test("a scrolled thread gives its lines at the top and counts the lines below, w
   const t = await setup(130, 40);
   askAgain(t.model);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
-  t.model.loadSeen({ T3: Date.now() + 1000 });
+  t.model.loadSeen({ T3: Date.now() + 60_000 });
   await toTasks(t);
   const frame = async () => { await settle(t); return t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()); };
   const sticky = (rows: string[]) => rows.find((l) => /lines \d+–\d+ of \d+/.test(l));
@@ -241,7 +241,7 @@ test("a scrolled thread gives its lines at the top and counts the lines below, w
 test("the live line is the thread's last line: it scrolls away, comes back at the bottom, and never moves a scrolled thread", async () => {
   const t = await setup(130, 30);
   for (let i = 0; i < 60; i++) t.model.addThread("T4", { kind: "say", from: "orchestrator", text: "line " + i });
-  t.model.loadSeen({ T4: Date.now() + 1000 });
+  t.model.loadSeen({ T4: Date.now() + 60_000 });
   t.model.openThread("T4");
   const frame = async () => { await Bun.sleep(150); await settle(t); return t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trimEnd()); };
   const liveAt = (rows: string[]) => rows.findIndex((l) => /^ +▸ round 2 · /.test(l));

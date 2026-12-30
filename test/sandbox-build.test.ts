@@ -239,10 +239,15 @@ test("stopping a sandboxed check leaves no process, policy or temp folder", asyn
 
 test("a sandboxed check's time limit still holds, and leaves no process, policy or temp folder", async () => {
   const { run, started, gone } = longCheck();
-  // Long enough for the check to be running when it ends, even on a busy machine.
-  const late = run(0.2);
+  // The time runs out once the check is running, however long it took to start.
+  const { setTimeout: real } = globalThis;
+  let runOut: (() => void) | undefined;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(((f: () => void, ms?: number, ...rest: unknown[]) => { if (ms === 7 * 60_000) runOut = f; return real(f, ms, ...rest); }) as typeof setTimeout);
+  onTestFinished(() => { timer.mockRestore(); });
+  const late = run(7);
   await started();
-  expect(await late).toMatchObject({ ok: false, output: expect.stringContaining("Timed out after 0.2 minutes") });
+  runOut!();
+  expect(await late).toMatchObject({ ok: false, output: expect.stringContaining("Timed out after 7 minutes") });
   await gone();
 });
 

@@ -92,9 +92,12 @@ test("a reload with no palette reply keeps the colours the terminal gave before"
     setRainbow(0, "#ef4444");
   };
   const seen = () => ({ ...colour, plan: stageColour.plan, rainbow: [...rainbow] });
+  let last: Awaited<ReturnType<typeof testRender>> | undefined;
   const run = async (reloaded: boolean, reply?: object) => {
+    // The app before it is still asking for its colours, and a late answer would replace this one's.
+    last?.renderer.destroy();
     builtIn();
-    const t = await testRender(() => <App model={createModel({ planning: false })} colours={fileColours(dir, reloaded)} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
+    const t = last = await testRender(() => <App model={createModel({ planning: false })} colours={fileColours(dir, reloaded)} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
     (t.renderer as any).getPalette = async () => { if (!reply) throw new Error("timed out"); return reply; };
     // The launch's own query has no terminal to answer it. A mode report asks again.
     await settle(t);

@@ -2,14 +2,14 @@ import { plugin, type PluginBuilder } from "bun";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin";
-import { systemTmp } from "./temp.ts";
+import { testTmp } from "./temp.ts";
 
 // Stands in for @opentui/solid/preload in tests. Each test file runs on its own (--isolate), so each one that draws the
 // app compiled all of its TSX again, over a second of CPU a file. This keeps what the same plugin made, by the source,
 // its path and the lockfile, so nothing stale is ever read.
 
 const lock = readFileSync(join(import.meta.dir, "../bun.lock"), "utf8");
-const dir = join(systemTmp, `orbit-test-tsx-${process.getuid?.() ?? ""}`);
+const dir = join(testTmp, `orbit-test-tsx-${process.getuid?.() ?? ""}`);
 
 /** The cache is code that gets run, so it's only used from a folder that is ours alone. */
 function ours(): boolean {

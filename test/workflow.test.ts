@@ -8,8 +8,8 @@ import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { tempDir } from "./temp.ts";
 
-// Short and under /tmp: orbit serve refuses a long unix socket path.
-const temp = () => tempDir("/tmp/rc-");
+// Short: orbit serve refuses a long unix socket path.
+const temp = () => tempDir("rc-");
 async function setup(files: { workflow?: string; team?: object; mine?: object } = {}) {
   const repo = await temp(), home = await temp();
   await $`git init -q -b main`.cwd(repo);

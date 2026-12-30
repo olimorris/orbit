@@ -229,7 +229,7 @@ test("ctrl+u and ctrl+d scroll the thread half a page", async () => {
   askAgain(t.model);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
   // Nothing new in T3, so it opens at the bottom.
-  t.model.loadSeen({ T3: Date.now() + 1000 });
+  t.model.loadSeen({ T3: Date.now() + 60_000 });
   await toTasks(t);
   const bottom = still(t.captureCharFrame());
   expect(bottom).toContain("line 59");
@@ -252,7 +252,7 @@ const longThread = async (kitty = false) => {
   const t = await setup(130, 30, kitty);
   askAgain(t.model);
   for (let i = 0; i < 60; i++) t.model.addThread("T3", { kind: "say", from: "orchestrator", text: "line " + i });
-  t.model.loadSeen({ T3: Date.now() + 1000 });
+  t.model.loadSeen({ T3: Date.now() + 60_000 });
   await toTasks(t);
   return t;
 };

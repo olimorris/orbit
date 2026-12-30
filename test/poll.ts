@@ -20,5 +20,6 @@ export async function renderUntil(t: Rendered, done: (frame: string) => boolean,
   };
   let held = ok();
   while (!held && Date.now() < end) { await Bun.sleep(every); await t.renderOnce(); held = ok(); }
+  if (!held) try { console.error(`The last frame:\n${t.captureCharFrame()}`); } catch { /* it was still being written */ }
   expect(held).toBe(true);
 }

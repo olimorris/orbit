@@ -16,7 +16,7 @@ import { tempDir } from "./temp.ts";
 
 const made: string[] = [];
 afterAll(async () => { for (const d of made) await rm(d, { recursive: true, force: true }); });
-const temp = async () => { const d = tempDir("/tmp/rn-"); made.push(d); return d; };
+const temp = async () => { const d = tempDir("rn-"); made.push(d); return d; };
 
 const WORKFLOW = ".orbit/workflow.yaml", TEAM = ".orbit/config.json", MINE = "~/.config/orbit/config.json";
 type File = typeof WORKFLOW | typeof TEAM | typeof MINE;
