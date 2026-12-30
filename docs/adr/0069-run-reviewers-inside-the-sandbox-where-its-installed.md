@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
 amends: [67]
-amended_by: [70, 72, 74, 75]
+amended_by: [70, 72, 74, 75, 83]
 ---
 
 # Run reviewers inside the sandbox where it's installed
@@ -19,6 +19,8 @@ Partly changed by [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md): a
 Changed in part by [0074](0074-run-every-agent-that-only-reads-inside-the-sandbox.md): spec, research, design and helper agents are sandboxed too, and can reach more than their agent's own sites. Where the text below says no other role is sandboxed, 0074 replaces it.
 
 [0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md) puts Claude workers and the checks Orbit runs for a task in the sandbox too. Where the text below says only a reviewer runs in it, 0075 replaces it.
+
+Changed in part by [0083](0083-let-a-reviewer-read-its-tasks-screenshots-inside-the-sandbox.md): a reviewer can also read its own task's screenshots. Where the text below says it can open nothing in `.orbit/` but its worktree, 0083 replaces it.
 
 ## Context
 

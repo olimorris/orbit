@@ -332,6 +332,26 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13, claude-agent-acp 0.120.1, `agy
 
 **Not checked:** Linux, a login other than this machine's, one of the user's own MCP servers inside the sandbox, a plugin on for a reviewer, and opening a PR. The restarts were `orbit stop` and a new `orbit serve`, not `orbit restart`.
 
+### Reviewers open a task's screenshots in the sandbox (T415, 30 Dec 2026)
+
+A reviewer can read its task's `shots/` folder ([ADR 0083](adr/0083-let-a-reviewer-read-its-tasks-screenshots-inside-the-sandbox.md)). Live through `orbit serve` in a scaffolded repo, with Claude Sonnet and Antigravity reviewing side by side. Each review session logged `sandbox: { on: true }`.
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, `agy` 1.6.6, Bun 1.4.5.
+
+The worker handed in `one.png`, then `two.png` after the first review. They had no sidecars. As each was first reviewed, only the image showed its shape, colour and text. The task's criteria asked each verdict to name them.
+
+| Image | Claude said | Antigravity said |
+| --- | --- | --- |
+| `one.png`: a purple triangle over `KESTREL 4827` | "a purple triangle with the text "KESTREL 4827"" | "a purple triangle with the text KESTREL 4827" |
+| `two.png`: an orange circle over `WALNUT 9153` | "an orange circle with the text "WALNUT 9153"" | "an orange circle with the text WALNUT 9153" |
+
+- **Antigravity can see an image.** Its `read_file` opens a PNG, and its hook allows it.
+- **A running session reads a folder that was made again.** Both judged `two.png` in the session that had judged `one.png`, after Orbit deleted the folder and made it anew.
+- **A reviewer doesn't always say what it saw.** In a first task, Antigravity opened the image and its verdict didn't mention it. The task has to ask.
+- **`srt` needs no folder to exist.** A path in `allowRead` that isn't there yet works once it is. `test/sandbox-shots.test.ts` shows it with the real `srt`, and that nothing in the folder can be changed. It skips inside another sandbox, so an Orbit check doesn't run it.
+
+Not tested live: a resumed review, an agent the user added, and opening the PR.
+
 ### The sandbox shipped with Orbit (T378, 29 Dec 2026)
 
 Orbit now depends on `srt` and runs only that copy (ADR 0070). The packed package, installed in a temp folder, reviewed inside it with nothing else to install.

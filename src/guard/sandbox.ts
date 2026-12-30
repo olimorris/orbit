@@ -157,7 +157,7 @@ export type Policy = {
   };
   filesystem: {
     denyRead: (string | Exactly)[];
-    allowRead: string[];
+    allowRead: (string | Exactly)[];
     allowWrite: (string | Exactly)[];
     denyWrite: (string | Exactly)[];
   };
@@ -300,6 +300,7 @@ export function policyFor({
   tmp,
   build,
   orchestrator,
+  shots,
   lock = {},
   port,
   serversPort,
@@ -322,6 +323,8 @@ export function policyFor({
   build?: Build;
   /** Set for the orchestrator: what the user opened for its tools. It reads all of `.orbit/`, and its session is always saved. */
   orchestrator?: SandboxAllows;
+  /** Set for a task's reviewer: the folder of the screenshots its worker handed in, by its real path. It can read it and never write it. */
+  shots?: string;
   lock?: Lock["sandbox"];
   /** Orbit's port, for the hand-in. */
   port?: number;
@@ -353,7 +356,12 @@ export function policyFor({
     },
     filesystem: {
       denyRead: [join(repo, ".orbit"), ...(lock.hides ?? []), ...(hideKeys ? sshKeys() : [])],
-      allowRead: [...(inTask ? [cwd] : []), ...(more ? [join(cwd, ".orbit")] : []), ...(lock.reads ?? [])],
+      allowRead: [
+        ...(inTask ? [cwd] : []),
+        ...(more ? [join(cwd, ".orbit")] : []),
+        ...(shots ? [exactly(shots)] : []),
+        ...(lock.reads ?? []),
+      ],
       allowWrite: [
         ...(build ? buildWrites(cwd, build, tmp) : [tmp]),
         ...(lock.writes ?? []),
@@ -631,7 +639,8 @@ export function sandboxed(
     githubClosed?: string;
     hideKeys?: boolean;
     build?: Build /** Set for the orchestrator: what the user opened for its tools. */;
-    orchestrator?: SandboxAllows;
+    orchestrator?: SandboxAllows /** Set for a task's reviewer: the folder of its screenshots. It needn't exist yet. */;
+    shots?: string;
     lock: Lock;
     mcp?: { name: string; url?: string }[] /** The port of the MCP servers Orbit runs outside for it. */;
     serversPort?: number /** Runs on each new refusal. */;
@@ -664,6 +673,8 @@ export function sandboxed(
       tmp: box.tmp,
       build,
       orchestrator,
+      // srt goes by real paths, and Orbit makes this folder again on each hand-in.
+      shots: session.shots && realPath(session.shots),
       lock: session.lock.sandbox,
       port,
       serversPort: session.serversPort,

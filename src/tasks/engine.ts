@@ -5808,22 +5808,24 @@ export class Engine {
       ? `These fail on the task's base commit too, so a separate task fixes them. Don't ask for that work here:\n${broken.map((c) => "- " + c).join("\n")}`
       : "";
     const checks = [passed.length || !excused ? checksText(passed) : "", excused].filter(Boolean).join("\n\n");
-    const shots = readShots(join(this.store.dir(task.id), "shots"));
+    const shots = readShots(this.shotsDir(task));
     const shotsText = shots.length
       ? shots.map((s) => `- ${shotLabel(s)}: ${s.path}`).join("\n")
       : "None were handed in.";
+    // Both messages have these, because either can be the first a session sees of the latest hand-in.
+    const latestBuild = `## The worker's summary\n${summary || "(none)"}\n\n## Screenshots\n${shotsText}`;
     // A worker runs in its worktree, so the repo's own skills are the ones there.
     const skills = workerSkillsText(workerSkills(this.store.dir(task.id)), skillFolders(task.worktree!));
     const round = {
       task,
       head,
       forced,
-      prompt: `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n## Screenshots\n${shotsText}${skills}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``,
+      prompt: `# Task ${task.id}: ${task.title}\n\n## Spec\n${spec}${reports}${workerSaid}\n\n## Definition of done\n${done}\n\n## Checks\n${checks}\n\n${latestBuild}${skills}\n\n## Diff\n\`\`\`diff\n${d.slice(0, 100_000)}\n\`\`\``,
       promptSince: async (judged: string) => {
         const since = await git.diff(task.worktree!, judged).catch(() => undefined);
         return since === undefined
           ? undefined
-          : `The worker changed the branch since your last verdict.\n\n## The worker's summary\n${summary || "(none)"}${skills}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
+          : `The worker changed the branch since your last verdict.\n\n${latestBuild}${skills}\n\n## What changed since your last review\n\`\`\`diff\n${since.slice(0, 100_000) || "(nothing)"}\n\`\`\`${waived}${addedPaths}${workerSaid}\n\nJudge whether your findings are fixed and whether the new code brings new problems. Call submit_verdict with your verdict on the whole change.`;
       },
     };
     const runs = reviewerSeats(stages, stage).map(async (reviewer) => {
@@ -5862,6 +5864,7 @@ export class Engine {
     const { session, grant } = await this.openSession(task, stage.name, "review", name, {
       cwd: task.worktree!,
       ...this.role(ref, "read-only"),
+      shotsFolder: this.shotsDir(task),
       instructions: [
         this.prompts.reviewer,
         adrRule("reviewer", this.prompts.adr),
@@ -6443,12 +6446,17 @@ export class Engine {
     }
   }
 
+  /** Where a task's screenshots are kept. A hand-in with new ones makes the folder again. */
+  private shotsDir(task: Task): string {
+    return join(this.store.dir(task.id), "shots");
+  }
+
   /**
    * Takes a build hand-in's screenshots into the task's state folder, and puts them on the hand-in as `shots`. Shots from
    * an earlier hand-in stay until a later one brings its own. A TUI task with none on record says so in its summary.
    */
   private keepShots(task: Task, value: Record<string, any>) {
-    const dir = join(this.store.dir(task.id), "shots");
+    const dir = this.shotsDir(task);
     const paths: string[] = value.screenshots ?? [];
     delete value.screenshots;
     const shots = paths.length ? saveShots(dir, paths) : readShots(dir);
