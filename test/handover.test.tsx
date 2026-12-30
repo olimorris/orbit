@@ -121,6 +121,25 @@ test("the Tasks list comes back on the same task, with Done as it was", async ()
   expect((await after.frame())).toBe((await before.frame()));
 });
 
+for (const quiet of [true, false]) {
+  const open = (inConfig: boolean) => (m: Model) => { m.configureQuiet(inConfig); loadDemo(m); };
+  const [was, now] = quiet ? ["quiet", "full"] : ["full", "quiet"];
+
+  test(`threads set to ${was} stay ${now} once you've pressed f`, async () => {
+    const { before, after } = await across(open(quiet), async (t) => { t.model.openThread("T3"); await settle(t); await press(t, "f"); });
+    expect(before.model.state.quiet).toBe(!quiet);
+    expect(after.model.state.quiet).toBe(!quiet);
+    expect(await after.frame()).toBe(await before.frame());
+  });
+
+  test(`changing tui.threads from ${was} to ${now} counts after a reload, whatever f last did`, async () => {
+    for (const presses of [0, 1, 2]) {
+      const { after } = await across(open(quiet), async (t) => { t.model.openThread("T3"); await settle(t); for (let i = 0; i < presses; i++) await press(t, "f"); }, open(!quiet));
+      expect(after.model.state).toMatchObject({ thread: "T3", quiet: !quiet });
+    }
+  });
+}
+
 test("a thread that's gone isn't opened", async () => {
   const { after } = await across(demo, async (t) => { t.model.openThread("T3"); t.model.setReplying(true); }, (m) => m.say("hello"));
   expect(after.model.state).toMatchObject({ thread: null, replying: false });

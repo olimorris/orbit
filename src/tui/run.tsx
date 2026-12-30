@@ -92,7 +92,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   const saved = opts.demo ? undefined : takeView(opts.cwd);
   const back = rt.reloaded ? saved : undefined;
   // The personal config says whether threads open quiet or full. A file that doesn't parse leaves them quiet.
-  if (!opts.demo) model.setQuiet(await tuiThreads().catch(() => "quiet" as const) !== "full");
+  if (!opts.demo) model.configureQuiet(await tuiThreads().catch(() => "quiet" as const) !== "full");
 
   // The demo draws your icons and takes your keys too.
   setIcons(tuiIcons());

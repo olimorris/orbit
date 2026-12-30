@@ -23,7 +23,7 @@ If you [run Orbit from a clone](../development.md#run-from-source), run `git pul
 
 `/reload` starts Orbit again on the code and config on disk. Your agents keep working. Any check that was running starts again from the beginning.
 
-The screen stays as it was, with `reloading` in the header, for a second or two. Then Orbit carries on in the same tab, task and scroll position. A half-typed message is still there, with its pastes and images. An open menu, such as the key list, closes.
+The screen stays as it was, with `reloading` in the header, for a second or two. Then Orbit carries on in the same tab, task and scroll position. A half-typed message is still there, with its pastes and images. An open menu, such as the key list, closes. Threads stay quiet or full as you left them, unless you've changed `tui.threads`.
 
 You can keep typing. What you type during a reload shows once Orbit is back, in order. `ctrl+c` waits too, and does then what it always does.
 
