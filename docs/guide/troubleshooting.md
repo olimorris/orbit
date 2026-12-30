@@ -134,7 +134,11 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 
 **Why.** The orchestrator runs in the [sandbox](agents.md#sandbox), and so do the tools and MCP servers it starts. One of them tried something that isn't open. The chat says each one once.
 
-**What to do.** If the tool worked anyway, nothing. A program can try something it doesn't need. If it didn't work and you trust it, add what the message names to the setting in brackets, then run `/restart`. [The guide has an example](agents.md#open-more-for-the-orchestrators-tools), and says what a script could then do.
+**What to do.** If the tool worked anyway, nothing. A program can try something it doesn't need.
+
+If you need the tool, the orchestrator can offer the change. It says what was blocked and shows you the diff, and Orbit writes it only if you pick yes. Then run `/restart`. If it hasn't offered, ask it to.
+
+You can still make the change by hand. If you trust the tool, add what the message names to the setting in brackets, then run `/restart`. [The guide has an example](agents.md#open-more-for-the-orchestrators-tools), and says what a script could then do.
 
 - **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on this Mac only.
 - **"No setting opens that":** the sandbox never opens it to the orchestrator, such as a file in the repo or Orbit's own config. For a change to the repo, ask for a task.

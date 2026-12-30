@@ -1041,6 +1041,23 @@ What the system reports, and what it doesn't:
 - Real apps and tools. One that uses `open` or Apple Events needs `allowAppleEvents`, which Orbit never sets.
 - Codex as the orchestrator, and Linux.
 
+## The orchestrator offers the sandbox fix (T409, 30 Dec 2026)
+
+Live through `orbit serve` on macOS 27.3, from a temp copy of Orbit with a test personal config. The orchestrator was Claude Opus. The tools were two small scripts in the test repo that save to folders outside it.
+
+| Step | Result |
+| --- | --- |
+| Ask for a note to be saved | The write was refused. In the same turn the orchestrator read the docs, said what was blocked and proposed that one folder with `update_config`. It said any script it runs could write there too |
+| The next turn | It had the refusal under `[Orbit updates]`, once |
+| `yes` | Orbit wrote the config and reloaded by itself. The orchestrator said to type `/restart` |
+| `orbit restart`, then ask again | The session resumed in the sandbox, got the `[Orbit sandbox]` block once, and the tool saved the file |
+
+- **The refusal came too late for the turn the tool failed in,** both times. The orchestrator worked from the error and the docs.
+- **The sandbox check took 3 to 5 seconds** for a session that can reach any site. It now runs twice for each orchestrator start: once for what the session is told, and once in `launch()`.
+- **A restart doesn't wait for a turn that a reload handed over.** `orbit restart`, typed while the new runtime was still finishing the last one's turn, logged `drain` with 0 turns and cut the reply off.
+
+Not tested live: a refused socket or port, a refusal that no setting opens, the offer of `reposWithoutSandbox`, an MCP server that won't start, a session outside the sandbox, a hostile name, `/new`, and Codex or Linux.
+
 ## Blocking writes to GitHub from inside the sandbox (T391, 30 Dec 2026)
 
 Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Claude Sonnet, `gh` 2.107.0. Each write was aimed at something that can't exist on GitHub, such as the repo `_orbit_/check`.

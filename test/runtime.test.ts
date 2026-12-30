@@ -1883,6 +1883,31 @@ test("the orchestrator is started with the sandbox settings, and no other role g
   expect(await given()).toEqual([{ sandboxAllows: allows, allowedSites: ["docs.example.com"], withoutSandbox: true }]);
 });
 
+test("the orchestrator is told it's in the sandbox only when its session is", async () => {
+  const told = async ({ off = false, agentName }: { off?: boolean; agentName?: string } = {}) => {
+    const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+    mkdirSync(join(home, ".config/orbit"), { recursive: true });
+    writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ ...(off ? { reposWithoutSandbox: [dir] } : {}), ...(agentName ? { orchestrator: { agent: agentName } } : {}) }));
+    let instructions = "";
+    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async (o) => { instructions = o.instructions!; return agent().session; } } });
+    running.push(r);
+    await r.ready;
+    r.stop();
+    expect(instructions).toContain("## Memory");
+    return /This session runs (inside|outside) Orbit's sandbox/.exec(instructions)?.[1];
+  };
+  onMachine("darwin", "installed");
+  expect(await told()).toBe("inside");
+  expect(await told({ off: true })).toBe("outside");
+  // It has no sandbox settings.
+  expect(await told({ agentName: "codex" })).toBeUndefined();
+  // srt's files are missing, so the sandbox can't run.
+  onMachine("darwin");
+  expect(await told()).toBe("outside");
+  onMachine("linux", "installed");
+  expect(await told()).toBeUndefined();
+});
+
 test("the list of allowed sites reaches the roles that look things up, from the personal config alone", async () => {
   const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   onMachine("darwin");
