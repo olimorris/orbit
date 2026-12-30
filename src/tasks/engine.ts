@@ -10,7 +10,7 @@ import { instructionSkills, loadModelRules, loadPluginRules, loadSettings, loadS
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
 import { cantOpen } from "../guard/owned-policy.ts";
-import { TAKE_OUT } from "../guard/refusals.ts";
+import { seenRefused, TAKE_OUT } from "../guard/refusals.ts";
 import { checkSandbox } from "../guard/sandbox.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
@@ -164,8 +164,17 @@ type Worker = Seat & { stage: string; agent: AgentKind; extra: string[]; /** The
 type Loop = { watch: RepeatWatch; stage: string; nudge?: Repeat; stop?: Repeat; cancel?: () => Promise<void> };
 type Rejoin = { task: Task; start: () => void };
 
-/** A stage agent called report_blocked: it can't go on. The task blocks with its reason. */
-class StageBlocked extends Error {}
+/** What the worker said when it reported that the sandbox stopped it, and what Orbit saw its session refused, or "". */
+type SandboxClaim = { reason: string; seen: string };
+/** A stage agent called report_blocked: it can't go on. The task blocks with its reason. sandbox: set when a worker says the sandbox stopped it. */
+class StageBlocked extends Error { constructor(message: string, readonly sandbox?: SandboxClaim) { super(message); } }
+/** The error for a report_blocked hand-in. */
+const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: Extract<Handoff, { kind: "blocked" }>) =>
+  new StageBlocked(`The ${who} can't go on: ${trim(blockedReason(reason, w.refused), 1000)}`, stoppedBySandbox ? { reason, seen: seenRefused(w.refused) } : undefined);
+/** What a yes to Orbit's question about the sandbox allows. It comes first there, as the dock folds what's long. */
+const YES_ALLOWS = "Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.";
+/** What the worker that takes over after a yes is told. */
+const LEFT_SANDBOX = "The user turned the sandbox off for this repo's workers, so you and Orbit's checks run outside it. An earlier session on this task stopped because of the sandbox. Its work is in this worktree, so carry on from it.";
 /** A spec flow was about to start or prompt an agent for a task that's no longer its own to draft. */
 class StoodDown extends Error {}
 /** A stage agent ended its turn, and then its reminder's turn, without calling its tool. */
@@ -377,6 +386,10 @@ export class Engine {
   pluginExec?: PluginExec;
   /** The autonomy level now. The runtime reads the config each time. Unset, balanced. */
   autonomy: () => Autonomy = () => "balanced";
+  /** Adds the repo to reposWithoutWorkerSandbox in the user's personal config, and throws with why when it can't. The runtime sets it. Unset, Orbit never asks to turn the sandbox off. */
+  takeOutWorkers?: () => void;
+  /** Whether this repo's workers and checks run outside the sandbox. A yes to Orbit's question turns it true with no reload. */
+  get workersOutside(): boolean { return !!this.limits.withoutWorkerSandbox; }
 
   constructor(
     private repo: string,
@@ -743,6 +756,7 @@ export class Engine {
     if (kind === "warning") return this.store.saveWarning(taskId, undefined);
     this.forgetRetries(taskId);
     // Every decision says at once what happens next.
+    if (kind === "sandbox") return this.sandboxDecided(task, choice === "approve");
     if (choice === "again") {
       // Only a checks stop offers it, and a stale card must not rerun a task that has moved on.
       if (kind !== "review" || task.stage !== "build" || task.status !== "needs-you") return;
@@ -808,6 +822,69 @@ export class Engine {
         await this.cleanUp(task);
       }
     }
+  }
+
+  /**
+   * Your answer to Orbit's question about the sandbox. A yes saves the setting, then the task carries on where it was: a
+   * checks stop runs its checks again, and anything else gets its turn again. Neither counts a fix round. A no leaves the
+   * task stopped, with the message it would have had.
+   */
+  private async sandboxDecided(task: Task, yes: boolean) {
+    const ask = task.sandboxAsk;
+    // A stale card must not act on a task that has moved on.
+    if (!ask || (task.status !== "blocked" && task.status !== "needs-you")) return;
+    if (!yes) {
+      this.store.clearNextJob(task.id);
+      return this.moves.keepSandbox(task);
+    }
+    try {
+      if (!this.takeOutWorkers) throw new Error("this Orbit has no personal config to write");
+      this.takeOutWorkers();
+    } catch (e) {
+      logError("engine", "sandbox_setting_failed", e, task.id);
+      return this.moves.askSandboxAgain(task, `Orbit couldn't add this repo to \`reposWithoutWorkerSandbox\` in ~/.config/orbit/config.json: ${e instanceof Error ? e.message : String(e)}. The sandbox is still on. Fix the file, then answer again.`);
+    }
+    this.limits.withoutWorkerSandbox = true;
+    log("engine", "sandbox_off", {}, task.id);
+    this.threadLine(task, "Orbit added this repo to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json. Its workers and checks now run outside the sandbox.");
+    // Its open worker is still inside, and so was its last run_checks.
+    this.workers.get(task.id)?.session.close();
+    this.workers.delete(task.id);
+    this.checkRuns.forget(task.id);
+    const runsChecks = task.status === "needs-you";
+    if (runsChecks) await this.store.write(task.id, RECHECK, task.note ?? "Checks still fail");
+    if (ask.rebase) await this.oweRebase(task);
+    if (!(await this.change(task, { sandboxAsk: undefined, leftSandbox: true }))) return;
+    if (runsChecks) await this.queue(task, `Running ${task.id}'s checks again, outside the sandbox.`, "");
+    else if (task.stage === "merge") void this.mergeOwed(task);
+    else await this.queue(task, `${task.id} carries on, outside the sandbox.`);
+  }
+
+  /** What Orbit saw the sandbox refuse in each task's last failing checks. Gone once an agent takes a turn or the checks run again. */
+  private failedInSandbox = new Map<string, string[]>();
+
+  /** Keeps what the sandbox refused a check whose failure counts. */
+  private noteRefused(task: Task, run: CheckRun) {
+    const seen = run.ok ? "" : seenRefused(run.refused);
+    if (seen) this.failedInSandbox.set(task.id, [...new Set([...(this.failedInSandbox.get(task.id) ?? []), seen])]);
+  }
+
+  /**
+   * The question to ask in place of a stop's usual message, when the sandbox was on for the work and stopped it. claim:
+   * the worker says it did. Otherwise it's the checks that failed, and Orbit saw the sandbox refuse them something.
+   */
+  private async sandboxQuestion(task: Task, claim?: SandboxClaim): Promise<string | undefined> {
+    if (!this.takeOutWorkers || this.limits.withoutWorkerSandbox) return undefined;
+    if (claim) {
+      const agent = this.workers.get(task.id)?.agent;
+      if (!agent || !spec(agent).guard.sandbox || !(await checkSandbox()).works) return undefined;
+      // A failing check's refusals say more than the session's, which hold what the agent tries by itself.
+      const checks = [...new Set([...this.toldRefused].flatMap(([key, seen]) => (seen && key.startsWith(`${task.id} `) ? [seen] : [])))];
+      const fact = checks.length ? `The sandbox refused the checks ${checks.join(", and ")}. ` : claim.seen ? `The sandbox refused the worker ${claim.seen}. ` : "";
+      return `${YES_ALLOWS}\n${fact}The worker says the sandbox stopped it.\n\nThe worker's reason: ${trim(claim.reason, 600)}`;
+    }
+    const seen = this.failedInSandbox.get(task.id);
+    return seen && `${YES_ALLOWS}\nThe checks still fail, and the sandbox refused them ${seen.join(", and ")}.`;
   }
 
   /** Runs one thing at a time per task, of those that move it on from spec or switch its lifecycle. */
@@ -1304,7 +1381,7 @@ export class Engine {
         : `${id} has been sent back ${MAX_ROUNDS} times. Ask the user to retry it in its thread, or drop it.`);
     }
     const delegated = await this.delegates(task);
-    await this.change(task, (saved) => ({ sentBack: (saved.sentBack ?? 0) + 1, question: undefined }));
+    await this.change(task, (saved) => ({ sentBack: (saved.sentBack ?? 0) + 1, question: undefined, sandboxAsk: undefined }));
     await this.choice(task, "send_back", note);
     if (delegated) await this.recordDecided(task, "send_back", `Sent it back to the worker with the note: ${note.trim()}`, note);
     // The queue's notice tells the chat. The note is for the worker, so only the thread has it, once: a delegated
@@ -1458,8 +1535,8 @@ export class Engine {
     if (delegated) await this.recordDecided(task, "add_owned_paths", added.length ? `Added owned paths ${added.join(", ")}` : "Widened owned paths, but it already had them", reason, chat);
     // A delegated decision's own line has told the chat.
     const said = delegated ? false : chat;
-    // A task waiting on the user keeps its message, since widening paths doesn't answer it.
-    if (task.status === "blocked") this.on.answered?.(id, text, undefined, said);
+    // A task waiting on the user keeps its message, since widening paths doesn't answer it. Orbit's question about the sandbox stays too.
+    if (task.status === "blocked" && !task.sandboxAsk) this.on.answered?.(id, text, undefined, said);
     else if (hadQuestion) {
       this.on.answered?.(id, text, undefined, said);
       await this.moves.restore(task);
@@ -2497,7 +2574,7 @@ export class Engine {
       if (got === undefined) return undefined;
       if (got.kind === "blocked") {
         log("engine", "stage_agent_blocked", { who: "worker", reason: got.reason }, task.id);
-        throw new StageBlocked(`The worker can't go on: ${trim(blockedReason(got.reason, w.refused), 1000)}`);
+        throw stageBlocked("worker", w, got);
       }
       reply = String(got.value.summary);
       const left = before && (await git.unmoved(task.worktree!, task.branch!, before, task.id));
@@ -2940,7 +3017,8 @@ export class Engine {
     const wide = this.workflow.owned.alsoEditable;
     const shut = this.shut.get(task.id);
     return `You own: ${this.ownedNow(task).join(", ")}` + (wide.length ? `\nYou may also edit ${wide.join(", ")}. Orbit adds the files you change there to your owned paths.` : "")
-      + (shut ? `\nYou run inside a sandbox that never opens ${shut.join(", ")}, so you can't write there, though you own it. If the task needs that, call report_blocked: the user can take this repo out of the sandbox with \`reposWithoutWorkerSandbox\`.` : "");
+      + (shut ? `\nYou run inside a sandbox that never opens ${shut.join(", ")}, so you can't write there, though you own it. If the task needs that, call report_blocked with stoppedBySandbox true: the user can take this repo out of the sandbox with \`reposWithoutWorkerSandbox\`.` : "")
+      + (task.leftSandbox && this.workersOutside ? `\n${LEFT_SANDBOX}` : "");
   }
 
   /** The owned paths each task's worker can't write, because its sandbox never opens them. */
@@ -3024,15 +3102,17 @@ export class Engine {
     return { owned: [...new Set(owned)], tmp: git.taskTmp(this.repo, id), off: !!this.limits.withoutWorkerSandbox };
   }
 
-  /** The failed checks whose refusals each task's thread has heard. */
-  private toldRefused = new Set<string>();
+  /** The failed checks whose refusals each task's thread has heard, by task and command, with what Orbit saw refused, or "". */
+  private toldRefused = new Map<string, string>();
 
   /** Says in the thread that the sandbox may be why a check failed: once, until the check passes. */
   private sayRefused(task: Task, cmd: string, run: CheckRun) {
     const key = `${task.id} ${cmd}`;
     if (run.ok) this.toldRefused.delete(key);
-    if (!run.refused || this.toldRefused.has(key)) return;
-    this.toldRefused.add(key);
+    if (!run.refused) return;
+    const told = this.toldRefused.has(key);
+    this.toldRefused.set(key, seenRefused(run.refused));
+    if (told) return;
     this.threadLine(task, `\`${cmd}\` failed. ${run.refused}`);
   }
 
@@ -3075,7 +3155,9 @@ export class Engine {
   /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
   private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
     const ran: CheckResult[] = [];
+    this.failedInSandbox.delete(task.id);
     for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) });
+    for (const r of ran) this.noteRefused(task, r);
     await this.saveFailure(task, ran);
     return ran.filter((r) => !r.ok).map(checkText);
   }
@@ -3194,7 +3276,10 @@ export class Engine {
     if (e instanceof Paused) { this.paused.add(task.id); log("engine", "paused_for_reload", { stage: task.stage, step: task.step }, task.id); return; }
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
-    await this.blocked(task, String(e instanceof Error ? e.message : e), { final: unclearable(e), keepJob });
+    const claim = e instanceof StageBlocked ? e.sandbox : undefined;
+    // An agent that reported its own trouble, or that can't go on for want of quota or budget, isn't stopped by the checks before it.
+    const question = claim || !(e instanceof StageBlocked || unclearable(e)) ? await this.sandboxQuestion(task, claim) : undefined;
+    await this.blocked(task, String(e instanceof Error ? e.message : e), { final: unclearable(e), keepJob, question });
   }
 
   /** Whether the task waits for this usage limit now. After a halt or a quit it carries on, and meets the limit then. */
@@ -3223,8 +3308,9 @@ export class Engine {
   /**
    * A task that can't go on without you. It comes to you as a card, and the orchestrator hears about it. The stop clears
    * the job its next turn was owed, except a halt's. keepJob: it stopped before any turn could take the job, so your retry still gives it.
+   * question: Orbit's about the sandbox, asked in place of the card when it can be.
    */
-  private async blocked(task: Task, note: string, { final = false, keepJob = false } = {}) {
+  private async blocked(task: Task, note: string, { final = false, keepJob = false, question }: { final?: boolean; keepJob?: boolean; question?: string } = {}) {
     // Closing cuts agent turns off, which isn't a block. A merge that failed for its own reason is still saved.
     const rebasing = this.rebasingBuild.delete(task.id);
     if (this.reload.closing && ((task.stage !== "merge" && !rebasing) || note.includes("Orbit is closing"))) return;
@@ -3239,6 +3325,18 @@ export class Engine {
       this.forgetStep(task.id, true);
       await this.change(task, { status: "blocked", halted: true, note: `Stopped by orbit halt (${halted}). It carries on when the halt is lifted.` });
       return;
+    }
+    if (question) {
+      const job = this.unfinished.get(task.id);
+      const asked = await this.moves.askSandbox(task, { stage: task.stage, status: "blocked", note, ask: { text: question, ...(rebasing ? { rebase: true } : {}) } }, { quiet: this.reload.closing, holds: this.expects(task) });
+      if (asked) {
+        this.forgetRetries(task.id);
+        this.forgetStep(task.id);
+        // A yes gives the turn again, even after a restart.
+        if (job) this.store.setNextJob(task.id, { job });
+        this.release(task.id);
+        return void this.hook("taskBlocked", task);
+      }
     }
     const outside = outsideError(note);
     if (outside) {
@@ -3679,6 +3777,7 @@ export class Engine {
    */
   private async check(task: Task, extra: string[] = [], judge?: (cmd: string, run: CheckRun) => Promise<CheckRun>, own: string[] = []): Promise<string[]> {
     const problems: string[] = [];
+    this.failedInSandbox.delete(task.id);
     // Only commits: each turn already put back what it changed, so other uncommitted files aren't the worker's.
     const changed = await git.committedFiles(task.worktree!, this.base.get(task.id)!);
     const allowed = [...extra, ...(await this.rebases.unchecked(task)), ...(await this.rebases.resolvedOutside(task))];
@@ -3707,6 +3806,7 @@ export class Engine {
       ran.push({ cmd: c, ...r });
       if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
     }
+    for (const r of ran) this.noteRefused(task, r);
     await this.saveFailure(task, ran, outside.length ? `${outside.length} file${outside.length === 1 ? "" : "s"} changed outside the owned paths: ${outside.join(", ")}` : undefined);
     return problems;
   }
@@ -3814,7 +3914,9 @@ export class Engine {
         config, commits: this.workflow.commits, task, worktree: task.worktree, head, base,
         onBase: (f) => this.onBase(task, base, f),
         run: async (cwd, cmd) => {
-          const { ok, output, refused } = await this.runCheck(task, cwd, cmd);
+          const run = await this.runCheck(task, cwd, cmd), { ok, output, refused } = run;
+          // The base's run is meant to fail.
+          if (cwd === task.worktree) this.noteRefused(task, run);
           return { ok, output: refused ? `${output}\n${refused}` : output };
         },
       });
@@ -3969,8 +4071,10 @@ export class Engine {
   private retriesLeft(id: string): boolean { return (this.retries.get(id)?.tries ?? 0) < (this.limits.retryWaits ?? RETRY_WAITS).length; }
 
   private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
+    const question = stage === "build" ? await this.sandboxQuestion(task) : undefined;
     this.release(task.id);
     this.forgetStep(task.id);
+    if (question && await this.moves.askSandbox(task, { stage, status: "needs-you", note: title, ask: { text: question, summary } }, { quiet: this.reload.closing })) return;
     await this.moves.needsYou(task, stage, title, summary, `${task.id} needs the user: ${title}.\n\n${trim(forOrchestrator, 3000)}`);
   }
 
@@ -4399,6 +4503,7 @@ export class Engine {
       keep(join.kept, join.attempt);
       return join.kept;
     }
+    this.failedInSandbox.delete(task.id);
     const loop = this.loops.get(w.grant);
     const waits = w.grant.role === "implement" || w.grant.role === "spec";
     // The nudge the next prompt carries in place of the reminder.
@@ -4526,7 +4631,7 @@ export class Engine {
     const got = await this.handoff(task, who, w, prompt, images, opts);
     if (got.kind === "blocked") {
       log("engine", "stage_agent_blocked", { who, reason: got.reason }, task.id);
-      throw new StageBlocked(`The ${who} can't go on: ${trim(blockedReason(got.reason, w.refused), 1000)}`);
+      throw stageBlocked(who, w, got);
     }
     return got.value;
   }

@@ -140,6 +140,8 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 - **A folder that a check always writes, such as `dist/`:** add it to [`owned.alsoEditable`](configuration.md#settings), or have the check write to `$TMPDIR`.
 - **A site, a browser, Docker or another sandbox:** no setting opens these. [Turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo's workers and checks, then retry.
 
+If the sandbox stops the task, Orbit [asks whether to turn it off](agents.md#turn-it-off-for-a-repo), once for each repo. A yes needs no edit, reload or retry.
+
 When such a check fails on the base commit too, Orbit doesn't create a task to fix the base, because its code may be fine.
 
 > The sandbox never opens .vscode, so the worker can't write there, though the task owns it.

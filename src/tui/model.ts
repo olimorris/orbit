@@ -173,7 +173,7 @@ export type State = {
 };
 
 /** What the chat says about an answer, in the past tense, by the label of the key you pressed. */
-export const past: Record<string, string> = { approve: "approved", reject: "rejected", dismiss: "dismissed", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped" };
+export const past: Record<string, string> = { approve: "approved", reject: "rejected", dismiss: "dismissed", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped", yes: "chose to turn the sandbox off", no: "chose to keep the sandbox on" };
 
 /** What the chat's one-line record says about an answer. */
 /** What a message asks you to approve, from its ID: T3-spec-1 is a spec. */
@@ -193,6 +193,8 @@ export function answerWords(text: string, id: string): string {
 /** The same, naming the task, for the chat: "approved T3's spec", "retried T3". */
 export function answerWordsFor(text: string, id: string, taskId: string): string {
   const words = answerWords(text, id);
+  // It's about the whole repo.
+  if (cardKind(id) === "sandbox") return words;
   if (words === text) return `${text} ${taskId}`;
   return / the /.test(words) ? words.replace(/ the /, ` ${taskId}'s `) : words.replace(/ it$/, " " + taskId);
 }

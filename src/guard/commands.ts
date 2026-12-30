@@ -19,7 +19,8 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  * `-c`, `-e` or the like, or code piped or redirected into it, also behind bash -c, env and sudo. Code run that way
  * can write any file with no write target in the command line. A script file or module is allowed.
  *
- * No role may run `orbit sandbox setup` or `undo`, which change the system with sudo (ADR 0071).
+ * No role may run `orbit sandbox setup` or `undo`, which change the system with sudo (ADR 0071). Nor may any answer Orbit's
+ * question about turning the sandbox off with `orbit decide`, except in a test repo in the session's own temp folder.
  *
  * It still can't see: a script file such as `python3 tool.py` or `bun run x` that writes, aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
  * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.
@@ -61,17 +62,50 @@ export function calls(command: string, depth = 0): string[][] {
 const NOT_YOURS = "Only the user runs orbit sandbox setup and orbit sandbox undo, because they change the system with sudo. Tell the user to run it in a terminal of their own.";
 /** Programs that run a command given to them as one piece of text. */
 const RUNS_TEXT = /^(sh|bash|zsh|dash|fish|ksh|eval|script|su|sudo|env|xargs|watch|timeout|nohup|ssh|expect|tmux|screen|osascript|bun|python[\d.]*|node(js)?|perl[\d.]*|ruby[\d.]*|php[\d.]*)$/;
-/** Orbit's program, by any path or package name, or its cli.ts run with bun. */
-const ORBIT = /^(orbit(@.*)?|cli\.ts)$/;
+/** Orbit's program, by any path or package name, or its cli.ts run with bun, by itself or as this repo's `dev` script. */
+const ORBIT = /^(orbit(@.*)?|cli\.ts|dev)$/;
 
-/** Whether a call starts orbit sandbox setup or undo, also behind sudo, env or bash -c. */
-function changesSystem(raw: string[], depth = 0): boolean {
+/** Whether these words, from an Orbit command on, are orbit sandbox setup or undo. */
+const changesSystem = (words: string[]) => words[0] === "sandbox" && /^(setup|undo)$/.test(words[1] ?? "");
+
+const NOT_YOUR_ANSWER = "Only the user says whether to turn the sandbox off, so no agent answers that question with orbit decide. Leave it to them. To answer another message, write its whole ID out.";
+/** A message's ID, as cardId in src/tasks/moves.ts builds it, for any but the question about the sandbox. */
+const OTHER_MESSAGE = /^[A-Za-z]+\d+-(?!sandbox-)[a-z]+-\w+$/;
+/** Whether these words are orbit decide on the question about the sandbox, or on an ID that isn't written out, which could be it. */
+const answersSandbox = (words: string[]) => words[0] === "decide" && !OTHER_MESSAGE.test(words.slice(1).find((w) => !w.startsWith("-")) ?? "");
+
+/** Whether a call runs Orbit with words that `what` picks out, also behind sudo, env or bash -c. */
+function runsOrbit(raw: string[], what: (words: string[]) => boolean, depth = 0): boolean {
   // A redirect can go between any two words, with the number of what it redirects before it.
   const words = raw.filter((w, i) => !/^[<>]$/.test(w) && !/^[<>]$/.test(raw[i - 1] ?? "") && !(/^\d$/.test(w) && /^[<>]$/.test(raw[i + 1] ?? "")));
   const [first = ""] = words.filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !RUNNERS.has(basename(w)) && !w.startsWith("-"));
   if (/^(echo|printf|grep|rg)$/.test(basename(first))) return false;
-  if (words.some((w, i) => ORBIT.test(basename(w)) && words[i + 1] === "sandbox" && /^(setup|undo)$/.test(words[i + 2] ?? ""))) return true;
-  return depth < 4 && (words.some((w) => RUNS_TEXT.test(basename(w))) || /\s/.test(words[0] ?? "")) && words.some((w) => /\s/.test(w) && calls(w, depth + 1).some((c) => changesSystem(c, depth + 1)));
+  if (words.some((w, i) => ORBIT.test(basename(w)) && what(words.slice(words[i + 1] === "--" ? i + 2 : i + 1)))) return true;
+  return depth < 4 && (words.some((w) => RUNS_TEXT.test(basename(w))) || /\s/.test(words[0] ?? "")) && words.some((w) => /\s/.test(w) && calls(w, depth + 1).some((c) => runsOrbit(c, what, depth + 1)));
+}
+
+/**
+ * Whether every `orbit decide` in the command answers in a test repo of the session's own: one inside its task temp
+ * folder, with local remotes, as for git below. Orbit answers for the folder it runs in, so that has to be clear: the
+ * session's own, or the one that a single `cd` at the very start goes to, with only && after it.
+ */
+function inTestRepo(command: string, all: string[][], cwd: string): boolean {
+  const tmp = taskTmpOf(process.env.TMPDIR, true);
+  if (!tmp) return false;
+  // Behind any other program, such as bash -c or env -C, the folder could be another.
+  const answers = all.filter((w) => runsOrbit(w, answersSandbox));
+  if (answers.some((w) => !/^(orbit|bun)$/.test(basename(w[0]!)) || w.some((x) => /^--?(cwd|chdir)/.test(x)))) return false;
+  const moves = all.filter((w) => /^(eval|source|\.)$/.test(w[0]!) || w.some((x) => /^(cd|pushd|popd|chdir)$/.test(x)));
+  let dir = cwd;
+  if (moves.length) {
+    const cd = /^\s*cd\s+(?:"([^"\\`]+)"|([^\s;&|()<>'"\\`]+))\s*&&/.exec(command);
+    const plain = command.replace(/'[^']*'|"[^"]*"/g, "").replace(/[<>]&\d?|&&/g, "");
+    if (moves.length > 1 || !cd || /[;&\n]|\|\|/.test(plain)) return false;
+    dir = (cd[1] ?? cd[2]!).replace(/\$(TMPDIR\b|\{TMPDIR\})/g, () => process.env.TMPDIR!);
+    if (!dir.startsWith("/") || /[$*?[{]/.test(dir)) return false;
+  }
+  // The socket could be a link to another repo's.
+  return scratchRepo(dir, tmp) && localIn(tmp, resolve(dir, ".orbit/state/orbit.sock"));
 }
 
 const RUNNERS = new Set(["sudo", "env", "command", "exec", "time", "nohup", "nice", "xargs", "builtin", "then", "do", "else", "!", "if", "while", "until"]);
@@ -259,7 +293,8 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
   const tmp = role === "agent" ? scratchAllowed(rawCalls.flatMap((r) => [r, ...unwrap(r)]), cwd) : undefined;
   let envSet = false;
   for (const raw of rawCalls) {
-    if (changesSystem(raw)) return NOT_YOURS;
+    if (runsOrbit(raw, changesSystem)) return NOT_YOURS;
+    if (runsOrbit(raw, answersSandbox) && !inTestRepo(command, rawCalls, cwd)) return NOT_YOUR_ANSWER;
     if (setsEnv(raw)) envSet = true;
     const leads = leadsEnv(raw);
     for (const words of unwrap(raw)) {

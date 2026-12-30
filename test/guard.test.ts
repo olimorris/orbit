@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
@@ -338,4 +338,35 @@ test("Antigravity's hook answers deny when its script is missing, crashes, says 
     writeFileSync(join(dir, "crash.ts"), 'console.log(JSON.stringify({ decision: "allow" })); process.exit(1);');
     expect(runHook(hookCommand(evidence, join(dir, "crash.ts")), read).answer.decision).toBe("deny");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("no agent answers Orbit's question about the sandbox with orbit decide, and other messages are still decided", () => {
+  for (const role of ["agent", "orchestrator"] as const) {
+    for (const c of [
+      "orbit decide T1-sandbox-abc1 yes", "orbit decide --json T1-sandbox-abc1 no", "cd /repo && orbit decide T1-sandbox-abc1 yes", "bun /o/src/cli.ts decide T1-sandbox-abc1 yes",
+      "bun run dev decide T1-sandbox-abc1 yes", "bunx @olimorris/orbit decide T1-sandbox-abc1 a", "bash -c 'orbit decide T1-sandbox-abc1 yes'", "env X=1 orbit decide T1-sandbox-abc1 yes",
+      // An ID that isn't written out could be the question's.
+      'orbit decide "$ID" yes', "orbit decide $(orbit status --json | jq -r .waiting[0].id) yes", "echo T1-sandbox-abc1 | xargs -I{} orbit decide {} yes", "xargs orbit decide < ids",
+    ]) expect(forbiddenCommand(c, role, "/repo/wt")).toContain("Only the user says whether to turn the sandbox off");
+    for (const c of ["orbit decide T1-spec-abc1 approve", "orbit status", "echo orbit decide T1-sandbox-abc1 yes", "rg 'orbit decide' docs"]) expect(forbiddenCommand(c, role, "/repo/wt")).toBeUndefined();
+  }
+});
+
+test("a session may answer it in a test repo inside its own temp folder, and only there", () => {
+  const tmp = taskDir(), other = taskDir(), repo = scratch(tmp, join(tmp, "t.origin.git")), theirs = scratch(other);
+  const yes = "orbit decide T1-sandbox-abc1 yes";
+  withTmp(tmp, () => {
+    expect(worker(yes, repo)).toBeUndefined();
+    for (const c of [`cd ${repo} && ${yes}`, `cd $TMPDIR/t && bun /o/src/cli.ts decide "$ID" yes 2>&1 | tail -3`, `cd "\${TMPDIR}/t" && git add . && ${yes}`]) expect(worker(c, "/repo/wt")).toBeUndefined();
+    for (const c of [
+      yes, `cd ${theirs} && ${yes}`, `(cd ${repo}) && ${yes}`, `(cd ${repo} && true); ${yes}`, `cd ${repo} && cd /repo && ${yes}`, `cd ${repo} && true; ${yes}`, `cd ${repo} || ${yes}`,
+      `cd '$TMPDIR/t' && ${yes}`, `cd ${repo} && bash -c 'cd /repo && ${yes}'`, `cd ${repo} && env -C /repo ${yes}`, `cd ${repo} && bun --cwd=/repo src/cli.ts decide T1-sandbox-abc1 yes`, `cd ${repo} && eval "cd /repo" && ${yes}`,
+    ]) expect(worker(c, "/repo/wt")).toContain("Only the user");
+    // Its state is really another repo's.
+    mkdirSync("/tmp/orbit-abcdef12-elsewhere/state", { recursive: true });
+    made.push("/tmp/orbit-abcdef12-elsewhere");
+    symlinkSync("/tmp/orbit-abcdef12-elsewhere", join(repo, ".orbit"));
+    expect(worker(yes, repo)).toContain("Only the user");
+  });
+  withTmp(undefined, () => expect(worker(yes, repo)).toContain("Only the user"));
 });

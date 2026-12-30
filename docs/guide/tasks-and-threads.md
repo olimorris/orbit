@@ -53,6 +53,7 @@ Answer with a key:
 | A spec to approve | approve | reject, which drops the task | |
 | A stage with `advance: approve` | approve | reject, which drops the task | |
 | A blocked task | retry | drop | |
+| The sandbox stopped a task: [turn it off for this repo's workers?](agents.md#turn-it-off-for-a-repo) | yes, and the task carries on | no, and the task shows its usual message | |
 | A task [out of quota](agents.md) | retry now, before the reset | drop | |
 | Reviewers still want changes | open the PR anyway. It then waits for you to merge it | stop, which drops the task | |
 | Checks still fail | open the PR anyway. It then waits for you to merge it | stop, which drops the task | run checks again |

@@ -683,6 +683,24 @@ For the last row, `orbit serve` ran from a copy of the code whose one change was
 
 **Not tested:** Linux, Codex as a worker, a rebase conflict in the sandbox, a worker's own MCP servers, Cargo, Go and pip installs through Orbit, a private registry, and opening a PR.
 
+### Asking to turn the sandbox off, through Orbit (T382, 30 Dec 2026)
+
+The question came up, took both answers and carried the task on (ADR 0077). Live through `orbit serve` on macOS, in scaffolded repos. The orchestrator, worker and first reviewer were Claude Sonnet, with Antigravity as the second reviewer. The check built into a folder outside the repo, so the sandbox refused it.
+
+| Run | Result |
+| --- | --- |
+| The worker says the sandbox stopped it, answered yes, at `balanced` | It said so by itself after one failed check. The repo went into a symlinked config with odd spacing, and the rest of the file and the link stayed as they were. A new worker started outside with no reload, the checks passed and both reviewers ran inside. It stopped at opening the PR, as there's no GitHub |
+| The same, answered no, at `hands-off` | The question went to the user, with no turn for the orchestrator. After the no, the config was unchanged and the usual blocked message came back. The orchestrator then asked its own question about it. A second task in that repo stopped for the same reason and got its usual message |
+| The checks still fail, answered yes, at `balanced` | The worker was told not to report itself blocked, so it used its 2 fix rounds. The question named the 3 refused files. After the yes, the checks passed outside with no worker turn, and the count of rounds stayed at 2 |
+| A restart with the question open | It came back in all three |
+
+`orbit serve` ran from a copy of the code whose one change was where it reads the personal config, so the user's own file wasn't touched.
+
+- **A worker's session is refused things it doesn't need,** such as writes to `.git/objects`. So when a check was refused something too, the question names the check's refusal and leaves the session's out.
+- **An Orbit started from a Claude Code session passes that session's variables on.** The worker then tried to write in the other session's folder, and that was in the message. Unset the `CLAUDE*` variables before a live test.
+
+**Not tested:** a config that can't be written, live. Codex and Linux, where a worker has no sandbox.
+
 ## The sandbox runtime around spec, research, design and helper agents (T380, 29 Dec 2026)
 
 ### The web and GitHub issues: mostly lost

@@ -68,6 +68,7 @@ These come straight to you, even at `hands-off`:
 - a stage you approve
 - a question from the orchestrator
 - a task blocked at spec
+- whether to [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for this repo's workers
 - a block the orchestrator can't clear: a spent task budget, a usage limit Orbit can't wait out, a network, agent or GitHub error that outlasts its retries, a failed `worktreeSetup` or no send-backs left
 - edits of yours [left in a git stash](merging.md#your-local-branch-after-a-merge) after a merge
 

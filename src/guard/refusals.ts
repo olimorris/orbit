@@ -54,6 +54,18 @@ export function stopRefusals() { for (const p of readers) p.kill(); readers.clea
 export const MAY_BE_WHY = "The sandbox may be why this failed";
 /** What a user does for a repo that can't be built inside the sandbox. */
 export const TAKE_OUT = "If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.";
+/** The message about what a build was refused, and what() read back from one, for a message that puts it another way. Written and read only here. */
+const refusedNote = (what: string) => `${MAY_BE_WHY}: it refused ${what}. ${TAKE_OUT}`;
+const [BEFORE, AFTER] = refusedNote("\0").split("\0") as [string, string];
+/**
+ * What Orbit saw the sandbox refuse, such as "a write to dist/a.js", from a check's or a worker's message. "" when it saw
+ * nothing: a guess from what the build printed isn't seeing it.
+ */
+export function seenRefused(note = ""): string {
+  // Why GitHub is shut can come before it.
+  const at = note.indexOf(BEFORE);
+  return at >= 0 && note.endsWith(AFTER) ? note.slice(at + BEFORE.length, -AFTER.length) : "";
+}
 /** What a program says when the system refused it. macOS doesn't tag every refusal, such as `ps` or a sandbox inside this one. */
 const REFUSED = /operation not permitted|\bEPERM\b|permission denied[^\n]*docker|bootstrap_check_in/i;
 
@@ -123,7 +135,7 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
     const shutNote = githubClosed ? [`The sandbox can't stop writes to GitHub here, so ${agent} can't open it: ${githubClosed}`] : [];
     if (build) {
       const what = [...(sites.size ? [`the ${sites.size > 1 ? "sites" : "site"} ${some([...sites])}`] : []), ...(paths.size ? [`a write to ${some([...paths].map(short))}`] : []), ...(other.size ? [some([...other])] : [])];
-      return [...shutNote, ...(what.length ? [`${MAY_BE_WHY}: it refused ${what.join(", and ")}. ${TAKE_OUT}`] : [])].join(" ");
+      return [...shutNote, ...(what.length ? [refusedNote(what.join(", and "))] : [])].join(" ");
     }
     const all = [...new Set([...paths].map(folderOf))];
     const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);

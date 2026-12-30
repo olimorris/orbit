@@ -71,6 +71,20 @@ test("each stage's tool hands in its work, and report_blocked says why it can't"
   }
 });
 
+test("a worker can say the sandbox stopped it, in a field of its own, and no other role's word for it counts", async () => {
+  const { open } = await server();
+  const report = async (role: StageRole, args: object) => {
+    const grant = open(role);
+    const r = await callTool({ mcp: [{ name: "orbit", url: grant.url }] }, "report_blocked", { reason: "Needs Docker", ...args });
+    return r.isError ? r.text : grant.take();
+  };
+  const plain = { kind: "blocked", reason: "Needs Docker" };
+  expect(await report("implement", { stoppedBySandbox: true })).toEqual({ ...plain, stoppedBySandbox: true } as any);
+  expect(await report("implement", { stoppedBySandbox: false })).toEqual(plain as any);
+  expect(await report("implement", { stoppedBySandbox: "yes" })).toContain("stoppedBySandbox");
+  for (const role of ["spec", "research", "design", "review"] as const) expect(await report(role, { stoppedBySandbox: true })).toEqual(plain as any);
+});
+
 test("a bad submission is refused with what to fix, and the retry counts", async () => {
   const { open } = await server();
   const report = open("research");

@@ -44,9 +44,11 @@ Each prints plain text. Every command but `serve` takes `--json` for JSON.
 
 ## Decide
 
-A choice is the label `orbit status` shows: `approve`, `reject`, `retry`, `drop`, `open PR anyway`, `stop`, `run checks again`, `merge`, `leave it` or `dismiss`.
+A choice is the label `orbit status` shows: `approve`, `reject`, `retry`, `drop`, `open PR anyway`, `stop`, `run checks again`, `merge`, `leave it`, `dismiss`, `yes` or `no`.
 
 The keys work too. On any message, `a` or `approve` picks the first choice and `r` or `reject` the second. `e` runs the checks again where that's offered. A warning about edits left in a git stash has only `dismiss`.
+
+`yes` and `no` answer Orbit's question about [turning the sandbox off](agents.md#turn-it-off-for-a-repo). Only you can: an agent's `orbit decide` on it is refused.
 
 A question from the orchestrator has no choices, so `decide` refuses it. Use `reply`.
 

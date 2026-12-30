@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { isMap } from "./lifecycle.ts";
 import { oldNames } from "./renamed.ts";
 import { FILES, liveIn } from "./settings.ts";
+import { isListed } from "./without-sandbox.ts";
 import { checkConfig } from "./workflow.ts";
 
 /**
@@ -294,4 +295,72 @@ export function settleChange(repo: string, question: string, answer: string, hom
   } catch (e) {
     return `Orbit couldn't write ${pending.file}: ${e instanceof Error ? e.message : String(e)}. It's unchanged.`;
   }
+}
+
+/** Where each member of a JSON object or list starts and ends in its text. at: the opening bracket. The text must parse. */
+function membersOf(text: string, at: number): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  let depth = 1, start = -1, end = -1;
+  for (let i = at + 1; ; i++) {
+    const c = text[i]!;
+    if (/\s/.test(c)) continue;
+    if (c === "]" || c === "}") depth--;
+    if (!depth || (depth === 1 && c === ",")) {
+      if (start >= 0) out.push({ start, end });
+      if (!depth) return out;
+      start = -1;
+      continue;
+    }
+    if (start < 0) start = i;
+    if (c === "[" || c === "{") depth++;
+    if (c === '"') while (text[++i] !== '"') if (text[i] === "\\") i++;
+    end = i + 1;
+  }
+}
+
+/** The text with a member put last in the object or list that opens at `at`, laid out as the ones before it are. */
+function withMember(text: string, at: number, member: string, first: (inside: string) => string): string {
+  const all = membersOf(text, at), last = all.at(-1);
+  if (last) {
+    const between = all[1] ? text.slice(all[0]!.end, all[1].start) : "," + (text.slice(at + 1, all[0]!.start) || " ");
+    return text.slice(0, last.end) + between + member + text.slice(last.end);
+  }
+  const close = at + 1 + /^\s*/.exec(text.slice(at + 1))![0].length;
+  return text.slice(0, at + 1) + first(member) + text.slice(close);
+}
+
+const WORKER_LIST = "reposWithoutWorkerSandbox";
+
+/**
+ * The user said yes to turning the sandbox off for this repo's workers: adds the repo to the setting in the personal
+ * config, and changes nothing else in the file, its layout included. A repo that's listed already is left as it is.
+ * Throws with why when it can't, having written nothing.
+ */
+export function takeOutWorkers(repo: string, home = homedir()) {
+  const path = configPath(repo, FILES.mine, home);
+  let target = path, before: string | undefined;
+  if (lstatSync(path, { throwIfNoEntry: false })) {
+    // A symlinked config: write the file it points to, so the link stays. One that points nowhere throws here.
+    target = realpathSync(path);
+    before = utf8(readFileSync(target));
+  }
+  const entry = JSON.stringify(repo), member = `${JSON.stringify(WORKER_LIST)}: [${entry}]`;
+  if (before === undefined || !before.trim()) return replaceFile(target, `{\n  ${member}\n}\n`);
+  const config: unknown = JSON.parse(before);
+  if (!isMap(config)) throw new Error("it isn't a JSON object");
+  const list = config[WORKER_LIST];
+  if (list !== undefined && !Array.isArray(list)) throw new Error(`${WORKER_LIST} in it isn't a list`);
+  if (Array.isArray(list) && isListed(repo, list.filter((f): f is string => typeof f === "string"), home)) return;
+  const top = before.indexOf("{");
+  let after: string;
+  if (!list) after = withMember(before, top, member, (m) => `\n  ${m}\n`);
+  else {
+    // JSON takes the last of two members with one name.
+    const at = membersOf(before, top).findLast(({ start, end }) => Object.hasOwn(JSON.parse(`{${before.slice(start, end)}}`), WORKER_LIST))!;
+    const colon = before.indexOf(":", at.start + /^"(?:[^"\\]|\\.)*"/.exec(before.slice(at.start))![0].length);
+    after = withMember(before, before.indexOf("[", colon), entry, (m) => m);
+  }
+  // Read back before it's written, so a slip here never costs the user a setting.
+  if (!Bun.deepEquals(JSON.parse(after), { ...config, [WORKER_LIST]: [...((list as unknown[] | undefined) ?? []), repo] })) throw new Error("Orbit couldn't add the repo to it safely");
+  replaceFile(target, after, statSync(target).mode & 0o777);
 }
