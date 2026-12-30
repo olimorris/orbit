@@ -1,4 +1,4 @@
-import type { SessionOptions } from "../../src/acp/session.ts";
+import type { SandboxState, SessionOptions } from "../../src/acp/session.ts";
 import { memoryUpdate } from "../../src/memory.ts";
 import type { ClientEvent, SupervisorClient } from "../../src/supervisor/client.ts";
 import type { SessionInfo } from "../../src/supervisor/wire.ts";
@@ -39,25 +39,36 @@ export function agent() {
 /**
  * A fake supervisor client. replay is what it kept: sent on attach, as the client does with held messages.
  * acp: the agent gives each session this ID, and resumes it unless fails says why not.
+ * runs: where each start finds its session runs. starts then holds the instructions it picked. "older": the supervisor is
+ * from before it could pick any.
  */
 export function supervisor(
   sessions: SessionInfo[] = [],
   replay: (ClientEvent | { end: string })[] = [],
   acp?: { id: string; fails?: string },
+  runs: (() => SandboxState) | "older" = () => "none",
 ) {
   const a = agent();
   const starts: SessionOptions[] = [];
   let onEvent: (e: ClientEvent) => void = () => {};
   let onEnd: (turn: string, error: string | undefined) => void = () => {};
   const client: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> = {
-    welcome: { protocol: 1, mcp: "", changed: [], sessions },
-    async start(o) {
-      starts.push(o);
+    welcome: {
+      protocol: 1,
+      mcp: "",
+      changed: [],
+      sessions,
+      ...(runs === "older" ? {} : { picksInstructions: true as const }),
+    },
+    async start({ instructionsBySandbox, ...o }) {
+      const sandbox = runs === "older" ? undefined : runs();
+      starts.push(sandbox && instructionsBySandbox ? { ...o, instructions: instructionsBySandbox[sandbox] } : o);
       onEvent = o.onEvent;
       const resumed = !!acp && !!o.resume && !acp.fails;
       return {
         id: "new",
         ...a.session,
+        sandbox,
         ...(acp
           ? {
               sessionId: resumed ? o.resume : acp.id,
@@ -83,6 +94,10 @@ export function supervisor(
     turnEnd: (turn: string) => onEnd(turn, undefined),
   };
 }
+
+/** The instructions an orchestrator's start uses for a session that runs there. Tests are on a machine with no sandbox unless they say otherwise. */
+export const instructionsOf = (o: SessionOptions, runs: SandboxState = "none") =>
+  o.instructionsBySandbox?.[runs] ?? o.instructions;
 
 export async function until(check: () => unknown) {
   for (let i = 0; i < 400; i++) {

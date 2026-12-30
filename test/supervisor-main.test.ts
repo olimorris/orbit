@@ -150,7 +150,8 @@ async function nowhere(dir: string, sessions: Fake[], url: string) {
   expect(token).toMatch(/^[0-9a-f]{48}$/);
   expect(readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8")).toContain("supervisor_child");
   expect((await $`grep -rl ${token} ${join(dir, ".orbit")}`.nothrow().quiet()).stdout.toString()).toBe("");
-  expect(JSON.stringify(sessions.map((s) => [s.options.instructions, s.prompts]))).not.toContain(token);
+  const told = sessions.map(({ options: o, prompts }) => [o.instructions, o.instructionsBySandbox, prompts]);
+  expect(JSON.stringify(told)).not.toContain(token);
 }
 
 const pid = (dir: string) => readFileSync(join(dir, ".orbit/state/orbit.pid"), "utf8");

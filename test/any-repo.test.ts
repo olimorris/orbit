@@ -6,6 +6,7 @@ import type { SessionOptions } from "../src/acp/session.ts";
 import { init } from "../src/commands/init.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { checksText } from "../src/tasks/review.ts";
+import { instructionsOf } from "./fixtures/orchestrator.ts";
 import { tempDir } from "./temp.ts";
 
 const temp = () => tempDir("orbit-repo-");
@@ -30,7 +31,7 @@ async function instructions(files: Record<string, string> = {}) {
   });
   await rt.ready;
   rt.stop();
-  return seen!.instructions!;
+  return instructionsOf(seen!)!;
 }
 
 test("the orchestrator is told the repo's own shared docs", async () => {

@@ -118,6 +118,7 @@ export function sessionStore(
     to.send({
       kind: "welcome",
       protocol: PROTOCOL,
+      picksInstructions: true,
       ...(opts.welcome?.() ?? { mcp: "", changed: [] }),
       sessions: [...sessions.values()].map((s) => ({
         session: s.id,
@@ -169,6 +170,7 @@ export function sessionStore(
       sessionId: s.agent.sessionId,
       resumed: s.agent.resumed,
       resumeFailed: s.agent.resumeFailed,
+      sandbox: s.agent.sandbox,
     };
   }
 

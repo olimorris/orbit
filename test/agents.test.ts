@@ -15,6 +15,7 @@ import { initRepo, offline } from "./repo.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { instructionsOf } from "./fixtures/orchestrator.ts";
 import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
@@ -366,7 +367,7 @@ async function orchestratorOf(config: object) {
   running.push({ stop: async () => rt.stop() });
   await until(() => seen !== undefined);
   const call = (markdown: string) => callTool(seen!, "update_roadmap", { markdown });
-  return { dir, options: seen!, call };
+  return { dir, options: { ...seen!, instructions: instructionsOf(seen!) }, call };
 }
 
 const description = async (url: string) => {

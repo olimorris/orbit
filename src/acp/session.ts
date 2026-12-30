@@ -15,6 +15,7 @@ import {
   repoFolders,
   repoOf,
   sandboxed,
+  type SandboxCheck,
   type Sandboxed,
 } from "../guard/sandbox.ts";
 import { killOutside, leadsInto, startOutside, type Outside } from "../mcp/outside.ts";
@@ -233,6 +234,13 @@ async function orchestratorServers(
   return { mcp: [...rest, ...outside.links], outside };
 }
 
+/** Where a session runs. none: its agent or this machine has no sandbox, so there's nothing to say about one. */
+export type SandboxState = "inside" | "outside" | "none";
+
+/** What a check of the sandbox means for the session it was made for. One with no reason is for an agent with no sandbox settings. */
+export const sandboxState = (check: SandboxCheck | { works: false; why: string }): SandboxState =>
+  check.works ? "inside" : "reason" in check && check.reason !== "platform" ? "outside" : "none";
+
 export type SessionOptions = {
   cwd: string;
   /** Which adapter runs the session. Defaults to the registry's default agent. */
@@ -265,6 +273,8 @@ export type SessionOptions = {
   task?: string;
   /** Added to the agent's own system prompt. Claude gets it appended through its adapter's _meta, other agents through ACP's systemPrompt, or in front of the first prompt when they refuse it. */
   instructions?: string;
+  /** The whole instructions for each place the session may turn out to run, in place of `instructions`. The start picks one once it has checked the sandbox. */
+  instructionsBySandbox?: Record<SandboxState, string>;
   /**
    * Start with only the user's rules, and Orbit's own MCP servers (ADR 0017). The skills are `skills`. Claude leaves out the user's
    * plugins, MCP servers and claude.ai connectors, which cost tokens in every session. On by default. Other agents ignore it.
@@ -317,6 +327,8 @@ export type AgentSession = {
   resumed?: boolean;
   /** SessionOptions.resume was set but a fresh session started instead. Why. */
   resumeFailed?: string;
+  /** Where the session's start found it runs. Unset for a role that's never sandboxed. */
+  sandbox?: SandboxState;
   /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image, or agentCapabilities.promptCapabilities.image on ACP v1. */
   images?: boolean;
   /** The session's select config options as they stand now: each one's current value, and every value with its name and description. */
@@ -1056,6 +1068,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // Around the lock, not instead of it. Where the sandbox can't run, an agent has the lock alone.
   let box: Sandboxed | undefined;
   let sandbox: { on: true; onlyListedSites?: string; githubClosed?: string } | { on: false; why: string } | undefined;
+  let runs: SandboxState | undefined;
   /** What the sandbox refused goes out as it's reported, once for a burst. */
   let toldRefused: ReturnType<typeof setTimeout> | undefined;
   const refusedNews = () => {
@@ -1135,6 +1148,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           onRefused: () => refusedNews(),
         });
       if (check.works && check.githubClosed) refusedNews();
+      runs = sandboxState(check);
       sandbox = check.works
         ? {
             on: true,
@@ -1150,6 +1164,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     throw e;
   }
   const inside = box ? IN_SANDBOX : "";
+  const instructions = opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions;
   running.add(proc);
   // The lock outlives the process: an agent still stopping could write without it. When Orbit exits first, its files stay in the temp folder.
   void proc.exited.then(() => {
@@ -1342,13 +1357,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           !skills || skills.length > 0 || plugins.length > 0,
         );
       request._meta = {
-        ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}),
+        ...(instructions ? { systemPrompt: { append: instructions } } : {}),
         claudeCode: { options },
       };
-    } else if (opts.instructions) {
-      if (caps.systemPrompt)
-        request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };
-      else preface = opts.instructions + "\n\n";
+    } else if (instructions) {
+      if (caps.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: instructions }] };
+      else preface = instructions + "\n\n";
     }
     const start = async (r: acp.NewSessionRequest) => live(await ctx.buildSession(r).start());
     // The reply has no session ID, so it's attached under the one asked for.
@@ -1386,7 +1400,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       // An agent that refuses the system prompt still gets the instructions, in front of the first prompt.
       if (!request.systemPrompt) throw e;
       log("acp", "system_prompt_refused", { ...who, error: String(e) }, opts.task);
-      preface = opts.instructions + "\n\n";
+      preface = instructions + "\n\n";
       delete request.systemPrompt;
       session = await start(request);
     }
@@ -1446,7 +1460,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       mcp: mcp.map((s) => s.name),
       ...(outside ? { outsideSandbox: outside.links.map((l) => l.name) } : {}),
       ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}),
-      systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none",
+      systemPrompt: agent.meta ? "meta" : preface ? "preface" : instructions ? "append" : "none",
     },
     opts.task,
   );
@@ -1696,6 +1710,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     sessionId: session.sessionId,
     resumed,
     ...(resumeFailed ? { resumeFailed } : {}),
+    sandbox: runs,
     async prompt(text, pasted, how) {
       if (closed)
         throw new Error(

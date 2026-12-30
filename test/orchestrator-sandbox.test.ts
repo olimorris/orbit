@@ -1,5 +1,5 @@
 // The sandbox around the orchestrator (ADR 0081), with a fake srt: nothing here needs macOS or a real one.
-import { afterAll, afterEach, expect, onTestFinished, test } from "bun:test";
+import { afterAll, afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import {
   existsSync,
   linkSync,
@@ -17,8 +17,9 @@ import { join } from "node:path";
 import { denyGlobRegex, globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { AGENTS } from "../src/acp/agents.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
-import { killAgents, startAgent, type AgentEvent, type SessionOptions } from "../src/acp/session.ts";
+import { killAgents, startAgent, type AgentEvent, type SandboxState, type SessionOptions } from "../src/acp/session.ts";
 import type { SandboxAllows } from "../src/config/without-sandbox.ts";
+import * as sandbox from "../src/guard/sandbox.ts";
 import { policyFor, type Policy } from "../src/guard/sandbox.ts";
 import { refusedInChat, type Refused } from "../src/guard/refusals.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
@@ -206,12 +207,48 @@ test("it starts with its hook alone where the sandbox can't run or the user took
   expect(await outside()).toEqual({ on: false, why: "it hasn't been tested on Linux yet" });
 });
 
+type Starts = {
+  runs: SandboxState;
+  when: string;
+  opts?: Partial<SessionOptions>;
+  machine?: Parameters<typeof onMachine>;
+  checks?: number;
+};
+test.each<Starts>([
+  { runs: "inside", when: "new" },
+  { runs: "inside", when: "resumed", opts: { resume: randomUUID() } },
+  { runs: "outside", when: "new, in a repo the user took out", opts: { withoutSandbox: true } },
+  { runs: "outside", when: "resumed there", opts: { withoutSandbox: true, resume: randomUUID() } },
+  { runs: "outside", when: "new, with srt's files missing", machine: ["darwin"] },
+  { runs: "none", when: "new, on Linux", machine: ["linux", "installed"] },
+  // It has no sandbox settings, so there's nothing to check.
+  { runs: "none", when: "new, on Codex", opts: { agent: "codex" }, checks: 0 },
+])("one check picks the instructions of a session that runs $runs: $when", async (row) => {
+  const { runs, opts, machine = ["darwin", "installed"], checks = 1 } = row;
+  onMachine(...machine);
+  const check = spyOn(sandbox, "checkSandbox");
+  onTestFinished(() => check.mockRestore());
+  const r = await orchestrator(undefined, {
+    ...opts,
+    instructions: "FALLBACK",
+    instructionsBySandbox: { inside: "IN", outside: "OUT", none: "NOTHING" },
+  });
+  expect(check).toHaveBeenCalledTimes(checks);
+  expect(r.session.sandbox).toBe(runs);
+  await r.session.prompt("params");
+  r.session.close();
+  const said = r.events.flatMap((e) => (e.kind === "text" ? [e.text] : [])).join("");
+  const told = ["IN", "OUT", "NOTHING", "FALLBACK"].filter((t) => said.includes(`"${t}"`));
+  expect(told).toEqual([{ inside: "IN", outside: "OUT", none: "NOTHING" }[runs]]);
+});
+
 test("a resume that fails starts a fresh session in a sandbox of its own, so that one is saved", async () => {
   onMachine("darwin", "installed");
   const r = await orchestrator(undefined, { resume: randomUUID(), env: { FAKE_RESUME_FAIL: "gone" } });
   r.session.close();
   expect(r.session.resumed).toBe(false);
   expect(r.session.resumeFailed).toBeString();
+  expect(r.session.sandbox).toBe("inside");
   expect(r.policy.filesystem.allowWrite).toContain(join(savedIn(r.repo), `${NEW}.jsonl`));
 });
 

@@ -141,6 +141,7 @@ test("a reconnect gets welcome, the buffer with acked messages marked seen, then
   expect(mid.got[0]).toMatchObject({
     kind: "welcome",
     protocol: PROTOCOL,
+    picksInstructions: true,
     mcp: "",
     changed: [],
     sessions: [{ session: "a", meta, turn: "t1", images: true, commands: [{ name: "x", desc: "does x" }] }],

@@ -1053,10 +1053,30 @@ Live through `orbit serve` on macOS 27.3, from a temp copy of Orbit with a test 
 | `orbit restart`, then ask again | The session resumed in the sandbox, got the `[Orbit sandbox]` block once, and the tool saved the file |
 
 - **The refusal came too late for the turn the tool failed in,** both times. The orchestrator worked from the error and the docs.
-- **The sandbox check took 3 to 5 seconds** for a session that can reach any site. It now runs twice for each orchestrator start: once for what the session is told, and once in `launch()`.
+- **The sandbox check took 3 to 5 seconds** for a session that can reach any site. It ran twice for each orchestrator start then: once for what the session is told, and once in `launch()`. T412 left only the one in `launch()`.
 - **A restart doesn't wait for a turn that a reload handed over.** `orbit restart`, typed while the new runtime was still finishing the last one's turn, logged `drain` with 0 turns and cut the reply off.
 
 Not tested live: a refused socket or port, a refusal that no setting opens, the offer of `reposWithoutSandbox`, an MCP server that won't start, a session outside the sandbox, a hostile name, `/new`, and Codex or Linux.
+
+## One sandbox check for each orchestrator start (T412, 30 Dec 2026)
+
+Live through `orbit serve` on macOS 27.3, from two temp copies of Orbit with a test personal config: one from before the change and one with it. The orchestrator was Claude Opus. `reposWithoutSandbox` turned the sandbox off.
+
+**How it was timed:** from launching `bin/orbit serve` to the orchestrator's `session_start` line in `.orbit/state/log.jsonl`, read every 20 ms. Three runs of each, one at a time, with the two copies taking turns. The times are in seconds, with the median first.
+
+| Sandbox | Start | Before | After |
+| --- | --- | --- | --- |
+| On | New | 2.26 (2.25, 2.26, 6.57) | 2.07 (1.91, 2.07, 2.27) |
+| On | Resumed | 2.29 (2.27, 2.29, 2.47) | 1.95 (1.94, 1.95, 1.98) |
+| Off | New | 1.52 (1.25, 1.52, 2.08) | 1.31 (1.30, 1.31, 1.37) |
+| Off | Resumed | 1.39 (1.39, 1.39, 1.60) | 1.55 (1.35, 1.55, 1.63) |
+
+- **It saved 0.2 to 0.3 seconds with the sandbox on.** The task expected 1.2. A check run by itself took 0.40 to 0.49 seconds here, and three at once took 0.84 to 0.90. The T409 runs saw 3 to 5 seconds, so what's saved depends on the machine and what else it's doing.
+- **Off, there was no check to save.** The differences there are noise, and show how much these times vary.
+- **The 6.57 was that copy's first start.** The other copy's first start, in a trial run before these, took 6.76. So a first start is slow for another reason.
+- **Each session knew where it ran.** Asked in one word, every new session said "inside" with the sandbox on and "outside" with it off. So did a resumed one in each of the four pairs, whose first turn had the `[Orbit sandbox]` block once.
+
+Not tested live: an older supervisor after a `/reload`, `/new` and the TUI, `/restart`, a resume that fails, a machine or an agent with no sandbox, a busy machine, and any agent but Claude.
 
 ## A burst of refused writes to `.git/objects` (T410, 30 Dec 2026)
 
