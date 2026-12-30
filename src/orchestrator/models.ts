@@ -2,6 +2,7 @@ import { agentKinds, agentLabel, effortOption, isAgent, spec, type AgentKind } f
 import { keepsAgentMcp, probeAgent, type OfferedOption, type Probed } from "../acp/session.ts";
 import type { Settings } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
+import type { AgentOffers } from "../tasks/model-pick.ts";
 import { guardRefusal, type Engine } from "../tasks/engine.ts";
 import { demoPickGroups, demoRunning } from "../tui/demo.ts";
 import type { Model } from "../tui/model.ts";
@@ -38,6 +39,14 @@ function groupOf(kind: AgentKind, options: OfferedOption[]): Partial<PickGroup> 
   if (!models.length) return { state: "unavailable", reason: `${agentLabel(kind)} offers no models to pick.` };
   const effort = effortOption(spec(kind), options);
   return { state: "ready", models, efforts: named(effort), effort: effort?.current };
+}
+
+/** What an agent offers to pick, as the picker lists it, for a model the user names in the chat. options: its live session's. Without them it's probed. */
+export async function agentOffers(kind: AgentKind, repo: string, options?: OfferedOption[], probe = (k: AgentKind) => probeAgent(k, repo)): Promise<AgentOffers> {
+  try {
+    const { models, efforts, reason } = groupOf(kind, options?.length ? options : (await probe(kind)).options);
+    return models ? { models, efforts: efforts ?? [] } : { reason: reason! };
+  } catch (e) { return { reason: `Orbit couldn't read ${agentLabel(kind)}'s models: ${oneLine(e instanceof Error ? e.message : String(e))}` }; }
 }
 
 /** /model and /agents, for the orchestrator, and changeModel, for a task's workers and reviewers. They share one picker. */

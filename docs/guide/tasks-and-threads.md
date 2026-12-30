@@ -134,6 +134,20 @@ You can do this while the worker is mid-turn. If its session can switch, it does
 - If the task is waiting for a usage limit, a model with no known limit starts it at once.
 - An agent that can't take the role says why and can't be opened.
 
+### Ask in the chat
+
+You can also name the model in the chat, for a new task or an open one: "add a --json flag, and run it with Sonnet", or "review T12 with Opus".
+
+The orchestrator passes that on, and Orbit asks you a [plan question](chat.md#plan-questions). It names the task, the worker or reviewer, what it would run now and the model you named. Yes makes the change for that task only. Any other answer leaves the model as it was. The chat says what Orbit did.
+
+- Only your answer changes a model, at every autonomy level. The orchestrator is told to propose one only when you name it.
+- While the question is open, that worker or reviewer starts no new session. One that's already running carries on, and so do the task's other stages and reviewers.
+- A task that only waits for your answer takes no worker place, so other tasks can start. Its status says what it waits for.
+- The question and the wait survive a reload and a restart.
+- Orbit refuses a pick before it asks you if the agent can't take the role, doesn't offer the model or effort, or the worker or reviewer has no work left. The orchestrator tells you why. For a new task, no task is created.
+- If the work finishes before you answer, a yes changes nothing, and the chat says why.
+- One question is about one worker or reviewer. For a second, the orchestrator asks again once you've answered.
+
 ## Walkthrough of a waiting PR
 
 Before you merge a held PR, press `w` to read the change as a few numbered steps. Each says what changed and why, with its key lines as diffs. `w` or `esc` goes back.

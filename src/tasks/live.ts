@@ -100,13 +100,13 @@ export type SeatRecord = {
   /** Set on a restart: a turn was running when Orbit went down, so the resumed session is told to carry on. */
   cutOff?: boolean; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
 
-/** A task's step.json: what the engine otherwise holds only in memory. Read when taking live sessions over. A full restart reads only the seats' session IDs, and clears the rest. */
+/** A task's step.json: what the engine otherwise holds only in memory. Read when taking live sessions over. A full restart reads only the seats' session IDs and a held review round, and clears the rest. */
 export type StepState = {
   /** The build stages that have escalated. true from an older Orbit. */
   escalated?: boolean | string[];
   /** The draft on the newest spec card. */
   draft?: string;
   /** The review round in progress: the commit it judges, and the verdicts in so far. */
-  review?: { head: string; done: Record<string, Verdict> };
+  review?: { head: string; done: Record<string, Verdict>; /** The round stopped with only a reviewer whose model the user is asked about left, so it goes on from here. */ held?: true };
   seats?: Record<string, SeatRecord>;
 };

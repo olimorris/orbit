@@ -24,7 +24,7 @@ import { Helpers } from "./helpers/helpers.ts";
 import { chatCommands } from "./orchestrator/commands.ts";
 import { Conversation, type OnHeld } from "./orchestrator/conversation.ts";
 import { userMessages, type Routed } from "./orchestrator/messages.ts";
-import { modelCommands } from "./orchestrator/models.ts";
+import { agentOffers, modelCommands } from "./orchestrator/models.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
@@ -330,6 +330,7 @@ export async function startRuntime(opts: {
     return autonomyOf(read(join(opts.cwd, ".orbit/config.json")), read(join(home, ".config/orbit/config.json")));
   };
   engine.autonomy = () => { try { return autonomyNow(); } catch { return "balanced"; } };
+  engine.offers = (agent, options) => agentOffers(agent, opts.cwd, options, opts.probe);
   if (!opts.demo) engine.takeOutWorkers = () => takeOutWorkers(opts.cwd, home);
   // A task can already be working, as after a reload.
   awake.update(model.state.tasks);

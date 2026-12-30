@@ -47,7 +47,7 @@ On a Mac, Claude and Antigravity have [a sandbox](#the-sandbox) as well, in ever
 **Orbit's own tools** are on a local port. The orchestrator's are behind a random link that only its session is given, so another program can't call them by finding the port. That doesn't stop an agent that sets out to get round it. A worker runs as you, so with no [sandbox](#the-sandbox) its scripts can:
 
 - read and change the files in `.orbit/`, where Orbit keeps your tasks and settings
-- run `orbit decide` or `orbit say` while `orbit serve` is running in the repo, and so answer for you
+- run `orbit decide` or `orbit say` while `orbit serve` is running in the repo, and so answer for you. In an agent's own commands, the guard refuses `orbit say`, and `orbit decide` on [the question about the sandbox](agents.md#turn-it-off-for-a-repo). It can't see either inside a script
 - read and add to the repo's knowledge notes, which have no link of their own and which other agents read later
 - try to get the link itself, from the memory of a program that has it
 

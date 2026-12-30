@@ -20,7 +20,8 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  * can write any file with no write target in the command line. A script file or module is allowed.
  *
  * No role may run `orbit sandbox setup` or `undo`, which change the system with sudo (ADR 0071). Nor may any answer Orbit's
- * question about turning the sandbox off with `orbit decide`, except in a test repo in the session's own temp folder.
+ * question about turning the sandbox off with `orbit decide`, or run `orbit say`, which can answer a plan question as the
+ * user (ADR 0080). Both work in a test repo in the session's own temp folder.
  *
  * It still can't see: a script file such as `python3 tool.py` or `bun run x` that writes, aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
  * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.
@@ -77,6 +78,10 @@ const OTHER_MESSAGE = /^[A-Za-z]+\d+-(?!sandbox-)[a-z]+-\w+$/;
  */
 const answersSandbox = (words: string[]) => words[0] === "decide" && !OTHER_MESSAGE.test(words.slice(1).find((w) => w !== "--json") ?? "");
 
+const NOT_YOUR_WORDS = "Only the user runs orbit say, because it speaks for them and can answer a question that's theirs. Leave it to them. It works only in a test repo inside your own temp folder.";
+/** Whether these words are orbit say. What it says doesn't matter: the guard can't tell which question is open. */
+const speaksAsUser = (words: string[]) => words[0] === "say";
+
 /** Whether a call runs Orbit with words that `what` picks out, also behind sudo, env or bash -c. */
 function runsOrbit(raw: string[], what: (words: string[]) => boolean, depth = 0): boolean {
   // A redirect can go between any two words, with the number of what it redirects before it.
@@ -88,15 +93,15 @@ function runsOrbit(raw: string[], what: (words: string[]) => boolean, depth = 0)
 }
 
 /**
- * Whether every `orbit decide` in the command answers in a test repo of the session's own: one inside its task temp
+ * Whether every Orbit command that `what` picks out runs in a test repo of the session's own: one inside its task temp
  * folder, with local remotes, as for git below. Orbit answers for the folder it runs in, so that has to be clear: the
  * session's own, or the one that a single `cd` at the very start goes to, with only && after it.
  */
-function inTestRepo(command: string, all: string[][], cwd: string): boolean {
+function inTestRepo(command: string, all: string[][], cwd: string, what: (words: string[]) => boolean): boolean {
   const tmp = taskTmpOf(process.env.TMPDIR, true);
   if (!tmp) return false;
   // Behind any other program, such as bash -c or env -C, the folder could be another.
-  const answers = all.filter((w) => runsOrbit(w, answersSandbox));
+  const answers = all.filter((w) => runsOrbit(w, what));
   if (answers.some((w) => !/^(orbit|bun)$/.test(basename(w[0]!)) || w.some((x) => /^--?(cwd|chdir)/.test(x)))) return false;
   const moves = all.filter((w) => /^(eval|source|\.)$/.test(w[0]!) || w.some((x) => /^(cd|pushd|popd|chdir)$/.test(x)));
   let dir = cwd;
@@ -297,7 +302,8 @@ export function forbiddenCommand(command: string, role: Role = "agent", cwd = pr
   let envSet = false;
   for (const raw of rawCalls) {
     if (runsOrbit(raw, changesSystem)) return NOT_YOURS;
-    if (runsOrbit(raw, answersSandbox) && !inTestRepo(command, rawCalls, cwd)) return NOT_YOUR_ANSWER;
+    if (runsOrbit(raw, answersSandbox) && !inTestRepo(command, rawCalls, cwd, answersSandbox)) return NOT_YOUR_ANSWER;
+    if (runsOrbit(raw, speaksAsUser) && !inTestRepo(command, rawCalls, cwd, speaksAsUser)) return NOT_YOUR_WORDS;
     if (setsEnv(raw)) envSet = true;
     const leads = leadsEnv(raw);
     for (const words of unwrap(raw)) {

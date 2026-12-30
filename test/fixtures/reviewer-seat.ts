@@ -29,7 +29,7 @@ export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Recor
   const store = new TaskStore(mkdtempSync(join(tmpdir(), "orbit-seat-")));
   const reload = new Reload();
   const world = {
-    now: NOON, stopped: false, spent: false, retriesLeft: false,
+    now: NOON, asking: false, stopped: false, spent: false, retriesLeft: false,
     /** Every session started, by what it runs, and every prompt that went out, with the try it was. */
     started: [] as string[], asked: [] as { ran: string; who: string; attempt: number; prompt: string }[],
     /** How many sessions are open. */
@@ -43,6 +43,7 @@ export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Recor
   const deps = {
     store, reload, now: () => world.now, limitGap: gap,
     stopped: async () => reload.closing || world.stopped,
+    asked: () => world.asking,
     settle: async () => { if (world.spent) throw new Spent("its budget is spent"); },
     overBudget: (e: unknown) => e instanceof Spent,
     retriesLeft: () => world.retriesLeft,

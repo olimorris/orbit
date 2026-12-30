@@ -20,7 +20,7 @@ type Options = {
   model: Model;
   chunks: ReturnType<typeof coalesce>;
   conversation: Conversation;
-  engine: Pick<Engine, "planAnswered" | "questionAnswered" | "replySpec" | "canMessageWorker" | "messageWorker">;
+  engine: Pick<Engine, "planAnswered" | "settlePick" | "questionAnswered" | "replySpec" | "canMessageWorker" | "messageWorker">;
   /** prompts/setup.md, before its folders are filled in. */
   setupPrompt: string;
   /** The autonomy level, read from the config each time. */
@@ -46,8 +46,11 @@ export function userMessages(o: Options) {
     log("tui", "plan_answer", { message: about.id });
     if (!demo) engine.planAnswered();
     // A config change or files outside the repo that the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
-    const settled = demo ? undefined : settlePending(repo, about.id, text, home);
-    const changed = settled && [settled.text, ...(settled.reload ? [o.configReload(settled.reload)] : [])].join(" ");
+    const wrote = demo ? undefined : settlePending(repo, about.id, text, home);
+    // So is a model you named for a task (ADR 0080). A yes is waited for, as a live session can take a while to switch.
+    const picked = demo ? undefined : engine.settlePick(about.id, text);
+    const settled = wrote && [wrote.text, ...(wrote.reload ? [o.configReload(wrote.reload)] : [])].join(" ");
+    const changed = settled ?? (typeof picked === "object" ? await picked : picked);
     if (changed) note(changed);
     return conversation.answer(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`, { images, typed, onHeld });
   };
@@ -63,6 +66,7 @@ export function userMessages(o: Options) {
       engine.planAnswered();
       // An empty answer is never a yes, so this only clears what was waiting.
       settlePending(repo, open.id, "", home);
+      void engine.settlePick(open.id, "");
     }
     conversation.dismissed(open.text);
     note("You dismissed the plan question.");

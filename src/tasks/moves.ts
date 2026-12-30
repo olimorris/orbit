@@ -102,6 +102,8 @@ export function runIsIdle(all: Task[]): boolean {
   const busy = (t: Task, behind: string[] = []): boolean => {
     // Tasks that wait on each other never start.
     if (behind.includes(t.id)) return false;
+    // It can't start until the user answers.
+    if (t.status === "queued" && t.waitsForPick) return false;
     const waitsFor = t.status === "queued" ? (slotless(t) ? [] : t.after ?? []) : t.status === "working" && t.heldBy ? [t.heldBy] : [];
     if (t.status === "queued" || t.status === "working") return waitsFor.flatMap(open).every((d) => busy(d, [...behind, t.id]));
     return t.status === "blocked" && !!t.halted;
@@ -253,6 +255,7 @@ export class Moves {
     // The wait ends when the task starts or stops. What takes over from its card is the caller's, except a start.
     const waited = !!saved.limited && patch.status !== undefined && patch.status !== "queued";
     if (waited) fields.limited = undefined;
+    if (saved.waitsForPick && patch.status !== undefined && patch.status !== "queued") fields.waitsForPick = undefined;
     // A note describes the current stage and status, so it goes when either moves, unless the patch sets a new one.
     if (moved && !("note" in patch)) fields.note = undefined;
     const status = patch.status ?? saved.status;
@@ -338,6 +341,14 @@ export class Moves {
     this.d.on.thread?.(task.id, note, task.stage);
     this.quotaCard(task, note);
     this.d.on.notice(`${task.id}'s ${task.stage} waits: ${note}.`);
+  }
+
+  /**
+   * The task waits at its stage for the user's answer about a model, queued. The question is in the chat already, so it
+   * gets no card. holds: as in change().
+   */
+  async waitForPick(task: Task, note: string, holds?: Holds) {
+    if (await this.change(task, { status: "queued", waitsForPick: true, note }, holds)) log("engine", "waiting_for_pick", { stage: task.stage, note }, task.id);
   }
 
   /**

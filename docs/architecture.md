@@ -57,7 +57,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 
 ### A task's workers and reviewers
 
-`/model` in a thread opens the same picker on a first view, the task's workers and reviewers. It's one of the thread's own slash commands (`TASK_COMMANDS`), which the TUI runs itself with the same code as their keys. None of them reaches an agent or `Runtime`'s chat commands. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open.
+`/model` in a thread opens the same picker on a first view, the task's workers and reviewers. It's one of the thread's own slash commands (`TASK_COMMANDS`), which the TUI runs itself with the same code as their keys. None of them reaches an agent or `Runtime`'s chat commands. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open. A model the user names in the chat ends in the same call, after a plan question (see "A model named in the chat").
 
 - **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
 - **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before the next prompt, `Engine.owesPick` checks for one for a worker, and a reviewer's seat checks its own. If there is one, the session closes and another opens on the pick, with the spec or the full review prompt.
@@ -67,6 +67,14 @@ Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` 
 A reviewer's name is its key for sessions, verdicts, overrules and the fallback. It comes from the stage list the task started with and never changes with a pick. So two reviewers on the same model stay two.
 
 A worker's pick beats `escalate` in its stage.
+
+### A model named in the chat
+
+`propose_model`, or `modelPick` on `create_task`, asks the user about one worker or reviewer (ADR 0080, `src/tasks/model-pick.ts`). `Engine.checkAsk` finds the worker or reviewer with `openAgents`, then checks the agent with the role's refusals and the model and effort with `agentOffers` (`src/orchestrator/models.ts`), which reads what the picker reads. `create_task` checks before it takes an ID. A good pick opens a plan question and is saved in `.orbit/state/model-pick.json` with the question's ID, before a new task is saved.
+
+- **The hold.** While that file has a question that's open, `Engine.askedPick` holds that one worker or reviewer. The queue skips a task whose next session would be theirs. A stage already running stops before it would open their session, by throwing `PickWait`. The task goes back to `queued` with `waitsForPick` and a note, and gives up its worker place. It uses no round. A review runs its other reviewers first, and keeps their verdicts in `step.json` for when it goes on.
+- **The answer.** `answerPlan` calls `Engine.settlePick` after `settlePending`. A yes calls `Engine.changeModel`. Anything else, `dismissQuestion` and `close_question` only clear the file. Then the queue runs again. The chat and the orchestrator's turn get one line saying what Orbit did.
+- **A yes during a reload or a restart** is saved as `answered` in the same file, and the hold stays. `resume` or `undrain` applies it, before anything starts.
 
 A **Reviewer seat** (`src/tasks/reviewer-seat.ts`) is one reviewer of one task's review stage, and it answers who judges for that reviewer now. It owns the reviewer's session, tries, usage limits, fallback and pick, and saves them in the task's `fallback.json`, `models.json` and `step.json` and in `limits.json`. The engine keeps the queue, the round (`Engine.runRound`: the diff, the prompt and combining the verdicts), the fix rounds and the waits after an outside error. It asks the seat:
 
@@ -102,6 +110,8 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 | Where you are: the tab, task, open views, scroll positions, the open question's row, the token figures and the last picture | `.orbit/state/view.json`. Every start removes it, and only a reload uses it |
 | The unsent message, with its cursor, images and long pastes | `.orbit/state/draft.json`. A full restart keeps it as well |
 | The orchestrator's `/model` pick | `.orbit/state/orchestrator-pick.json`: agent, model, effort. Read back only when the supervisor still holds the orchestrator's session (a reload), removed on any other start, so `.orbit/config.json`'s settings apply again |
+| A model pick the user is being asked about | `.orbit/state/model-pick.json`: the question's ID, the task, the worker or reviewer and the pick. A full restart keeps it as well |
+| A task's wait for that answer | `waitsForPick` in the task's `task.json`. A full restart keeps it as well |
 | A task's model picks, one that waits too | `models.json` in the task's folder. A full restart keeps it as well |
 | The usage limits workers, spec agents and reviewers met, and when each resets | `.orbit/state/limits.json`, by agent and model. A full restart keeps it as well |
 | A task's wait for a usage limit | `limited` in the task's `task.json`. A full restart keeps it as well |
@@ -459,7 +469,7 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `propose_model`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/stage/<token>` | One helper's session | `submit_findings`, `report_blocked` and the knowledge tools |
 | `/knowledge` | An agent session started without a stage link. It has no token, so any local process can call it | The knowledge tools |
@@ -485,7 +495,7 @@ The memory reaches the orchestrator two ways. `Conversation.startSession` reads 
 
 When an orchestrator turn ends with its context above `orchestrator.compactAtTokens`, `maybeCompact` in `src/orchestrator/conversation.ts` sends the agent's own `/compact` command as the next turn. An agent that offers no such command gets nothing sent. The chat says so once per session.
 
-`say` in `src/orchestrator/messages.ts` decides whether a message answers the open plan question. The picker passes `picked`, so its words always answer. A typed message or `orbit say` answers only when `namesOption` (`src/tui/model.ts`) finds an option in it. Ignoring case and outer spaces, that's an option's letter, alone or followed by `)` or `,`, an option's whole text, or `yes` or `no` alone when exactly one option starts with that word. Any other message goes to the orchestrator as usual, with a note that the question is still open, quoting it. The orchestrator's `close_question` calls `engine.closePlan`, which clears the saved question and tells the chat why. It then calls `settlePending` with an empty answer, so a waiting config change or waiting files are cleared and never written.
+`say` in `src/orchestrator/messages.ts` decides whether a message answers the open plan question. The picker passes `picked`, so its words always answer. A typed message or `orbit say` answers only when `namesOption` (`src/tui/model.ts`) finds an option in it. Ignoring case and outer spaces, that's an option's letter, alone or followed by `)` or `,`, an option's whole text, or `yes` or `no` alone when exactly one option starts with that word. Any other message goes to the orchestrator as usual, with a note that the question is still open, quoting it. The orchestrator's `close_question` calls `engine.closePlan`, which clears the saved question and tells the chat why. It then calls `settlePending` with an empty answer, so a waiting config change or waiting files are cleared and never written. `Engine.settlePick` clears a waiting model pick the same way.
 
 The picker's `Dismiss question` row calls `dismissQuestion` in `src/orchestrator/messages.ts` instead. It clears the saved question and what waits on it the same way, and tells the **Orchestrator conversation** (`Conversation.dismissed`), which takes the "still open" note off queued messages. It starts no turn. The orchestrator hears from an update marked `quiet`, saved with the other news: it goes with the next turn that has something else to say, and a wake-up with only quiet news sends nothing.
 

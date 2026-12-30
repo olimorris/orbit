@@ -28,7 +28,7 @@ const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 
 type Args = Record<string, unknown>;
 type Params = Record<string, any>;
-type Prop = { type: "string" | "array" | "boolean"; description: string; enum?: string[]; items?: Record<string, unknown> };
+type Prop = { type: "string" | "array" | "boolean" | "object"; description: string; enum?: string[]; items?: Record<string, unknown>; /** An object's own. The tool checks them. */ properties?: Record<string, Prop>; required?: string[] };
 type Tool = {
   name: string;
   description: string;
@@ -56,6 +56,17 @@ const REPLACEMENT = {
     replace: { type: "string", description: "Plain text to put there" },
   },
 };
+
+/** A model for one worker or reviewer, on create_task and propose_model. */
+const PICK: Record<string, Prop> = {
+  role: { type: "string", enum: ["worker", "reviewer"], description: "Whose model it is" },
+  name: { type: "string", description: "Which one, when the task has several: a worker's build stage, like 'build', or a reviewer's name, like 'claude/opus'. Leave out when it has one." },
+  agent: { type: "string", description: "The agent that runs the model, like 'claude'" },
+  model: { type: "string", description: "The model the user named, as the agent names it, like 'sonnet'. When it isn't one the agent offers, the refusal lists those it does." },
+  effort: { type: "string", description: "The effort the user named, like 'high'. Leave out when they named none." },
+};
+const PICK_NEEDS = ["role", "agent", "model"];
+const PICK_ASKED = "The question and the yes/no options show in the chat, so don't repeat them. No model changes unless they pick yes, and that worker or reviewer starts no new session until they answer. Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.";
 
 /** Posts a line in the chat. */
 type Say = (line: string) => void;
@@ -110,6 +121,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
             },
           },
         },
+        modelPick: { type: "object", properties: PICK, required: PICK_NEEDS, description: "A model the user named for this task's worker or one reviewer, such as 'run this with Sonnet'. Orbit creates the task and asks the user to confirm the model in a plan question. Send it only when the user named the model, and never pick one yourself. A pick that can't be made is refused and no task is created, so tell the user why. It's refused while a plan question is open too. For a second worker or reviewer, call propose_model once this one is answered." },
       },
       required: ["title", "brief", "owned", "summary"],
       async run(args) {
@@ -117,9 +129,10 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         if (!owned.length) throw new RpcError(-32602, "owned needs at least one path.");
         const summary = args.summary as string;
         if (!summary.trim()) throw new RpcError(-32602, "summary can't be empty.");
-        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, reviewSpec: args.reviewSpec === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined });
+        if (args.modelPick !== undefined) noOpenQuestion();
+        const t = await engine.createTask({ title: args.title as string, brief: args.brief as string, owned, after: args.after as string[] | undefined, lifecycle: args.lifecycle as string | undefined, type: args.type as string | undefined, scope: args.scope as string | undefined, small: args.small === true, reviewSpec: args.reviewSpec === true, skills: args.skills as { name: string; roles?: string[] }[] | undefined, modelPick: args.modelPick });
         const line = editRoadmap(t.id, (md) => addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined));
-        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.`;
+        return `Created ${t.id}${t.after ? ` after ${t.after.join(", ")}` : ""}. It's at ${t.stage}, ${t.status}. ${line} Orbit tells you when it stops.${args.modelPick === undefined ? "" : ` It also asked the user to confirm the model. ${PICK_ASKED}`}`;
       },
     },
     {
@@ -276,6 +289,17 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       },
     },
     {
+      name: "propose_model",
+      description: "Propose another agent, model or effort for one worker or reviewer of an open task, after the user names it in the chat, such as 'review T12 with Opus'. It's for that task only, and no config file changes. Call it only when the user names the model. Never pick one yourself. Orbit checks that the agent can take the role and offers the model and effort, and that the worker or reviewer has work left. A refusal says why, so tell the user. A good pick opens a plan question in the chat with yes and no, and returns at once. Orbit's code changes the model only if the user picks yes. For a task you're about to create, pass modelPick on create_task instead. To change the model for every task, use update_config. One plan question is open at a time, so propose a second pick once the first is answered.",
+      properties: { id: { type: "string", description: "The task's ID, like 'T3'" }, ...PICK },
+      required: ["id", ...PICK_NEEDS],
+      async run({ id, ...pick }) {
+        noOpenQuestion();
+        await engine.proposeModel(id as string, pick);
+        return `Asked the user to confirm the model for ${id}. ${PICK_ASKED}`;
+      },
+    },
+    {
       name: "write_files",
       description: "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Each file takes one of the two, not both. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in orchestrator.editableFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
       properties: {
@@ -302,13 +326,13 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "close_question",
-      description: "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file: a config change or files waiting on the question are cleared.",
+      description: "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file or changes a model: a config change, files or a model waiting on the question are cleared.",
       properties: { reason: { type: "string", description: "Why, in a short sentence the user will see" } },
       required: ["reason"],
       async run(args) {
         const q = engine.closePlan(String(args.reason ?? ""));
         // An empty answer is never a yes, so this only clears what was waiting.
-        const changed = settlePending(store.repo, q.id, "", home)?.text;
+        const changed = settlePending(store.repo, q.id, "", home)?.text ?? (await engine.settlePick(q.id, ""));
         return `Closed the plan question.${changed ? ` ${changed}` : ""}`;
       },
     },
@@ -536,6 +560,10 @@ function checkArgs(tool: Tool, args: unknown): Args {
     if (!prop) throw new RpcError(-32602, `unknown argument: ${key}`);
     // Objects in an array are the tool's to judge, so a bad walkthrough never refuses a hand-in.
     if (prop.items?.type === "object") continue;
+    if (prop.type === "object") {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) throw new RpcError(-32602, `${key} must be an object`);
+      continue;
+    }
     const ok = prop.type === "array" ? Array.isArray(value) && value.every((v) => typeof v === "string") : prop.type === "boolean" ? typeof value === "boolean" : typeof value === "string";
     if (!ok) throw new RpcError(-32602, prop.type === "array" ? `${key} must be an array of strings` : prop.type === "boolean" ? `${key} must be true or false` : `${key} must be a string`);
   }
