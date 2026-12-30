@@ -1,7 +1,5 @@
 // Reviews, overrules, and the merge gate's saved evidence.
 import { expect, onTestFinished, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";

@@ -1885,7 +1885,7 @@ test("the orchestrator is started with the sandbox settings, and no other role g
 
 test("the orchestrator is told it's in the sandbox only when its session is", async () => {
   const told = async ({ off = false, agentName }: { off?: boolean; agentName?: string } = {}) => {
-    const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+    const dir = await repo(), home = tempDir("orbit-home-");
     mkdirSync(join(home, ".config/orbit"), { recursive: true });
     writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ ...(off ? { reposWithoutSandbox: [dir] } : {}), ...(agentName ? { orchestrator: { agent: agentName } } : {}) }));
     let instructions = "";
