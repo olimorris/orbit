@@ -51,6 +51,13 @@ for (const fence of ["```", "~~~"]) test(`a # line inside a ${fence} fence start
   ]);
 });
 
+test("a spec with \\r\\n line endings names the same sections and quotes the same lines", () => {
+  const lines = ["Intro.", "# Queue", "", "## What to build", "A thing.", "", "```sh", "# install", "```", "", "| a | b |", "|---|---|", "| 1 | 2 |", "## Out of scope", "- Nothing."];
+  const crlf = sourced([lines.join("\r\n")]);
+  expect(crlf).toContainEqual(["What to build", "A thing."]);
+  expect(crlf).toEqual(sourced(lines));
+});
+
 test("a fence ends only at a matching one, and what only looks like a fence hides no heading", () => {
   const heads = (...lines: string[]) => proseSections(lines.join("\n")).map((s) => s.head);
   expect(heads("# A", "````md", "```", "# no", "```", "# no", "````", "# B")).toEqual(["A", "B"]);

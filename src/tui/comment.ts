@@ -1,5 +1,6 @@
 // Commenting on one line of a spec or walkthrough: the rows each view draws while you pick, and the text that's sent.
 import { log } from "../log.ts";
+import { fenceTracker } from "./spec.ts";
 import { mdBlocks, trimmedCode } from "./tools.ts";
 import type { WalkthroughBlock, WalkthroughStep } from "../tasks/walkthrough.ts";
 import type { SpecItem } from "./thread.tsx";
@@ -36,21 +37,12 @@ function numbered(rows: Draft[]): Row[] {
   return rows.map(({ from, ...r }) => (from ? { ...r, pick: { ...from, n: n++ } } : r) as Row);
 }
 
-/** The line that opens a fence, at any indent or on a list item's first line. Backticks after the marks make it inline code. */
-const FENCE_OPEN = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/;
-
 /** A spec's prose at its headings, which Orbit draws itself. head is empty before the first one. A # line in fenced code is code. */
 export function proseSections(text: string): { line: string; head: string; body: string }[] {
   const parts: string[][] = [[]];
-  /** What closes the open fence: as many of the same mark, or more. */
-  let close: RegExp | undefined;
-  for (const line of text.split("\n")) {
-    if (close) { if (close.test(line)) close = undefined; }
-    else {
-      const marks = FENCE_OPEN.exec(line)?.[1];
-      if (marks) close = new RegExp(`^\\s*${marks[0]}{${marks.length},}\\s*$`);
-      else if (/^#{1,6} /.test(line) && parts.at(-1)!.length) parts.push([]);
-    }
+  const fence = fenceTracker();
+  for (const line of text.split(/\r?\n/)) {
+    if (!fence(line) && /^#{1,6} /.test(line) && parts.at(-1)!.length) parts.push([]);
     parts.at(-1)!.push(line);
   }
   return parts.map((lines) => {
