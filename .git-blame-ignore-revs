@@ -1,0 +1,4 @@
+# Commits that only changed the code's layout. GitHub's blame skips them. docs/development.md says how to make git do the same.
+
+# chore: format the code with Biome (#588)
+f2bee7b4afadea8482155734b65741d783088795
