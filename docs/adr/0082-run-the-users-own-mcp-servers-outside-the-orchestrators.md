@@ -13,7 +13,7 @@ Changes one part of [0081](0081-run-the-orchestrator-inside-the-sandbox.md): it 
 
 ## Context
 
-The agent started every MCP server with a `command`, so on macOS each one was in the orchestrator's sandbox. A server that saves files needed its folders listed. A server that is part of a Mac app, such as Bear's, couldn't start at all. macOS won't start a program that has the App Sandbox entitlement inside another sandbox, even one that allows everything, so no entry in `orchestrator.sandboxAllows` helps ([findings](../findings.md#a-mac-apps-own-mcp-server-in-the-sandbox-t408-30-dec-2026)).
+The agent started every MCP server with a `command`, so on macOS each one was in the orchestrator's sandbox. A server that saves files needed its folders listed. A server that comes inside a Mac app with a sandbox of its own couldn't start at all. macOS won't start a program that has the App Sandbox entitlement inside another sandbox, even one that allows everything, so no entry in `orchestrator.sandboxAllows` helps ([findings](../findings.md#a-mac-apps-own-mcp-server-in-the-sandbox-t408-30-dec-2026)).
 
 0081 gave two reasons against running them outside. The agent starts them, so they're in its process tree. And a script could use one to get out.
 
@@ -33,7 +33,7 @@ The agent started every MCP server with a `command`, so on macOS each one was in
 
 ## Alternatives rejected
 
-- **A setting that lists which servers run outside.** The user already chose each one by adding it, and Bear's would still fail until they found the setting.
+- **A setting that lists which servers run outside.** The user already chose each one by adding it, and an app's own server would still fail until they found the setting.
 - **Run the repo's servers outside too.** A repo could then run any program with none of the sandbox's limits.
 - **Open more in the sandbox for them.** Nothing opens it for an app's own server.
 - **Pass on a server's requests to the agent,** such as asking the user for input. It needs a second channel with its own failures, and few servers ask. The server is told the agent can't be asked.

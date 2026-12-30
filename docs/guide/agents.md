@@ -124,7 +124,7 @@ You don't have to work out what a tool needs. Use it once, and when the sandbox 
 - **Some things stay shut,** even when you open a folder that holds them: the repo, `.orbit/`, `~/.config/orbit` and Orbit's own socket.
 - **It's for the orchestrator only.** No other agent gets it, and a repo's own `config.json` can't set it.
 - **A change counts in the orchestrator's next session.** Run `/restart`, which keeps the chat, or `/reload` and then `/new`.
-- **Some tools can't be opened this way.** One that opens an app, or controls it with AppleScript, doesn't work in the sandbox. Nor does one that comes inside a Mac app with a sandbox of its own, such as Bear's `bearcli`. If it's an MCP server, add it to your personal config, where it runs outside.
+- **Some tools can't be opened this way.** One that opens an app, or controls it with AppleScript, doesn't work in the sandbox. Nor does one that comes inside a Mac app with a sandbox of its own. If it's an MCP server, add it to your personal config, where it runs outside.
 
 ### What workers and checks can use
 

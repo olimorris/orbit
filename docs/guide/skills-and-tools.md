@@ -130,7 +130,7 @@ This saves the server to `orchestrator.mcpServers` in your personal `config.json
 
 ### Servers that run outside the sandbox
 
-Say you add the server that comes with a Mac app, such as Bear. It saves to the app's own folders, and macOS won't start it inside a sandbox. So Orbit starts it itself, outside, and passes the orchestrator's calls to it. There's nothing to set up.
+Say you add a server that comes inside a Mac app with a sandbox of its own. It saves to the app's own folders, and macOS won't start it inside a sandbox. So Orbit starts it itself, outside, and passes the orchestrator's calls to it. There's nothing to set up.
 
 That goes for every server with a `command` that the orchestrator gets from your personal `config.json`: `mcpServers`, `orchestrator.mcpServers` and `/mcp add`.
 
