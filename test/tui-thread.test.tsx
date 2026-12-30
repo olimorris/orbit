@@ -65,7 +65,7 @@ test("the task list shows each task once: waiting first, then running, queued, t
   expect(g.waiting.map((x) => x.id)).toEqual(["T5", "T3"]);
   expect(g.running.map((x) => x.id)).toEqual(["T2"]);
   expect(g.queued.map((x) => x.id)).toEqual(["T6"]);
-  expect(g.finished.map((x) => x.id)).toEqual(["T1", "T4"]);
+  expect(g.finished.map((x) => x.id)).toEqual(["T4", "T1"]);
   expect(m.waitingTasks()).toEqual(["T5", "T3"]);
 });
 

@@ -2,7 +2,7 @@
 
 Every task has a thread. Open one to see where the task is, answer what it asks and tell it what to change.
 
-`tab` takes you to the Tasks tab. It groups your tasks under Needs you, Running, Queued and Done. Running [helpers](chat.md#helpers) are in the list too, under Helpers. Done tasks start folded. `ctrl+g` or a click on the Done heading shows them, even while you're typing.
+`tab` takes you to the Tasks tab. It groups your tasks under Needs you, Running, Queued and Done. Running [helpers](chat.md#helpers) are in the list too, under Helpers. Done tasks start folded. `ctrl+g` or a click on the Done heading shows them, even while you're typing. The task that finished last is at the top.
 
 ## Reading a thread
 

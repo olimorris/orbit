@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 
 test("a warning on a done task leaves only when dismissed, and the task stays done", () => {
@@ -105,4 +105,62 @@ test("a task shown without its PR's checks loses the ones on screen", () => {
   expect(m.state.tasks[0]!.prChecks).toEqual({ passed: 1, failed: 0, total: 2 });
   m.upsertTask({ ...task });
   expect(m.state.tasks[0]!.prChecks).toBeUndefined();
+});
+
+const ids = (m: ReturnType<typeof createModel>) => m.taskGroups().finished.map((t) => t.id);
+const listed = (m: ReturnType<typeof createModel>, id: string, status: "working" | "done" | "dropped") =>
+  m.upsertTask({ id, title: id, stage: "merge", status, owned: [] });
+
+test("done tasks are listed latest finished first, a tie and no finish time by ID, highest first", () => {
+  const m = createModel();
+  for (const id of ["T1", "T2", "T9", "T10", "T11", "T12"]) listed(m, id, "done");
+  const end = (at: number, outcome: "done" | "dropped") => [
+    { kind: "move" as const, stage: "merge" as const, text: "", what: "ended" as const, outcome, at },
+  ];
+  m.loadThreads({
+    T1: end(30, "done"),
+    T2: end(20, "dropped"),
+    T9: end(10, "done"),
+    T10: end(10, "done"),
+    // A later line that isn't the end doesn't move it, and T11 and T12 have no end.
+    T12: [{ kind: "move", stage: "merge", text: "Pushed", what: "note", at: 99 }],
+  });
+  expect(ids(m)).toEqual(["T1", "T2", "T10", "T9", "T12", "T11"]);
+});
+
+test("a task that finishes goes to the top, stays selected, and the order survives a restart", () => {
+  const m = createModel({ showDone: true });
+  const saved: Record<string, Parameters<typeof m.loadThreads>[0][string]> = {};
+  m.onThread((id, e) => (saved[id] ??= []).push(e));
+  const clock = spyOn(Date, "now");
+  onTestFinished(() => clock.mockRestore());
+  for (const id of ["T1", "T2", "T3"]) listed(m, id, "working");
+  for (const [at, id] of [
+    [1000, "T3"],
+    [2000, "T1"],
+  ] as const) {
+    clock.mockReturnValue(at);
+    listed(m, id, "done");
+  }
+  expect(ids(m)).toEqual(["T1", "T3"]);
+  m.selectTask("T3");
+  clock.mockReturnValue(3000);
+  listed(m, "T2", "dropped");
+  expect(m.taskOrder().map((t) => t.id)).toEqual(["T2", "T1", "T3"]);
+  expect(m.state.selectedTask).toBe("T3");
+
+  const next = createModel();
+  next.loadThreads(saved);
+  for (const id of ["T1", "T2", "T3"]) listed(next, id, id === "T2" ? "dropped" : "done");
+  expect(ids(next)).toEqual(["T2", "T1", "T3"]);
+});
+
+test("an end saved as words alone still counts", () => {
+  const m = createModel();
+  for (const id of ["T1", "T2"]) listed(m, id, "done");
+  m.loadThreads({
+    T1: [{ kind: "move", stage: "merge", text: "Done: Merged by Orbit.", at: 20 }],
+    T2: [{ kind: "move", stage: "merge", text: "Dropped", at: 10 }],
+  });
+  expect(ids(m)).toEqual(["T1", "T2"]);
 });
