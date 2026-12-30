@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { Machine, systemReadings, unreadable, waitedFor, waitNote, type MemoryReading } from "../src/machine.ts";
 import { fakeMachine } from "./fixtures/machine.ts";
+import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";
 
 test("CPU is short from 90% over 15 seconds, and has room again only at 70%", async () => {
@@ -92,7 +93,10 @@ test("a reading that fails or hangs counts as room and is logged once, and the o
   await pass(9_000);
   expect(machine.isShort("memory")).toBe(false);
   flushLog();
-  const failures = readFileSync(file, "utf8").trim().split("\n").filter((l) => l.includes("read_"));
+  const read = () => readFileSync(file, "utf8").trim().split("\n").filter((l) => l.includes("read_"));
+  // The log also writes in the background, so an earlier line can still be on its way.
+  await pollUntil(() => read().length >= 2);
+  const failures = read();
   expect(failures).toHaveLength(2);
   expect(failures[0]).toContain("No answer in 20 ms");
   expect(failures[1]).toContain("no times");

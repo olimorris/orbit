@@ -9,7 +9,8 @@ closeRenders();
 darkTerminal();
 
 test("a held PR offers w, which opens its walkthrough in the thread's place until w or esc", async () => {
-  const t = await setup(130, 40);
+  // Tall enough for the whole walkthrough. In less, its last line shows only until the page is measured.
+  const t = await setup(130, 44);
   t.model.openThread("T9");
   await renderUntil(t, (f) => f.includes("w walkthrough"));
   const thread = t.captureCharFrame();

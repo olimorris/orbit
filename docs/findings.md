@@ -1612,7 +1612,7 @@ Run through `orbit serve` in a scaffolded repo, with Claude in every role and An
 
 - A fake ACP agent is a few dozen lines of newline-delimited JSON-RPC on stdio. `SessionOptions.command` swaps it in for the adapter's bin, so session tests need no live Claude or Codex. It covers Orbit's side of the protocol only, not what the real adapters send.
 - Claude Code refuses a bare `sleep 25` from its shell tool and ends the turn asking what to do. A test that needs a long command should use something like `bun -e "await Bun.sleep(25000)"`.
-- A full run took 167 to 322 seconds on a 10-core M1 Pro with no other test suite running, and 141 at best (30 Dec 2026). See "What made a full run slow" below.
+- A full run takes 128 to 141 seconds on a rested 10-core M1 Pro with no other test suite running, and up to about 320 straight after other runs (30 Dec 2026). See "What made a full run slow" below.
 - `--timings` made no clear difference on the Mac. So `bun run test` doesn't use it.
 - CI splits the test files over 4 jobs with `--shard=<n>/4`, and uses `--timings=test/timings.json` to even them out. Without it, Bun deals the files out in name order, and the slow ones bunch up.
 - `test/timings.json` holds times from GitHub, because times from the Mac balance the jobs badly there. In two CI runs, Mac timings gave jobs of 75 to 185 seconds of tests, and GitHub's gave 111 to 141. Each job runs its files in parallel, so that isn't how long a job takes.
@@ -1620,7 +1620,7 @@ Run through `orbit serve` in a scaffolded repo, with Claude in every role and An
 - To count git starts, run `GIT_TRACE2_EVENT=<file> bun run test` and count the `start` events. A `sid` with a `/` in it is git starting git, such as a fetch.
 - A test file missing from `test/timings.json` still runs in exactly one shard, and a deleted file left in it does no harm.
 - `bun test --parallel` spreads files over the cores, but runs the tests inside one file in turn. One long file sets the length of the run, so split it by feature and put its helpers in `test/fixtures/`.
-- Each test file loads its modules afresh. `@opentui/solid/preload` compiled the whole TUI again for each one, about 1.4s of CPU. `test/solid.ts` keeps the compiled files in the temp folder, keyed by their contents.
+- Each test file loads its modules afresh. `@opentui/solid/preload` compiled the whole TUI again for each one, about 1.4s of CPU. `test/solid.ts` keeps the compiled files, keyed by their contents, in the folder `tempBase()` picks. On a Mac that's the user's cache folder, or the temp folder when it can't be written.
 - When you need HEAD and the dirty files at the same moment, call `headAndDirty`, not `headSha` and `dirtyFiles`. One `git status` answers for both.
 - With no remote, `git ls-remote origin` takes `origin` for a folder and starts a second git before it fails. So `remoteHead` costs one start more there, and one less in a repo with a remote.
 - These reads must stay fresh. Never keep their answer from before a turn, a hook, a check or a git write:
@@ -1672,16 +1672,18 @@ The user's temp folder was full, and Bun reads all of it. The sandbox tests made
 - The sandbox tests start 3 or 4 Buns for each session and check, so they paid this most often: 37% of the test time with a full temp folder, and 8% with a small one.
 - Emptying the temp folder fixes it too, but only until it fills again.
 
-| Full run | Time | CPU, user and kernel |
-|---|---|---|
-| Before, `/tmp` and the temp folder full | 2,646s | 487s, 2,957s |
-| Before, `/tmp` emptied | 1,784s | 1,318s, 2,655s |
-| Before, `/tmp` emptied, quieter machine | 866s | 1,122s, 2,244s |
-| After, three in a row | 167s, 185s, 235s | 639s, 556s to 858s, 736s |
-| After, three more | 322s, 204s, 270s | 789s, 677s to 944s, 801s |
-| 29 December's commit, in a small temp folder | 173s | 676s, 563s |
+| Full run | Time | CPU, user and kernel | Result |
+|---|---|---|---|
+| Before, `/tmp` and the temp folder full | 2,646s | 487s, 2,957s | failed, many 120s timeouts |
+| Before, `/tmp` emptied | 1,784s | 1,318s, 2,655s | 10 failed |
+| Before, `/tmp` emptied, quieter machine | 866s | 1,122s, 2,244s | passed |
+| After, back to back | 167s, 185s, 235s | 639s, 556s to 858s, 736s | all passed |
+| After, back to back | 322s, 204s, 270s | 789s, 677s to 944s, 801s | the first failed one test, the others passed |
+| After, with that test fixed, each on a rested Mac | 141s, 128s, 128s | 442s, 393s to 502s, 441s | all passed |
 
-The runs after differ because the Mac's cores slow down during a run. A fixed loop that costs 1.04s of CPU on an idle machine cost 3.0s in the 270s run, and 2.3s in the 173s one. macOS reported no heat or power warning, so why is unknown. Allowing for that, the new code costs the same CPU as 29 December's.
+- The Mac's cores slow down when full runs follow each other. A fixed loop that costs 1.04s of CPU on an idle machine cost 3.0s in the 270s run. After two quiet minutes it averaged 1.3 to 1.5s in a run. That fits heat, but macOS reported no warning, so it isn't proven.
+- The 322s run failed "a held PR offers w, which opens its walkthrough in the thread's place until w or esc". Its page has 33 lines and the test's terminal showed 32, so the last line was there only until the page was measured. The test's terminal is now taller.
+- An earlier run, with another suite going, failed two more. "a thread scrolled up with ctrl+u..." counted new lines as unread once it took over a second. "a reading that fails or hangs counts as room..." read the log before its background write had landed. Both are fixed in the tests.
 
 How to measure it:
 
@@ -1690,7 +1692,7 @@ How to measure it:
 - `bun test --parallel --reporter=junit --reporter-outfile=<file>` gives the time of each test. Add them up for each file.
 - `/usr/bin/time -l` in front of it gives the CPU. Kernel time well above user time means folders or locks, not tests.
 - `sample <pid> 1 1 -mayDie` on a Bun that's slow to start shows where it is. This one was in `__getdirentries64`.
-- Time a fixed loop with `process.cpuUsage()` during the run and after it. If it costs more during the run, the cores are slower, and two runs' seconds don't compare.
+- Time a fixed loop with `process.cpuUsage()` during the run and after it. If it costs much more during the run, the cores have slowed. Wait two quiet minutes before each run you compare.
 - Run it outside an agent's own sandbox, and write down `uptime`. Another worktree's suite doubles the time.
 
 When a new test should fake the sandbox's waits:
