@@ -61,7 +61,8 @@ test("a spec flow and a build that count tokens for one task at once lose none a
   // The spec agent reports the end of its turn while the build has its own copy of the task.
   late(30);
   go.resolve();
-  await until(() => h.tasks.get("T1")?.stage === "review");
+  // Done, not review: the review can pass before a poll sees it.
+  await h.reach("T1", "done");
   const saved = (await h.store.load("T1"))!;
   expect([saved.tokens!.spec!.input, saved.tokens!.build!.input]).toEqual([130, 27]);
 });
