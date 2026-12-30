@@ -157,6 +157,7 @@ Orbit can look at your machine before it starts something. Turn it on in your pe
 | CPU | Checks only. Tasks still start, because a worker mostly waits on its model |
 
 - The task's row says why, such as `waiting for memory` or `build · waiting for CPU`. It carries on by itself once there's room.
+- If work is still waiting after about a minute, Orbit tells you in the chat what's waiting and what your machine is short of. It says so once, until your machine has had room again.
 - A short spike holds nothing. It takes about 15 seconds of high use.
 - After 5 minutes, one task or check starts anyway. So a busy machine slows Orbit down, but never stops it.
 - Work that's already running isn't paused or slowed.

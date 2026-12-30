@@ -4,11 +4,13 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
+import { halt, lift } from "../src/halt/state.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
 import { Engine, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { setCheckSlots } from "../src/tasks/git.ts";
+import { holdText } from "../src/tasks/hold-notice.ts";
 import { Places, placesDir } from "../src/tasks/places.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { offline } from "./fixtures/engine.ts";
@@ -46,8 +48,11 @@ async function orbit(repo: string, m: FakeMachine, o: { places?: Places; checks?
   const store = new TaskStore(repo);
   /** Each task's notes as they were shown, one for each change. */
   const notes: Record<string, (string | undefined)[]> = {};
+  /** What Orbit said about held work, and every other way it can reach you or the orchestrator. */
+  const said: unknown[][] = [], woke: string[] = [];
   const engine = new Engine(repo, withStages({ ...defaultWorkflow, done: { ...defaultWorkflow.done, checks: o.checks ?? [], checkRetries: 0 } }), store, start,
-    { task: (t) => { const all = (notes[t.id] ??= []); if (!all.length || all.at(-1) !== t.note) all.push(t.note); }, card: () => {}, feed: () => {}, notice: () => {} },
+    { task: (t) => { const all = (notes[t.id] ??= []); if (!all.length || all.at(-1) !== t.note) all.push(t.note); }, card: (c) => { woke.push(c.id); }, feed: () => {}, report: (id) => { woke.push(id); }, idle: () => { woke.push("idle"); },
+      notice: (...args) => { if (args[0].includes("holdNewWorkWhenMachineBusy")) said.push(args); } },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers ?? 3, machine: m.machine, places: o.places }, offline);
   const server = serveMcp(engine, store);
   const calls: Promise<unknown>[] = [];
@@ -72,7 +77,7 @@ async function orbit(repo: string, m: FakeMachine, o: { places?: Places; checks?
     meta: h.meta,
     attach: () => { h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] }; return { session: session(h), turn: h.turn }; },
   }));
-  return { engine, store, held, call, working, works, note, notes, worker, live };
+  return { engine, store, held, call, working, works, note, notes, said, woke, worker, live };
 }
 
 /** A check that records each run outside the worktree. */
@@ -255,4 +260,63 @@ test("a task dropped while its run_checks waits doesn't hold up a later reload",
   w.end();
   expect(await h.note("T1")).not.toBe(MEMORY);
   expect(await Promise.race([h.engine.handOver().then(() => "handed over"), Bun.sleep(5_000)])).toBe("handed over");
+});
+
+test("queued tasks held for a minute are said once in the chat, forced start included, and nothing is woken or asked", async () => {
+  const repo = await repoWith(2);
+  const m = fakeMachine();
+  await m.lowMemory();
+  const h = await orbit(repo, m);
+  await h.engine.resume();
+  await m.pass(57_000);
+  expect(h.said).toEqual([]);
+  await m.pass(3_000);
+  // No tone, because nothing has failed.
+  expect(h.said).toEqual([[holdText("memory", ["T1", "T2"], [])]]);
+  expect(h.woke).toEqual([]);
+  expect(h.held).toEqual([]);
+  await m.pass(4 * 60_000);
+  await h.works("T1");
+  await h.engine.pump();
+  await m.pass(2 * 60_000);
+  expect(await h.note("T2")).toBe(MEMORY);
+  expect(h.said).toHaveLength(1);
+});
+
+test("a check held for a minute is said in the chat, with what it waits for", async () => {
+  const repo = await repoWith(1);
+  const { check, runs } = recorded();
+  const m = fakeMachine();
+  const h = await orbit(repo, m, { checks: [check] });
+  await h.engine.resume();
+  const w = await h.worker("T1");
+  m.is.cpu = 1;
+  await m.pass(18_000);
+  const ran = h.call(w.o, "run_checks", {});
+  await pollUntil(async () => (await h.note("T1")) === CPU);
+  await m.pass(57_000);
+  expect(h.said).toEqual([]);
+  await m.pass(3_000);
+  expect(h.said).toEqual([[holdText("CPU", [], ["T1"])]]);
+  expect(runs()).toBe(0);
+  await m.roomy();
+  expect((await m.readUntil(ran)).text).toContain("passed");
+  expect(h.said).toHaveLength(1);
+});
+
+test("a held task that's dropped, or held back by a halt, isn't said to be waiting for memory", async () => {
+  const repo = await repoWith(2);
+  const m = fakeMachine();
+  await m.lowMemory();
+  const h = await orbit(repo, m);
+  await h.engine.resume();
+  await h.engine.dropTask("T1", "Not needed");
+  await h.engine.pump();
+  halt(repo);
+  await m.pass(2 * 60_000);
+  expect(h.said).toEqual([]);
+  lift(repo);
+  await h.engine.pump();
+  await m.pass(63_000);
+  expect(h.said).toEqual([[holdText("memory", ["T2"], [])]]);
 });

@@ -20,6 +20,7 @@ import { HOLD_MS, waitedFor, waitNote, type Machine, type Short } from "../machi
 import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, type Holds, limitedNote, runIsIdle, slotless, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
+import { HoldNotice } from "./hold-notice.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
 import { FallbackFailed, putPick, RETRY_OR_CHANGE, ReviewerSeats, sameRun, saveLimitHit, type Outcome, type ReviewerSeat, type Round, type RunsNow, type SeatSession } from "./reviewer-seat.ts";
@@ -345,6 +346,8 @@ export class Engine {
   private forcedAt?: number;
   /** Stops looking for memory to free up. Set while low memory holds a task. */
   private unwatchMemory?: () => void;
+  /** Tells the user when work has been held for a while. Set only when work waits for the machine. */
+  private holdNotice?: HoldNotice;
   /** Stops looking for the machine to go quiet. Set while a task could start as an extra. */
   private unwatchQuiet?: () => void;
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
@@ -410,6 +413,12 @@ export class Engine {
     readonly reload: Reload = new Reload(),
   ) {
     git.setCheckSlots(limits.checkSlots ?? git.CHECK_SLOTS, limits.places?.max === undefined ? undefined : limits.places, limits.machine);
+    // While nothing may start, freeing up memory or CPU starts nothing.
+    if (limits.machine) this.holdNotice = new HoldNotice(limits.machine, (text) => on.notice(text), (id, held) => {
+      if (this.reload.draining || this.reload.closing || haltRefusal(repo)) return false;
+      const status = store.current(id)?.status;
+      return held === "task" ? status === "queued" : status !== "done" && status !== "dropped";
+    });
     // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting. It has no next turn either.
     const forgetEnded = (t: Task) => {
       if (t.status !== "done" && t.status !== "dropped") return;
@@ -1033,12 +1042,12 @@ export class Engine {
       if (!lowMemory) this.forcedAt = undefined;
       /** Memory has been low for so long that one task starts anyway. */
       let forced = lowMemory && this.heldSince !== undefined && machine!.now() - this.heldSince >= HOLD_MS;
-      /** Set once low memory holds a task. */
-      let held = false;
+      /** The tasks low memory holds. */
+      const heldBack: string[] = [];
       /** Starts a task, or returns why it waits: memory is low, every shared place is taken, or an Orbit that has waited longer is due the next one. */
       const start = (task: Task): string | undefined => {
         // Before it asks for a place, so it doesn't stand in line for one it can't use.
-        if (lowMemory && !forced) { held = true; return waitNote("memory"); }
+        if (lowMemory && !forced) { heldBack.push(task.id); return waitNote("memory"); }
         if (places && !places.take(task.id)) { full = true; return sharedNote(places.max!); }
         if (forced) {
           forced = false;
@@ -1143,7 +1152,8 @@ export class Engine {
         if (full && !this.reload.closing && !this.reload.draining) this.watchPlaces();
         else { this.stopWatchingPlaces(); if (!this.reload.handingOver) places.leave(); }
       }
-      if (held) this.watchMemory();
+      this.holdNotice?.holdTasks(heldBack);
+      if (heldBack.length) this.watchMemory();
       else {
         this.stopWatchingMemory();
         // One due to start anyway may still be waiting for a shared place.
@@ -3126,6 +3136,7 @@ export class Engine {
    * waits on you keeps the note that says why. task: the copy of the flow that runs the check. A worker's run_checks has none.
    */
   private async showCheckWait(id: string, what: Short | undefined, task = this.store.current(id)) {
+    this.holdNotice?.holdCheck(id, !!what);
     if (what && !this.checkWaits.has(id)) this.checkWaits.set(id, this.reload.begin("flow", id));
     try {
       if (task) await this.change(task, { note: what && waitNote(what) }, ({ status, note }) => {
@@ -4655,6 +4666,7 @@ export class Engine {
     this.stopWatchingPlaces();
     this.stopWatchingMemory();
     this.stopWatchingQuiet();
+    this.holdNotice?.stop();
     this.unwatch(); this.reload.close(); for (const r of this.retries.values()) clearTimeout(r.timer); for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()]) this.finish(id); }
 }
 
