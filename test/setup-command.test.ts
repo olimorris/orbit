@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -14,7 +14,6 @@ import type { StartAgent } from "../src/tasks/engine.ts";
 import { supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const running: { stop(): unknown }[] = [];

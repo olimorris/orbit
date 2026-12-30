@@ -1,5 +1,5 @@
 // The commands that start or change the orchestrator conversation, side by side: what each refuses with, and what each keeps.
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -11,7 +11,6 @@ import type { StartAgent } from "../src/tasks/engine.ts";
 import { agent, supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const running: Runtime[] = [];

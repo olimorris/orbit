@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,9 +15,6 @@ import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp,
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { pollUntil } from "./poll.ts";
-
-// Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
-setDefaultTimeout(30_000);
 
 const fake = ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname];
 const open: AgentSession[] = [];

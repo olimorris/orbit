@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +14,6 @@ import { programStatus } from "../src/tui/status.ts";
 import { createModel } from "../src/tui/model.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 /** A Moves at a level, with everything it reports kept. */

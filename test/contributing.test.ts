@@ -1,5 +1,5 @@
 // How a repo's CONTRIBUTING.md reaches the orchestrator, spec agent, worker and reviewers, and its AGENTS.md the reviewers.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdirSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -16,7 +16,6 @@ import { skipOriginCheck } from "./fixtures/origin.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const servers: { stop(): void }[] = [];

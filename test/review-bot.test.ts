@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +17,6 @@ import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
 
 // A review bot's failed check, from the merge policy to the worker and back, with a fake forge and fake agents.
-setDefaultTimeout(30_000);
 
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];

@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,8 +7,6 @@ import { startRuntime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { initRepo } from "./repo.ts";
-
-setDefaultTimeout(30_000);
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 

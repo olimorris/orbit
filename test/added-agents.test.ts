@@ -20,6 +20,7 @@ import { linkedFrom } from "../src/guard/paths.ts";
 import { policyFor } from "../src/guard/sandbox.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { onMachine } from "./fixtures/srt.ts";
+import { pollUntil } from "./poll.ts";
 import { initRepo, offline } from "./repo.ts";
 
 afterEach(() => { killAgents(); useAddedAgents([]); });
@@ -211,30 +212,38 @@ test("the effort option is the registry's, else the one that says what it is", (
   expect(effortOption({}, [{ id: "model" }])).toBeUndefined();
 });
 
-test("an agent that answers in a version Orbit doesn't speak, or dies, fails its start with why", async () => {
-  onMachine("darwin", "installed");
-  const says = (reply: object) => ["bun", "-e", `process.stdin.on("data", (d) => { const m = JSON.parse(String(d).split("\\n")[0]); console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...${JSON.stringify(reply)} })); })`];
-  expect((await failure(review(added(says({ result: { protocolVersion: 3 } }))))).message).toContain("my-agent answered with ACP version 3. Orbit speaks versions 1 and 2.");
-  expect((await failure(review(added(says({ error: { code: 1, message: "log in first" } }))))).message).toContain("log in first");
-  const died = (await failure(review(added(["sh", "-c", "echo no key >&2; exit 1"])))).message;
-  expect(died).toContain("The agent's connection closed.");
-  expect(died).toContain("no key");
-  expect((await failure(review(added(["cat"]), { startTimeoutMs: 300 }))).message).toContain("didn't start within");
-});
+const says = (reply: object) => ["bun", "-e", `process.stdin.on("data", (d) => { const m = JSON.parse(String(d).split("\\n")[0]); console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...${JSON.stringify(reply)} })); })`];
+for (const [what, command, opts, whys] of [
+  ["answers in a version Orbit doesn't speak", says({ result: { protocolVersion: 3 } }), {}, ["my-agent answered with ACP version 3. Orbit speaks versions 1 and 2."]],
+  ["answers with an error", says({ error: { code: 1, message: "log in first" } }), {}, ["log in first"]],
+  ["dies", ["sh", "-c", "echo no key >&2; exit 1"], {}, ["The agent's connection closed.", "no key"]],
+  ["never answers", ["cat"], { startTimeoutMs: 300 }, ["didn't start within"]],
+] as [string, string[], Partial<SessionOptions>, string[]][]) {
+  test(`an agent that ${what} fails its start with why`, async () => {
+    onMachine("darwin", "installed");
+    const { message } = await failure(review(added(command), opts));
+    for (const why of whys) expect(message).toContain(why);
+  });
+}
 
-test("with no working sandbox no process of it starts, for a review or a probe, whatever the environment says", async () => {
-  const mark = join(temp(), "ran"), a = added(["sh", "-c", `touch '${mark}'`]);
-  useAddedAgents([a]);
-  const env = { FAKE_SRT: "leaky", ORBIT_SANDBOX: "off", SRT: "off" };
-  for (const [platform, srt, why] of [["darwin", undefined, "srt's files are missing"], ["darwin", "installed", "srt let through a write"], ["linux", "installed", "hasn't been tested on Linux"]] as const) {
+for (const [platform, srt, why] of [["darwin", undefined, "srt's files are missing"], ["darwin", "installed", "srt let through a write"], ["linux", "installed", "hasn't been tested on Linux"]] as const) {
+  test(`with no working sandbox (${why}) no process of it starts for a review, whatever the environment says`, async () => {
+    const mark = join(temp(), "ran"), a = added(["sh", "-c", `touch '${mark}'`]);
+    useAddedAgents([a]);
     onMachine(platform, srt);
-    const e = await failure(review(a, { env }));
+    const e = await failure(review(a, { env: { FAKE_SRT: "leaky", ORBIT_SANDBOX: "off", SRT: "off" } }));
     // A GuardError sends the review to the fallback at once.
     expect(e).toBeInstanceOf(GuardError);
     expect(e.message).toContain("my-agent can't start, because only the sandbox holds it");
     expect(e.message).toContain(why);
     if (platform === "darwin") expect(e.message).toContain("Run `bun install` in Orbit's folder.");
-  }
+    expect(existsSync(mark)).toBe(false);
+  });
+}
+
+test("with no working sandbox no process of it starts for a probe", async () => {
+  const mark = join(temp(), "ran");
+  useAddedAgents([added(["sh", "-c", `touch '${mark}'`])]);
   onMachine("darwin");
   expect(await failure(probeAgent("my-agent", temp()))).toBeInstanceOf(GuardError);
   expect(existsSync(mark)).toBe(false);
@@ -304,23 +313,29 @@ test("what it asks permission for is allowed under any title, so its hand-in get
     { title: "git push origin main", kind: "execute" },
     { title: "Run `git push origin main`", kind: "execute" },
   ]) expect([call, await allows(call)]).toEqual([call, false]);
-  // On v2 too, when the request names only the ID of a call it has described.
+});
+
+test("on v2 too, when the request for permission names only the ID of a call it has described", async () => {
+  onMachine("darwin", "installed");
   const { ask: byId } = await review(added(fake(2)));
   const outcome = (call: object) => byId(`ask-by-id:${JSON.stringify(call)}`);
   expect(await outcome({ title: "Shell", kind: "execute", rawInput: { command: "ls" } })).toContain("allow");
   expect(await outcome({ title: "Shell", kind: "execute", rawInput: { command: "gh pr merge 1" } })).toContain("reject");
-  // An agent with a lock of its own is still held read-only.
+});
+
+test("an agent with a lock of its own is still held read-only when it asks permission", async () => {
+  onMachine("darwin", "installed");
   const { ask: other } = await review(added([]), { agent: "antigravity", added: undefined, command: fake(1) });
   expect(await other(`perm:${JSON.stringify({ title: "Edit a.ts", kind: "edit" })}`)).toContain("reject");
 });
 
-test("its usage limit is read back as one, whatever its name holds", async () => {
-  onMachine("darwin", "installed");
-  for (const name of ["my-agent", "9.agent"]) {
+for (const name of ["my-agent", "9.agent"]) {
+  test(`the usage limit of one called ${name} is read back as one`, async () => {
+    onMachine("darwin", "installed");
     const { session } = await review({ name, command: fake(1) });
     expect(limitOf(await failure(session.prompt("fail:Quota exceeded. Check your plan.")))).toBe("Quota exceeded. Check your plan.");
-  }
-});
+  });
+}
 
 test("links are followed in every folder but one that's skipped, and a skipped name that's a link still is", () => {
   const folder = temp(), [a, b, c] = [temp(), temp(), temp()].map((p) => realpathSync(p));
@@ -344,7 +359,7 @@ test("a site srt refused and a folder macOS did are named with their keys, in an
   ] });
   const { events, session } = await review(added(fake(1)), { env: { FAKE_SRT_SAYS: SITE } });
   const note = "The sandbox refused api.example.com (`allowedSites`), and a write to " + data + " (`writableFolders`). If my-agent needs that, set the key in brackets in its `addedAgents` entry in ~/.config/orbit/config.json, then /reload.";
-  for (let i = 0; i < 200 && !events.some((e) => e.kind === "refused" && e.note === note); i++) await Bun.sleep(10);
+  await pollUntil(() => events.some((e) => e.kind === "refused" && e.note === note));
   expect(events.filter((e) => e.kind === "refused").at(-1)).toEqual({ kind: "refused", note });
   const crashed = await failure(session.prompt("crash"));
   expect(crashed.message).toContain(note);
@@ -399,31 +414,31 @@ async function lines(mine: AddedAgent[], opts: { used?: boolean; probe?: Paramet
   return (await doctor(repo, undefined, probe, offline, home)).filter((c) => c.group === "Agents" && /my-agent|Reviewer|^Sandbox/.test(c.label));
 }
 
-test("doctor starts an added agent in the sandbox, whether a role uses it or not", async () => {
-  onMachine("darwin", "installed");
-  for (const used of [true, false]) {
+for (const used of [true, false]) {
+  test(`doctor starts an added agent in the sandbox when ${used ? "a role uses it" : "no role uses it"}`, async () => {
+    onMachine("darwin", "installed");
     const all = await lines([added(fake(1))], { used });
     expect(all.find((c) => c.label === "my-agent")).toMatchObject({ ok: true, detail: "starts in the sandbox and opens an ACP session" });
     expect(all.find((c) => c.label === "my-agent adapter")).toMatchObject({ ok: true, detail: "bun on PATH" });
     if (used) expect(all.find((c) => c.label === "Reviewer 1")).toMatchObject({ ok: true, detail: expect.stringContaining("kept by the sandbox") });
-  }
-});
+  });
+}
 
-test("doctor says what stops one and how to fix it. Only one a role uses fails", async () => {
-  const states = [
-    { on: () => onMachine("darwin"), a: added(fake(1)), detail: "srt's files are missing", fix: "Run `bun install`" },
-    { on: () => onMachine("linux"), a: added(fake(1)), detail: "hasn't been tested on Linux", fix: "another agent" },
-    { on: () => onMachine("darwin", "installed"), a: added(["orbit-no-such-program"]), detail: "isn't on PATH", fix: "change `command` in its `addedAgents` entry" },
-    { on: () => onMachine("darwin", "installed", { reported: ["Sandbox: a(1) deny(1) file-write-create /opt/x-agent/log"] }), a: added(["sh", "-c", "echo no key >&2; exit 1"]), detail: "doesn't start", fix: "a write to /opt/x-agent/log (`writableFolders`)" },
-  ];
-  for (const { on, a, detail, fix } of states) for (const used of [true, false]) {
+const stops = [
+  { on: () => onMachine("darwin"), a: added(fake(1)), detail: "srt's files are missing", fix: "Run `bun install`" },
+  { on: () => onMachine("linux"), a: added(fake(1)), detail: "hasn't been tested on Linux", fix: "another agent" },
+  { on: () => onMachine("darwin", "installed"), a: added(["orbit-no-such-program"]), detail: "isn't on PATH", fix: "change `command` in its `addedAgents` entry" },
+  { on: () => onMachine("darwin", "installed", { reported: ["Sandbox: a(1) deny(1) file-write-create /opt/x-agent/log"] }), a: added(["sh", "-c", "echo no key >&2; exit 1"]), detail: "doesn't start", fix: "a write to /opt/x-agent/log (`writableFolders`)" },
+];
+for (const { on, a, detail, fix } of stops) for (const used of [true, false]) {
+  test(`doctor ${used ? "fails" : "only warns about"} one ${used ? "a role uses" : "no role uses"} that ${detail}, and says how to fix it`, async () => {
     on();
     const bad = (await lines([a], { used })).filter((c) => c.ok !== true && c.label !== "Sandbox" && !c.label.startsWith("Skills"));
     // Said once: the role that uses it doesn't repeat it.
     expect(bad).toHaveLength(1);
     expect(bad[0]).toMatchObject({ ok: used ? false : "warn", detail: expect.stringContaining(detail), fix: expect.stringContaining(fix) });
-  }
-});
+  });
+}
 
 test("doctor names what the sandbox refused when the agent's own error runs over several lines", () => {
   useAddedAgents([added(["x"])]);

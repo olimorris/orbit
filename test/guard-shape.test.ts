@@ -1,5 +1,5 @@
 // The shape of a guard fits an agent Orbit doesn't have yet. Each test gives Gemini, a v1 agent, a made-up guard.
-import { afterEach, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +10,6 @@ import type { Guard, Lock } from "../src/guard/guard.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
-
-// Every test spawns the fake agent, a fresh bun process, which can take seconds to start on a busy machine.
-setDefaultTimeout(30_000);
 
 const entry = AGENTS.gemini as { guard: Guard };
 const real = entry.guard;
@@ -92,9 +89,9 @@ test("a mode the agent doesn't take is a GuardError, and stops the process", asy
   expect(alive(pid)).toBe(false);
 });
 
-test("a version that's too old or missing is a GuardError, for a session and a probe", async () => {
-  guardWith(() => ({}), { oldestVersion: "1.0.129" });
-  for (const [version, why] of [["1.0.18", "it's 1.0.18"], ["", "the agent gives none"]] as const) {
+for (const [what, version, why] of [["that's too old", "1.0.18", "it's 1.0.18"], ["that's missing", "", "the agent gives none"]] as const) {
+  test(`a version ${what} is a GuardError, for a session and a probe`, async () => {
+    guardWith(() => ({}), { oldestVersion: "1.0.129" });
     const { command, read } = await recorded();
     const old = await failure(review({ command, env: { FAKE_VERSION: version } }));
     expect(old).toBeInstanceOf(GuardError);
@@ -104,7 +101,11 @@ test("a version that's too old or missing is a GuardError, for a session and a p
     expect(alive(pid)).toBe(false);
     const probed = await failure(probeAgent("gemini", tmpdir(), ["env", `FAKE_VERSION=${version}`, ...(await recorded()).command]));
     expect(probed).toBeInstanceOf(GuardError);
-  }
+  });
+}
+
+test("the oldest version its guard takes starts, and so does a newer one", async () => {
+  guardWith(() => ({}), { oldestVersion: "1.0.129" });
   for (const version of ["1.0.129", "1.1.0"]) (await review({ command: (await recorded()).command, env: { FAKE_VERSION: version } })).close();
 });
 

@@ -1,5 +1,5 @@
 // The queue and checks of an engine on a machine that's short of memory or CPU (holdNewWorkWhenMachineBusy, ADR 0061).
-import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,6 @@ import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";
 
 skipOriginCheck();
-setDefaultTimeout(30_000);
 
 const temp = () => mkdtempSync(join(tmpdir(), "orbit-em-"));
 const MEMORY = "Waiting for memory.", CPU = "Waiting for CPU.";

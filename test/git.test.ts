@@ -1,6 +1,7 @@
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
 import { getPriority, platform, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { chmodSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
@@ -95,7 +96,7 @@ test("tasks starting and finishing at once in one repo each get their own worktr
   ]);
   expect(bad).toBe(false);
   expect(rest).toEqual(Array(10).fill(true));
-}, 30_000);
+});
 
 test("a failed git command's error names the command and git's reason, not the hints", () => {
   const out = "To https://github.com/o/r.git\n ! [rejected]        a -> a (non-fast-forward)\nerror: failed to push some refs\nhint: use git pull\n";
@@ -376,7 +377,7 @@ test("a check's time starts when it gets its slot, not while it waits", async ()
   const second = runCheck(dir, "sleep 0.2; echo done", undefined, 0.05);
   expect((await first).ok).toBe(true);
   expect(await second).toEqual({ ok: true, output: "done\n" });
-}, 20_000);
+});
 
 test("only a check that waits for a slot logs that it waits", async () => {
   const dir = await repo();
@@ -427,7 +428,7 @@ test("a stopped check is killed with all it started, a waiting one never starts,
   expect((await runCheck(dir, "echo free")).output).toBe("free\n");
   expect(await Bun.file(join(dir, "waited")).exists()).toBe(false);
   expect(await Bun.file(join(dir, "after")).exists()).toBe(false);
-}, 20_000);
+});
 
 test("removeWorktree leaves one with uncommitted changes, and removes a clean one", async () => {
   const dir = await repo();
@@ -797,23 +798,18 @@ const renamed = (tmp: string) => readdirSync(dirname(tmp)).filter((n) => n.start
 
 test("the event loop keeps running while a temp folder is deleted", async () => {
   const { repo, tmp } = await scratch();
-  const files = 5000;
-  for (let i = 0; i < files; i++) writeFileSync(join(tmp, String(i)), "");
-  let done = false;
-  let during = 0;
-  // Counts the turns of the loop that saw the folder part deleted, which a blocking delete never lets happen.
-  const look = () => {
-    if (done) return;
-    try {
-      const left = renamed(tmp).map((d) => readdirSync(d).length)[0];
-      if (left !== undefined && left > 0 && left < files) during++;
-    } catch {} // It went between the two reads.
-    setImmediate(look);
-  };
-  setImmediate(look);
+  writeFileSync(join(tmp, "a"), "");
+  // The delete is held until the loop has turned, so this never races it. A blocking delete never comes through here, so
+  // the folder would be gone with no turn seen.
+  const { rm: real } = fs, turns: string[][] = [];
+  const held = spyOn(fs, "rm").mockImplementation(async (path, options) => {
+    await new Promise<void>((turned) => setImmediate(() => { turns.push(renamed(tmp)); turned(); }));
+    return real(path, options);
+  });
+  onTestFinished(() => { held.mockRestore(); });
   await removeTaskTmp(repo, "T1");
-  done = true;
-  expect(during).toBeGreaterThan(0);
+  // The loop turned once during the delete, with the renamed folder still there.
+  expect(turns).toEqual([[expect.stringContaining(`${basename(tmp)}.old-`)]]);
   expect(renamed(tmp)).toEqual([]);
 });
 

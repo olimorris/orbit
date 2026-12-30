@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +13,6 @@ import { withStages } from "./fixtures/lifecycle.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 
-setDefaultTimeout(60_000);
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];
 afterAll(async () => { for (const s of servers) s.stop(); for (const d of dirs) await rm(d, { recursive: true, force: true }); });

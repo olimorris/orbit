@@ -101,9 +101,9 @@ test("srt counts as working only when a forbidden write is refused and an allowe
   expect(await checkSandbox(env("broken"))).toEqual({ works: false, reason: "failed", why: "srt didn't run a write it should allow: Error: sandbox-exec didn't start" });
 });
 
-test("a Claude and an Antigravity reviewer start inside the sandbox, new or resumed, with their own lock as well", async () => {
-  onMachine("darwin", "installed");
-  for (const agent of ["claude", "antigravity"] as const) for (const resume of [undefined, "s7"]) {
+for (const agent of ["claude", "antigravity"] as const) for (const resume of [undefined, "s7"]) {
+  test(`a reviewer on ${agent} ${resume ? "resumes" : "starts"} inside the sandbox, with its own lock as well`, async () => {
+    onMachine("darwin", "installed");
     const r = await review(agent, { resume, env: { FAKE_RESUME: "1" } });
     // Antigravity's start is its proof: with no evidence from its hook, this throws.
     const session = await r.start();
@@ -123,8 +123,8 @@ test("a Claude and an Antigravity reviewer start inside the sandbox, new or resu
       expect(policy.filesystem.denyRead[1]).toBe(join(hook, "../orbit-hook-*"));
     }
     session.close();
-  }
-}, 60_000);
+  });
+}
 
 test("Claude keeps its hook and has its own sandbox turned off, only inside the sandbox", async () => {
   const settings = async () => {
@@ -183,14 +183,14 @@ test("without a working srt a reviewer still starts with its own lock, and the l
   onMachine("darwin", "installed");
   expect(await why("antigravity", { FAKE_SRT: "leaky" })).toEqual({ on: false, why: "srt let through a write it should refuse" });
   expect(await why("codex")).toEqual({ on: false, why: "Orbit has no sandbox settings for Codex" });
-}, 60_000);
+});
 
 /** The roles besides a reviewer that run inside the sandbox. Research and design work in the task's worktree, the rest in the repo itself. */
 const LOOKING = [["spec", false], ["research", true], ["design", true], ["report", false], ["helper", false]] as const;
 
-test("a Claude spec, research, design or helper session starts inside the sandbox with its hook on, and can write only its temp folder and its own session", async () => {
-  onMachine("darwin", "installed");
-  for (const [role, inTask] of LOOKING) for (const resume of inTask || role === "spec" ? [undefined, "s7"] : [undefined]) {
+for (const [role, inTask] of LOOKING) for (const resume of inTask || role === "spec" ? [undefined, "s7"] : [undefined]) {
+  test(`a Claude ${role} session ${resume ? "resumes" : "starts"} inside the sandbox with its hook on, and can write only its temp folder and its own session`, async () => {
+    onMachine("darwin", "installed");
     let said = "";
     const at = worktree(), cwd = inTask ? at.cwd : at.repo;
     const r = await review("claude", { role, cwd, resume, allowedSites: "any", env: { FAKE_RESUME: "1" }, onEvent: (e) => { if (e.kind === "text") said += e.text; } });
@@ -216,23 +216,33 @@ test("a Claude spec, research, design or helper session starts inside the sandbo
     expect(hidden).toContainEqual({ path: keys, literal: true });
     if (existsSync(keys)) expect(hidden).toContainEqual({ path: realpathSync(keys), literal: true });
     expect(policy.filesystem.allowRead).toEqual(inTask ? [at.cwd] : []);
-  }
-}, 60_000);
+  });
+}
 
-test("those roles reach any site until a list limits them, and a reviewer never does", async () => {
-  onMachine("darwin", "installed");
-  const own = AGENTS.claude.guard.sandbox!.sites;
-  const given = async (opts: Partial<SessionOptions>) => {
-    const r = await review("claude", opts);
-    (await r.start()).close();
-    const { network, asks, enableWeakerNetworkIsolation } = r.policy();
-    return { sites: network.allowedDomains, asks: !!asks, certificates: !!enableWeakerNetworkIsolation };
-  };
-  for (const role of ["spec", "research", "design", "helper"]) {
+const own = AGENTS.claude.guard.sandbox!.sites;
+/** What a Claude session with these options can reach. */
+async function given(opts: Partial<SessionOptions>) {
+  const r = await review("claude", opts);
+  (await r.start()).close();
+  const { network, asks, enableWeakerNetworkIsolation } = r.policy();
+  return { sites: network.allowedDomains, asks: !!asks, certificates: !!enableWeakerNetworkIsolation };
+}
+
+for (const role of ["spec", "research", "design", "helper"]) {
+  test(`a ${role} session reaches any site until a list limits it`, async () => {
+    onMachine("darwin", "installed");
     expect([role, await given({ role, allowedSites: "any" })]).toEqual([role, { sites: own, asks: true, certificates: true }]);
     expect([role, await given({ role, allowedSites: ["docs.example.com"] })]).toEqual([role, { sites: [...own, "docs.example.com"], asks: false, certificates: false }]);
-  }
+  });
+}
+
+test("a reviewer never reaches any site", async () => {
+  onMachine("darwin", "installed");
   expect(await given({ role: "review", allowedSites: "any" })).toEqual({ sites: own, asks: false, certificates: false });
+});
+
+test("a session that's told no sites looks in the personal config itself", async () => {
+  onMachine("darwin", "installed");
   // `orbit run` passes nothing, so the session looks in the personal config itself.
   const home = temp("orbit-home-"), { allowedSitesNow } = off;
   const looks = spyOn(off, "allowedSitesNow").mockImplementation(() => allowedSitesNow(home));
@@ -244,7 +254,7 @@ test("those roles reach any site until a list limits them, and a reviewer never 
     writeFileSync(join(home, ".config/orbit/config.json"), text);
     expect(await given({ role: "report" })).toEqual({ sites: [...sites], asks: false, certificates: false });
   }
-}, 60_000);
+});
 
 test("a session that may reach any site still can't reach this machine through srt's proxy", async () => {
   const { modules } = onMachine("darwin", "installed");
@@ -291,7 +301,7 @@ test("a page arrives whole through srt's proxy when the site closes the connecti
   expect(cut(check.srt.command)).toBe("0");
   // When srt stops cutting pages itself, this fails, and Orbit's fix can go.
   expect(Number(cut([check.srt.command[0]!, check.srt.command.at(-1)!]))).toBeGreaterThan(0);
-}, 60_000);
+});
 
 test("when only opening every site is broken, the session stays in the sandbox with its listed sites, and doctor warns", async () => {
   const { modules } = onMachine("darwin", "installed");
@@ -322,7 +332,7 @@ test("a new spec session starts in a repo with hundreds of saved sessions, and h
   // With more than it can hold, none is open, so the session isn't saved.
   for (let n = 0; n < 1500; n++) writeFileSync(join(saved, `${randomUUID()}.jsonl`), "");
   expect(AGENTS.claude.guard.sandbox!.writes!({ cwd: repo })).toEqual({ allow: [] });
-}, 60_000);
+});
 
 test("the orchestrator isn't sandboxed, and its log line says nothing about it", async () => {
   onMachine("darwin", "installed");
@@ -348,7 +358,7 @@ test("without a working srt the other roles start with their own lock too, and C
   }
   const dead = await review("claude", { role: "helper", env: { FAKE_DIE_INIT: "no luck" } });
   expect((await dead.start().then(() => undefined, (e: Error) => e))?.message).toContain("(This session ran inside the sandbox.)");
-}, 60_000);
+});
 
 test("a reviewer that fails inside the sandbox isn't started outside it, and the error says where it was", async () => {
   onMachine("darwin", "installed");
@@ -366,7 +376,7 @@ test("a reviewer that fails inside the sandbox isn't started outside it, and the
   expect(turn?.message).toContain("boom");
   expect(turn?.message).toContain(note);
   session.close();
-}, 60_000);
+});
 
 test("only the srt that Orbit ships runs, in a clone and in an npm install", async () => {
   for (const layout of ["clone", "npm"] as const) {
@@ -459,7 +469,7 @@ test("in a repo the user listed, a reviewer starts with its own lock alone, and 
     (await still.start()).close();
     expect((await still.started()).sandbox).toEqual({ on: true });
   }
-}, 60_000);
+});
 
 test("a listed folder is matched by real path, and never by one above or below it", () => {
   const home = temp("orbit-home-"), repo = join(home, "Code/app");

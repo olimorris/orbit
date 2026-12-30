@@ -1,5 +1,5 @@
 // The engine walking a task's stage list (ADR 0022). Most tests set their own list. One loads a written lifecycle: from workflow.yaml.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +14,6 @@ import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { initBare, initRepo } from "./repo.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });

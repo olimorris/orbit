@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,8 +7,6 @@ import type { SessionOptions } from "../src/acp/session.ts";
 import { init } from "../src/commands/init.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { checksText } from "../src/tasks/review.ts";
-
-setDefaultTimeout(30_000);
 
 const temp = () => mkdtemp(join(tmpdir(), "orbit-repo-"));
 

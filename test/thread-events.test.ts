@@ -1,5 +1,5 @@
 // What Orbit saves about each move is data, and the thread's view reads that. The sentences come from real moves, never typed here.
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +14,6 @@ import { skipOriginCheck } from "./fixtures/origin.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { initRepo } from "./repo.ts";
 
-setDefaultTimeout(60_000);
 skipOriginCheck();
 
 const running: Runtime[] = [];

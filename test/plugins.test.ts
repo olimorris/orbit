@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,8 +6,6 @@ import { checkPlugins, isPluginSkill } from "../src/acp/plugins.ts";
 import { decidePermission, killAgents, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { checkConfig, loadPluginRules, loadSettings, pluginsFor, pluginSkillRefusal, type PluginRule } from "../src/config/workflow.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
-
-setDefaultTimeout(30_000);
 
 type Shelf = ReturnType<typeof pluginShelf>;
 const undo: (() => void)[] = [];

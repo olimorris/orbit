@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,9 +11,6 @@ import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import * as gitModule from "../src/tasks/git.ts";
 import { offline } from "./repo.ts";
-
-// Doctor runs git and the agents' CLIs, which can be slow on a busy machine.
-setDefaultTimeout(30_000);
 
 async function temp() {
   return mkdtemp(join(tmpdir(), "orbit-home-"));

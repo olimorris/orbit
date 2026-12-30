@@ -259,7 +259,7 @@ test("dropping a task whose PR is merged or closed leaves it alone", async () =>
     expect(h.calls).toEqual(["view"]);
   }
   // Two builds and reviews.
-}, 60_000);
+});
 
 test("a failed close still drops the task, and says so in its thread", async () => {
   const h = await taskWithPr("OPEN", "couldn't close the PR: no network");

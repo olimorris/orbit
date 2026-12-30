@@ -1,5 +1,5 @@
 // Switching a task's lifecycle at its spec stage (ADR 0025).
-import { afterAll, afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
@@ -22,7 +22,6 @@ import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const until = async (f: () => boolean | Promise<boolean>, ms = 25_000) => { const end = Date.now() + ms; while (!(await f()) && Date.now() < end) await Bun.sleep(25); expect(await f()).toBe(true); };
