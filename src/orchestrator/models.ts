@@ -148,18 +148,25 @@ export function modelCommands(o: Options) {
       o.showAgent(inPlace, true);
     };
     const runs = `${sameAgent ? "" : agentLabel(pick.agent) + " "}${pick.model}${ref.effort ? ` at ${ref.effort} effort` : ""}`;
-    // The same agent, and it offers the option: set it on the session, so the chat and its context stay.
+    const fresh = { chat: "new" as const, notice: `The orchestrator now runs ${runs}. It started a fresh conversation to switch.` };
+    // The same agent, and it offers the option: set it on the session, so the chat and its context stay. Turns are held
+    // until it's set, or a message sent meanwhile would start one on a session that a failure then closes.
     const session = conversation.session;
     if (sameAgent && session?.setOption) {
+      const held = change.hold();
       try {
         if (modelChanged) await session.setOption("model", pick.model);
         if (effortChanged) await session.setOption("effort", pick.effort!);
         keep(true);
         return note(`The orchestrator now runs ${runs}.`);
-      } catch (e) { logError("acp", "orchestrator_set_option", e); }
+      } catch (e) {
+        logError("acp", "orchestrator_set_option", e);
+        keep();
+        return held.start(fresh);
+      } finally { held.release(); }
     }
     keep();
-    change.start({ chat: "new", notice: `The orchestrator now runs ${runs}. It started a fresh conversation to switch.` });
+    change.start(fresh);
   };
 
   return { modelCommand, agentsCommand, changeModelCommand, pickModel };

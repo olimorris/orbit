@@ -69,8 +69,16 @@ export type Refusal = {
  */
 export type NextSession = { chat: "new"; notice?: string } | { chat: "stays"; notice: string } | { chat: "past"; acp: string };
 
-/** Leave to change the conversation, given while nothing was running. A turn can start once anything is awaited. */
-export type Change = { start(next: NextSession): void };
+/** Leave to change the conversation, given while nothing was running. A turn can start once anything is awaited, unless it's held. */
+export type Change = { start(next: NextSession): void; hold(): Hold };
+
+/**
+ * Keeps turns from starting while the live session is changed in place, and change() refuses every other command. What you
+ * send meanwhile shows in the chat and waits.
+ * - start: the change failed, so the next session gets what waits, and those messages go to its chat. Call it before release.
+ * - release: lets the turns go, to whichever session there is then.
+ */
+export type Hold = { start(next: { chat: "new"; notice: string }): void; release(): void };
 
 /** A restart that waits for running turns, until it's cancelled or commits. */
 export type Restart = { cancel: PromiseWithResolvers<void>; cancelled: boolean; committed: boolean };
@@ -105,6 +113,8 @@ export class Conversation {
   private live?: AgentSession;
   private opening = Promise.withResolvers<void>();
   private starting: Promise<void> = this.opening.promise;
+  /** The live session is being changed in place, so no other command may change it. */
+  private changing = false;
   /** Why the orchestrator didn't start, repeated on each message sent after. */
   private startError?: string;
   /** Resolves when the turn the last runtime left has ended. */
@@ -203,8 +213,13 @@ export class Conversation {
 
   // The session
 
-  /** Resolves when the session has started, or failed to. */
-  get ready(): Promise<void> { return this.starting; }
+  /** Resolves when the session has started, or failed to, and no change to it is under way. */
+  get ready(): Promise<void> { return this.settled(); }
+  /** The session can be replaced while this waits, so it waits for the last one. */
+  private async settled() {
+    let last: Promise<void>;
+    do await (last = this.starting); while (last !== this.starting);
+  }
   /** The live session. Undefined while there's none. */
   get session(): AgentSession | undefined { return this.live; }
 
@@ -222,14 +237,25 @@ export class Conversation {
     const why = this.o.demo && demo ? demo
       // The next runtime's session wouldn't have the change.
       : this.reloading ? `Orbit is reloading. ${reloading} once it's back.`
-      : !this.o.demo && !this.isIdle() ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
+      : !this.o.demo && (this.changing || !this.isIdle()) ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
       : undefined;
     if (why) { this.note(why, "bad"); return undefined; }
-    return { start: (next) => this.replaceSession(next) };
+    return { start: (next) => this.replaceSession(next), hold: () => this.hold() };
   }
 
-  /** Closes the session and starts the next one. Turns wait on ready, so a message sent now goes to the new one. */
-  private replaceSession(next: NextSession) {
+  private hold(): Hold {
+    const from = this.saved.length();
+    const gate = Promise.withResolvers<void>();
+    this.starting = this.starting.then(() => gate.promise);
+    this.changing = true;
+    return {
+      start: (next) => this.replaceSession(next, from),
+      release: () => { this.changing = false; gate.resolve(); },
+    };
+  }
+
+  /** Closes the session and starts the next one. Turns wait on ready, so a message sent now goes to the new one. from: with a new chat, what came after this many items goes to it. */
+  private replaceSession(next: NextSession, from?: number) {
     let resume: string | undefined;
     if (next.chat === "past") {
       const past = this.saved.switchTo(next.acp);
@@ -237,7 +263,8 @@ export class Conversation {
       this.note(`Resuming the conversation "${past.first}".`);
       resume = past.acp;
     } else {
-      if (next.chat === "new") { this.saved.leave(); this.o.model.resetImages(); }
+      // A message that came along may show its images' numbers, so the count carries on.
+      if (next.chat === "new" && !this.saved.leave(from)) this.o.model.resetImages();
       if (next.notice) this.note(next.notice);
     }
     // The count above the input is the old session's. Compacting goes by it too.
@@ -473,7 +500,7 @@ export class Conversation {
       if (this.restart) await held(); else end = inFlight.begin("turn");
       const news = command ? [] : this.updates.splice(0);
       this.taken = news;
-      await this.starting;
+      await this.settled();
       // Before anything drops the turn, so a message to an orchestrator that didn't start goes to the next one.
       if (this.restart) await held();
       if (this.handedOn()) return "";

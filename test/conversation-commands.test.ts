@@ -102,8 +102,8 @@ test("a usage error comes before every refusal", async () => {
 });
 
 const options: OfferedOption[] = [{ id: "model", category: "model", current: "opus", values: ["opus", "sonnet"] }];
-/** An orchestrator with a message, two images and a context count behind it. settable: its model can be set on the live session. */
-async function used({ settable = false } = {}) {
+/** An orchestrator with a message, two images and a context count behind it. settable: its model can be set on the live session, by setOption. */
+async function used({ settable = false, setOption = async () => {} }: { settable?: boolean; setOption?: (what: string, value: string) => Promise<void> } = {}) {
   const dir = await repo();
   const acp = { id: "acp-1", fails: undefined as string | undefined };
   const sup = supervisor([], [], acp);
@@ -114,7 +114,7 @@ async function used({ settable = false } = {}) {
   sup.client.start = async (o) => {
     seen.push({ config: existsSync(personal(dir)), saved: existsSync(session) });
     if (fails) throw new Error("no agent");
-    return { ...(await startOne(o)), options, ...(settable ? { async setOption() {} } : {}) };
+    return { ...(await startOne(o)), options, ...(settable ? { setOption } : {}) };
   };
   const r = await start({ cwd: dir, supervisor: sup.client });
   const talk = async (text: string) => {
@@ -192,6 +192,126 @@ test("a /model pick set on the live session keeps the session, the chat, the ima
   expect(r.model.chat().images).toBe(2);
   expect([r.model.state.tokens, r.model.state.context]).toEqual([500_000, 50]);
   expect(JSON.parse(readFileSync(session, "utf8"))).toMatchObject({ sessionId: "acp-1" });
+});
+
+/** The chat's messages, replies and plan questions, in order. */
+const talked = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "you" || i.kind === "orchestrator" || i.kind === "question" ? [i.text] : []));
+const resumable = (r: Runtime) => { r.resumeCommand(); return r.model.state.resumePicker!.chats.map((c) => c.first); };
+const pastChat = (dir: string, acp: string) => JSON.parse(readFileSync(join(dir, `.orbit/state/orchestrator-chats/${acp}.json`), "utf8"));
+/** A /model pick whose setOption is still pending. */
+async function picking() {
+  const set = Promise.withResolvers<void>();
+  const t = await used({ settable: true, setOption: () => set.promise });
+  t.acp.id = "acp-2";
+  const picked = t.r.pickModel({ agent: "claude", model: "sonnet" });
+  return { ...t, set, picked };
+}
+
+test("a chat left for another agent stays with its own: /resume lists it only on that agent", async () => {
+  const { dir, acp, r } = await used();
+  acp.id = "acp-2";
+  await r.pickModel({ agent: "codex", model: "gpt-5" });
+  await r.ready;
+  expect(pastChat(dir, "acp-1").agent).toBe("claude");
+  r.resumeCommand();
+  expect(r.model.state.resumePicker?.chats ?? []).toEqual([]);
+  acp.id = "acp-3";
+  await r.pickModel({ agent: "claude", model: "opus" });
+  await r.ready;
+  expect(resumable(r)).toEqual(["hello"]);
+});
+
+test("a message sent while a /model pick is being set gets its answer from the fresh session when setting it fails", async () => {
+  const { dir, sup, r, set, picked } = await picking();
+  void r.say("next");
+  void r.say("and then");
+  // Long enough for the turn to have started, were it not held.
+  await Bun.sleep(50);
+  expect(sup.prompts).toHaveLength(1);
+  set.reject(new Error("the agent refused"));
+  await picked;
+  await until(() => sup.prompts.length === 2);
+  expect(sup.starts).toHaveLength(2);
+  expect(sup.starts[1]).toMatchObject({ agent: "claude", model: "sonnet" });
+  expect(sup.prompts[1]).toContain("next");
+  sup.event({ kind: "text", text: "Answered." });
+  sup.end();
+  await until(() => sup.prompts.length === 3);
+  sup.event({ kind: "text", text: "Also answered." });
+  sup.end();
+  await r.idle();
+  expect(talked(r)).toEqual(["next", "Answered.", "and then", "Also answered."]);
+  expect(notices(r)).toEqual(["The orchestrator now runs sonnet. It started a fresh conversation to switch."]);
+  expect(resumable(r)).toEqual(["hello"]);
+  // The message left the old chat, so it's in one conversation only.
+  expect(pastChat(dir, "acp-1").items.map((i: { text: string }) => i.text)).toEqual(["hello"]);
+});
+
+test("a message sent while a /model pick is being set is answered on the same session when that works", async () => {
+  const { sup, r, set, picked } = await picking();
+  void r.say("next");
+  set.resolve();
+  await picked;
+  await until(() => sup.prompts.length === 2);
+  sup.event({ kind: "text", text: "Answered." });
+  sup.end();
+  await r.idle();
+  expect(sup.starts).toHaveLength(1);
+  expect(sup.isClosed()).toBe(false);
+  expect(talked(r)).toEqual(["hello", "next", "Answered."]);
+});
+
+test("a plan question open during a failed /model pick stays open below the message, or goes with its answer", async () => {
+  for (const answer of [false, true]) {
+    const set = Promise.withResolvers<void>();
+    const { sup, r, acp } = await used({ settable: true, setOption: () => set.promise });
+    acp.id = "acp-2";
+    r.model.setPlan({ id: "Q1", text: "Ship it?", at: 1 });
+    const picked = r.pickModel({ agent: "claude", model: "sonnet" });
+    void r.say("next", undefined, answer);
+    set.reject(new Error("the agent refused"));
+    await picked;
+    await until(() => sup.prompts.length === 2);
+    expect(talked(r)).toEqual(answer ? ["Ship it?", "next"] : ["next", "Ship it?"]);
+    expect(!!r.model.state.plan).toBe(!answer);
+    sup.end();
+    await r.idle();
+  }
+});
+
+test("while a /model pick is being set, every other change is refused and the first pick stands", async () => {
+  for (const works of [true, false]) {
+    const set = Promise.withResolvers<void>();
+    const asked: string[] = [];
+    const { dir, sup, r, acp } = await used({ settable: true, setOption: (_, value) => { asked.push(value); return set.promise; } });
+    acp.id = "acp-2";
+    const picked = r.pickModel({ agent: "claude", model: "sonnet" });
+    const busy = (why: string) => `The orchestrator is busy, so ${why}. Try again when it's idle.`;
+    const refused = async (run: () => unknown, why: string) => {
+      const before = notices(r).length;
+      await run();
+      expect(notices(r).slice(before)).toEqual([busy(why)]);
+    };
+    await refused(() => r.pickModel({ agent: "claude", model: "haiku" }), "its model stays");
+    await refused(() => r.pickModel({ agent: "codex", model: "gpt-5" }), "its model stays");
+    await refused(() => r.newCommand(), "it keeps this conversation");
+    await refused(() => r.resumeCommand(), "it keeps this conversation");
+    await refused(() => r.resumeSession("acp-1"), "it keeps this conversation");
+    await refused(() => r.mcpCommand("add docs https://docs.example.com/mcp"), "docs wasn't added");
+    expect(existsSync(personal(dir))).toBe(false);
+    works ? set.resolve() : set.reject(new Error("the agent refused"));
+    await picked;
+    await r.ready;
+    expect(asked).toEqual(["sonnet"]);
+    expect(sup.starts.map((s) => s.model).slice(1)).toEqual(works ? [] : ["sonnet"]);
+    expect(notices(r).at(-1)).toBe(`The orchestrator now runs sonnet.${works ? "" : " It started a fresh conversation to switch."}`);
+    // Once it's settled, a change is taken again.
+    acp.id = "acp-3";
+    r.newCommand();
+    await r.ready;
+    expect(sup.starts).toHaveLength(works ? 2 : 3);
+    expect(sup.starts.at(-1)).toMatchObject({ agent: "claude", model: "sonnet" });
+  }
 });
 
 test("a /resume pick brings back the picked chat with its own image count", async () => {

@@ -1,7 +1,7 @@
 import { isAgent } from "../acp/agents.ts";
 import type { AgentRef } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
-import type { Model } from "../tui/model.ts";
+import type { ChatItem, Model, SavedChat } from "../tui/model.ts";
 import { stateFiles, type PastChat, type Saved, type SavedPick } from "./files.ts";
 
 /** How a runtime ends. A reload hands the agents to the next one, and a restart leaves what you queued. A quit leaves neither. */
@@ -44,6 +44,8 @@ export class SavedConversation {
   private session?: string;
   /** The agent's own ID for the session, saved with the chat so a resume finds it again. */
   private acp?: string;
+  /** The agent the session runs. The settings may name the next one already, while this chat is still to be saved. */
+  private agent: string;
   /** How many of the chat's first items came from a saved chat. */
   private restoredItems = 0;
   /** The session a /resume picked. Its chat was put on screen for that pick alone, so it goes if the pick can't be resumed. */
@@ -54,6 +56,7 @@ export class SavedConversation {
 
   constructor(private o: Options) {
     this.files = stateFiles(o.repo);
+    this.agent = o.settings.agent;
     this.left = o.supervised ? this.files.queue.read() : { turns: [], news: [] };
     this.rejoining = !!o.held && (o.held.turn !== undefined || !!this.left.running);
     // Streamed text changes the chat many times a second, so changes are saved together.
@@ -95,10 +98,11 @@ export class SavedConversation {
 
   // The session
 
-  /** A session is about to start. Nothing saves into the chat of the last one meanwhile. */
+  /** A session is about to start, on the agent in the settings. Nothing saves into the chat of the last one meanwhile. */
   starting() {
     this.session = undefined;
     this.acp = undefined;
+    this.agent = this.o.settings.agent;
   }
 
   /** A session started. resume: the agent session it was asked to resume. fingerprint: of the prompt and tools it got. */
@@ -121,7 +125,10 @@ export class SavedConversation {
   }
 
   /** The runtime is taking over the session the supervisor kept. It starts none, so the agent's ID is saved here: without it a full restart can't find the chat again. */
-  rejoins(sessionId: string | undefined) { this.keepAgentSession(sessionId); }
+  rejoins(sessionId: string | undefined) {
+    this.agent = this.o.settings.agent;
+    this.keepAgentSession(sessionId);
+  }
 
   /** The supervisor handed the kept session over, so the chat saves with it from now on. */
   rejoined(session: string) {
@@ -157,12 +164,27 @@ export class SavedConversation {
 
   // Chats
 
-  /** Leaves this chat: keeps it for /resume, then empties it. Nothing saves into the next one until its session starts. */
-  leave() {
-    this.saveChat();
+  /** How many items the chat has now, for leave(). The open plan question isn't counted: it stays last, below what comes next. */
+  length(): number {
+    this.o.flush();
+    return this.o.model.state.items.filter((i) => !this.isOpenQuestion(i)).length;
+  }
+
+  /**
+   * Leaves this chat: keeps it for /resume, then empties it. Nothing saves into the next one until its session starts.
+   * from: what came after this length() goes with you to the next chat, and isn't kept in this one. Returns whether anything did.
+   */
+  leave(from = Infinity): boolean {
+    this.o.flush();
+    const { model } = this.o;
+    const chat = model.chat();
+    const later = chat.items.slice(from).filter((i) => !this.isOpenQuestion(i));
+    this.saveChat({ ...chat, items: chat.items.filter((i) => !later.includes(i)) });
     this.starting();
-    this.o.model.unloadChat(this.o.model.state.items.length);
+    model.unloadChat(chat.items.length);
     this.restoredItems = 0;
+    if (later.length) model.loadChat({ ...chat, items: later });
+    return later.length > 0;
   }
 
   /** The past chats /resume offers: this agent's, newest first, less the one you're in. */
@@ -214,8 +236,10 @@ export class SavedConversation {
 
   private keepAgentSession(sessionId: string | undefined) {
     this.acp = sessionId;
-    if (sessionId) this.files.session.write({ sessionId, agent: this.o.settings.agent });
+    if (sessionId) this.files.session.write({ sessionId, agent: this.agent });
   }
+
+  private isOpenQuestion(i: ChatItem) { return i.kind === "question" && i.id === this.o.model.state.plan?.id; }
 
   /** What's on screen is saved first, so the list is up to date. */
   private pastChats(): PastChat[] {
@@ -223,15 +247,15 @@ export class SavedConversation {
     return this.files.chats.read(this.o.settings.agent).filter((c) => c.acp !== this.acp);
   }
 
-  private saveChat() {
+  private saveChat(only?: SavedChat) {
     this.o.flush();
     clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.session) return;
-    const chat = this.o.model.chat();
+    const chat = only ?? this.o.model.chat();
     this.files.chat.write({ session: this.session, acp: this.acp, ...chat });
     // Kept per agent session too, so /resume can bring it back. One with nothing from you isn't worth listing.
     const first = chat.items.find((i) => i.kind === "you");
-    if (this.acp && first?.kind === "you") this.files.chats.write({ acp: this.acp, agent: this.o.settings.agent, at: Date.now(), first: firstLine(first.text), ...chat });
+    if (this.acp && first?.kind === "you") this.files.chats.write({ acp: this.acp, agent: this.agent, at: Date.now(), first: firstLine(first.text), ...chat });
   }
 }
