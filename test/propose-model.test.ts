@@ -4,13 +4,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { roleRefusal } from "../src/acp/agents.ts";
+import { roleRefusal, useAddedAgents } from "../src/acp/agents.ts";
 import { agentOffers } from "../src/orchestrator/models.ts";
 import type { Stage } from "../src/config/lifecycle.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { createServer } from "../src/mcp/server.ts";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
-import { pendingPick, savePendingPick } from "../src/tasks/model-pick.ts";
+import { parseAsk, pendingPick, savePendingPick } from "../src/tasks/model-pick.ts";
 import { runIsIdle } from "../src/tasks/moves.ts";
 import { TaskStore, reviewerKey, type Task } from "../src/tasks/store.ts";
 import { agents, base, engineOn, failing, HAIKU, make, OPUS, tempRepo, until, WORKER } from "./fixtures/change-model.ts";
@@ -267,7 +267,9 @@ for (const [what, pick, why] of refusals) test(`${what} is refused with why befo
   expect(await h.store.list()).toEqual([]);
   await make(h);
   await a.turn("worker");
+  // The refusal used up no task ID.
   const id = (await h.store.list())[0]!.id;
+  expect(id).toBe("T1");
   const proposed = await h.tool("propose_model", { id, ...pick });
   expect(proposed.refused).toBe(true);
   expect(proposed.text).toContain(why);
@@ -279,6 +281,23 @@ test("an agent whose models can't be read is refused with why, and creates no ta
   h.engine.offers = async () => ({ reason: "Orbit couldn't read Claude's models: not logged in" });
   const said = await create(h, worker);
   expect([said.refused, said.text.includes("not logged in"), h.asked, await h.store.list()]).toEqual([true, true, [], []]);
+});
+
+test("a question that opens while Orbit reads what the agent offers refuses create_task, and uses up no task ID", async () => {
+  const a = agents(), h = on(await tempRepo(), a), offers = h.engine.offers!;
+  h.engine.offers = async (...args) => { h.engine.askPlan("Which one?", ["This", "That"]); return offers(...args); };
+  expect((await create(h, worker)).text).toContain("already an open plan question");
+  expect([await h.store.list(), pendingPick(h.store.repo)]).toEqual([[], undefined]);
+  h.engine.planAnswered();
+  expect((await create(h)).text).toContain("Created T1.");
+});
+
+test("an added agent is found in any letter case, and keeps its own name in the pick", () => {
+  useAddedAgents([{ name: "My-Agent", command: ["my-agent"] }]);
+  try {
+    for (const agent of ["My-Agent", "my-agent", " MY-AGENT "]) expect(parseAsk({ role: "reviewer", agent, model: "x" }).agent).toBe("My-Agent");
+    expect(() => parseAsk({ role: "reviewer", agent: "My-Other", model: "x" })).toThrow('Orbit doesn\'t run the agent "My-Other". It runs claude, codex, gemini, antigravity, My-Agent.');
+  } finally { useAddedAgents([]); }
 });
 
 test("an open plan question refuses a pick, on create_task too, and so does a task that's done or missing", async () => {

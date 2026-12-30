@@ -499,8 +499,10 @@ export class TaskStore {
     }
     return top;
   }
-  async nextId(): Promise<string> {
+  /** Takes the next task ID. claim: runs with it just before it's saved as taken, and throws to leave it free. */
+  async nextId(claim?: (id: string) => void): Promise<string> {
     const top = (await this.lastId()) + 1;
+    claim?.("T" + top);
     const file = join(this.repo, ".orbit/state/next-task-id");
     const tmp = `${file}.${process.pid}.${saves++}.tmp`;
     writeFileSync(tmp, String(top));

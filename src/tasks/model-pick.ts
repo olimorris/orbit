@@ -1,7 +1,7 @@
 // A model the user named in the chat for one of a task's workers or reviewers, while it waits for their yes.
 import { rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentKinds, agentLabel, isAgent, type AgentKind } from "../acp/agents.ts";
+import { agentKinds, agentLabel, type AgentKind } from "../acp/agents.ts";
 import { isYes as picksFirst, replaceFile } from "../config/change.ts";
 import type { AgentRef } from "../config/workflow.ts";
 
@@ -59,8 +59,9 @@ export function parseAsk(raw: unknown): ModelAsk {
     if (typeof value !== "string" || !value.trim()) throw new Error(`${what} must be a string that isn't empty.`);
     return value.trim();
   };
-  const kind = text("agent", agent).toLowerCase();
-  if (!isAgent(kind)) throw new Error(`Orbit doesn't run the agent "${kind}". It runs ${agentKinds().join(", ")}.`);
+  // In any letter case. No two agents' names differ only by it (readAddedAgents).
+  const said = text("agent", agent), kind = agentKinds().find((k) => k.toLowerCase() === said.toLowerCase());
+  if (!kind) throw new Error(`Orbit doesn't run the agent "${said}". It runs ${agentKinds().join(", ")}.`);
   return { role, agent: kind, model: text("model", model), ...(name === undefined ? {} : { name: text("name", name) }), ...(effort === undefined ? {} : { effort: text("effort", effort) }) };
 }
 

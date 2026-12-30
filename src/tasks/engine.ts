@@ -744,9 +744,10 @@ export class Engine {
       if (dep.status === "dropped") throw new Error(`${id} was dropped, so nothing can build on it. Create the task without it, or recreate ${id} first.`);
     }
     const asked = input.modelPick === undefined ? undefined : await this.checkAsk({ id: "The task", title: input.title, stage: "spec", status: "working", owned: [], ...runs }, input.modelPick);
-    const task: Task = { id: await this.store.nextId(), title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...(skills.length ? { skills } : {}), ...(input.reviewSpec ? { reviewSpec: true } : {}), ...mark };
-    // Before the task exists, so a refusal creates none, and before a worker could start.
-    if (asked) this.askPick(task, asked.seat, asked.pick);
+    const fields: Omit<Task, "id"> = { title: input.title, stage: "spec", status: "working", owned: this.withDocs(input.owned), ...(input.type ? { type: input.type } : {}), ...(input.scope ? { scope: input.scope } : {}), ...runs, ...(after.length ? { after } : {}), ...(skills.length ? { skills } : {}), ...(input.reviewSpec ? { reviewSpec: true } : {}), ...mark };
+    // Before the ID is taken and the task exists, so a refusal uses up neither, and before a worker could start.
+    const id = await this.store.nextId(asked && ((next) => this.askPick({ id: next, ...fields }, asked.seat, asked.pick)));
+    const task: Task = { id, ...fields };
     // Before it's saved, so restore() never reads it without knowing.
     if (!this.resumed) this.created.add(task.id);
     await this.store.write(task.id, "brief.md", input.brief);
