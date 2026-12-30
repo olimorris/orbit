@@ -97,7 +97,7 @@ The checks Orbit runs on a task's code are sandboxed too, because a check runs w
 
 As of this ADR, none of this is done:
 
-- **Workers and the orchestrator in the sandbox.** Neither is. Orbit's checks aren't either.
+- **Workers and the orchestrator in the sandbox.** Neither is. Orbit's checks aren't either. The orchestrator has since been [tested there](../findings.md#the-sandbox-runtime-around-the-orchestrator-t390-30-dec-2026).
 - **Spec, research, design and helper agents.** They're outside it until T380 merges.
 - **Linux.** Nothing is sandboxed there. `orbit sandbox setup` hasn't run on a real Linux machine.
 - **Codex in the sandbox.** It's untested, and its own sandbox may fail inside it.

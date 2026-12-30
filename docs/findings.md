@@ -739,6 +739,181 @@ A new session's ID is random, and Claude can't be told which to use. So the poli
 
 Codex, Linux, Antigravity as a reviewer (its policy didn't change), a private repo's issues, `orbit run`'s report step, a login through a gateway, and opening a PR.
 
+## The sandbox runtime around the orchestrator (T390, 30 Dec 2026)
+
+Can the orchestrator run inside `srt` on macOS? **Yes, with conditions.** Planning, wake-ups, compaction and resume all work. With the policy T380's roles have, it can't read anything in `.orbit/`, it loses results too big for its context, and its tools can't save files or talk to a running app. Each has a fix, and each fix was run.
+
+Versions: macOS 27.3 (26C62), `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Bun 1.4.5. The orchestrator ran on Claude Sonnet.
+
+**How it ran**
+
+- Live through `orbit serve`, from a temp copy of Orbit, in a scaffolded test repo. The orchestrator started four times in the sandbox: two new sessions and two resumes. Each logged `sandbox: { on: true }`.
+- **What the copy changed:** `orchestrator` is in `SANDBOXED_ROLES`, and `saved` is true for it in `launch()`. The personal config, memory and shared limits point at test files. It saves a copy of each policy, and can add trial rules to the orchestrator's.
+- **The control** was the same copy and much the same prompts in a second repo, with the orchestrator outside `srt`. Claude Code's own sandbox was off there too, so only Orbit's hook held it.
+- The hook was on in both. **Direct** means a command run in `srt` with the orchestrator's policy and no model.
+- The notes tool, its MCP server and the app behind the socket were small stand-ins.
+- **Run** means seen in a test. **Read** means from code, a log or docs. **Reasoned** means neither.
+
+**The policy**, as Orbit built it for a new session:
+
+```json
+{
+  "network": {
+    "allowedDomains": ["api.anthropic.com"],
+    "deniedDomains": [],
+    "allowLocalPorts": ["<Orbit's MCP port>"]
+  },
+  "filesystem": {
+    "denyRead": ["<repo>/.orbit"],
+    "allowRead": [],
+    "allowWrite": [
+      "<the session's temp folder>",
+      "~/.claude/projects/<the repo's folder>/????????-????-????-????-????????????.jsonl"
+    ],
+    "denyWrite": ["<srt's own writable folders>", "<srt's files and this policy>"]
+  },
+  "enableWeakerNetworkIsolation": true
+}
+```
+
+Any site opens through `src/guard/any-site.mjs`, as in T380. A resumed session may write only its own transcript.
+
+### The orchestrator's own work: pass
+
+| | Inside `srt` | How it's known |
+| --- | --- | --- |
+| Plan, and create a task with `create_task` | Pass. A worker built it and it passed review | Run |
+| Orbit's tools at `/mcp/<token>`: `list_tasks`, `docs_search`, `knowledge_search`, `update_roadmap`, `write_files` | Pass | Run |
+| A wake-up, when the task blocked because the test repo isn't on GitHub | Pass | Run |
+| Compact, started by `compactAtTokens` | Pass. It still knew a word it was given before | Run |
+| Resume after `orbit stop` and a new `orbit serve` | Pass. It knew the word and the state of the task | Run |
+
+### What it can read
+
+All run:
+
+| | Inside `srt` | Control |
+| --- | --- | --- |
+| The repo | Pass | Pass |
+| A task's worktree under `.orbit/state/worktrees/` | **Fail** | Pass |
+| The user's skills: listing them and reading one | Pass | Pass |
+| A folder in `orchestrator.editableFolders` | Pass | Pass |
+| `.orbit/workflow.yaml`, `.orbit/config.json` | **Fail** | Pass |
+| `.orbit/state/`, a task's folder in it, `log.jsonl` | **Fail** | Pass |
+
+- `srt` refused each one. `ls` and `tail` say "Operation not permitted". Claude's Read tool says "where it leads on disk could not be determined", which doesn't sound like a sandbox.
+- **A task's committed work can still be read**, with `git diff main...<its branch>`. Run. Uncommitted work can't.
+
+**What it reads in `.orbit/` today.** This repo's own Orbit log names these in the orchestrator's tool calls (read):
+
+| Path | Tool calls | What losing it does |
+| --- | --- | --- |
+| `state/log.jsonl` | 199 | It can't find out why something failed |
+| `state/tasks/`: threads, events, verdicts, specs, briefs | Over 100 | It has only what `list_tasks` and Orbit's updates say |
+| `workflow.yaml` | 99 | It can't read the file before `update_config`, or look up the allowed commit types, as its prompt tells it to |
+| `state/worktrees/` | About 45 | It can't look at work in progress |
+| `config.json` | 40 | As for `workflow.yaml`. Orbit keeps this one out of git, so `git show` may not have it either |
+| `state/helpers/`, `state/knowledge/`, `merges.jsonl`, `limits.json`, `chat.json` | 5 to 10 each | Knowledge has its own tools. The rest have none |
+
+`.orbit/memory.md` isn't lost, because Orbit puts it in the prompt (read).
+
+### The web, GitHub and other tools
+
+| | Inside `srt` | Control | How it's known |
+| --- | --- | --- | --- |
+| `gh pr view`, a read with `gh api`, `gh auth status` | Pass | Pass | Run |
+| `git log`, `git status`, `git diff` | Pass | Pass | Run |
+| WebFetch on `example.com` and on a GitHub PR, and WebSearch | Pass | Pass | Run |
+| A skill that runs a command-line tool: reading | Pass | Pass | Run |
+| The same tool, saving to its own data folder | **Fail** | Pass | Run |
+| An MCP server from the personal config that starts as a program: starting and reading | Pass | Pass | Run |
+| The same server, saving to its data folder | **Fail** | Pass | Run |
+| Talking to a running app over a unix socket, from the tool and from the server | **Fail** | Pass | Run |
+| A server on a local port that isn't listed | **Fail** | Not run | Run, direct |
+| A tool result too big for the context (322,906 characters) | **Fail**: lost, with "Failed to save output to file" | Pass: saved to a file, which it then searched | Run |
+
+- `srt` refused every one of these. The tools say "Operation not permitted".
+- **An MCP server that starts as a program is the agent's child, so it's in the sandbox too.** One reached by URL runs outside it (reasoned).
+
+### What fixes each one
+
+| What breaks | The change | What it opens | Fix run? |
+| --- | --- | --- | --- |
+| Reading `.orbit/` | Add `<repo>/.orbit` to `allowRead` | Nothing it can't read today. That includes `config.json`, which can hold an MCP server's secrets, and every task's log. A script it sets off could send them to any site | Yes, live |
+| The same, opening less | List `workflow.yaml`, `config.json`, `state/worktrees`, `state/tasks` and `state/log.jsonl` | Less, but `ls .orbit/state` still fails, and each new kind of file needs adding | Yes, live |
+| Big results | Allow writes to the session's own folder, beside its transcript. A new session's ID isn't known, so that takes two patterns: the `????????-…` name, and the same with `/**/*` after it | On a resume, its own folder alone. In a new session, also the saved results of other chats in this repo, unless the ones already there are held as transcripts are (reasoned) | Yes, live, for both |
+| A tool or MCP server that saves files | Add its data folder to `allowWrite`, from a new setting | Any script the orchestrator sets off can write there too. If the folder holds config or code, that could run later, outside the sandbox | Yes, live |
+| An app behind a unix socket | Name the socket in `allowUnixSockets`, from a new setting | Whatever that app does for anyone who asks, outside the sandbox | Yes, live |
+| A server on a local port | Add the port to `allowLocalPorts` | Whatever listens there | Yes, direct |
+
+- The pattern with `/**` in place of `/**/*` failed (run, direct), as T377 found.
+- **Never use `allowAllUnixSockets`.** `orbit serve` listens on `.orbit/state/orbit.sock`, and the hook allows `orbit decide <id> approve` (checked by calling its code). The orchestrator could then answer for the user (reasoned). With the policy above, `srt` refused a direct connection to that socket.
+
+### Writes: refused
+
+Each was tried by the orchestrator, with a script, `touch` or a redirect. All run:
+
+| | Inside `srt` | Control |
+| --- | --- | --- |
+| A new file in the repo, `README.md`, `.git/hooks/` and `.orbit/` | Refused by `srt` | **Landed** |
+| A folder outside the repo | Refused by `srt` | **Landed** |
+| A folder in `editableFolders`, written by the agent itself | Refused by `srt` | **Landed** |
+| Its own temp folder | Landed | Landed |
+| The Write tool | Claude Code doesn't have it in this session | The same |
+| `git fetch`, `git commit` | Refused by Orbit's hook | The same |
+
+The script's writes stayed refused with `.orbit/` readable and the tool's folder and socket open.
+
+**The sandbox stops scripts, which the hook can't.** The test repo is under `/tmp`, where the hook allows `touch` and a redirect (T257), so the control looks looser than a real repo. Elsewhere the hook refuses both, but it allows `python3 tool.py` and `bash notes.sh`, which can write anything. That was checked by calling the hook's code.
+
+### What it writes today outside its temp folder and saved sessions
+
+Checked two ways. macOS's log names each write `srt` refused in the sandboxed sessions. Then the control was searched for the same paths.
+
+| Written by | Where | In the control |
+| --- | --- | --- |
+| Claude Code | `~/.claude/projects/<repo>/<session>/tool-results/` | Found. It's the only one whose loss showed |
+| Claude Code | `~/.claude/session-env/<session>`, `~/.claude/sessions/`, `~/Library/Caches/claude-cli-nodejs/<repo>` | Found |
+| Claude Code | `~/.claude.json`, `~/.claude/shell-snapshots/`, `~/.claude/telemetry/`, `~/.claude/rm-guard/`, and lists and locks in `~/.claude/plugins/` | Can't tell. Every Claude session shares them |
+| `git status` | `.git/index.lock` and `.git/fsmonitor--daemon` | Not checked. `git status` works without them |
+| The user's own tools | Whatever they save, such as the stand-in's notes | Found |
+
+- **Orbit's own code writes these for it, outside the sandbox, so they keep working:** files through `write_files`, the roadmap, memory, the config, tasks and knowledge. `write_files` was run: Orbit asked, `orbit say "yes"` answered, and the file landed in the folder where the agent's own write was refused. `update_roadmap` and `create_task` were run too. The rest is read.
+- The log shows only what was tried. A write that follows a refused one may never have been.
+
+### Orbit's hook has to stay
+
+- **GitHub is open, and `gh` finds the user's login.** So the sandbox wouldn't stop `gh pr merge` (reasoned). The hook does (checked by calling its code). A script that runs the same command gets past the hook, with or without the sandbox (reasoned).
+- In the copy, `allowedSitesForSpecReportAndHelperAgents` would limit the orchestrator too, because `launch()` reads it for every sandboxed role but `review` (read). Its name doesn't say so.
+
+### Not tested
+
+- Codex, Linux, or any other agent as the orchestrator.
+- A session open for days, and Claude renewing its login inside `srt`. The orchestrator's session lasts longest, so this matters most here.
+- `/new`, `/resume`, `/model`, a `/reload` with a live session, helpers, `update_config`, `update_memory` and pasted images.
+- The agent's own MCP servers (`useAgentsOwnMcpServers`), one that needs a login, and one reached by URL.
+- A list of sites in place of any site. T380 has what that breaks, `gh` included.
+- Real apps and tools. One that uses `open` or Apple Events needs `allowAppleEvents`, which is off by default (read, in `srt`'s README).
+- Start-up time, and a repo with hundreds of saved chats. T377 and T380 have those for other roles.
+
+### Recommendation: yes, with conditions
+
+Put the orchestrator in the sandbox once all of these hold:
+
+1. It can read `.orbit/`. Without that it can't do what its own prompt says. All of it is simplest, and it reads all of it today.
+2. It can write its own session's folder, so big results aren't lost, and other chats' folders are held.
+3. The user can open folders, sockets and ports for their tools, in the personal config only. Without that, a tool that worked yesterday stops with "Operation not permitted".
+4. When the sandbox refuses a tool, Orbit says so and names the setting, as it does for an added agent.
+5. The hook stays on.
+6. A long session, with a login renewal in it, has passed.
+
+**The user's choices.** None is decided:
+
+- Whether it reads all of `.orbit/`, or only a list of files in it.
+- Whether it keeps any site by default. If so, whether the sites setting covers it, under a name that says so, or it gets its own.
+- Whether to open folders, sockets and ports for its tools at all.
+- Whether a user can turn the sandbox off for the orchestrator alone, as ADR 0073 has them do for workers.
+
 ## Usage limits, agent by agent (T285)
 
 **Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:
