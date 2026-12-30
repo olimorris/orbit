@@ -25,6 +25,7 @@ A reload stops running checks, and the next Orbit runs them again. That's fine w
 - **It waits for check sets, not single commands.** A set is one `run_checks` call's commands, or all the checks one hand-in gets, with their reruns, base runs and proof. Stopping between two commands would run the first again.
 - **A set that has started a command runs to its end. One that hasn't is held.** It takes no slot, so it can't block a started one, and a steady stream of checks can't put the reload off. The next Orbit runs it.
 - **A `run_checks` that passed is handed on.** The reload starts as the set ends, so without this the worker's hand-in would run the same checks again. The next Orbit reuses it while no file has changed and the config still names the same checks.
+- **So is one whose result no call has had, passed or failed.** An agent with a short tool limit calls again for the same run, and the run can end between two calls. Its next call gets the result. A failed one never stands for the checks at a hand-in.
 - **It waits for the user too**, as the other automatic reload does: an empty input, unchanged for 10 seconds, and no open editor. No check is held for that, so an unsent message never stops checks.
 - **It doesn't wait for agent turns** under a supervisor.
 - **The chat gets one line**, with the tasks whose checks it waits for. The orchestrator's turn gets the same one.

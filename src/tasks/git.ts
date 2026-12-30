@@ -544,7 +544,8 @@ export async function runCheck(cwd: string, command: string, task?: string, minu
     const held = set?.held;
     const wait = stop && held ? AbortSignal.any([stop, held]) : stop ?? held;
     try { return await inSlot(cwd, command, task, minutes, stop, wait, onWait, build, set); }
-    catch (e) { if (stop?.aborted || !held?.aborted || e !== held.reason) throw e; }
+    // A held check asks again. If the reload has stopped it by then too, open() rejects with that reason, never with this one.
+    catch (e) { if (!held?.aborted || e !== held.reason) throw e; }
   }
 }
 

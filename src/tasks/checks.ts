@@ -1,5 +1,5 @@
 // The done checks a worker runs with run_checks (ADR 0023). Kept in memory, so a reload forgets them,
-// and stops a run still going. Only the reload after a config change hands the passing ones on (ADR 0079).
+// and stops a run still going. Only the reload after a config change hands on the ones still of use (ADR 0079).
 
 import * as git from "./git.ts";
 import { Paused, type CheckSet } from "./reload.ts";
@@ -15,6 +15,9 @@ export type CheckResult = { cmd: string } & git.CheckRun;
 
 /** tree: the worktree's files as the run started. */
 export type Result = { tree: string; ran: CheckResult[] };
+
+/** A run the next Orbit takes over. owed: no call has had its result yet. */
+export type HandedOn = Result & { owed: boolean };
 
 /** result: set once the run ends without an error. owed: the last call on it ended with no result, so the next one gets it. */
 type Run = { done: Promise<Result>; settled: boolean; owed: boolean; result?: Result };
@@ -116,14 +119,14 @@ export class CheckRuns {
     this.calls.delete(task);
   }
 
-  /** Each task whose latest run passed, for the next Orbit to restore. */
-  passing(): [task: string, result: Result][] {
-    return [...this.latest].flatMap(([task, { result }]) => (result?.ran.every((r) => r.ok) ? [[task, result] as [string, Result]] : []));
+  /** Each task's latest run that the next Orbit has a use for: it passed, so a hand-in can reuse it, or its result is still owed to a call. */
+  toHandOn(): [task: string, run: HandedOn][] {
+    return [...this.latest].flatMap(([task, { result, owed }]) => (result && (owed || result.ran.every((r) => r.ok)) ? [[task, { ...result, owed }] as [string, HandedOn]] : []));
   }
 
-  /** Puts back a passing run the last Orbit handed on. A hand-in can reuse it, and a run_checks call still starts a new run. */
-  restore(task: string, result: Result) {
-    this.latest.set(task, { done: Promise.resolve(result), settled: true, owed: false, result });
+  /** Puts back a run the last Orbit handed on. The next run_checks call gets its result if it's owed, and starts a new run if not. */
+  restore(task: string, { owed, ...result }: HandedOn) {
+    this.latest.set(task, { done: Promise.resolve(result), settled: true, owed, result });
   }
 
   /** The run a call waits on: the one in flight, one whose result nobody got, or a new one. */

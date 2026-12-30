@@ -21,7 +21,7 @@ import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, type Holds, limitedNote, runIsIdle, slotless, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { HoldNotice } from "./hold-notice.ts";
-import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type Result as ChecksPassed } from "./checks.ts";
+import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
 import { FallbackFailed, putPick, RETRY_OR_CHANGE, ReviewerSeats, sameRun, saveLimitHit, type Outcome, type ReviewerSeat, type Round, type RunsNow, type SeatSession } from "./reviewer-seat.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
@@ -262,8 +262,8 @@ function notSynced(reason: SkipReason, base: string): string {
 const TURN = "turn.json";
 /** The task's file that says its next build only runs the checks. It holds the title of the stop. */
 const RECHECK = "recheck";
-/** The task file with a run_checks that passed, from a config change's reload until the next Orbit has read it. */
-const CHECKS_PASSED = "checks-passed.json";
+/** The task file with a run_checks the next Orbit has a use for (CheckRuns.toHandOn), from a config change's reload until the next Orbit has read it. */
+const CHECKS_RAN = "checks-ran.json";
 /** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
 const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
@@ -3588,11 +3588,11 @@ export class Engine {
   /** Takes back the run_checks results a config change's reload handed on. One for other checks than the config names now doesn't count. */
   private async restoreChecks() {
     for (const { id } of await this.store.list()) {
-      const saved = await this.store.read(id, CHECKS_PASSED);
+      const saved = await this.store.read(id, CHECKS_RAN);
       if (!saved) continue;
-      await this.store.remove(id, CHECKS_PASSED);
+      await this.store.remove(id, CHECKS_RAN);
       try {
-        const result = JSON.parse(saved) as ChecksPassed;
+        const result = JSON.parse(saved) as HandedOn;
         if (Bun.deepEquals(result.ran.map((r) => r.cmd), this.workflow.done.checks)) this.checkRuns.restore(id, result);
       } catch (e) { logError("engine", "restore_checks", e, id); }
     }
@@ -4380,11 +4380,11 @@ export class Engine {
     this.stopWatchingMemory();
     this.stopWatchingQuiet();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
-    // Checks are held only for a config change's reload. It mustn't make a hand-in run again what it waited for.
-    const passing = this.reload.released ? this.checkRuns.passing() : [];
+    // Checks are held only for a config change's reload. It mustn't make a hand-in or a run_checks call run again what it waited for.
+    const ran = this.reload.released ? this.checkRuns.toHandOn() : [];
     const done = this.reload.handOver();
     this.moves.keepTokens();
-    for (const [id, result] of passing) await this.store.write(id, CHECKS_PASSED, JSON.stringify(result)).catch((e) => logError("engine", "keep_checks", e, id));
+    for (const [id, result] of ran) await this.store.write(id, CHECKS_RAN, JSON.stringify(result)).catch((e) => logError("engine", "keep_checks", e, id));
     await done;
     await this.mergeStage.idle();
     // Hooks the merge queued.
