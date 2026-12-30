@@ -2682,6 +2682,7 @@ export function App(props: AppProps) {
                       fallback={
                         <Rail
                           groups={groups()}
+                          helpers={s.helpers}
                           tasks={s.tasks}
                           asks={asks()}
                           selected={current()}
@@ -2811,6 +2812,7 @@ export function App(props: AppProps) {
                   <ChatView
                     ref={(el) => (chat = el)}
                     model={m}
+                    helpers={narrow() ? s.helpers : []}
                     width={linesWidth()}
                     height={dims().height}
                     shown={chatShown()}
@@ -2925,6 +2927,7 @@ export function App(props: AppProps) {
                 >
                   <Rail
                     groups={groups()}
+                    helpers={s.helpers}
                     tasks={s.tasks}
                     asks={asks()}
                     selected={railSelected()}

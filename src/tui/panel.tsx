@@ -2,7 +2,8 @@ import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { colour, stageColour } from "./theme.ts";
 import { currentKind, stageAt, stagesOf } from "./stages.ts";
-import type { Message, Task, TaskStatus } from "./model.ts";
+import type { Message, State, Task, TaskStatus } from "./model.ts";
+import { HELPER_TRACK, HelperTrack, helperTime } from "./lines.tsx";
 import { clip } from "./tools.ts";
 import { openInBrowser } from "./browser.ts";
 import { icons, padIcon, stateWidth } from "./icons.ts";
@@ -125,7 +126,8 @@ function fill(tasks: Task[], lines: number, selected: string | null | undefined,
 
 /**
  * What the rail shows in `height` lines: each group's rows, and the tasks left out behind a "+ N more" line. Needs you shows
- * in full, then Running fills, then Queued. The Done header always has its line. Done has rows only when shown, after the budget.
+ * in full, and so do the `helpers` running, two lines each. Then Running fills, then Queued. The Done header always has its
+ * line. Done has rows only when shown, after the budget.
  */
 export function railLayout(
   groups: Groups,
@@ -133,16 +135,18 @@ export function railLayout(
   selected: string | null | undefined,
   height: number,
   heightOf: (t: Task) => number = () => 2,
+  helpers = 0,
 ) {
   const sum = (ts: Task[]) => ts.reduce((n, t) => n + heightOf(t), 0);
   // A group's header is a line, and a blank line above it unless it's first.
-  const header = (n: number, first: boolean) => (n ? 1 + (first ? 0 : 1) : 0);
-  const used =
-    header(groups.waiting.length, true) +
-    sum(groups.waiting) +
-    header(groups.running.length, !groups.waiting.length) +
-    header(groups.queued.length, !groups.waiting.length && !groups.running.length) +
-    header(groups.finished.length, !groups.waiting.length && !groups.running.length && !groups.queued.length);
+  const headers = [
+    groups.waiting.length,
+    helpers,
+    groups.running.length,
+    groups.queued.length,
+    groups.finished.length,
+  ].filter(Boolean).length;
+  const used = Math.max(0, headers * 2 - 1) + sum(groups.waiting) + helpers * 2;
   const avail = height - used;
   const runAll = sum(groups.running);
   let running: { shown: Task[]; more: Task[] };
@@ -222,12 +226,13 @@ const idColour = (t: Task) =>
 
 /**
  * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
- * folded to its header until shown. Each row is up to three lines: the mark, name, the title's series prefix (no colon) and the track; the rest of the
+ * folded to its header until shown. The running helpers sit under Needs you, and can't be selected. Each task's row is up to three lines: the mark, name, the title's series prefix (no colon) and the track; the rest of the
  * title, in italic; then, on wide rails, what a task that needs you wants, or why a queued task waits.
  * `width` is the text width inside the rail.
  */
 export function Rail(props: {
   groups: Groups;
+  helpers: State["helpers"];
   tasks: Task[];
   asks: Record<string, string>;
   selected?: string | null;
@@ -257,7 +262,14 @@ export function Rail(props: {
   // The panel's height, so the groups fill it and only what doesn't fit folds. Unmeasured, every row shows.
   const [height, setHeight] = createSignal(Infinity);
   const layout = createMemo(() =>
-    railLayout(props.groups, props.showDone, props.selected, height(), (t) => (secondOf(t) ? 3 : 2)),
+    railLayout(
+      props.groups,
+      props.showDone,
+      props.selected,
+      height(),
+      (t) => (secondOf(t) ? 3 : 2),
+      props.helpers.length,
+    ),
   );
   const rows = createMemo(() => {
     const l = layout();
@@ -351,9 +363,27 @@ export function Rail(props: {
     );
   };
 
+  /** A running helper: its title and its track, then its time. It lines up with the tasks' rows. */
+  const HelperRow = (p: { helper: State["helpers"][number] }) => {
+    const time = helperTime(() => p.helper);
+    const indent = " ".repeat(stateWidth() + 1);
+    const titleWidth = () => Math.max(0, props.width - indent.length - 1 - HELPER_TRACK);
+    return (
+      <box flexDirection="column">
+        <text fg={colour.text} wrapMode="none">
+          {indent + padWidth(clip(p.helper.title, titleWidth()), titleWidth()) + " "}
+          <HelperTrack id={p.helper.id} />
+        </text>
+        <text fg={colour.dim} wrapMode="none">
+          {indent + time()}
+        </text>
+      </box>
+    );
+  };
+
   const Header = (p: {
     title: string;
-    count: number;
+    count?: number;
     colour: string;
     hint?: string;
     first: boolean;
@@ -371,7 +401,7 @@ export function Rail(props: {
         p.onClick();
       }}
     >
-      {clip(p.title + "  " + p.count + (p.hint ? " · " + p.hint : ""), props.width)}
+      {clip(p.title + (p.count === undefined ? "" : "  " + p.count) + (p.hint ? " · " + p.hint : ""), props.width)}
     </text>
   );
   /** "+ 3 more T8 T9 T10": the IDs that fit. */
@@ -391,7 +421,9 @@ export function Rail(props: {
 
   const g = () => props.groups;
   const l = layout;
-  const none = () => g().waiting.length + g().running.length + g().queued.length + g().finished.length === 0;
+  /** Nothing is above Running. */
+  const top = () => g().waiting.length + props.helpers.length === 0;
+  const none = () => top() && g().running.length + g().queued.length + g().finished.length === 0;
   let list: ScrollBoxRenderable | undefined;
   // Where the selected row sits, so the list follows it when it moves, and otherwise stays where you scrolled it.
   const place = () => rows().findIndex((t) => t.id === props.selected);
@@ -399,8 +431,11 @@ export function Rail(props: {
     on([() => props.selected, place], ([id, at]) => {
       const box = list;
       if (!box || !id || at < 0) return;
-      // The first row scrolls to the top, so its group's header shows too.
-      box.afterLayout(() => (at === 0 ? box.scrollTo(0) : box.scrollChildIntoView(rowId(id))));
+      box.afterLayout(() => {
+        // The first row scrolls to the top, so its group's header shows too, unless the helpers above it fill the list.
+        if (at === 0) box.scrollTo(0);
+        box.scrollChildIntoView(rowId(id));
+      });
     }),
   );
   // A scrollbox, because a plain column that's too tall squeezes its one-line texts to nothing.
@@ -423,8 +458,12 @@ export function Rail(props: {
         <Header title={icons.needsYou + " Needs you"} count={g().waiting.length} colour={colour.needsYou} first />
         <For each={l().waiting}>{(t) => <Row t={t} />}</For>
       </Show>
+      <Show when={props.helpers.length}>
+        <Header title="Helpers" colour={colour.dim} first={g().waiting.length === 0} />
+        <For each={props.helpers}>{(h) => <HelperRow helper={h} />}</For>
+      </Show>
       <Show when={g().running.length}>
-        <Header title="Running" count={g().running.length} colour={colour.dim} first={g().waiting.length === 0} />
+        <Header title="Running" count={g().running.length} colour={colour.dim} first={top()} />
         <For each={l().running.shown}>{(t) => <Row t={t} />}</For>
         <Show when={l().running.more.length}>
           <More tasks={l().running.more} />
@@ -435,7 +474,7 @@ export function Rail(props: {
           title="Queued"
           count={g().queued.length}
           colour={colour.dim}
-          first={g().waiting.length + g().running.length === 0}
+          first={top() && g().running.length === 0}
         />
         <For each={l().queued.shown}>{(t) => <Row t={t} />}</For>
         <Show when={l().queued.more.length}>
@@ -448,7 +487,7 @@ export function Rail(props: {
           count={g().finished.length}
           hint={keyOf("toggleDone") + (props.showDone ? " to hide" : " to show")}
           colour={colour.dim}
-          first={g().waiting.length + g().running.length + g().queued.length === 0}
+          first={top() && g().running.length + g().queued.length === 0}
           onClick={props.onToggleDone}
         />
         <For each={l().finished}>{(t) => <Row t={t} />}</For>

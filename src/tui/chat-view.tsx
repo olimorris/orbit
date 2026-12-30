@@ -28,19 +28,20 @@ import { timed } from "../log.ts";
 import {
   ActivityLine,
   AgentLine,
+  HELPER_TRACK,
+  HelperTrack,
   Md,
   WarningLine,
   YouLine,
-  holdToolTick,
+  helperTime,
   shellTail,
   spinnerFrames,
-  toolTick,
 } from "./lines.tsx";
-import { onStep, shortTokens } from "./dock.ts";
+import { shortTokens } from "./dock.ts";
 import { icons, iconWidth } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import type { ChatScroll } from "./handover.ts";
-import type { ChatItem, Model } from "./model.ts";
+import type { ChatItem, Model, State } from "./model.ts";
 import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import { colour, rainbow, stageColour } from "./theme.ts";
 import { SectionLine } from "./thread.tsx";
@@ -62,8 +63,10 @@ export type ChatActions = {
 
 export type ChatViewProps = {
   ref: (chat: ChatActions) => void;
-  /** Its items, and what the chat shows of the rest: the plan question, helpers and whether the orchestrator is busy. */
+  /** Its items, and what the chat shows of the rest: the plan question and whether the orchestrator is busy. */
   model: Model;
+  /** The running helpers it draws at its end: none while the rail shows them. */
+  helpers: State["helpers"];
   /** The width its lines are drawn at. */
   width: number;
   /** The terminal's height. */
@@ -468,19 +471,13 @@ function ChatLine(props: {
   );
 }
 
-/** A running helper, on one dim line: the shared spinner, then helperText. */
-function HelperLine(props: { helper: { title: string; at: number; step?: string }; width: number }) {
-  onCleanup(holdToolTick());
-  const line = () => {
-    const mark = spinnerFrames[toolTick()]! + " ";
-    return (
-      mark +
-      helperText(props.helper.title, onStep(Date.now() - props.helper.at), props.helper.step, props.width - mark.length)
-    );
-  };
+/** A running helper, on one dim line: its track, then helperText. */
+function HelperLine(props: { helper: State["helpers"][number]; width: number }) {
+  const time = helperTime(() => props.helper);
   return (
     <text fg={colour.dim} wrapMode="none" flexShrink={0}>
-      {line()}
+      <HelperTrack id={props.helper.id} />
+      {" " + helperText(props.helper.title, time(), props.width - HELPER_TRACK - 1)}
     </text>
   );
 }
@@ -1023,7 +1020,7 @@ export function ChatView(props: ChatViewProps) {
           }}
         </For>
         <box flexShrink={0} height={rowsBelow()} />
-        <Show when={s.helpers.length}>
+        <Show when={props.helpers.length}>
           <box
             flexDirection="column"
             flexShrink={0}
@@ -1031,7 +1028,7 @@ export function ChatView(props: ChatViewProps) {
             paddingLeft={2}
             ref={(el: Renderable) => sectionOf.set(el, AFTER_SECTIONS)}
           >
-            <For each={s.helpers}>{(h) => <HelperLine helper={h} width={props.width - 2} />}</For>
+            <For each={props.helpers}>{(h) => <HelperLine helper={h} width={props.width - 2} />}</For>
           </box>
         </Show>
         <Show when={m.openQuestionAt() !== -1 && s.plan}>
@@ -1046,7 +1043,7 @@ export function ChatView(props: ChatViewProps) {
                 text={q().text}
                 open
                 width={props.width - 2}
-                marginTop={bareHeading() && !s.helpers.length ? 0 : 1}
+                marginTop={bareHeading() && !props.helpers.length ? 0 : 1}
                 pick={props.pick}
                 hint={props.fold?.at === OPEN_QUESTION}
               />

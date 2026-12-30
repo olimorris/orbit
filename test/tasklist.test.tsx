@@ -24,6 +24,7 @@ async function setup(height: number) {
       <box height={height} flexDirection="column">
         <Rail
           groups={groups}
+          helpers={[]}
           tasks={[]}
           asks={{}}
           selected={selected()}

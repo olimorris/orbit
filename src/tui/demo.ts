@@ -277,7 +277,7 @@ export function loadDemo(m: Model) {
   m.stream("Split into 7 tasks. T1 has merged. T3's review is ready for you.");
   m.replyTokens(12_300);
   m.setBusy(false);
-  m.setHelpers([{ id: "h1", title: "Architecture review", at: Date.now() - 192_000, step: "Read src/runtime.ts" }]);
+  m.setHelpers([{ id: "h1", title: "Architecture review", at: Date.now() - 192_000 }]);
 
   /** Answers quietly: the demo's chat keeps only the lines above. */
   const past = (taskId: string, p: Past) => {
@@ -752,20 +752,11 @@ export function loadHeavyDemo(m: Model) {
   m.setRun(1_234_567, 5_000_000);
   m.setLifecycles(heavyLifecycles);
   m.setTasks(heavyTasks.map(began));
-  // Two helpers, the first with a step too long to fit and the second with a title no terminal fits.
+  // Three helpers, the second with a title no terminal fits.
   m.setHelpers([
-    {
-      id: "h1",
-      title: "Test suite audit",
-      at: Date.now() - 3_900_000,
-      step: "Run bun test test/engine.test.ts test/helpers.test.ts --timeout 30000 --rerun-each 5",
-    },
-    {
-      id: "h2",
-      title: `Architecture review of ${long}, `.repeat(3).trim(),
-      at: Date.now() - 192_000,
-      step: "Read src/runtime.ts",
-    },
+    { id: "h1", title: "Test suite audit", at: Date.now() - 3_900_000 },
+    { id: "h2", title: `Architecture review of ${long}, `.repeat(3).trim(), at: Date.now() - 192_000 },
+    { id: "h3", title: "Why Orbit starts slowly", at: Date.now() - 71_000 },
   ]);
   // Your message and the reply to it each have a ts block with a line longer than the pane, for the syntax colours.
   m.say(
