@@ -73,7 +73,8 @@ export type NextSession = { chat: "new"; notice?: string } | { chat: "stays"; no
 export type Change = { start(next: NextSession): void; hold(): Hold };
 
 /**
- * Keeps turns from starting while the live session is changed in place. What you send meanwhile shows in the chat and waits.
+ * Keeps turns from starting while the live session is changed in place, and change() refuses every other command. What you
+ * send meanwhile shows in the chat and waits.
  * - start: the change failed, so the next session gets what waits, and those messages go to its chat. Call it before release.
  * - release: lets the turns go, to whichever session there is then.
  */
@@ -112,8 +113,8 @@ export class Conversation {
   private live?: AgentSession;
   private opening = Promise.withResolvers<void>();
   private starting: Promise<void> = this.opening.promise;
-  /** How many times a command has replaced the session. */
-  private replaced = 0;
+  /** The live session is being changed in place, so no other command may change it. */
+  private changing = false;
   /** Why the orchestrator didn't start, repeated on each message sent after. */
   private startError?: string;
   /** Resolves when the turn the last runtime left has ended. */
@@ -236,7 +237,7 @@ export class Conversation {
     const why = this.o.demo && demo ? demo
       // The next runtime's session wouldn't have the change.
       : this.reloading ? `Orbit is reloading. ${reloading} once it's back.`
-      : !this.o.demo && !this.isIdle() ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
+      : !this.o.demo && (this.changing || !this.isIdle()) ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
       : undefined;
     if (why) { this.note(why, "bad"); return undefined; }
     return { start: (next) => this.replaceSession(next), hold: () => this.hold() };
@@ -244,16 +245,12 @@ export class Conversation {
 
   private hold(): Hold {
     const from = this.saved.length();
-    const { replaced } = this;
     const gate = Promise.withResolvers<void>();
     this.starting = this.starting.then(() => gate.promise);
+    this.changing = true;
     return {
-      start: (next) => {
-        // Another command replaced it meanwhile, such as /new. That session hasn't started yet, so it gets the change too.
-        if (this.replaced !== replaced) this.note(next.notice);
-        else this.replaceSession(next, from);
-      },
-      release: gate.resolve,
+      start: (next) => this.replaceSession(next, from),
+      release: () => { this.changing = false; gate.resolve(); },
     };
   }
 
@@ -270,7 +267,6 @@ export class Conversation {
       if (next.chat === "new" && !this.saved.leave(from)) this.o.model.resetImages();
       if (next.notice) this.note(next.notice);
     }
-    this.replaced++;
     // The count above the input is the old session's. Compacting goes by it too.
     this.lastUsed = 0;
     this.o.model.setTokens(0);

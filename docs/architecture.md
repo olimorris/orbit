@@ -44,7 +44,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 
 - Same agent, model or effort changed, and the session has `setOption`: it sets them on the live session. The chat and the session stay.
 - Same agent but no `setOption`, or setting it fails: a fresh orchestrator session, as `/new` starts one, with the pick.
-- No turn starts while `setOption` is pending (`Change.hold`). A message sent meanwhile shows in the chat and waits. If setting it fails, the message moves to the fresh session's chat and is answered there.
+- No turn starts while `setOption` is pending (`Change.hold`), and any other command that changes the conversation is refused as busy. A message sent meanwhile shows in the chat and waits. If setting it fails, the message moves to the fresh session's chat and is answered there.
 - Another agent: always a fresh session on it.
 
 `Conversation.pickedModel` applies the pick to the orchestrator's settings, which it reads each time it starts a session, and saves it to `orchestrator-pick.json`. No config file is written.
@@ -126,7 +126,7 @@ The new child shows the saved chat only when it takes over that same session. It
 | `past` | A `/resume` pick | Saved, then replaced by the picked chat. If the resume fails, that chat is taken off and a fresh session starts | The picked chat's |
 | `stays` | `/mcp add`, `/mcp agent` | Stays | Carries on |
 
-Each one clears the context count and removes the old session's ID, even if the new session then fails to start. A `/model` pick that can be set on the live session starts none, so it keeps all of it. `/model` awaits the live session, so it calls the `Change`'s `hold` first: turns wait until it releases them, and `hold`'s own `start` takes what you sent meanwhile to the new chat. A reload waits for it too. `/mcp` writes the config before it calls `start`, with nothing awaited from the check on, so no turn can start in between.
+Each one clears the context count and removes the old session's ID, even if the new session then fails to start. A `/model` pick that can be set on the live session starts none, so it keeps all of it. `/model` awaits the live session, so it calls the `Change`'s `hold` first: turns wait until it releases them, `change()` refuses every other command, and `hold`'s own `start` takes what you sent meanwhile to the new chat. A reload waits for it too. `/mcp` writes the config before it calls `start`, with nothing awaited from the check on, so no turn can start in between.
 
 **End.** The runtime says what is happening, and the conversation decides what is kept:
 

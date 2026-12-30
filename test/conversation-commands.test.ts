@@ -103,7 +103,7 @@ test("a usage error comes before every refusal", async () => {
 
 const options: OfferedOption[] = [{ id: "model", category: "model", current: "opus", values: ["opus", "sonnet"] }];
 /** An orchestrator with a message, two images and a context count behind it. settable: its model can be set on the live session, by setOption. */
-async function used({ settable = false, setOption = async () => {} }: { settable?: boolean; setOption?: () => Promise<void> } = {}) {
+async function used({ settable = false, setOption = async () => {} }: { settable?: boolean; setOption?: (what: string, value: string) => Promise<void> } = {}) {
   const dir = await repo();
   const acp = { id: "acp-1", fails: undefined as string | undefined };
   const sup = supervisor([], [], acp);
@@ -279,18 +279,39 @@ test("a plan question open during a failed /model pick stays open below the mess
   }
 });
 
-test("/new while a /model pick is being set starts one fresh session, on the pick, when setting it fails", async () => {
-  const { sup, r, set, picked } = await picking();
-  r.newCommand();
-  void r.say("next");
-  set.reject(new Error("the agent refused"));
-  await picked;
-  await until(() => sup.prompts.length === 2);
-  expect(sup.starts).toHaveLength(2);
-  expect(sup.starts[1]).toMatchObject({ model: "sonnet" });
-  expect(talked(r)).toEqual(["next"]);
-  sup.end();
-  await r.idle();
+test("while a /model pick is being set, every other change is refused and the first pick stands", async () => {
+  for (const works of [true, false]) {
+    const set = Promise.withResolvers<void>();
+    const asked: string[] = [];
+    const { dir, sup, r, acp } = await used({ settable: true, setOption: (_, value) => { asked.push(value); return set.promise; } });
+    acp.id = "acp-2";
+    const picked = r.pickModel({ agent: "claude", model: "sonnet" });
+    const busy = (why: string) => `The orchestrator is busy, so ${why}. Try again when it's idle.`;
+    const refused = async (run: () => unknown, why: string) => {
+      const before = notices(r).length;
+      await run();
+      expect(notices(r).slice(before)).toEqual([busy(why)]);
+    };
+    await refused(() => r.pickModel({ agent: "claude", model: "haiku" }), "its model stays");
+    await refused(() => r.pickModel({ agent: "codex", model: "gpt-5" }), "its model stays");
+    await refused(() => r.newCommand(), "it keeps this conversation");
+    await refused(() => r.resumeCommand(), "it keeps this conversation");
+    await refused(() => r.resumeSession("acp-1"), "it keeps this conversation");
+    await refused(() => r.mcpCommand("add docs https://docs.example.com/mcp"), "docs wasn't added");
+    expect(existsSync(personal(dir))).toBe(false);
+    works ? set.resolve() : set.reject(new Error("the agent refused"));
+    await picked;
+    await r.ready;
+    expect(asked).toEqual(["sonnet"]);
+    expect(sup.starts.map((s) => s.model).slice(1)).toEqual(works ? [] : ["sonnet"]);
+    expect(notices(r).at(-1)).toBe(`The orchestrator now runs sonnet.${works ? "" : " It started a fresh conversation to switch."}`);
+    // Once it's settled, a change is taken again.
+    acp.id = "acp-3";
+    r.newCommand();
+    await r.ready;
+    expect(sup.starts).toHaveLength(works ? 2 : 3);
+    expect(sup.starts.at(-1)).toMatchObject({ agent: "claude", model: "sonnet" });
+  }
 });
 
 test("a /resume pick brings back the picked chat with its own image count", async () => {
