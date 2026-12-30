@@ -13,6 +13,6 @@
 ## Checklist
 
 - [ ] I understand every line and can answer review comments myself
-- [ ] `bun run typecheck` and `bun run test` pass
+- [ ] `bun run typecheck` passes, and so does `bun run test`, or in an Orbit task the tests for this change and `bun run test:changed`
 - [ ] If this changes what a user does or sees, I've updated the README or the guides
 - [ ] If this changes the docs site, `bun run docs:build` passes
