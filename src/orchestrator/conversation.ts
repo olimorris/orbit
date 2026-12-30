@@ -1,6 +1,7 @@
 import { limitOf } from "../acp/limits.ts";
 import type { AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import type { AgentRef, Settings } from "../config/workflow.ts";
+import { refusedInChat, untold } from "../guard/refusals.ts";
 import { log, logError } from "../log.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "../memory.ts";
 import type { OrchestratorLink } from "../mcp/server.ts";
@@ -669,6 +670,10 @@ export class Conversation {
     } else if (e.kind === "commands") {
       this.canCompact = e.commands.some((c) => c.name === "compact");
       model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Orbit's
+    } else if (e.kind === "refused") {
+      // A session that starts after a restart is refused the same things again, under a chat that has said so.
+      const news = shown ? [] : untold(e.news ?? [], model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : [])));
+      if (news.length) this.note(refusedInChat(news), "bad");
     } else if (e.kind === "error") {
       chunks.flush();
       if (!shown) this.note("Orchestrator error: " + e.message, "bad");

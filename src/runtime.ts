@@ -214,7 +214,7 @@ export async function startRuntime(opts: {
   // The engine, the helpers and the MCP server start later, so what it needs of them is looked up at each call. It makes none before conversation.open().
   const conversation: Conversation = new Conversation({
     repo: opts.cwd, home, demo: opts.demo, model, chunks, settings: settings.orchestrator, store, supervisor, inFlight,
-    start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)(withDefinition(o)),
+    start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({ ...withDefinition(o), ...sandboxOptions("orchestrator"), sandboxAllows: settings.orchestrator.sandboxAllows }),
     instructions: orchestratorInstructions,
     link,
     access: (url) => ({
@@ -296,7 +296,7 @@ export async function startRuntime(opts: {
   // Read once, so a change counts after a reload, or for the workers' one, after a yes to the engine's question about it. The session can be in the supervisor, which reads no settings.
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
   const withoutWorkerSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutWorkerSandbox, home);
-  const allowedSites = settings.allowedSitesForSpecReportAndHelperAgents ?? "any";
+  const allowedSites = settings.allowedSitesForAllButWorkersAndReviewers ?? "any";
   const sandboxOptions = (role?: string) => role === "implement" ? { withoutSandbox: engine.workersOutside } : isSandboxed(role) ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) } : {};
   const startWithKnowledge: StartAgent = (o) => launch({ ...withDefinition(o), ...sandboxOptions(o.role), mcp: o.mcp?.some((s) => s.name === "orbit") ? o.mcp : [...(o.mcp ?? []), ...(knowledgeUrl ? [{ name: "orbit", url: knowledgeUrl }] : [])] });
   // Set by the TUI or serve, which own stopping and relaunching. A reload asked for before then waits for it.

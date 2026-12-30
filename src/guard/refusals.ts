@@ -5,7 +5,7 @@ import type { WorksWithout } from "./guard.ts";
 
 /**
  * What the sandbox refused one session or check. It's watched for a build (a worker or a check), which the user can take
- * out of the sandbox, and for an agent the user can open more for. srt says which sites on stderr, when it's
+ * out of the sandbox, for the orchestrator, whose tools the user can open more for, and for an added agent, the same. srt says which sites on stderr, when it's
  * asked to. macOS says which writes in its log, under a tag that holds the start of the command, so a session's ID there
  * tells its own from any other's. Neither is asked for when the needs are
  * fixed.
@@ -21,6 +21,8 @@ const LATE_MS = 400;
 
 const DEBUG = "[SandboxDebug] ";
 const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):(\d+)$/;
+/** A connection srt can't look inside, such as a database's. It's refused where GitHub is in reach, whatever the site (ADR 0076). */
+const OPAQUE = /^\[SandboxDebug\] SOCKS CONNECT to "([^"\s]+)":(\d+) refused/;
 const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: .*? deny\(\d+\) (\S+) (.*)/;
 
 export type Refusals = {
@@ -30,9 +32,29 @@ export type Refusals = {
   note(agent: string): string;
   /** The same, once macOS has had time to report the last ones. */
   settled(agent: string): Promise<string>;
+  /** For the orchestrator: what was refused since this was last asked. */
+  news(): Refused[];
   /** Stops reading macOS's log, once the last reports are in. */
   stop(): void;
 };
+
+/** One thing the orchestrator's tools were refused, as the chat says it. setting: what opens it, by its full name. None: nothing does. */
+export type Refused = { what: string; setting?: string; /** Said beside the setting. */ only?: string };
+/** Which setting opens each kind, for the orchestrator. No sites: a list of them wouldn't open what was refused. */
+export type Opens = { folders: string; sockets: string; ports: string; sites?: string };
+
+const TOLD = "The sandbox refused the orchestrator";
+/** What the chat says about these. */
+export function refusedInChat(all: Refused[]): string {
+  const kinds = Map.groupBy(all, (r) => r.setting), never = kinds.get(undefined) ?? [];
+  const opens = [...kinds].flatMap(([setting, some_]) => (setting ? [`${some(some_.map((r) => r.what))} (\`${setting}\`${some_[0]!.only ? `, ${some_[0]!.only}` : ""})`] : []));
+  return [
+    ...(opens.length ? [`${TOLD} ${opens.join(", and ")}. If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart.`] : []),
+    ...(never.length ? [`${TOLD} ${some(never.map((r) => r.what))}. No setting opens that.`] : []),
+  ].join(" ");
+}
+/** Those that none of the chat's notices has said. */
+export const untold = (all: Refused[], notices: string[]) => { const said = notices.filter((n) => n.startsWith(TOLD)); return all.filter((r) => !said.some((n) => n.includes(r.what))); };
 
 const home = (path: string) => (path === homedir() || path.startsWith(homedir() + "/") ? "~" + path.slice(homedir().length) : path);
 const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.replace(/\/$/, "") + "/");
@@ -75,6 +97,15 @@ const REFUSED = /operation not permitted|\bEPERM\b|permission denied[^\n]*docker
  */
 const NOT_MISSED = /\/mise\/tracked-configs\/|\/go\/telemetry\/|\/(?:\.pytest_cache|pytest-cache-files-\w+)(?:\/|$)/;
 
+/** What `git status`, npm and Python try on every run and don't miss, on top of those. */
+const NOT_MISSED_IN_CHAT = /\/\.git\/(?:.*\/)?(?:index\.lock|fsmonitor--daemon)|\/\.npm\/_logs(?:\/|$)|\/__pycache__(?:\/|$)|\/Library\/Caches\/com\.apple\.python\//;
+/** Looking up a site's address by itself, and the system's log. srt's proxy looks addresses up. */
+const SYSTEM_SOCKETS = /^\/private\/var\/run\/(?:mDNSResponder|syslog)$/;
+/** What `orbit serve` listens on, in any repo, and the supervisor. Either takes answers as if from the user, so no setting opens one. */
+export const ORBIT_SOCKET = /\/\.orbit\/state\/orbit\.sock$|^(?:\/private)?\/tmp\/orbit-[^/]+\/s$/i;
+const SHARED = ["/private/tmp", "/private/var/tmp"];
+const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){0,3}|\[?::1\]?)$/i;
+
 /** The message for a build that failed, or "" when nothing says the sandbox had a part in it. note: what was refused, when that's known. */
 export const buildNote = (note: string, output = "") => note || (output.split("\n").some((l) => REFUSED.test(l) && !NOT_MISSED.test(l)) ? `${MAY_BE_WHY}: something it ran was refused by macOS. ${TAKE_OUT}` : "");
 
@@ -83,10 +114,40 @@ export const buildNote = (note: string, output = "") => note || (output.split("\
  * GitHub is shut to it, and the fix. onNew runs on each new refusal. log: the command that reads macOS's log.
  * For an added agent, shut: paths the policy never opens, so no setting helps, and widenIn: where the user opens more.
  * build: the folder a build works in. Everything it was refused is named, since one setting takes it all out. breaks: how
- * many line breaks its command has, because srt says the command back. without: for a worker, what its agent works without.
+ * many line breaks its command has, because srt says the command back. without: for a worker and the orchestrator, what its agent
+ * works without. opens: for the orchestrator, the settings that open more. The rest it was refused is said too, with none.
  */
-export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, build, breaks = 0, without, onNew, log = "/usr/bin/log" }: { id: string; shut?: string[]; shutSite?: (host: string, port: string) => boolean; githubClosed?: string; widenIn?: string; build?: string; breaks?: number; without?: WorksWithout; onNew?: () => void; log?: string }): Refusals {
+export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, build, opens, breaks = 0, without, onNew, log = "/usr/bin/log" }: { opens?: Opens; id: string; shut?: string[]; shutSite?: (host: string, port: string) => boolean; githubClosed?: string; widenIn?: string; build?: string; breaks?: number; without?: WorksWithout; onNew?: () => void; log?: string }): Refusals {
   const sites = new Set<string>(), paths = new Set<string>(), other = new Set<string>();
+  /** What the orchestrator was refused, each once, and those not handed out yet. */
+  const seen = new Set<string>();
+  let fresh: Refused[] = [];
+  const tell = (what: string, setting?: string, only?: string) => {
+    if (seen.has(what) || seen.size >= KEEP * 10) return;
+    seen.add(what);
+    fresh.push({ what, ...(setting ? { setting } : {}), ...(only ? { only } : {}) });
+    onNew?.();
+  };
+  const port = (n: string) => tell(`a connection to port \`${n}\``, opens!.ports, "if it's on this Mac");
+  const site = (host: string, at: string, setting?: string) => tell(`the site \`${host}${at === "443" || at === "80" ? "" : `:${at}`}\``, setting);
+  const isShut = (path: string) => shut.some((s) => inside(path, s));
+  /** The same as `denied` below, for the orchestrator. */
+  const deniedInChat = (operation: string, what: string) => {
+    if (NOT_MISSED.test(what) || NOT_MISSED_IN_CHAT.test(what)) return;
+    if (operation.startsWith("file-write")) {
+      if (!what.startsWith("/") || what.startsWith("/dev/") || without?.paths.some((p) => what.startsWith(p))) return;
+      // The folder is what the user would open, so files in one are said once. Every program shares these, so there it's the file.
+      const never = isShut(what), folder = SHARED.includes(dirname(what)) ? what : folderOf(what);
+      tell(`a write to \`${home(never ? what : folder)}\``, never ? undefined : opens!.folders);
+    } else if (operation === "network-outbound" || operation === "network-bind") {
+      // macOS leaves out which machine a connection is for.
+      const [, n] = /^remote:.*:(\d+)$/.exec(what) ?? [];
+      if (n) port(n);
+      else if (what.startsWith("/")) { if (!SYSTEM_SOCKETS.test(what)) tell(`the socket \`${home(what)}\``, isShut(what) || ORBIT_SOCKET.test(what) ? undefined : opens!.sockets); }
+      // Go's programs, gh included, try port 0 as they start, to see what the network can do.
+      else if (operation === "network-bind") { const own = /:(\d+)$/.exec(what)?.[1]; if (own && own !== "0") tell(`a server on port \`${own}\``); }
+    }
+  };
   const add = (to: Set<string>, what: string) => { if (to.size < KEEP && !to.has(what)) { to.add(what); onNew?.(); } };
   const started = performance.now();
   const missed = (site: string) => !without?.sites.includes(site) && !(without?.startSites.includes(site) && performance.now() - started < STARTING_MS);
@@ -97,6 +158,7 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
 
   const denied = (message: string) => {
     const [, operation = "", what = ""] = DENIED.exec(message.split("\n")[0]!) ?? [];
+    if (opens) return deniedInChat(operation, what);
     if (operation.startsWith("file-write")) { if (what.startsWith("/") && !what.startsWith("/dev/") && !shut.some((s) => inside(what, s)) && !(build && NOT_MISSED.test(what)) && !without?.paths.some((p) => what.startsWith(p))) add(paths, what); }
     // What it was refused is named only by a path. A site is named by srt.
     else if (build && operation === "network-outbound") {
@@ -109,14 +171,16 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
     else if (!build && operation === "mach-lookup" && what.startsWith("com.apple.trustd")) add(other, "macOS's certificate check (`allowSystemCertificateCheck`)");
   };
 
-  let proc: ReturnType<typeof Bun.spawn> | undefined;
-  try {
-    const about = ["file-write", "network-bind", "com.apple.trustd", ...(build ? ["network-outbound", "mach-register"] : [])].map((w) => `eventMessage CONTAINS "${w}"`).join(" OR ");
+  let proc: ReturnType<typeof Bun.spawn> | undefined, stopped = false;
+  const read = () => { try {
+    const about = ["file-write", "network-bind", ...(opens ? ["network-outbound"] : ["com.apple.trustd"]), ...(build ? ["network-outbound", "mach-register"] : [])].map((w) => `eventMessage CONTAINS "${w}"`).join(" OR ");
     // Its own time limit ends it if Orbit is killed before it can.
     proc = Bun.spawn([log, "stream", "--style", "ndjson", "--timeout", "1d", "--predicate", `eventMessage CONTAINS "${btoa(id)}" AND (${about})`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
     const reader = proc;
     readers.add(reader);
-    void reader.exited.then(() => readers.delete(reader));
+    const began = performance.now();
+    // A session can outlive the time limit. A reader that ends at once isn't tried again.
+    void reader.exited.then(() => { if (readers.delete(reader) && !stopped && performance.now() - began > STARTING_MS) read(); });
     const out = proc.stdout as ReadableStream<Uint8Array>;
     void (async () => {
       const decoder = new TextDecoder();
@@ -127,12 +191,15 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
         for (const l of lines) { try { denied(String(JSON.parse(l).eventMessage)); } catch { /* its first line isn't JSON */ } }
       }
     })().catch(() => {});
-  } catch { /* with no log to read, only srt's sites are known */ }
+  } catch { /* with no log to read, only srt's sites are known */ } };
+  read();
 
   /** A path as a build's own output would show it. */
   const short = (path: string) => (build && inside(path, build) ? path.slice(build.length + 1) || "." : home(path));
   const note = (agent: string) => {
     const shutNote = githubClosed ? [`The sandbox can't stop writes to GitHub here, so ${agent} can't open it: ${githubClosed}`] : [];
+    // The chat has already said the rest.
+    if (opens) return shutNote.join(" ");
     if (build) {
       const what = [...(sites.size ? [`the ${sites.size > 1 ? "sites" : "site"} ${some([...sites])}`] : []), ...(paths.size ? [`a write to ${some([...paths].map(short))}`] : []), ...(other.size ? [some([...other])] : [])];
       return [...shutNote, ...(what.length ? [refusedNote(what.join(", and "))] : [])].join(" ");
@@ -156,12 +223,19 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
       if (!line.startsWith(DEBUG)) return false;
       rules = line === `${DEBUG}{`;
       if (line.startsWith(`${DEBUG}Original command: `)) command = breaks;
-      const [, site, port] = BLOCKED.exec(line) ?? [];
-      if (site && missed(site) && !shutSite?.(site, port!)) add(sites, site);
+      const [, host, at] = BLOCKED.exec(line) ?? [];
+      if (opens) {
+        const [, hidden, on] = OPAQUE.exec(line) ?? [];
+        if (host && LOOPBACK.test(host)) port(at!);
+        else if (host && missed(host)) site(host, at!, shutSite?.(host, at!) ? undefined : opens.sites);
+        else if (hidden) site(hidden, on!);
+      }
+      else if (host && missed(host) && !shutSite?.(host, at!)) add(sites, host);
       return true;
     },
     note,
+    news() { const all = fresh; fresh = []; return all; },
     async settled(agent) { await Bun.sleep(LATE_MS); return note(agent); },
-    stop() { setTimeout(() => proc?.kill(), 2 * LATE_MS).unref(); },
+    stop() { stopped = true; setTimeout(() => proc?.kill(), 2 * LATE_MS).unref(); },
   };
 }

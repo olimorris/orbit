@@ -121,6 +121,45 @@ async function ask(r: Run, sup: { prompts: string[]; end(): void }, text: string
   return sup.prompts[n]!;
 }
 
+// What the sandbox refused
+
+test("the chat says each thing the sandbox refused once, also after a restart, and a new chat says it again", async () => {
+  const dir = repo(), sup = supervisor(), r = await start(dir, sup);
+  const folder = { what: "a write to `~/notes`", setting: "orchestrator.sandboxAllows.writableFolders" }, near = { ...folder, what: "a write to `~/notes-2`" };
+  const refused = (...news: object[]) => sup.event({ kind: "refused", note: "", news } as ClientEvent);
+  const says = (what: string) => `The sandbox refused the orchestrator ${what} (\`orchestrator.sandboxAllows.writableFolders\`). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart.`;
+  refused(near);
+  refused(folder, near);
+  refused(folder);
+  expect(notices(r)).toEqual([says(near.what), says(folder.what)]);
+  // The session after a restart knows nothing of what the chat has.
+  refused(near, { what: "a write to `~/app/x`" });
+  expect(notices(r).slice(2)).toEqual(["The sandbox refused the orchestrator a write to `~/app/x`. No setting opens that."]);
+  r.c.change({ reloading: "", busy: "" })!.start({ chat: "new" });
+  await r.c.ready;
+  refused(folder);
+  expect(notices(r)).toEqual([says(folder.what)]);
+});
+
+for (const ending of ["reload", "restart"] as const) test(`what the sandbox refused before a ${ending} isn't said again after it, and something new is`, async () => {
+  const dir = repo(), sup = supervisor([], [], { id: "acp-1" }), a = await start(dir, sup);
+  const refused = (path: string, more: object = {}) => ({ kind: "refused", note: "", news: [{ what: `a write to \`${path}\`` }], ...more }) as ClientEvent;
+  const says = (path: string) => `The sandbox refused the orchestrator a write to \`${path}\`. No setting opens that.`;
+  const told = (r: Run) => notices(r).filter((t) => t.startsWith("The sandbox refused"));
+  await ask(a, sup, "one");
+  sup.event(refused("~/a"));
+  expect(told(a)).toEqual([says("~/a")]);
+  if (ending === "reload") await reload(a);
+  stop(a, ending);
+  // A reload takes the session over and replays what it said. A restart resumes it, and its tools are refused again.
+  const next = ending === "reload" ? supervisor([held()], [refused("~/a", { seen: true })]) : supervisor([], [], { id: "acp-1" }), b = await start(dir, next);
+  expect(next.starts.map((s) => s.resume)).toEqual(ending === "reload" ? [] : ["acp-1"]);
+  expect(told(b)).toEqual([says("~/a")]);
+  next.event(refused("~/a"));
+  next.event(refused("~/b"));
+  expect(told(b)).toEqual([says("~/a"), says("~/b")]);
+});
+
 // The queue
 
 test("a running turn is taken over, rebuilt in the chat and ended", async () => {

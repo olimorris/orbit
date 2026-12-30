@@ -77,8 +77,8 @@ test.each(["reposWithoutSandbox", "reposWithoutWorkerSandbox"] as const)("a bad 
   expect(await on({ team: mine, workflow: mine }, settings((s) => s[name]))).toEqual([]);
 });
 
-test("a bad allowedSitesForSpecReportAndHelperAgents never opens more than it names, and the repo's files can't set it", async () => {
-  const name = "allowedSitesForSpecReportAndHelperAgents", used = settings((s) => s[name]);
+test("a bad allowedSitesForAllButWorkersAndReviewers never opens more than it names, and the repo's files can't set it", async () => {
+  const name = "allowedSitesForAllButWorkersAndReviewers", used = settings((s) => s[name]);
   const why = (n: number, v: string) => `${FILES.mine}: ${name}[${n}] is ${v}. It must be a host name like "docs.example.com" or "*.example.com", so it's skipped.`;
   const mine = only(name, ["docs.example.com", "https://a.example", "*", 3]);
   expect(await skipped({ mine })).toEqual([why(1, '"https://a.example"'), why(2, '"*"'), why(3, "3")]);
@@ -90,6 +90,24 @@ test("a bad allowedSitesForSpecReportAndHelperAgents never opens more than it na
   expect(await on({}, used)).toBeUndefined();
   expect(await on({ team: mine, workflow: mine }, used)).toBeUndefined();
   expect((await report({}))[name]).toBe("any | the default");
+});
+
+test("a bad orchestrator.sandboxAllows entry opens nothing and is reported, the good ones still count, and the repo's files can't set it", async () => {
+  const name = "orchestrator.sandboxAllows", used = settings((s) => s.orchestrator.sandboxAllows), at = `${FILES.mine}: ${name}`;
+  const mine = only(name, { writableFolders: ["~/notes", "notes", "~/a*"], unixSockets: ["/tmp/app.sock", 3], localPorts: [5432, 0, 70000, "80", 1.5], sites: ["a"] });
+  const folder = "It must be a folder that is absolute or starts with ~/, with no wildcard, so it's skipped.", port = "It must be a port number from 1 to 65535, so it's skipped.";
+  expect(await skipped({ mine })).toEqual([
+    `${at}.writableFolders[1] is "notes". ${folder}`, `${at}.writableFolders[2] is "~/a*". ${folder}`,
+    `${at}.unixSockets[1] is 3. It must be one socket's path that is absolute or starts with ~/, with no wildcard, so it's skipped.`,
+    `${at}.localPorts[1] is 0. ${port}`, `${at}.localPorts[2] is 70000. ${port}`, `${at}.localPorts[3] is "80". ${port}`, `${at}.localPorts[4] is 1.5. ${port}`,
+    `${at}.sites isn't a setting, so it's skipped. ${name} takes writableFolders, unixSockets and localPorts.`,
+  ]);
+  expect(await on({ mine }, used)).toEqual({ writableFolders: ["~/notes"], unixSockets: ["/tmp/app.sock"], localPorts: [5432] });
+  expect(await skipped({ mine: only(name, ["~/notes"]) })).toEqual([`${at} isn't an object, so it opens nothing.`]);
+  expect(await on({ mine: only(name, ["~/notes"]) }, used)).toEqual({});
+  expect(await skipped({ mine: only(name, { writableFolders: "~/notes" }) })).toEqual([`${at}.writableFolders isn't a list, so it opens nothing.`]);
+  expect(await on({ team: mine, workflow: mine }, used)).toEqual({});
+  expect((await report({}))[name]).toBe("nothing more | the default");
 });
 
 test("unset and null add no warning for any setting but workers.maxAcrossRepos, and neither does a personal-only one in the repo's file", async () => {
@@ -155,13 +173,14 @@ const good: Record<SettingName, [value: unknown, shown: string]> = {
   "orchestrator.pickSkillsForTasks": [true, "on"],
   "orchestrator.useAgentsOwnMcpServers": [true, "on"],
   "orchestrator.editableFolders": [["~/notes", "/srv"], "~/notes, /srv"],
+  "orchestrator.sandboxAllows": [{ writableFolders: ["~/notes", "/srv"], localPorts: [5432] }, "writableFolders ~/notes, /srv; localPorts 5432"],
   "workers.max": [7, "7"],
   "workers.startOverlappingTasks": [false, "off"],
   "workers.maxAcrossRepos": [4, "4"],
   "workers.maxAcrossReposWhenQuiet": [6, "6"],
   holdNewWorkWhenMachineBusy: [true, "on"],
   reposWithoutSandbox: [["~/Code/legacy-app"], "~/Code/legacy-app"],
-  allowedSitesForSpecReportAndHelperAgents: [["docs.example.com", "*.github.com"], "docs.example.com, *.github.com"],
+  allowedSitesForAllButWorkersAndReviewers: [["docs.example.com", "*.github.com"], "docs.example.com, *.github.com"],
   reposWithoutWorkerSandbox: [["~/Code/ios-app"], "~/Code/ios-app"],
   "checks.timeoutMinutes": [2.5, "2.5"],
   "checks.concurrency": [2, "2"],
@@ -260,6 +279,7 @@ test("takesEffect follows the table's timing for every setting", () => {
     for (const layer of files) {
       const { text, reload } = takesEffect(FILES[layer] as ConfigFile, undefined, JSON.stringify(only(name, good[name][0])));
       if (changeCounts === "now") expect(text, name).toStartWith("It takes effect now");
+      if (changeCounts === "orchestrator") expect(text, name).toStartWith(`For the orchestrator, ${name} counts from its next session`);
       expect(reload, name).toBe(changeCounts === "now" ? undefined : "it");
     }
   }

@@ -26,8 +26,8 @@ rect { stroke-width:3; fill:none; }
 <text class="sub" x="400" y="82">enforces the sandbox</text>
 <rect class="orbit" x="40" y="116" width="250" height="230" rx="14"/>
 <text class="title" x="165" y="206">Orbit</text>
-<text class="sub" x="165" y="240">plans, checks,</text>
-<text class="sub" x="165" y="264">commits and merges</text>
+<text class="sub" x="165" y="240">checks, commits</text>
+<text class="sub" x="165" y="264">and merges</text>
 <rect class="sandbox" x="484" y="116" width="276" height="230" rx="14"/>
 <text class="title" x="622" y="152">Sandbox</text>
 <text class="sub" x="622" y="180">limits what the agent</text>

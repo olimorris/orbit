@@ -98,7 +98,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 ## The sandbox is off
 
-> Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
+> Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
 **Why.** The [sandbox](agents.md#sandbox) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that an agent or a check sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
@@ -114,11 +114,11 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `srt didn't run a write it should allow` | If Orbit is itself inside a sandbox, start it outside: one can't run inside another. Otherwise reinstall Orbit |
 | `srt let through a write it should refuse`, or `srt couldn't be checked` | Reinstall Orbit. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) |
 
-Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next agent or check is then in the sandbox, with no restart, unless the fix changed your PATH.
+Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next agent or check is then in the sandbox, with no restart, unless the fix changed your PATH. The orchestrator is already running, so it needs a `/restart`.
 
 ### On, but GitHub is shut
 
-> Sandbox on · Claude's spec and helper sessions run inside it, but none can open other sites or GitHub: srt didn't refuse a write to GitHub. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit doctor --all` to check again.
+> Sandbox on · Claude's orchestrator, spec and helper sessions run inside it, but none can open other sites or GitHub: srt didn't refuse a write to GitHub. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit doctor --all` to check again.
 
 **Why.** Before a session that can reach GitHub starts, Orbit checks that the sandbox refuses a write there. This time it didn't, or the part that opens the web is broken. So Orbit shut GitHub, instead of letting a script use your login. The sandbox still stops every write to your files. With no [list of sites](agents.md#limit-the-sites-agents-can-reach), the agent reaches only its own sites. With one, it reaches the rest of the list, and the message says `none can open GitHub`.
 
@@ -127,6 +127,19 @@ An added agent whose `allowedSites` names GitHub gets the same. The reason in th
 **What to do.** Reinstall Orbit, then run `orbit doctor --all`. The next session can open GitHub again. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) with the message.
 
 To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo). That takes both settings.
+
+## The sandbox refused the orchestrator
+
+> The sandbox refused the orchestrator a write to `~/Notes` (`orchestrator.sandboxAllows.writableFolders`). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart.
+
+**Why.** The orchestrator runs in the [sandbox](agents.md#sandbox), and so do the tools and MCP servers it starts. One of them tried something that isn't open. The chat says each one once.
+
+**What to do.** If the tool worked anyway, nothing. A program can try something it doesn't need. If it didn't work and you trust it, add what the message names to the setting in brackets, then run `/restart`. [The guide has an example](agents.md#open-more-for-the-orchestrators-tools), and says what a script could then do.
+
+- **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on this Mac only.
+- **"No setting opens that":** the sandbox never opens it to the orchestrator, such as a file in the repo or Orbit's own config. For a change to the repo, ask for a task.
+- **You already listed it:** check for a warning about the entry, and run `/restart`. `/reload` alone doesn't reach the orchestrator. A socket entry that is a folder, or Orbit's own socket, is dropped with no warning.
+- **A tool says `Operation not permitted` and the chat says nothing:** macOS doesn't report everything, such as a tool that opens an app. No setting allows that. You can [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo.
 
 ## The sandbox may be why this failed
 
@@ -220,13 +233,14 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
 | `orchestrator.editableFolders` | The folders that are written in full |
+| `orchestrator.sandboxAllows` | The entries that are right. A wrong one opens nothing |
 | [An old name](#a-setting-has-a-new-name) | The default, unless the new name is set too |
 | `workers.max` | The default. A bad value in the repo's file doesn't count when your personal one sets a valid value |
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxAcrossReposWhenQuiet` | No extra tasks |
 | `holdNewWorkWhenMachineBusy` | Off |
 | `reposWithoutSandbox`, `reposWithoutWorkerSandbox` | The folders that are written in full. The sandbox stays on everywhere else |
-| `allowedSitesForSpecReportAndHelperAgents` | The entries that are host names. With none, those agents reach only their own sites |
+| `allowedSitesForAllButWorkersAndReviewers` | The entries that are host names. With none, those agents reach only their own sites |
 
 ## A setting has a new name
 

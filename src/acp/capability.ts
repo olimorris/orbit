@@ -125,8 +125,8 @@ export function heldLine(kind: AgentKind, used: boolean, sandbox: SandboxCheck, 
 }
 
 /** A role that only reads, whose session runs in the sandbox, and the agent that has it. */
-export type SandboxedRole = { role: "spec" | "report" | "helper" | "reviewer"; agent: AgentKind };
-const CALLED = { spec: "spec", report: "research and design", helper: "helper", reviewer: "reviewer" } as const;
+export type SandboxedRole = { role: "orchestrator" | "spec" | "report" | "helper" | "reviewer"; agent: AgentKind };
+const CALLED = { orchestrator: "orchestrator", spec: "spec", report: "research and design", helper: "helper", reviewer: "reviewer" } as const;
 /** Names in a sentence: "a", "a and b", "a, b and c". */
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? ""));
 

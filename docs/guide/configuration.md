@@ -17,7 +17,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 - `skills`, `plugins` and MCP servers merge by name, and `modelSkills` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `addedAgents`, `tui`, `editor`, `pruneTasksAfterDays`, `orchestrator.editableFolders`, `workers.maxAcrossRepos`, `workers.maxAcrossReposWhenQuiet`, `holdNewWorkWhenMachineBusy`, `reposWithoutSandbox`, `reposWithoutWorkerSandbox` and `allowedSitesForSpecReportAndHelperAgents` are read from your personal file only.
+- `addedAgents`, `tui`, `editor`, `pruneTasksAfterDays`, `orchestrator.editableFolders`, `orchestrator.sandboxAllows`, `workers.maxAcrossRepos`, `workers.maxAcrossReposWhenQuiet`, `holdNewWorkWhenMachineBusy`, `reposWithoutSandbox`, `reposWithoutWorkerSandbox` and `allowedSitesForAllButWorkersAndReviewers` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
@@ -37,6 +37,8 @@ Look up a setting here: what it takes, its default and the page that explains it
 | `editor` | The next time you press the key |
 | `skills`, `modelSkills`, `plugins` | When the next stage agent session starts. An open session keeps what it has |
 | `skills` entries that name `orchestrator` | After a reload or restart, in the orchestrator's next session. `/new` starts one |
+| `orchestrator.sandboxAllows` | In the orchestrator's next session: after a restart, or a reload and then `/new`. Its session carries on through a reload with what it started with |
+| `allowedSitesForAllButWorkersAndReviewers`, `reposWithoutSandbox` | After a reload or restart. For the orchestrator, the same as the row above |
 | `autonomy` | Partly now. Who gets a stopped task and where your reply in a thread goes change at once. The [switches the level fills](autonomy.md) change after a reload or restart: `advance`, the merge limits, `foundIssues`, `reviewNits` and `owned.alsoEditable` |
 | `addedAgents` | After a reload or restart. A session that's already open keeps the sites and folders it started with |
 | `reposWithoutWorkerSandbox` | At once when you say yes to [Orbit's question](agents.md#turn-it-off-for-a-repo), for each new worker session and check. After a reload or restart when you edit the file |
@@ -64,6 +66,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `orchestrator.mcpServers` | A list of [MCP servers for the orchestrator](skills-and-tools.md#mcp-servers-for-the-orchestrator) only | None |
 | `orchestrator.useAgentsOwnMcpServers` | `true` or `false`: whether it keeps [the agent's own MCP servers](skills-and-tools.md#mcp-servers-from-the-agent-itself) | `false` |
 | `orchestrator.editableFolders` | A list of folders [outside the repo](chat.md#files-outside-the-repo) where the orchestrator may propose file changes, each absolute or starting with `~/`. You always see the diff and say yes before Orbit writes. With none listed, nothing outside the repo can be written. Personal file only | None |
+| `orchestrator.sandboxAllows` | `{ writableFolders?, unixSockets?, localPorts? }`: [what the orchestrator's tools can use](agents.md#open-more-for-the-orchestrators-tools) in the sandbox, besides what it can already. Personal file only | Nothing more |
 | `helper.agent` | `"claude"` or `"codex"`. Runs the orchestrator's [helpers](chat.md#helpers) | `defaultAgent` |
 | `helper.model` | A model the agent offers | The agent's own |
 | `helper.effort` | An effort the agent offers | The agent's own |
@@ -83,7 +86,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `holdNewWorkWhenMachineBusy` | `true` or `false`: whether new work waits [while your machine is short of CPU or memory](#hold-new-work-while-the-machine-is-busy). Personal file only | `false` |
 | `reposWithoutSandbox` | A list of repo folders, each absolute or starting with `~/`, where every agent but the workers runs [outside the sandbox](agents.md#turn-it-off-for-a-repo). Folders are matched by real path, so a link to one works. Personal file only | None |
 | `reposWithoutWorkerSandbox` | The same kind of list, for repos whose workers and checks run [outside the sandbox](agents.md#turn-it-off-for-a-repo). The other agents there stay in it. Personal file only | None |
-| `allowedSitesForSpecReportAndHelperAgents` | A list of host names, such as `docs.example.com` or `*.example.com`: [the only sites](agents.md#limit-the-sites-agents-can-reach) that spec, research, design and helper agents can reach in the sandbox, besides their agent's own. Personal file only | Any site |
+| `allowedSitesForAllButWorkersAndReviewers` | A list of host names, such as `docs.example.com` or `*.example.com`: [the only sites](agents.md#limit-the-sites-agents-can-reach) that the orchestrator and the spec, research, design and helper agents can reach in the sandbox, besides their agent's own. Personal file only | Any site |
 | `roadmap` | A path from the repo root: where the orchestrator writes the [roadmap](getting-started.md#your-first-task). Orbit never commits it | `"docs/ROADMAP.md"` |
 | `adr` | The folder your architecture decision records are in, from the repo root. Spec, design and review agents then check a task against them. A task that needs a new one writes it there | Unset |
 | `tui.threads` | `"full"` or `"quiet"`: how [threads](tasks-and-threads.md) open. Personal file only | `"quiet"` |

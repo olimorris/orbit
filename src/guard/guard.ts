@@ -70,7 +70,13 @@ export type SandboxNeeds = {
    * that could run later, outside the sandbox. A `deny` wins over an `allow`. Both take globs. `make` is a folder Orbit makes
    * first, when the agent may write only the files in it.
    */
-  writes?(session: { cwd: string; /** The session it resumes. */ resume?: string; /** It's a worker's. */ build?: boolean }): { allow: string[]; deny?: string[]; make?: string };
+  writes?(session: {
+    cwd: string; /** The session it resumes. */ resume?: string; /** It's a worker's. */ build?: boolean;
+    /** It's the orchestrator's: it may write all of its own session's folder, and nothing of a session that was there before. */
+    orchestrator?: boolean;
+    /** The folders the user opened, by their real paths. One can hold where sessions are saved, so the others' have to be shut again. */
+    opened?: string[];
+  }): { allow: string[]; deny?: string[]; make?: string };
   /**
    * Folders it may write in every session and probe, in full, that the user picked. They can hold the repo or Orbit's own
    * files, so the policy shuts those again.
@@ -87,8 +93,8 @@ export type SandboxNeeds = {
   /** Settings for the session's `_meta`, such as turning its own sandbox off. */
   settings?: Record<string, unknown>;
   /**
-   * What it tries by itself in every session and works without: writes to any path that starts with one of `paths`, and sites. A worker's message about
-   * what was refused leaves these out, or they'd hide what its work was refused. `startSites` are left out only in its
+   * What it tries by itself in every session and works without: writes to any path that starts with one of `paths`, and sites. A message to a worker or
+   * in the chat about what was refused leaves these out, or they'd hide what its work was refused. `startSites` are left out only in its
    * first minute, because its work may need them too.
    */
   worksWithout?: WorksWithout;

@@ -1,4 +1,4 @@
-// The sandbox around every agent that only reads (ADRs 0069, 0070 and 0074), with a fake srt: nothing here needs macOS or a real one.
+// The sandbox around every agent that only reads (ADRs 0069, 0070 and 0074), with a fake srt. The orchestrator's is in orchestrator-sandbox.test.ts: nothing here needs macOS or a real one.
 import { afterAll, afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
@@ -250,7 +250,7 @@ test("a session that's told no sites looks in the personal config itself", async
   expect((await given({ role: "report" })).asks).toBe(true);
   mkdirSync(join(home, ".config/orbit"), { recursive: true });
   // One that can't be read opens nothing.
-  for (const [text, sites] of [['{"allowedSitesForSpecReportAndHelperAgents":["docs.example.com","*"]}', [...own, "docs.example.com"]], ["{", own]] as const) {
+  for (const [text, sites] of [['{"allowedSitesForAllButWorkersAndReviewers":["docs.example.com","*"]}', [...own, "docs.example.com"]], ["{", own]] as const) {
     writeFileSync(join(home, ".config/orbit/config.json"), text);
     expect(await given({ role: "report" })).toEqual({ sites: [...sites], asks: false, certificates: false });
   }
@@ -332,14 +332,6 @@ test("a new spec session starts in a repo with hundreds of saved sessions, and h
   // With more than it can hold, none is open, so the session isn't saved.
   for (let n = 0; n < 1500; n++) writeFileSync(join(saved, `${randomUUID()}.jsonl`), "");
   expect(AGENTS.claude.guard.sandbox!.writes!({ cwd: repo })).toEqual({ allow: [] });
-});
-
-test("the orchestrator isn't sandboxed, and its log line says nothing about it", async () => {
-  onMachine("darwin", "installed");
-  const r = await review("claude", { role: "orchestrator", access: "read-only", allowedSites: "any" });
-  (await r.start()).close();
-  expect(r.policy()).toBeUndefined();
-  expect(await r.started()).not.toHaveProperty("sandbox");
 });
 
 test("without a working srt the other roles start with their own lock too, and Codex keeps its own sandbox mode", async () => {

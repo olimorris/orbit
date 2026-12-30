@@ -66,18 +66,18 @@ Never write a guard from docs or `--help` alone. A guard counts only when a **li
 
 ## The sandbox
 
-On macOS, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit, in every role it can have but orchestrator (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md) and [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md)). The data says what the agent itself needs. Orbit adds what a worker needs to build, such as its owned paths and the package registries. Checks run in the sandbox whichever agent wrote the code. Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+On macOS, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit, in every role it can have (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). The data says what the agent itself needs. Orbit adds what a worker needs to build, such as its owned paths and the package registries. Checks run in the sandbox whichever agent wrote the code. Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
 
 - `sites`: the domains it reaches for its model and login. A reviewer is refused all others, and a worker all but those and the package registries. The other sandboxed roles also reach any site, or the ones the user listed.
-- `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
+- `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. For the orchestrator, open all of its own session's folder too, and deny what earlier sessions saved. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
 - `weakerNetwork`: it finds no model, or TLS fails, without macOS's trust service. By `srt`'s own docs, this opens a way to leak data.
 - `localBinding`: it runs its own server on localhost. This opens every port there.
 - `pty`: it needs a terminal.
-- `worksWithout`: what it tries by itself in every session and works without. A worker's message about what the sandbox refused leaves these out.
+- `worksWithout`: what it tries by itself in every session and works without. A worker's message about what the sandbox refused leaves these out, and so does the chat's about the orchestrator.
 - `folders` and `widenIn`: the folders a user opened, and where they'd open more. Only an added agent has them.
 - `settings`: goes in the session's `_meta`, such as turning the agent's own sandbox off. It needs `meta` in the registry entry.
 
-Find it with a live run, not from the docs. Start with only `sites`, and add one thing at a time until each role it can have works, and resumes. None of them can read `.orbit/` outside the task's worktree, and only a worker can write to the repo, in its owned paths. Then check:
+Find it with a live run, not from the docs. Start with only `sites`, and add one thing at a time until each role it can have works, and resumes. Only the orchestrator can read `.orbit/` outside the task's worktree, and only a worker can write to the repo, in its owned paths. Then check:
 
 1. In a repo whose hooks, config and scripts try to write, nothing in the worktree or the main repo changes.
 2. After `orbit stop` and a new `orbit serve` in the middle of a review, it resumes the same session.

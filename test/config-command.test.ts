@@ -471,6 +471,21 @@ test("takesEffect says the orchestrator's part of skills needs a reload when an 
   expect(takesEffect(MINE, '{"skills":"pdf"}', skills(null, { name: "x", roles: "orchestrator" }))).toBe(`It takes effect ${NEXT_SESSION}`);
 });
 
+test("takesEffect says what reaches the orchestrator only in its next session, since that outlives a reload", async () => {
+  const change = (c: object, file: typeof MINE | typeof TEAM = MINE) => takesEffect(file, undefined, JSON.stringify(c));
+  const next = (names: string, counts = "counts") => `For the orchestrator, ${names} ${counts} from its next session, because this one carries on through a reload. Type /new after the reload, or /restart.`;
+  const sandboxAllows = { writableFolders: ["~/notes"] }, sites = { allowedSitesForAllButWorkersAndReviewers: ["a.example"] }, own = next("orchestrator.sandboxAllows");
+  expect(change({ orchestrator: { sandboxAllows } })).toBe(`${own} ${RELOAD}`);
+  expect(change(sites)).toBe(`${next("allowedSitesForAllButWorkersAndReviewers")} ${RELOAD}`);
+  expect(change({ reposWithoutSandbox: ["~/a"] })).toBe(`${next("reposWithoutSandbox")} ${RELOAD}`);
+  expect(change({ ...sites, reposWithoutSandbox: ["~/a"] })).toBe(`${next("allowedSitesForAllButWorkersAndReviewers and reposWithoutSandbox", "count")} ${RELOAD}`);
+  expect(change({ orchestrator: { sandboxAllows, effort: "high" } })).toBe(`${own} ${RELOAD}`);
+  expect(change({ orchestrator: { sandboxAllows, editableFolders: ["~/a"] } })).toBe(`orchestrator.editableFolders takes effect now. ${own} [reload: the rest]`);
+  expect(change({ orchestrator: { sandboxAllows }, plugins: [{ name: "a" }] })).toBe(`plugins takes effect ${NEXT_SESSION} ${own} [reload: the rest]`);
+  // The repo's file never counts for either.
+  expect(change({ orchestrator: { sandboxAllows }, ...sites }, TEAM)).toBe(RELOAD);
+});
+
 test("takesEffect says editor counts now, in the personal file alone", async () => {
   const after = '{"editor":"nvim"}';
   expect(takesEffect(MINE, undefined, after)).toStartWith("It takes effect now");

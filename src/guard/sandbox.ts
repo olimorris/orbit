@@ -1,18 +1,19 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomBytes } from "node:crypto";
 import { AGENTS, isNewer, minimumOf, modulesDir, ORBIT_ROOT, repairInstall } from "../acp/agents.ts";
+import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "../config/without-sandbox.ts";
 import { CLOSED, isDenied, READ_ONLY, reachesGitHub, refusedAll, TRIED_SITES, TRY_WRITES, type GitHubPolicy } from "./github.ts";
 import type { Lock, SandboxNeeds } from "./guard.ts";
 import { ownedPolicy, type Exactly } from "./owned-policy.ts";
-import { linkedFrom, realPath } from "./paths.ts";
-import { MARK, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
+import { inFull, linkedFrom, realPath } from "./paths.ts";
+import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
 
 /**
- * Anthropic's sandbox runtime (`srt`) around every agent that only reads (ADRs 0069, 0070 and 0074), and around a worker and
- * the checks Orbit runs on a task's code (ADR 0075). It ships with Orbit, and runs on macOS only. The operating system then
+ * Anthropic's sandbox runtime (`srt`) around every agent that only reads (ADRs 0069, 0070 and 0074), the orchestrator included
+ * (ADR 0081), and around a worker and the checks Orbit runs on a task's code (ADR 0075). It ships with Orbit, and runs on macOS only. The operating system then
  * stops their writes and requests, whatever the agent's own lock does. One that can reach GitHub reads it and changes nothing
  * there (ADR 0076). What an agent needs inside it is data on its guard. One
  * with no lock of its own never starts without it (ADR 0072).
@@ -22,10 +23,10 @@ import { MARK, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts"
 export const machine: { platform: string; /** Where node is looked for. Default: the session's own PATH. */ path?: string; /** Orbit's own folder, which srt is found from. Default: the running one. */ root?: string; /** What reads macOS's log. */ log?: string } = { platform: process.platform };
 
 /**
- * The session roles that run inside the sandbox: every one but the orchestrator. `report` is a report step in `orbit run`, and
- * `implement` is a worker.
+ * The session roles that run inside the sandbox: every one. `report` is a report step in `orbit run`, and `implement` is a
+ * worker.
  */
-const SANDBOXED_ROLES = new Set(["spec", "research", "design", "report", "helper", "review", "implement"]);
+const SANDBOXED_ROLES = new Set(["orchestrator", "spec", "research", "design", "report", "helper", "review", "implement"]);
 export const isSandboxed = (role?: string) => role !== undefined && SANDBOXED_ROLES.has(role);
 
 /** What makes srt let a session reach any site. Node loads it before srt's own program. */
@@ -128,11 +129,39 @@ function sshKeys(): Exactly[] {
   return [...new Set([dir, ...links])].map((path) => ({ path, literal: true }));
 }
 
+const holds = (folder: string, path: string) => path === folder || path.startsWith(folder.replace(/\/$/, "") + "/");
+
+/** A socket's real path. Bun's own `realpath` can't open one that something listens on, so only its folder goes through that. */
+function realSocket(path: string, links = 0): string {
+  const at = join(realPath(dirname(path)), basename(path));
+  let to: string;
+  try { to = readlinkSync(at); } catch { return at; }
+  if (links > 40) throw new Error(`too many links at ${path}`);
+  return realSocket(resolve(dirname(at), to), links + 1);
+}
+
+/**
+ * What the user opened for the orchestrator's tools, by real path, and what stays shut inside it. srt opens every socket under
+ * a path and can shut none again, so a socket that would reach Orbit's own is left out, and so is a folder of them.
+ */
+function opened(allows: SandboxAllows, cwd: string): { folders: string[]; sockets: string[]; ports: number[]; shut: string[] } {
+  const reals = (paths: string[] = [], real: (path: string) => string = realPath) => paths.flatMap((p) => { try { return [real(inFull(p, homedir()))]; } catch { return []; } });
+  const mine = join(cwd, ".orbit/state/orbit.sock");
+  // An orchestrator can work in a worktree of another repo that Orbit runs in.
+  const shut = [...new Set([...offLimits(repoOf(cwd), cwd), ...(repoOf(cwd) === cwd ? [] : offLimits(cwd, cwd)), ...reals([mine], realSocket)])];
+  const at = statSync(mine, { throwIfNoEntry: false });
+  const isSocket = (path: string) => {
+    const found = statSync(path, { throwIfNoEntry: false });
+    return !found?.isDirectory() && !(found && at && found.ino === at.ino && found.dev === at.dev) && !ORBIT_SOCKET.test(path) && !shut.some((s) => holds(s, path) || holds(path, s));
+  };
+  return { folders: reals(allows.writableFolders), sockets: reals(allows.unixSockets, realSocket).filter(isSocket), ports: allows.localPorts ?? [], shut };
+}
+
 /** Every site a session reaches: its agent's own, and those its role adds. */
 export const reachOf = (needs: SandboxNeeds, sites: string[] | "any") => (sites === "any" ? sites : [...new Set([...needs.sites, ...sites])]);
 
 /** What one session may read, write and reach. It makes the folder the agent saves to, when that needs one. The folder a session works in is a task's worktree, or a repo itself. */
-export function policyFor({ needs, cwd, resume, saved, sites = [], githubClosed, hideKeys, tmp, build, lock = {}, port, held = [] }: {
+export function policyFor({ needs, cwd, resume, saved, sites = [], githubClosed, hideKeys, tmp, build, orchestrator, lock = {}, port, held = [] }: {
   needs: SandboxNeeds; cwd: string; resume?: string;
   /** The session is resumed after a restart, though it works in the repo itself. One in a task's worktree always is. */
   saved?: boolean;
@@ -146,6 +175,8 @@ export function policyFor({ needs, cwd, resume, saved, sites = [], githubClosed,
   tmp: string;
   /** Set for a worker and for a check: what it may write in its folder. Any other session can write nothing there. */
   build?: Build;
+  /** Set for the orchestrator: what the user opened for its tools. It reads all of `.orbit/`, and its session is always saved. */
+  orchestrator?: SandboxAllows;
   lock?: Lock["sandbox"];
   /** Orbit's port, for the hand-in. */
   port?: number;
@@ -154,17 +185,20 @@ export function policyFor({ needs, cwd, resume, saved, sites = [], githubClosed,
 }): Policy {
   const repo = repoOf(cwd), inTask = repo !== cwd;
   // Helpers and `orbit run` work in the repo itself and are never resumed, so theirs needn't be saved.
-  const own = !inTask && !saved ? undefined : needs.writes?.({ cwd, resume, build: !!build });
+  const more = orchestrator && opened(orchestrator, cwd);
+  const own = !inTask && !saved && !more ? undefined : needs.writes?.({ cwd, resume, build: !!build, ...(more ? { orchestrator: true, opened: more.folders } : {}) });
   if (own?.make) mkdirSync(own.make, { recursive: true });
   const folders = needs.folders ?? [];
+  const exactly = (path: string): Exactly => ({ path, literal: true });
+  const shut = more?.folders.length ? more.shut : folders.length ? offLimits(repo, cwd) : [];
   const github = githubClosed ? CLOSED : reachesGitHub(reachOf(needs, sites)) ? READ_ONLY : { deniedDomains: [] };
   return {
-    network: { allowedDomains: [...new Set([...reachOf(needs, sites === "any" ? [] : sites), ...(build ? REGISTRIES : [])])], ...github, allowLocalPorts: port ? [port] : [], ...(needs.localBinding || build ? { allowLocalBinding: true } : {}), ...(build ? { allowUnixSockets: [tmp] } : {}) },
+    network: { allowedDomains: [...new Set([...reachOf(needs, sites === "any" ? [] : sites), ...(build ? REGISTRIES : [])])], ...github, allowLocalPorts: [...new Set([...(port ? [port] : []), ...(more?.ports ?? [])])], ...(needs.localBinding || build ? { allowLocalBinding: true } : {}), ...(build || more ? { allowUnixSockets: [tmp, ...(more?.sockets ?? [])] } : {}) },
     filesystem: {
       denyRead: [join(repo, ".orbit"), ...(lock.hides ?? []), ...(hideKeys ? sshKeys() : [])],
-      allowRead: [...(inTask ? [cwd] : []), ...(lock.reads ?? [])],
-      allowWrite: [...(build ? buildWrites(cwd, build, tmp) : [tmp]), ...(lock.writes ?? []), ...(own?.allow ?? []), ...folders.map((f) => realPath(f))],
-      denyWrite: [...srtOwnWrites(), ...[...held, ...(folders.length ? offLimits(repo, cwd) : []), ...(build ? [join(cwd, ".git")] : [])].map((path): Exactly => ({ path, literal: true })), ...(own?.deny ?? [])],
+      allowRead: [...(inTask ? [cwd] : []), ...(more ? [join(cwd, ".orbit")] : []), ...(lock.reads ?? [])],
+      allowWrite: [...(build ? buildWrites(cwd, build, tmp) : [tmp]), ...(lock.writes ?? []), ...(own?.allow ?? []), ...folders.map((f) => realPath(f)), ...(more?.folders ?? []).map(exactly)],
+      denyWrite: [...srtOwnWrites(), ...[...held, ...shut, ...(build ? [join(cwd, ".git")] : [])].map(exactly), ...(own?.deny ?? [])],
     },
     // `gh` can't check a certificate without this. It opens a way past the list of sites, so only where there's no list to pass.
     ...(needs.weakerNetwork || sites === "any" ? { enableWeakerNetworkIsolation: true } : {}),
@@ -328,7 +362,7 @@ export type Sandboxed = {
 };
 
 /** Puts a session's command inside srt, with a policy of its own. build: it's a worker's, or a check's. */
-export function sandboxed(srt: Srt, command: string[], session: { needs: SandboxNeeds; cwd: string; resume?: string; saved?: boolean; sites?: string[] | "any"; /** Why GitHub is shut to it (checkSandbox). */ githubClosed?: string; hideKeys?: boolean; build?: Build; lock: Lock; mcp?: { name: string; url?: string }[]; /** Runs on each new refusal. */ onRefused?: () => void }): Sandboxed {
+export function sandboxed(srt: Srt, command: string[], session: { needs: SandboxNeeds; cwd: string; resume?: string; saved?: boolean; sites?: string[] | "any"; /** Why GitHub is shut to it (checkSandbox). */ githubClosed?: string; hideKeys?: boolean; build?: Build; /** Set for the orchestrator: what the user opened for its tools. */ orchestrator?: SandboxAllows; lock: Lock; mcp?: { name: string; url?: string }[]; /** Runs on each new refusal. */ onRefused?: () => void }): Sandboxed {
   const box = makeBox();
   let refusals: Refusals | undefined;
   boxes.add(box.dir);
@@ -338,14 +372,18 @@ export function sandboxed(srt: Srt, command: string[], session: { needs: Sandbox
     const url = session.mcp?.find((m) => m.name === "orbit")?.url;
     const port = url ? Number(new URL(url).port) || undefined : undefined;
     const cwd = realpathSync(session.cwd);
-    const { build } = session;
+    const { build, orchestrator } = session;
     if (build?.tmp) box.tmp = realTmp(build.tmp);
-    const policy = policyFor({ needs: session.needs, cwd, resume: session.resume, saved: session.saved, sites: session.sites, githubClosed: !!session.githubClosed, hideKeys: session.hideKeys, tmp: box.tmp, build, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
+    const policy = policyFor({ needs: session.needs, cwd, resume: session.resume, saved: session.saved, sites: session.sites, githubClosed: !!session.githubClosed, hideKeys: session.hideKeys, tmp: box.tmp, build, orchestrator, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
     writeFileSync(box.policy, JSON.stringify(policy, null, 2));
     if (build) writeFileSync(join(box.dir, "folders.json"), JSON.stringify(ownedPolicy(cwd, build.owned).folders));
     const { widenIn } = session.needs;
     const github = { shutSite: (host: string, port: string) => isDenied(policy.network.deniedDomains, host, port), githubClosed: session.githubClosed && `${session.githubClosed}. ${repairInstall(machine.root)}` };
     if (build) refusals = watchRefusals({ id, build: cwd, ...github, breaks: command.join(" ").split("\n").length - 1, without: session.needs.worksWithout, onNew: session.onRefused, log: machine.log });
+    else if (orchestrator) refusals = watchRefusals({
+      id, shut: [...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), ...opened(orchestrator, cwd).shut, box.dir], ...github, without: session.needs.worksWithout, onNew: session.onRefused, log: machine.log,
+      opens: { folders: `${SANDBOX_ALLOWS}.writableFolders`, sockets: `${SANDBOX_ALLOWS}.unixSockets`, ports: `${SANDBOX_ALLOWS}.localPorts`, ...(session.sites === "any" ? {} : { sites: ALLOWED_SITES }) },
+    });
     // The policy names the paths that never open only when a folder is open. Either way, no setting would open them.
     else if (widenIn) refusals = watchRefusals({ id, shut: [...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), ...offLimits(repoOf(cwd), cwd)], ...github, widenIn, onNew: session.onRefused, log: machine.log });
   } catch (e) { remove(); throw e; }

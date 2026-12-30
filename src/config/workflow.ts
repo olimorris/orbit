@@ -13,7 +13,7 @@ import type { Keys } from "../tui/keys.ts";
 import { isKind, isMap, lifecycleProblems, namedLifecycleProblems, type Stage, type StageKind } from "./lifecycle.ts";
 import { oldNames, renamedLine, type Block } from "./renamed.ts";
 import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy, type Advance, type Level } from "./autonomy.ts";
-import { ALLOWED_SITES } from "./without-sandbox.ts";
+import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "./without-sandbox.ts";
 import { defaultOf, FILES, resolve, settingNames, settingProblems, type Layer, type SettingName } from "./settings.ts";
 
 export type { Stage, StageKind } from "./lifecycle.ts";
@@ -83,7 +83,7 @@ export type RoleServer = McpServer & { roles?: McpRole[] };
 
 export type Settings = {
   /** instructions: the team's and your own rules, added to the orchestrator's prompt. Same shape as a stage's. */
-  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAtTokens: number; instructions?: string; mcpServers?: McpServer[]; useAgentsOwnMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ pickSkillsForTasks?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits };
+  orchestrator: AgentRef & { /** Tokens of context past which the orchestrator is compacted. 0 turns it off. */ compactAtTokens: number; instructions?: string; mcpServers?: McpServer[]; useAgentsOwnMcpServers?: boolean; /** The orchestrator also picks skills for a task itself. Unset is false. */ pickSkillsForTasks?: boolean; foundIssues?: FoundIssues; reviewNits?: ReviewNits; /** What the sandbox opens for the tools it starts, from the personal config only (ADR 0081). Unset: nothing more. */ sandboxAllows?: SandboxAllows };
   /** Which agent runs the orchestrator's helpers (ADR 0045). */
   helper: AgentRef;
   /** max: how many tasks run at once. startOverlappingTasks: whether a worker that would sit idle takes a task that shares owned paths with a running one. maxAcrossRepos: how many tasks run at once across every open Orbit, from the personal config only. Unset means no shared limit. maxAcrossReposWhenQuiet: how many tasks across every open Orbit a quiet machine may go up to, past both limits, from the personal config only (ADR 0062). Unset, none start past them. */
@@ -104,10 +104,10 @@ export type Settings = {
   keepAwake: boolean;
   /** Whether new work is held while the machine is short of memory or CPU, from the personal config only (ADR 0061). */
   holdNewWorkWhenMachineBusy: boolean;
-  /** The repos whose agents, apart from workers, run outside the sandbox (ADR 0070), as the user wrote them. From the personal config only. */
+  /** The repos whose agents, the orchestrator included and workers not, run outside the sandbox (ADR 0070), as the user wrote them. From the personal config only. */
   reposWithoutSandbox: string[];
-  /** The sites that spec, report and helper agents may reach inside the sandbox, besides their agent's own (ADR 0074). Unset is any site. From the personal config only. */
-  allowedSitesForSpecReportAndHelperAgents?: string[];
+  /** The sites that every role but a worker and a reviewer may reach inside the sandbox, besides its agent's own (ADR 0074). Unset is any site. From the personal config only. */
+  allowedSitesForAllButWorkersAndReviewers?: string[];
   /** The repos whose workers and checks run outside the sandbox (ADR 0075). From the personal config only. */
   reposWithoutWorkerSandbox: string[];
   /** The skills each role gets, from the top-level skills: list (ADR 0033). Unset: stage agents get none and the orchestrator keeps all. */
@@ -710,6 +710,8 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
       instructions: instructionsText(orchestrator.instructions), mcpServers: servers.length ? servers : undefined,
       compactAtTokens: get("orchestrator.compactAtTokens"), foundIssues: get("orchestrator.foundIssues"), reviewNits: get("orchestrator.reviewNits"),
       useAgentsOwnMcpServers: get("orchestrator.useAgentsOwnMcpServers") || undefined, pickSkillsForTasks: get("orchestrator.pickSkillsForTasks") || undefined,
+      // Always said here, or a repo's own value would come through with the rest of its block.
+      sandboxAllows: get(SANDBOX_ALLOWS),
     },
     helper: refOf(merged([team.helper, mine.helper], { agent: defaultAgentOf(team, mine) }), defaultAgentOf(team, mine)),
     workers: {
@@ -725,7 +727,7 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
     keepAwake: get("keepAwake"),
     holdNewWorkWhenMachineBusy: get("holdNewWorkWhenMachineBusy"),
     reposWithoutSandbox: get("reposWithoutSandbox"),
-    allowedSitesForSpecReportAndHelperAgents: get(ALLOWED_SITES),
+    allowedSitesForAllButWorkersAndReviewers: get(ALLOWED_SITES),
     reposWithoutWorkerSandbox: get("reposWithoutWorkerSandbox"),
     ...(skills.length ? { skills } : {}),
     ...(modelRules.length ? { modelSkills: modelRules } : {}),
