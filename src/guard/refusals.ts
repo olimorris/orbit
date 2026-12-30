@@ -23,7 +23,7 @@ const DEBUG = "[SandboxDebug] ";
 const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):(\d+)$/;
 /** A connection srt can't look inside, such as a database's. It's refused where GitHub is in reach, whatever the site (ADR 0076). */
 const OPAQUE = /^\[SandboxDebug\] SOCKS CONNECT to "([^"\s]+)":(\d+) refused/;
-const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: .*? deny\(\d+\) (\S+) (.*)/;
+const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: (.*?) deny\(\d+\) (\S+) (.*)/;
 
 export type Refusals = {
   /** Reads one line of stderr. True when it's srt's own, not the agent's. */
@@ -34,10 +34,16 @@ export type Refusals = {
   settled(agent: string): Promise<string>;
   /** For the orchestrator: what was refused since this was last asked. */
   news(): Refused[];
+  /**
+   * For the orchestrator's log: each refused write inside a repo's `.git/objects` since this was last asked. news() has
+   * one line for them all, or none. by: the program and what it tried, such as "git(123) file-write-times".
+   */
+  objectWrites(): ObjectWrites[];
   /** Stops reading macOS's log, once the last reports are in. */
   stop(): void;
 };
 
+export type ObjectWrites = { by: string; /** 50 at most, which is all that a line of the log keeps of a list. */ paths: string[] };
 /** One thing the orchestrator's tools were refused, as the chat says it. setting: what opens it, by its full name. None: nothing does. */
 export type Refused = { what: string; setting?: string; /** Said beside the setting. */ only?: string };
 /** Which setting opens each kind, for the orchestrator. No sites: a list of them wouldn't open what was refused. */
@@ -110,6 +116,13 @@ const NOT_MISSED = /\/mise\/tracked-configs\/|\/go\/telemetry\/|\/(?:\.pytest_ca
 
 /** What `git status`, npm and Python try on every run and don't miss, on top of those. */
 const NOT_MISSED_IN_CHAT = /\/\.git\/(?:.*\/)?(?:index\.lock|fsmonitor--daemon)|\/\.npm\/_logs(?:\/|$)|\/__pycache__(?:\/|$)|\/Library\/Caches\/com\.apple\.python\//;
+/** A repo's folder of objects, and what's in it. Git gives each object a file, so one command can be refused hundreds. */
+const GIT_OBJECTS = /^(.*?\/\.git\/objects)(?:\/|$)/;
+/**
+ * Git setting the time on an object it already has. It carries on without, and keeps a copy of its own. Claude Code's git
+ * does it in the background when many files have changed (docs/findings.md, T410).
+ */
+const TOUCHES = "file-write-times";
 /** Looking up a site's address by itself, and the system's log. srt's proxy looks addresses up. */
 const SYSTEM_SOCKETS = /^\/private\/var\/run\/(?:mDNSResponder|syslog)$/;
 /** What `orbit serve` listens on, in any repo, and the supervisor. Either takes answers as if from the user, so no setting opens one. */
@@ -133,6 +146,7 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
   /** What the orchestrator was refused, each once, and those not handed out yet. */
   const seen = new Set<string>();
   let fresh: Refused[] = [];
+  let objectWrites: ObjectWrites[] = [];
   const tell = (what: string, setting?: string, only?: string) => {
     if (seen.has(what) || seen.size >= KEEP * 10) return;
     seen.add(what);
@@ -143,10 +157,19 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
   const site = (host: string, at: string, setting?: string) => tell(`the site \`${host}${at === "443" || at === "80" ? "" : `:${at}`}\``, setting);
   const isShut = (path: string) => shut.some((s) => inside(path, s));
   /** The same as `denied` below, for the orchestrator. */
-  const deniedInChat = (operation: string, what: string) => {
+  const deniedInChat = (program: string, operation: string, what: string) => {
     if (NOT_MISSED.test(what) || NOT_MISSED_IN_CHAT.test(what)) return;
     if (operation.startsWith("file-write")) {
       if (!what.startsWith("/") || what.startsWith("/dev/") || without?.paths.some((p) => what.startsWith(p))) return;
+      const [, objects] = GIT_OBJECTS.exec(what) ?? [];
+      if (objects) {
+        const by = `${program} ${operation}`, last = objectWrites.at(-1);
+        if (last?.by === by && last.paths.length < KEEP) last.paths.push(what);
+        else objectWrites.push({ by, paths: [what] });
+        if (operation !== TOUCHES) tell(`a write to \`${home(objects)}\``, isShut(what) ? undefined : opens!.folders);
+        // One that's said already, or never, still goes in the log.
+        return onNew?.();
+      }
       // The folder is what the user would open, so files in one are said once. Every program shares these, so there it's the file.
       const never = isShut(what), folder = SHARED.includes(dirname(what)) ? what : folderOf(what);
       tell(`a write to \`${home(never ? what : folder)}\``, never ? undefined : opens!.folders);
@@ -168,8 +191,8 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
   let command = 0;
 
   const denied = (message: string) => {
-    const [, operation = "", what = ""] = DENIED.exec(message.split("\n")[0]!) ?? [];
-    if (opens) return deniedInChat(operation, what);
+    const [, program = "", operation = "", what = ""] = DENIED.exec(message.split("\n")[0]!) ?? [];
+    if (opens) return deniedInChat(program, operation, what);
     if (operation.startsWith("file-write")) { if (what.startsWith("/") && !what.startsWith("/dev/") && !shut.some((s) => inside(what, s)) && !(build && NOT_MISSED.test(what)) && !without?.paths.some((p) => what.startsWith(p))) add(paths, what); }
     // What it was refused is named only by a path. A site is named by srt.
     else if (build && operation === "network-outbound") {
@@ -246,6 +269,7 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
     },
     note,
     news() { const all = fresh; fresh = []; return all; },
+    objectWrites() { const all = objectWrites; objectWrites = []; return all; },
     async settled(agent) { await Bun.sleep(LATE_MS); return note(agent); },
     stop() { stopped = true; setTimeout(() => proc?.kill(), 2 * LATE_MS).unref(); },
   };

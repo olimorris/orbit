@@ -33,9 +33,10 @@ function script(path: string, text: string) {
 /**
  * Puts Orbit on a machine of this kind for one test: its own folder, with the fake srt or none, and a node of this version
  * on PATH, or none. Every other test is on Linux, with none of it (test/no-npm.ts). layout: where Orbit is, a clone or an
- * npm install. reported: what macOS's log says the sandbox refused, whichever session asks.
+ * npm install. reported: what macOS's log says the sandbox refused, whichever session asks. every: how many it says at a
+ * time, 60 ms apart. All at once without.
  */
-export function onMachine(platform: "darwin" | "linux", srt?: "installed", { node = "26.13.1", layout = "clone", reported = [] }: { node?: string | null; layout?: "clone" | "npm"; reported?: string[] } = {}) {
+export function onMachine(platform: "darwin" | "linux", srt?: "installed", { node = "26.13.1", layout = "clone", reported = [], every = 0 }: { node?: string | null; layout?: "clone" | "npm"; reported?: string[]; every?: number } = {}) {
   const before = { ...machine };
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-srt-")));
   onTestFinished(() => { delete machine.path; delete machine.root; delete machine.log; Object.assign(machine, before); rmSync(dir, { recursive: true, force: true }); });
@@ -50,7 +51,9 @@ export function onMachine(platform: "darwin" | "linux", srt?: "installed", { nod
   if (srt) fakeSrt(modules);
   writeFileSync(join(dir, "reported"), ["Filtering the log data", ...reported.map((eventMessage) => JSON.stringify({ eventMessage }))].map((l) => l + "\n").join(""));
   const log = join(dir, "log");
-  script(log, `cat '${join(dir, "reported")}'\nexec sleep 60`);
+  const said = join(dir, "reported"), lines = reported.length + 1;
+  const parts = every ? Array.from({ length: Math.ceil(lines / every) }, (_, n) => `sed -n '${n * every + 1},${(n + 1) * every}p' '${said}'\nsleep 0.06`) : [`cat '${said}'`];
+  script(log, `${parts.join("\n")}\nexec sleep 60`);
   Object.assign(machine, { platform, path: bin, root, log });
   return { dir, bin, root, modules };
 }

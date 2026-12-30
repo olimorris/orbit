@@ -132,9 +132,9 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 
 > The sandbox refused the orchestrator a write to `~/Notes` (`orchestrator.sandboxAllows.writableFolders`). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart.
 
-**Why.** The orchestrator runs in the [sandbox](agents.md#sandbox), and so do the tools and MCP servers it starts. One of them tried something that isn't open. The chat says each one once.
+**Why.** The orchestrator runs in the [sandbox](agents.md#sandbox), and so do the tools and MCP servers it starts. One of them tried something that isn't open. The chat says each one once. Writes inside a repo's `.git/objects` count as one, however many files they were for.
 
-**What to do.** If the tool worked anyway, nothing. A program can try something it doesn't need.
+**What to do.** If the tool worked anyway, nothing. A program can try something it doesn't need. Git often tries to write to `.git/objects`, and the chat leaves out the tries known to be harmless. `.orbit/state/log.jsonl` has every path.
 
 If you need the tool, the orchestrator can offer the change. It says what was blocked and shows you the diff, and Orbit writes it only if you pick yes. Then run `/restart`. If it hasn't offered, ask it to.
 
