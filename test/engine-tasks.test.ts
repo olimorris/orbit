@@ -2,19 +2,18 @@
 import { expect, test } from "bun:test";
 import { halt, lift } from "../src/halt/state.ts";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type StartAgent } from "../src/tasks/engine.ts";
 import { type Task } from "../src/tasks/store.ts";
 import * as git from "../src/tasks/git.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { setUpEngine, until, offline, counted, tempRepo, fakeAgents, harness, ownFile, done } from "./fixtures/engine.ts";
+import { tempDir } from "./temp.ts";
 
 const originCheck = setUpEngine();
 
 test("a repo with no commits refuses the task, so the orchestrator can tell you", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q`.cwd(dir);
   const h = harness(dir, fakeAgents({ write: [] }));
   await expect(h.engine.createTask({ title: "x", brief: "x", owned: ["src"] })).rejects.toThrow("no commits");

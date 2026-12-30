@@ -1,8 +1,6 @@
 // A small task's brief is its spec, when it passes the checks (ADR 0030).
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { initLog, stopLog } from "../src/log.ts";
@@ -13,6 +11,7 @@ import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const until = async (f: () => boolean, ms = 15_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(20); expect(f()).toBe(true); };
@@ -22,9 +21,9 @@ afterAll(() => { stopLog(); for (const s of servers) s.stop(); });
 const logs = new Map<string, string>();
 
 async function setup(w: Partial<Workflow["spec"]> = {}) {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   await initRepo(repo);
-  logs.set(repo, join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl"));
+  logs.set(repo, join(tempDir("orbit-log-"), "log.jsonl"));
   initLog(repo, {}, logs.get(repo));
   const store = new TaskStore(repo);
   const thread: string[] = [], cards: Card[] = [], reports: string[] = [];
@@ -106,8 +105,8 @@ for (const [name, w, small] of [["smallTasks: false ignores small", { smallTasks
 }
 
 test("useBriefForSmallTasks: read from stages.spec, and a non-boolean is a config error naming the stage", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const repo = tempDir();
+  const home = tempDir("orbit-home-");
   await $`mkdir -p ${repo}/.orbit`;
   await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    useBriefForSmallTasks: false\n");
   expect((await loadWorkflow(repo, home)).spec.smallTasks).toBe(false);
@@ -117,8 +116,8 @@ test("useBriefForSmallTasks: read from stages.spec, and a non-boolean is a confi
 });
 
 test("a written lifecycle's spec stage takes useBriefForSmallTasks, and rejects a non-boolean", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const repo = tempDir();
+  const home = tempDir("orbit-home-");
   await $`mkdir -p ${repo}/.orbit`;
   const yaml = (v: string) => `lifecycle:\n  - kind: spec\n    useBriefForSmallTasks: ${v}\n  - kind: build\n  - kind: review\n  - kind: merge\n`;
   await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml("false"));
@@ -130,15 +129,15 @@ test("a written lifecycle's spec stage takes useBriefForSmallTasks, and rejects 
 
 /** A small task switched to another lifecycle while its brief's checks are held. The new spec agent's card is up. Writing `gate` lets the checks end. */
 async function switched() {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   await initRepo(repo);
-  const gate = join(await mkdtemp(join(tmpdir(), "orbit-gate-")), "go");
+  const gate = join(tempDir("orbit-gate-"), "go");
   const stage = (over: object) => ({ ...defaultWorkflow.lifecycle[0]!, ...over }) as Workflow["lifecycle"][number];
   const rest = defaultWorkflow.lifecycle.slice(1);
   const feature = [stage({ checks: [`while [ ! -f ${gate} ]; do sleep 0.05; done`], advance: "approve" }), ...rest];
   const bugfix = [stage({ smallTasks: false, advance: "approve" }), ...rest];
   const workflow: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles: { feature: { when: "New.", stages: feature }, bugfix: { when: "Fix.", stages: bugfix } } };
-  logs.set(repo, join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl"));
+  logs.set(repo, join(tempDir("orbit-log-"), "log.jsonl"));
   initLog(repo, {}, logs.get(repo));
   const store = new TaskStore(repo);
   const thread: string[] = [], cards: Card[] = [], prompts: string[] = [];

@@ -2,8 +2,8 @@
 // nothing for real, so the policy is checked as data. docs/findings.md has the live runs.
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { agentKinds, effortOption, isAgent, spec, useAddedAgents, withDefinition, type AddedAgent } from "../src/acp/agents.ts";
 import { limitOf } from "../src/acp/limits.ts";
@@ -22,10 +22,11 @@ import { guardRefusal } from "../src/tasks/engine.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo, offline } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 afterEach(() => { killAgents(); useAddedAgents([]); });
 
-const temp = (name = "orbit-added-") => { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); onTestFinished(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (name = "orbit-added-") => { const dir = realpathSync(tempDir(name)); onTestFinished(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const write = (path: string, body: unknown) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, typeof body === "string" ? body : JSON.stringify(body)); };
 const MINE = "~/.config/orbit/config.json";
 const reviewer = (agent: string) => `stages:\n  review:\n    reviewers:\n      - agent: ${agent}\n`;

@@ -1,8 +1,6 @@
 // What Orbit saves about each move is data, and the thread's view reads that. The sentences come from real moves, never typed here.
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StageSessionOptions, StartAgent } from "../src/tasks/engine.ts";
@@ -13,6 +11,7 @@ import { agent } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -31,7 +30,7 @@ const lifecycle = (when: string) => ({
 
 /** Runs two tasks through every sort of move, and returns what Orbit saved of them. */
 async function saved() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-ev-"));
+  const dir = tempDir("orbit-ev-");
   await initRepo(dir);
   const level = (autonomy: string) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
   await level("balanced");

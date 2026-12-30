@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scaffold, scaffoldNew } from "../scripts/scaffold.ts";
+import { tempDir } from "./temp.ts";
 
 const sh = (cwd: string, cmd: string) => Bun.spawnSync(["sh", "-c", cmd], { cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 
 test("resets a used test repo and never touches the remote", async () => {
-  const base = mkdtempSync(join(tmpdir(), "orbit-scaffold-"));
+  const base = tempDir("orbit-scaffold-");
   const remote = join(base, "remote.git");
   const repo = join(base, "repo");
   sh(base, `git init -q --bare -b main remote.git && git clone -q remote.git repo`);
@@ -31,14 +31,14 @@ test("resets a used test repo and never touches the remote", async () => {
 });
 
 test("refuses a missing fixture and a folder that isn't a repo", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-scaffold-"));
+  const dir = tempDir("orbit-scaffold-");
   mkdirSync(dir, { recursive: true });
   await expect(scaffold(dir, "nope")).rejects.toThrow("No fixture");
   await expect(scaffold(dir, "full")).rejects.toThrow("isn't a git repo");
 });
 
 test("--new builds a repo and a bare origin beside it, and refuses an existing path", async () => {
-  const base = mkdtempSync(join(tmpdir(), "orbit-scaffold-"));
+  const base = tempDir("orbit-scaffold-");
   const repo = join(base, "t");
   const lines = await scaffoldNew(repo, "full");
   expect(lines.join("\n")).toContain("origin");

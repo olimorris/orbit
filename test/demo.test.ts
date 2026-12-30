@@ -1,7 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import { stopState } from "../src/tui/header.tsx";
 import { createModel } from "../src/tui/model.ts";
@@ -9,10 +6,11 @@ import { demoStates, loadDemo } from "../src/tui/demo.ts";
 import { ringStages } from "../src/tui/orbit.ts";
 import { defaultLifecycleName, repoLifecycle, setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
+import { tempDir } from "./temp.ts";
 
 const orchestrator = async () => ({ async prompt() {}, async cancel() {}, close() {} });
 const expectedIds = () => { const m = createModel({ quiet: false }); loadDemo(m); return m.state.tasks.map((t) => t.id); };
-const temp = () => mkdtemp(join(tmpdir(), "orbit-demo-"));
+const temp = () => tempDir("orbit-demo-");
 
 test("--demo loads the sample tasks, and --demo heavy the worst case", async () => {
   const sample = await startRuntime({ cwd: await temp(), demo: true, home: await temp(), agents: { orchestrator } });

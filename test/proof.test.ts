@@ -1,15 +1,15 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { checkConfig, loadWorkflow, proofOf, proofProblems } from "../src/config/workflow.ts";
 import * as git from "../src/tasks/git.ts";
 import { classifyRun, judgeFile, parseProof, proofLine, prove, type ProofResult } from "../src/tasks/proof.ts";
+import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const temp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-proof-")); dirs.push(d); return d; };
+const temp = async () => { const d = tempDir("orbit-proof-"); dirs.push(d); return d; };
 
 const config = { command: "bun test {file}", testFiles: ["test/**/*.test.ts"], exemptCommitTypes: [] as string[] };
 

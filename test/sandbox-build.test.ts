@@ -1,6 +1,6 @@
 // The sandbox around a worker and the checks on its code (ADR 0075), with a fake srt: nothing here needs macOS or a real one.
 import { afterAll, afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS } from "../src/acp/agents.ts";
@@ -13,15 +13,16 @@ import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { runCheck, stopChecks, type CheckBuild } from "../src/tasks/git.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
 afterEach(killAgents);
 
 // Orbit makes the folder a Claude session is saved in, and that mustn't be in the real one.
-const claudeHome = realpathSync(mkdtempSync(join(tmpdir(), "orbit-claude-"))), realHome = process.env.CLAUDE_CONFIG_DIR;
+const claudeHome = realpathSync(tempDir("orbit-claude-")), realHome = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = claudeHome;
 afterAll(() => { if (realHome === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = realHome; rmSync(claudeHome, { recursive: true, force: true }); });
 
-const temp = (name: string) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); onTestFinished(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = (name: string) => { const dir = realpathSync(tempDir(name)); onTestFinished(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 /** Sets variables for one test. Undefined takes one out. */
 function setEnv(vars: Record<string, string | undefined>) {
   const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));

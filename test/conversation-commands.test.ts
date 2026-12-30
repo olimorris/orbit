@@ -2,14 +2,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OfferedOption } from "../src/acp/session.ts";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { agent, supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -17,7 +16,7 @@ const running: Runtime[] = [];
 afterEach(() => { for (const r of running.splice(0)) r.stop(); });
 
 async function repo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-cc-"));
+  const dir = tempDir("orbit-cc-");
   await $`git init -q -b main`.cwd(dir);
   return dir;
 }

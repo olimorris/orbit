@@ -4,8 +4,6 @@ import { CheckRuns, RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
 import { expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { RepeatWatch } from "../src/tasks/repeats.ts";
@@ -15,6 +13,7 @@ import { initLog, stopLog } from "../src/log.ts";
 import { callTool, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { setUpEngine, offline, serve, tempRepo, fakeAgents, harness, blockedCards, runsFile, logged } from "./fixtures/engine.ts";
+import { tempDir } from "./temp.ts";
 
 setUpEngine();
 
@@ -59,7 +58,7 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
     async (s) => (s.instructions?.includes("You are a spec agent") ? fakeAgents({ write: [] })(s) : agents(s)),
     { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 1, runChecksWait: o.wait, ...(o.cap ? { toolCallWait: (a) => (a === "codex" ? o.cap! : 1e9) } : {}) }, offline);
   serve(engine, store);
-  const log = join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl");
+  const log = join(tempDir("orbit-log-"), "log.jsonl");
   initLog(repo, {}, log);
   onTestFinished(() => stopLog());
   let note: string | undefined;

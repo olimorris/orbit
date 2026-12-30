@@ -1,14 +1,14 @@
 // The places shared by every open Orbit (ADR 0060): one Orbit against another, and separate processes for races and kills.
 import { expect, onTestFinished, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCheck, setCheckSlots } from "../src/tasks/git.ts";
 import { Places, placesDir } from "../src/tasks/places.ts";
 import type { Options } from "./fixtures/places.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
-const temp = () => mkdtempSync(join(tmpdir(), "orbit-places-"));
+const temp = () => tempDir("orbit-places-");
 const open = (home: string, repo: string, max: number, owner?: number) => Places.open({ home, repo, max, owner });
 
 function spawn(command: string, o: Options) {

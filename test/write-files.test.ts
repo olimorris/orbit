@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkConfig, editableFolders, loadSettings } from "../src/config/workflow.ts";
 import { YES } from "../src/config/change.ts";
@@ -12,6 +11,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { mdBlocks } from "../src/tui/tools.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
 // write_files: the orchestrator proposes files outside the repo, and only the user's yes writes them (ADR 0041).
 skipOriginCheck();
@@ -27,7 +27,7 @@ const put = (path: string, text = "") => { mkdirSync(dirname(path), { recursive:
 
 /** A temp repo, home and listed folder (~/demos), side by side. folders is what orchestrator.editableFolders holds. */
 function setup(folders: unknown = ["~/demos"]) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orbit-wf-")));
+  const root = realpathSync(tempDir("orbit-wf-"));
   dirs.push(root);
   const repo = join(root, "repo"), home = join(root, "home"), demos = join(home, "demos"), out = join(root, "out");
   for (const d of [join(repo, ".orbit/state"), demos, out]) mkdirSync(d, { recursive: true });
@@ -40,7 +40,7 @@ function setup(folders: unknown = ["~/demos"]) {
   return { root, repo, home, demos, out, list, propose, ask, answer };
 }
 const read = (path: string) => readFileSync(path, "utf8");
-const ignoresCase = (() => { const d = mkdtempSync(join(tmpdir(), "orbit-case-")); dirs.push(d); return existsSync(d.toUpperCase()) || existsSync(join(dirname(d), d.split("/").at(-1)!.toUpperCase())); })();
+const ignoresCase = (() => { const d = tempDir("orbit-case-"); dirs.push(d); return existsSync(d.toUpperCase()) || existsSync(join(dirname(d), d.split("/").at(-1)!.toUpperCase())); })();
 
 test("the question lists every file with its real path and diff, and nothing is written until yes", () => {
   const { demos, repo, ask, answer } = setup();

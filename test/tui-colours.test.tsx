@@ -1,7 +1,5 @@
 // Colours that follow the terminal's palette.
-import { mkdtemp } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RGBA } from "@opentui/core";
 import { afterEach, expect, test } from "bun:test";
@@ -9,6 +7,7 @@ import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { closeRenders, testRender, setup, settle } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 
@@ -86,7 +85,7 @@ test("the input's cursor is the colour of the text, in light and dark", async ()
 
 test("a reload with no palette reply keeps the colours the terminal gave before", async () => {
   const { colour, setColour, stageColour, setStageColour, rainbow, setRainbow, fileColours } = await import("../src/tui/theme.ts");
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   const builtIn = () => {
     setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
     setStageColour("plan", "#8b5cf6");
@@ -137,7 +136,7 @@ async function start(o: { saved?: typeof night; reply: () => unknown }) {
   const { fileColours, setColour, setStageColour } = await import("../src/tui/theme.ts");
   setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
   setStageColour("plan", "#8b5cf6");
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   const file = join(dir, ".orbit/state/palette.json");
   if (o.saved) fileColours(dir, true).save({ palette: o.saved.palette, foreground: o.saved.defaultForeground, background: o.saved.defaultBackground });
   initLog(dir, {});

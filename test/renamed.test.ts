@@ -1,6 +1,6 @@
 // The settings with new names (ADR 0063): the old name is never read, and Orbit always says the new one.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { proposeChange, takesEffect } from "../src/config/change.ts";
@@ -12,10 +12,11 @@ import { startRuntime } from "../src/runtime.ts";
 import { Engine } from "../src/tasks/engine.ts";
 import { lifecycleOf, TaskStore } from "../src/tasks/store.ts";
 import { initRepo, offline } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const made: string[] = [];
 afterAll(async () => { for (const d of made) await rm(d, { recursive: true, force: true }); });
-const temp = async () => { const d = await mkdtemp("/tmp/rn-"); made.push(d); return d; };
+const temp = async () => { const d = tempDir("/tmp/rn-"); made.push(d); return d; };
 
 const WORKFLOW = ".orbit/workflow.yaml", TEAM = ".orbit/config.json", MINE = "~/.config/orbit/config.json";
 type File = typeof WORKFLOW | typeof TEAM | typeof MINE;

@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { testRender as render } from "@opentui/solid";
@@ -9,6 +8,7 @@ import { RESTART_EXIT } from "../src/reload.ts";
 import { RELOAD_QUIET_MS, RELOAD_WAITING, reloadGate, saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
 import { createModel } from "../src/tui/model.ts";
 import { ConfigReload, Reload } from "../src/tasks/reload.ts";
+import { tempDir } from "./temp.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
@@ -58,7 +58,7 @@ function fakeClock() {
   };
   return api;
 }
-const dir = () => mkdtempSync(join(tmpdir(), "draft-"));
+const dir = () => tempDir("draft-");
 
 test("an automatic reload waits for unsent text, says so once, and goes a quiet spell after the send", async () => {
   const t = await mount(dir());
@@ -268,7 +268,7 @@ test("a restored draft keeps its session numbers, and an old draft file still lo
 });
 
 test("a committed /restart saves the draft typed while it waited, then exits with RESTART_EXIT", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "orbit-restart-"));
+  const repo = tempDir("orbit-restart-");
   const done = Promise.withResolvers<boolean>();
   let typed: Draft | undefined;
   const calls: string[] = [];
@@ -291,7 +291,7 @@ test("a committed /restart saves the draft typed while it waited, then exits wit
 });
 
 test("a cancelled /restart wait neither saves the draft nor exits", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "orbit-restart-"));
+  const repo = tempDir("orbit-restart-");
   const exits: number[] = [];
   const restart = restarter({
     demo: false, notice: () => {}, isReloading: () => false,

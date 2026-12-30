@@ -1,9 +1,6 @@
 // What the usage limit tests share: agents that hit a limit when told to, and an engine on them.
 import { afterAll, afterEach, expect } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { UsageLimitError } from "../../src/acp/limits.ts";
 import type { AgentKind, Image } from "../../src/acp/session.ts";
 import type { AgentRef, Workflow } from "../../src/config/workflow.ts";
@@ -16,6 +13,7 @@ import { skipOriginCheck } from "./origin.ts";
 import { withStages } from "./lifecycle.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./stage.ts";
 import { initRepo } from "../repo.ts";
+import { tempDir } from "../temp.ts";
 
 export const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(10); expect(f()).toBeTruthy(); };
 const offline = async (): Promise<never> => { throw new Error("offline"); };
@@ -75,7 +73,7 @@ export function agents(w: World): StartAgent {
 }
 
 export async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   return dir;
 }

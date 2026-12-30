@@ -1,17 +1,17 @@
 // Checks that wait while the machine is short of memory or CPU (ADR 0061).
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { initLog, stopLog } from "../src/log.ts";
 import type { Short } from "../src/machine.ts";
 import { runCheck, setCheckSlots, stopChecks } from "../src/tasks/git.ts";
 import { fakeMachine } from "./fixtures/machine.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
 afterEach(() => setCheckSlots(1));
 
-const temp = () => mkdtempSync(join(tmpdir(), "orbit-mc-"));
+const temp = () => tempDir("orbit-mc-");
 /** Records what a check is told it waits for, once for each change. */
 function told() {
   const said: (Short | undefined)[] = [];

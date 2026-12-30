@@ -1,8 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
@@ -16,6 +15,7 @@ import { initRepo, offline } from "./repo.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -25,10 +25,10 @@ const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function tempRepo(remote = false) {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   if (remote) {
-    const bare = await mkdtemp(join(tmpdir(), "orbit-remote-"));
+    const bare = tempDir("orbit-remote-");
     await $`git init -q --bare`.cwd(bare);
     await githubOrigin(dir, bare);
   }
@@ -215,7 +215,7 @@ test("a spec agent that writes in your checkout fails the step, naming the file,
 test("the loader reads agent and effort for every role, config.json's orchestrator too", async () => {
   const repo = await tempRepo();
   // An empty home, so your own ~/.config/orbit stays out of it.
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    effort: high\n  build:\n    research:\n      agent: codex\n    design:\n      agent: codex\n      effort: low\n    implement:\n      agent: codex\n      model: gpt-x\n      effort: medium\n  review:\n    reviewers:\n      - agent: codex\n        effort: max\n");
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "gpt-x", effort: "high" } }));
   const w = await loadWorkflow(repo, home);
@@ -229,14 +229,14 @@ test("the loader reads agent and effort for every role, config.json's orchestrat
 
 test("config.json's orchestrator instructions read like a stage's", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { instructions: { rules: { always: ["Keep briefs to three lines"] }, prompt: "Plan in small tasks." } } }));
   expect((await loadSettings(repo, home)).orchestrator.instructions).toBe("Always: Keep briefs to three lines\nPlan in small tasks.");
 });
 
 test("an orchestrator switched to another agent with no model drops Claude's default model", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex" } }));
   expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ agent: "codex", model: undefined });
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ orchestrator: { model: "sonnet" } }));
@@ -267,7 +267,7 @@ async function orchestratorOf(config: object) {
   let seen: SessionOptions | undefined;
   const spy: StartAgent = async (o) => { seen = o; return { async prompt() {}, async cancel() {}, close() {} }; };
   // A temp home, so your own config can't move the roadmap.
-  const rt = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator: spy }, home: await mkdtemp(join(tmpdir(), "orbit-home-")) });
+  const rt = await startRuntime({ cwd: dir, demo: false, agents: { orchestrator: spy }, home: tempDir("orbit-home-") });
   running.push({ stop: async () => rt.stop() });
   await until(() => seen !== undefined);
   const call = (markdown: string) => callTool(seen!, "update_roadmap", { markdown });
@@ -365,7 +365,7 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
 test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and leaves Gemini alone", async () => {
   const { agentCommand, bundledBin } = await import("../src/acp/agents.ts");
   const { chmod } = await import("node:fs/promises");
-  const dir = await mkdtemp(join(tmpdir(), "orbit-cmd-"));
+  const dir = tempDir("orbit-cmd-");
   try {
     await Bun.write(join(dir, "bin/claude-agent-acp"), "#!/bin/sh\n");
     await Bun.write(join(dir, "bin/gemini"), "#!/bin/sh\n");
@@ -389,7 +389,7 @@ test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and
 test("the bundled adapters are in a clone's own node_modules, and beside the package in an npm install", async () => {
   const { bundledBin, modulesDir, pathBin } = await import("../src/acp/agents.ts");
   const { chmod, realpath } = await import("node:fs/promises");
-  const tmp = await realpath(await mkdtemp(join(tmpdir(), "orbit-layout-")));
+  const tmp = await realpath(tempDir("orbit-layout-"));
   const adapters = [["claude", "@agentclientprotocol/claude-agent-acp", "claude-agent-acp"], ["codex", "@agentclientprotocol/codex-acp", "codex-acp"]] as const;
   try {
     const clone = join(tmp, "clone");

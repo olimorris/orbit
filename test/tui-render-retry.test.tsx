@@ -1,6 +1,4 @@
 // A frame that fails is drawn again.
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliRenderEvents } from "@opentui/core";
 import type { JSX } from "solid-js";
@@ -9,13 +7,14 @@ import { handleRenderErrors } from "../src/tui/run.tsx";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { createSignal } from "solid-js";
 import { closeRenders, darkTerminal, testRender } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
 
 /** A renderer with run.tsx's render error handler, logging to a file of its own. lines reads the render errors logged so far. */
 async function withRenderErrors(view: () => JSX.Element) {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-render-"));
+  const dir = tempDir("orbit-render-");
   initLog(dir, {});
   onTestFinished(stopLog);
   const t = await testRender(view, { width: 40, height: 6 });

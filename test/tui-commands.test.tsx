@@ -1,8 +1,6 @@
 // The / lists in the chat and in a thread, the /resume picker, and the prompts you sent before.
-import { mkdtemp } from "node:fs/promises";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RGBA } from "@opentui/core";
 import { expect, test } from "bun:test";
@@ -13,6 +11,7 @@ import { createModel, recordDecision } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { colour } from "../src/tui/theme.ts";
 import { closeRenders, darkTerminal, open, testRender, type Setup, toTasks, settle, landOnSpec } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
@@ -472,7 +471,7 @@ async function setupPrompts(prompts: Prompts) {
 }
 
 test("prompts are kept one JSON string per line under .orbit/state, and read back", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const repo = tempDir("prompts-");
   const path = join(repo, ".orbit/state/prompts.jsonl");
   const c = await promptChat({ prompts: filePrompts(repo) });
   await c.send("hello");
@@ -491,7 +490,7 @@ test("prompts are kept one JSON string per line under .orbit/state, and read bac
 });
 
 test("a prompt with a long paste follows the older lines, and a line of any other shape is skipped", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const repo = tempDir("prompts-");
   const path = join(repo, ".orbit/state/prompts.jsonl");
   const old = '"one"\n"[Pasted Text #1]"\n';
   await Bun.write(path, old);

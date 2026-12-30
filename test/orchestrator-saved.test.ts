@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import type { Saved } from "../src/orchestrator/files.ts";
 import { SavedConversation, type Ending } from "../src/orchestrator/saved.ts";
 import type { AgentRef } from "../src/config/workflow.ts";
 import { createModel } from "../src/tui/model.ts";
+import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
 const open: SavedConversation[] = [];
@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 function repo() {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-conv-"));
+  const dir = tempDir("orbit-conv-");
   dirs.push(dir);
   return dir;
 }

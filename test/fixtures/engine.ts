@@ -1,8 +1,6 @@
 // What the engine's tests share: repos, fake agents, and an engine with everything it says recorded.
 import { afterAll, expect } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../../src/tasks/engine.ts";
 import { TaskStore, type Task, type TaskStatus } from "../../src/tasks/store.ts";
@@ -15,6 +13,7 @@ import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./stage
 import { skipOriginCheck } from "./origin.ts";
 import { withStages } from "./lifecycle.ts";
 import { initRepo, initWithOrigin } from "../repo.ts";
+import { tempDir } from "../temp.ts";
 
 /**
  * Polls f every 25ms until it holds, for up to 100 seconds, then asserts it. A whole build and review can pass 25 seconds
@@ -45,15 +44,15 @@ const servers: { stop(): void }[] = [];
 export const serve = (engine: Engine, store: TaskStore) => { const s = serveMcp(engine, store); servers.push(s); return s; };
 
 export async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   return dir;
 }
 
 /** tempRepo with a bare origin that passes for GitHub and has main, so Orbit can find the repo's default branch. */
 export async function repoWithOrigin() {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
-  await initWithOrigin(repo, await mkdtemp(join(tmpdir(), "orbit-remote-")));
+  const repo = tempDir();
+  await initWithOrigin(repo, tempDir("orbit-remote-"));
   return repo;
 }
 
@@ -201,7 +200,7 @@ export async function atReview(repo: string, extra: Partial<Task> = {}) {
 }
 
 /** A file outside every worktree, where a check records each run's folder. */
-export const runsFile = async () => join(await mkdtemp(join(tmpdir(), "orbit-runs-")), "runs");
+export const runsFile = async () => join(tempDir("orbit-runs-"), "runs");
 
 export async function logged(dir: string, event: string) {
   await Bun.sleep(50);

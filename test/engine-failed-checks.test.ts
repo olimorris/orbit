@@ -2,8 +2,6 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -11,6 +9,7 @@ import { defaultWorkflow } from "../src/config/workflow.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { setUpEngine, until, offline, serve, tempRepo, fakeAgents, harness, stepHarness, runsFile, repoWithOrigin } from "./fixtures/engine.ts";
+import { tempDir } from "./temp.ts";
 
 setUpEngine();
 
@@ -287,7 +286,7 @@ test("a main-fix task whose check fails after its reruns gets a fix round withou
 /** A task stopped on a check that, with the worker's file there, passes only once `gate` exists, a file outside the repo. It passes on the base. */
 async function stoppedOnChecks() {
   const repo = await tempRepo();
-  const gate = join(await mkdtemp(join(tmpdir(), "orbit-gate-")), "open");
+  const gate = join(tempDir("orbit-gate-"), "open");
   const prompts: string[] = [];
   const agents = fakeAgents({ write: ["src/a.ts"] });
   const counting: StartAgent = async (o) => {
@@ -372,7 +371,7 @@ test("with no proof: block no proof runs and none is saved", async () => {
 
 test("with done.checkRetries 0 a failing build check is not rerun in the task's worktree", async () => {
   const repo = await tempRepo();
-  const log = join(await mkdtemp(join(tmpdir(), "orbit-runs-")), "runs");
+  const log = join(tempDir("orbit-runs-"), "runs");
   const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { done: { ...defaultWorkflow.done, checks: [`pwd >> ${log}; false`], checkRetries: 0 } });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard("T1"), "approve");

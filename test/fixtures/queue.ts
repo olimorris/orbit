@@ -1,8 +1,6 @@
 // What the queue tests share: repos with an origin, scripted agents, a fake forge and an engine on them.
 import { afterAll } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../../src/tasks/store.ts";
@@ -13,10 +11,11 @@ import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./stage.ts";
 import { githubOrigin, skipOriginCheck } from "./origin.ts";
 import { withStages } from "./lifecycle.ts";
 import { fromSeed, initBare } from "../repo.ts";
+import { tempDir } from "../temp.ts";
 
 export const servers: { stop(): void }[] = [];
 
-export const tmp = () => mkdtemp(join(tmpdir(), "orbit-queue-"));
+export const tmp = () => tempDir("orbit-queue-");
 
 /** A repo with one commit. With remote, it has a bare origin with main pushed, so rebases have a base to fetch. */
 export async function repoWith(remote = false) {
@@ -78,6 +77,8 @@ export function agentsFor(plan: Plan, seen: Seen[]): StartAgent {
   };
 }
 
+/** Set when the file ends. A merge that waits on checks would go on asking for them, and saving its task. */
+let over = false;
 /** A forge that opens PRs by branch and says each PR is open, unless the test marked it merged. Checks can be pending. */
 export function fakeForge(o: { pending?: boolean; view?: (pr: string) => Promise<Partial<PrView>> } = {}) {
   const opened: { branch: string; base?: string }[] = [];
@@ -86,6 +87,7 @@ export function fakeForge(o: { pending?: boolean; view?: (pr: string) => Promise
   const forge: Forge = {
     async open(_cwd, branch, _title, _body, base) { opened.push({ branch, base }); return `https://example.test/pr/${branch}`; },
     async view(_cwd, pr): Promise<PrView> {
+      if (over) return new Promise(() => {});
       return { state: merged.has(pr) ? "MERGED" : "OPEN", sha: "abc", base: "main", checks: o.pending ? [{ name: "ci", state: "pending" }] : [], ...(await o.view?.(pr)) };
     },
     async required() { return []; },
@@ -118,5 +120,5 @@ export const gate = () => { let open!: () => void; const p = new Promise<void>((
 /** Call it once at the top of a file. */
 export function setUpQueue() {
   skipOriginCheck();
-  afterAll(() => { for (const s of servers.splice(0)) s.stop(); });
+  afterAll(() => { over = true; for (const s of servers.splice(0)) s.stop(); });
 }

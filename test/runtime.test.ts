@@ -1,8 +1,7 @@
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { fingerprint, startRuntime, type Runtime } from "../src/runtime.ts";
@@ -19,6 +18,7 @@ import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { onMachine } from "./fixtures/srt.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -26,7 +26,7 @@ const running: Runtime[] = [];
 afterEach(() => { for (const r of running.splice(0)) r.stop(); });
 
 async function repo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-rt-"));
+  const dir = tempDir("orbit-rt-");
   await $`git init -q -b main`.cwd(dir);
   return dir;
 }
@@ -255,7 +255,7 @@ test("at hands-off, each decision is one short line in the chat, and the thread 
 
 test("a move is decided for you by the level in the home Orbit was given, as it is when the move is made", async () => {
   // The machine's own home says otherwise, so reading it would record nothing.
-  const own = await mkdtemp(join(tmpdir(), "orbit-own-home-"));
+  const own = tempDir("orbit-own-home-");
   await Bun.write(join(own, ".config/orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
   const was = process.env.HOME;
   process.env.HOME = own;
@@ -1146,7 +1146,7 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
   const { defaultSettings, defaultWorkflow, defaultSpecTemplate } = await import("../src/config/workflow.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-rt-"));
+  const cwd = tempDir("orbit-rt-");
   const on = await fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, defaultSettings);
   expect(on).toContain("`small`");
   expect(on).toContain(defaultSpecTemplate.trim());
@@ -1160,7 +1160,7 @@ test("the orchestrator picks relevant skills only with pickSkillsForTasks on, an
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
   const { defaultSettings, defaultWorkflow } = await import("../src/config/workflow.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-rt-"));
+  const cwd = tempDir("orbit-rt-");
   const fill = (pickSkillsForTasks?: boolean) => fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, { ...defaultSettings, orchestrator: { ...defaultSettings.orchestrator, pickSkillsForTasks } });
   for (const off of [await fill(), await fill(false)]) {
     expect(off).toContain("Pass on every skill the user names");
@@ -1813,7 +1813,7 @@ for (const unset of [false, true]) {
 
 test("Orbit starts while the npm lookup for a newer adapter hangs, and stopping ends the lookup", async () => {
   const dir = await repo();
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   const looked: { pkg: string; signal: AbortSignal }[] = [];
   const latest = (pkg: string, signal: AbortSignal) => { looked.push({ pkg, signal }); return new Promise<string>(() => {}); };
   const a = agent();
@@ -1861,7 +1861,7 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
 });
 
 test("the orchestrator is started with the sandbox settings, and no other role gets what's opened for it", async () => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const dir = await repo(), home = tempDir("orbit-home-");
   onMachine("darwin");
   const allows = { writableFolders: ["~/notes"], unixSockets: ["/tmp/app.sock"], localPorts: [5432] };
   const given = async () => {
@@ -1885,7 +1885,7 @@ test("the orchestrator is started with the sandbox settings, and no other role g
 
 test("the orchestrator is told it's in the sandbox only when its session is", async () => {
   const told = async ({ off = false, agentName }: { off?: boolean; agentName?: string } = {}) => {
-    const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+    const dir = await repo(), home = tempDir("orbit-home-");
     mkdirSync(join(home, ".config/orbit"), { recursive: true });
     writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ ...(off ? { reposWithoutSandbox: [dir] } : {}), ...(agentName ? { orchestrator: { agent: agentName } } : {}) }));
     let instructions = "";
@@ -1909,7 +1909,7 @@ test("the orchestrator is told it's in the sandbox only when its session is", as
 });
 
 test("the list of allowed sites reaches the roles that look things up, from the personal config alone", async () => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const dir = await repo(), home = tempDir("orbit-home-");
   onMachine("darwin");
   const name = "allowedSitesForAllButWorkersAndReviewers", roles = ["spec", "research", "design", "helper", "review", "implement"];
   const given = async () => {
@@ -1930,7 +1930,7 @@ test("the list of allowed sites reaches the roles that look things up, from the 
 });
 
 test.each([["reposWithoutSandbox", false], ["reposWithoutWorkerSandbox", true]] as const)("%s reaches only its own sessions, from the personal config alone, and a change counts after a reload", async (key, builds) => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const dir = await repo(), home = tempDir("orbit-home-");
   onMachine("darwin");
   const ROLES = ["review", "spec", "research", "design", "helper", "implement"];
   const passed: SessionOptions[] = [];
@@ -1965,7 +1965,7 @@ test.each([["reposWithoutSandbox", false], ["reposWithoutWorkerSandbox", true]] 
 });
 
 test("a yes to turning the sandbox off for workers is saved in the personal config, and the next worker starts outside with no reload", async () => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-")), mine = join(home, ".config/orbit/config.json");
+  const dir = await repo(), home = tempDir("orbit-home-"), mine = join(home, ".config/orbit/config.json");
   onMachine("darwin", "installed");
   mkdirSync(join(mine, ".."), { recursive: true });
   writeFileSync(mine, '{ "keepAwake": false }\n');

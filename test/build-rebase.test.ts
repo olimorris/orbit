@@ -1,8 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
@@ -13,10 +11,11 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
-const tmp = () => mkdtemp(join(tmpdir(), "orbit-br-"));
+const tmp = () => tempDir("orbit-br-");
 const until = async (f: () => boolean | Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
   while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }

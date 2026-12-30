@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import type { Image, SessionOptions } from "../src/acp/session.ts";
@@ -17,6 +16,7 @@ import { TaskStore, type IdleWake } from "../src/tasks/store.ts";
 import { coalesce } from "../src/tui/coalesce.ts";
 import { createModel } from "../src/tui/model.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
+import { tempDir } from "./temp.ts";
 
 // The orchestrator conversation on its own: a fake agent and a temp folder, with no runtime, engine or MCP server.
 
@@ -28,7 +28,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 function repo() {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-conv-"));
+  const dir = tempDir("orbit-conv-");
   dirs.push(dir);
   return dir;
 }

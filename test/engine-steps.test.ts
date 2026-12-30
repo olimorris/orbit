@@ -2,14 +2,13 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, lifecycleOf, type Task } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
 import { verdictArgs } from "./fixtures/stage.ts";
 import { setUpEngine, until, offline, serve, tempRepo, fakeAgents, harness, stepHarness, ownFile, noCommitAgents, twoReviewers, approved } from "./fixtures/engine.ts";
+import { tempDir } from "./temp.ts";
 
 setUpEngine();
 
@@ -164,7 +163,7 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
 
 test("the spec template: the project's wins over the user's, else the built-in one", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   expect(await loadSpecTemplate(repo, home)).toBe(defaultSpecTemplate);
   expect(defaultSpecTemplate).toContain("Acceptance criteria");
   await Bun.write(join(home, ".config/orbit/spec.md"), "USER TEMPLATE");

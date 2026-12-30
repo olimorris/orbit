@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { checkConfig, defaultWorkflow, editorCommand, instructionSkills, loadModelRules, loadSettings, loadWorkflow, modelSkills, modelSkillsLine, skillsFor, taskSkills, tuiDownloadParsers, tuiThreads, tuiNotify, tuiIcons, tuiKeys, neverClash } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
+import { tempDir } from "./temp.ts";
 
 // Short and under /tmp: orbit serve refuses a long unix socket path.
-const temp = () => mkdtemp("/tmp/rc-");
+const temp = () => tempDir("/tmp/rc-");
 async function setup(files: { workflow?: string; team?: object; mine?: object } = {}) {
   const repo = await temp(), home = await temp();
   await $`git init -q -b main`.cwd(repo);

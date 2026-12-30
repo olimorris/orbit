@@ -1,13 +1,11 @@
 // A reviewer seat on its own: fake sessions, a fake clock and a temp folder for its files. No engine, git repo or worktree.
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { AgentSession } from "../../src/acp/session.ts";
 import type { AgentRef } from "../../src/config/workflow.ts";
 import { Reload } from "../../src/tasks/reload.ts";
 import { ReviewerSeats, type Round, type SeatSession } from "../../src/tasks/reviewer-seat.ts";
 import { TaskStore, refName, reviewerKey, type Task } from "../../src/tasks/store.ts";
 import type { Handoff } from "../../src/tasks/stages.ts";
+import { tempDir } from "../temp.ts";
 import { verdictArgs } from "./stage.ts";
 
 export const OPUS: AgentRef = { agent: "claude", model: "opus" }, SONNET: AgentRef = { agent: "claude", model: "sonnet" }, CODEX: AgentRef = { agent: "codex" };
@@ -26,7 +24,7 @@ type Step = Does | { start: Error | (() => unknown) };
  * stands still unless a test moves it.
  */
 export function seatOn({ fallback = CODEX as AgentRef | null, does = {} as Record<string, Step[]>, gap = 60_000 } = {}) {
-  const store = new TaskStore(mkdtempSync(join(tmpdir(), "orbit-seat-")));
+  const store = new TaskStore(tempDir("orbit-seat-"));
   const reload = new Reload();
   const world = {
     now: NOON, asking: false, stopped: false, spent: false, retriesLeft: false,

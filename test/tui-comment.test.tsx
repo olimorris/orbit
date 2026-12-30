@@ -1,8 +1,6 @@
 // Commenting on a line of a spec or a walkthrough, and opening it in your editor.
-import { mkdtemp } from "node:fs/promises";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { CliRenderEvents, RGBA } from "@opentui/core";
@@ -14,6 +12,7 @@ import { createModel } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { colour, setColour } from "../src/tui/theme.ts";
 import { closeRenders, darkTerminal, testRender, setup, still, settle, landOnSpec, highlightThread, withKeys } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
@@ -208,7 +207,7 @@ test("openEditor can have another key", () => withKeys({ openEditor: "z" }, asyn
 }));
 
 test("in a walkthrough E opens the file of the first diff line in view, or of the picked line, at its number in the new file", async () => {
-  const wt = await mkdtemp(join(tmpdir(), "orbit-walk-"));
+  const wt = tempDir("orbit-walk-");
   const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
   await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(wt).quiet();
   await Bun.write(join(wt, "a.txt"), lines.join("\n") + "\n");
@@ -246,7 +245,7 @@ test("in a walkthrough E opens the file of the first diff line in view, or of th
 });
 
 test("a terminal editor leaves the thread and its scroll position as they were, and Orbit draws nothing meanwhile", async () => {
-  const root = await mkdtemp(join(tmpdir(), "orbit-ed-"));
+  const root = tempDir("orbit-ed-");
   const wt = join(root, "wt"), fake = join(root, "ed");
   await $`git init -q -b main ${wt}`.quiet();
   await $`git config user.email t@t && git config user.name t && git commit -qm base --allow-empty`.cwd(wt).quiet();

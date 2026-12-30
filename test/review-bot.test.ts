@@ -1,7 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadWorkflow, defaultWorkflow } from "../src/config/workflow.ts";
 import { botComments, botPrompt, botState, type ReviewBot } from "../src/merge/bot.ts";
@@ -15,13 +14,14 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 // A review bot's failed check, from the merge policy to the worker and back, with a fake forge and fake agents.
 
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];
 afterAll(async () => { for (const s of servers) s.stop(); for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-bot-")); dirs.push(d); return d; };
+const tmp = async () => { const d = tempDir("orbit-bot-"); dirs.push(d); return d; };
 const until = async (f: () => boolean, ms = 25_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 const PR = "https://example.test/pr/1";

@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { checkConfig, loadSettings, serversFor } from "../src/config/workflow.ts";
 import { startRuntime } from "../src/runtime.ts";
@@ -11,12 +10,13 @@ import type { StartAgent } from "../src/tasks/engine.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 // One test runs a whole task, in a repo with no remote.
 skipOriginCheck();
 
 const config = (dir: string) => join(dir, ".config/orbit/config.json");
-const temp = () => mkdtemp(join(tmpdir(), "orbit-mcp-"));
+const temp = () => tempDir("orbit-mcp-");
 
 async function setup(mine?: object) {
   const repo = await temp(), home = await temp();

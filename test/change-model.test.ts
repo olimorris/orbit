@@ -11,6 +11,7 @@ import { withStages } from "./fixtures/lifecycle.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
 skipOriginCheck();
+
 test("a worker's live session switches in place, mid-turn: no new session, no lost turn, and the header, cost and thread follow", async () => {
   const a = agents(), h = engineOn(await tempRepo(), a);
   await make(h);

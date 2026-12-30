@@ -1,7 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
-import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
 import { checkAgent } from "../src/acp/capability.ts";
@@ -10,9 +9,10 @@ import { guardRefusal } from "../src/tasks/engine.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { initRepo, offline } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 async function tempRepo(sub = "") {
-  const dir = join(await mkdtemp(join(tmpdir(), "orbit-doctor-")), sub);
+  const dir = join(tempDir("orbit-doctor-"), sub);
   await $`mkdir -p ${dir}`.quiet();
   await initRepo(dir);
   return dir;
@@ -230,8 +230,8 @@ test("doctor fails a bad autonomy naming its file, and prints no switches", asyn
 });
 
 test("doctor passes a scratch repo's local origin and skips GitHub's required checks", async () => {
-  const tmp = await mkdtemp("/tmp/orbit-abcdef12-t");
-  const elsewhere = await mkdtemp("/tmp/not-orbit-");
+  const tmp = tempDir("/tmp/orbit-abcdef12-t");
+  const elsewhere = tempDir("/tmp/not-orbit-");
   try {
     for (const [dir, origin, ok] of [[join(tmp, "t"), join(tmp, "t.origin.git"), true], [join(elsewhere, "t"), join(elsewhere, "t.origin.git"), false]] as const) {
       await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a && git add . && git commit -qm init && git remote add origin ${origin}`.cwd(dir.startsWith(tmp) ? tmp : elsewhere).quiet();
@@ -297,7 +297,7 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
 
 test("doctor fails the adapter line when the installed version is older than the minimum, and says Gemini can run no role yet", async () => {
   const dir = await tempRepo();
-  const root = await mkdtemp(join(tmpdir(), "orbit-minimum-"));
+  const root = tempDir("orbit-minimum-");
   const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": ">=1.2.3" } }));
   const realPath = process.env.PATH;
@@ -327,7 +327,7 @@ test("doctor fails the adapter line when the installed version is older than the
 });
 
 test("doctor's adapter line says a PATH copy runs, passes when it is the minimum or newer, and warns when it's older or can't be read", async () => {
-  const root = await mkdtemp(join(tmpdir(), "orbit-path-"));
+  const root = tempDir("orbit-path-");
   const pkg = "@agentclientprotocol/claude-agent-acp";
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: ">=1.2.3" } }));
   await Bun.write(join(root, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version: "1.2.3" }));
@@ -383,7 +383,7 @@ test("doctor's adapter line says a PATH copy runs, passes when it is the minimum
 });
 
 test("in an npm install, doctor reads the adapter beside the package, and its fix is to reinstall", async () => {
-  const tmp = await mkdtemp(join(tmpdir(), "orbit-npm-"));
+  const tmp = tempDir("orbit-npm-");
   const pkg = "@agentclientprotocol/claude-agent-acp";
   const root = join(tmp, "node_modules/@olimorris/orbit");
   const adapter = (version: string) => Bun.write(join(tmp, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version }));

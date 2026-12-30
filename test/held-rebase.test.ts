@@ -1,7 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -13,11 +11,12 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
-const tmp = () => mkdtemp(join(tmpdir(), "orbit-held-"));
+const tmp = () => tempDir("orbit-held-");
 const CONFLICT = "X Pull request o/r#1 is not mergeable: the merge commit cannot be cleanly created.";
 const POLICY = "X Pull request o/r#1 is not mergeable: the base branch policy prohibits the merge.";
 

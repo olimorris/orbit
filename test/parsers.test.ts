@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "bun:test";
 import { pathToFiletype, TreeSitterClient } from "@opentui/core";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { createParsers, grammars, type Grammar, type Highlighter } from "../src/tui/parsers.ts";
+import { tempDir } from "./temp.ts";
 
 const sum = (s: string) => createHash("sha256").update(s).digest("hex");
 const list: Record<string, Grammar> = { lua: { repo: "o/tree-sitter-lua", tag: "v1", wasm: sum("wasm"), highlights: sum("query") } };
@@ -14,7 +14,7 @@ const files = { ".wasm": "wasm", ".scm": "query" };
 
 /** Parsers in a new folder, with a fake network and a fake client, and what each was asked. */
 async function setup(o: { dir?: string; serve?: Record<string, string | number>; list?: Record<string, Grammar> } = {}) {
-  const dir = o.dir ?? join(await mkdtemp(join(tmpdir(), "orbit-parsers-")), "_assets");
+  const dir = o.dir ?? join(tempDir("orbit-parsers-"), "_assets");
   const urls: string[] = [];
   const added: Parameters<Highlighter["addFiletypeParser"]>[0][] = [];
   const get = (async (url: string) => {
@@ -123,7 +123,7 @@ test("the group from a query of Orbit's own comes last, so it wins", async () =>
   const assets = join(import.meta.resolve("@opentui/core").replace("file://", ""), "../assets/javascript");
   const wasm = await readFile(join(assets, "tree-sitter-javascript.wasm")), query = await readFile(join(assets, "highlights.scm"));
   const hash = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-  const root = await mkdtemp(join(tmpdir(), "orbit-parsers-"));
+  const root = tempDir("orbit-parsers-");
   const client = new TreeSitterClient({ dataPath: join(root, "data") });
   onTestFinished(() => client.destroy());
   const parsers = createParsers(join(root, "_assets"), {

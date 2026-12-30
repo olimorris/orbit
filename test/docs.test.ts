@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRouter, OrchestratorLink } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { listDocs, readDoc, searchDocs } from "../src/docs.ts";
+import { tempDir } from "./temp.ts";
 
 const guide = (f: string) => Bun.file(new URL(`../docs/guide/${f}`, import.meta.url)).text();
 
 async function call(name: string, args: Record<string, unknown>) {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-docs-"));
+  const repo = tempDir("orbit-docs-");
   const link = new OrchestratorLink();
   link.base = "http://unused";
   const router = createRouter({ stages: {} } as any, new TaskStore(repo), link);
@@ -39,7 +38,7 @@ test("docs_read returns a doc, lists all with no name, and answers plainly for b
 
 test("docs come from Orbit's install, not the working directory", async () => {
   const prev = process.cwd();
-  process.chdir(await mkdtemp(join(tmpdir(), "orbit-cwd-")));
+  process.chdir(tempDir("orbit-cwd-"));
   try {
     expect(await listDocs()).toContain("README.md");
     expect(await readDoc("README.md")).toContain("Orbit");

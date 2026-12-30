@@ -1,15 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clip, flushLog, initLog, log, logError, stopLog, timed, watchStalls } from "../src/log.ts";
+import { tempDir } from "./temp.ts";
 
 afterEach(() => stopLog());
 
 const lines = (file: string) => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
 test("writes the launch line first, then one JSON object per line", () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "state/log.jsonl");
   initLog(dir, { version: "1", cwd: dir }, file);
   log("acp", "prompt", { text: "hi" }, "T1");
@@ -23,7 +23,7 @@ test("writes the launch line first, then one JSON object per line", () => {
 });
 
 test("appends in the background without a flush", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   log("tui", "send", { text: "x" });
@@ -44,7 +44,7 @@ test("cuts long text to about 2000 chars, nested too", () => {
 });
 
 test("logs an error with its stack", () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   logError("engine", "build", new Error("boom"), "T2");
@@ -56,7 +56,7 @@ test("logs an error with its stack", () => {
 
 test("never throws, whatever it's given, and does nothing before init", () => {
   log("tui", "early");
-  const dir = mkdtempSync(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   initLog(dir, {}, join(dir, "log.jsonl"));
   const cycle: any = {};
   cycle.self = cycle;
@@ -74,7 +74,7 @@ test("never throws, whatever it's given, and does nothing before init", () => {
 });
 
 test("a blocked event loop logs a stall with its length and what was running", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   const stop = watchStalls();
@@ -93,7 +93,7 @@ test("a blocked event loop logs a stall with its length and what was running", a
 });
 
 test("an idle loop logs no stall", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   // A fake clock and timer make this deterministic: a real 400ms wait can itself stall under parallel load.

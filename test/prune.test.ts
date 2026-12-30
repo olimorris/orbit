@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { autoPrune, describe, prune, prunePlan } from "../src/commands/prune.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { pruneTasksAfterDays } from "../src/config/workflow.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 const OLD = 40;
@@ -17,7 +17,7 @@ const age = (repo: string, id: string, days: number) => {
 };
 
 async function repoWith(tasks: (Partial<Task> & { id: string; age?: number })[]) {
-  const repo = mkdtempSync(join(tmpdir(), "orbit-prune-"));
+  const repo = tempDir("orbit-prune-");
   await initRepo(repo);
   const store = new TaskStore(repo);
   for (const { age: days = OLD, ...t } of tasks) {
@@ -94,7 +94,7 @@ test("pruned IDs are never reused", async () => {
 
 test("pruneTasksAfterDays reads the personal config: default 30, 0 is off, junk is unset", () => {
   const home = (v: unknown) => {
-    const h = mkdtempSync(join(tmpdir(), "orbit-home-"));
+    const h = tempDir("orbit-home-");
     mkdirSync(join(h, ".config/orbit"), { recursive: true });
     writeFileSync(join(h, ".config/orbit/config.json"), JSON.stringify(v === undefined ? {} : { pruneTasksAfterDays: v }));
     return h;
@@ -125,7 +125,7 @@ test("orbit prune: no terminal and no --yes removes nothing; --yes removes; noth
 test("orbit prune --days sets the age", async () => {
   const { repo } = await repoWith([{ id: "T1", age: 10 }]);
   // An empty HOME, so your own pruneTasksAfterDays can't change the default this checks.
-  const env = { ...process.env, HOME: mkdtempSync(join(tmpdir(), "orbit-home-")) };
+  const env = { ...process.env, HOME: tempDir("orbit-home-") };
   expect((await $`bun ${cli} prune --yes`.cwd(repo).env(env).quiet().nothrow()).stdout.toString()).toContain("Nothing to prune");
   await $`bun ${cli} prune --days 5 --yes`.cwd(repo).quiet();
   expect(existsSync(join(repo, ".orbit/state/tasks/T1"))).toBe(false);

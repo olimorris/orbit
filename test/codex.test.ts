@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decidePermission } from "../src/acp/session.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { loadWorkflow } from "../src/config/workflow.ts";
 import { offline } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const options = [
   { kind: "allow_once", optionId: "yes" },
@@ -33,13 +32,13 @@ test("a read-only session may call Orbit's own tools, named exactly, even as an 
 
 
 test("workflow.yaml reviewers can be Codex", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n      - model: opus\n");
   expect((await loadWorkflow(dir)).reviewers).toEqual([{ agent: "codex", model: "gpt-5" }, { agent: "claude", model: "opus" }]);
 });
 
 test("doctor reports the Codex adapter, and accepts Codex in any role", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n");
   let checks = await doctor(dir, undefined, undefined, offline);

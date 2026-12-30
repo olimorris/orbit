@@ -1,8 +1,6 @@
 // Owned paths: edits outside them, widening them, and files renamed on main.
 import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type StartAgent } from "../src/tasks/engine.ts";
 import { type Task } from "../src/tasks/store.ts";
@@ -12,6 +10,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { setUpEngine, until, offline, tempRepo, fakeAgents, harness, done, noCommitAgents, approved } from "./fixtures/engine.ts";
+import { tempDir } from "./temp.ts";
 
 setUpEngine();
 
@@ -49,7 +48,7 @@ for (const agent of ["claude", "codex"] as const) {
 test("owned.alsoEditable keeps a matching file the worker changes while resolving a rebase conflict", async () => {
   const repo = await tempRepo();
   // A clone stands in for GitHub, so main can move there during the build.
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin}`.quiet();
   await $`git config user.email t@t && git config user.name t`.cwd(origin).quiet();
   await githubOrigin(repo, origin);

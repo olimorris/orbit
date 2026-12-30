@@ -1,8 +1,7 @@
 // The queue with workers.maxAcrossRepos set (ADR 0060): Orbits in different repos that share one limit.
 import { afterAll, expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { halt } from "../src/halt/state.ts";
@@ -17,12 +16,13 @@ import type { OrbitOptions } from "./fixtures/orbit.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
-const temp = () => mkdtempSync(join(tmpdir(), "orbit-ep-"));
+const temp = () => tempDir("orbit-ep-");
 const NOTE = "Waiting for the limit shared by your open Orbits. It lets 1 task run at once.";
 
 /** A repo with tasks already past their spec, T1 first, waiting for a worker. */
