@@ -102,7 +102,7 @@ const NOT_MISSED_IN_CHAT = /\/\.git\/(?:.*\/)?(?:index\.lock|fsmonitor--daemon)|
 /** Looking up a site's address by itself, and the system's log. srt's proxy looks addresses up. */
 const SYSTEM_SOCKETS = /^\/private\/var\/run\/(?:mDNSResponder|syslog)$/;
 /** What `orbit serve` listens on, in any repo, and the supervisor. Either takes answers as if from the user, so no setting opens one. */
-export const ORBIT_SOCKET = /\/\.orbit\/state\/orbit\.sock$|^\/private\/tmp\/orbit-[^/]+\/s$/i;
+export const ORBIT_SOCKET = /\/\.orbit\/state\/orbit\.sock$|^(?:\/private)?\/tmp\/orbit-[^/]+\/s$/i;
 const SHARED = ["/private/tmp", "/private/var/tmp"];
 const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){0,3}|\[?::1\]?)$/i;
 

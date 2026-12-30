@@ -141,6 +141,25 @@ test("the chat says each thing the sandbox refused once, also after a restart, a
   expect(notices(r)).toEqual([says(folder.what)]);
 });
 
+for (const ending of ["reload", "restart"] as const) test(`what the sandbox refused before a ${ending} isn't said again after it, and something new is`, async () => {
+  const dir = repo(), sup = supervisor([], [], { id: "acp-1" }), a = await start(dir, sup);
+  const refused = (path: string, more: object = {}) => ({ kind: "refused", note: "", news: [{ what: `a write to \`${path}\`` }], ...more }) as ClientEvent;
+  const says = (path: string) => `The sandbox refused the orchestrator a write to \`${path}\`. No setting opens that.`;
+  const told = (r: Run) => notices(r).filter((t) => t.startsWith("The sandbox refused"));
+  await ask(a, sup, "one");
+  sup.event(refused("~/a"));
+  expect(told(a)).toEqual([says("~/a")]);
+  if (ending === "reload") await reload(a);
+  stop(a, ending);
+  // A reload takes the session over and replays what it said. A restart resumes it, and its tools are refused again.
+  const next = ending === "reload" ? supervisor([held()], [refused("~/a", { seen: true })]) : supervisor([], [], { id: "acp-1" }), b = await start(dir, next);
+  expect(next.starts.map((s) => s.resume)).toEqual(ending === "reload" ? [] : ["acp-1"]);
+  expect(told(b)).toEqual([says("~/a")]);
+  next.event(refused("~/a"));
+  next.event(refused("~/b"));
+  expect(told(b)).toEqual([says("~/a"), says("~/b")]);
+});
+
 // The queue
 
 test("a running turn is taken over, rebuilt in the chat and ended", async () => {

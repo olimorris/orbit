@@ -203,7 +203,7 @@ For agents:
 
 - **Your own MCP servers.** One you gave to a sandboxed role runs under the same rules as it does, so it can write only what that role can. A worker's or a reviewer's can't reach its own sites either.
 - **Other ways to log in.** Workers and reviewers reach only the sites a normal login uses. One that goes through a company gateway or a cloud provider may fail. The same goes for the other roles once you limit their sites.
-- **Files in `.orbit/`.** A spec agent or helper can't open anything there, such as Orbit's log or another task's files. The other roles can open only their task's worktree. So a reviewer can't see the screenshots a worker handed in.
+- **Files in `.orbit/`.** A spec agent or helper can't open anything there, such as Orbit's log or another task's files. The orchestrator can read all of it. The other roles can open only their task's worktree, so a reviewer can't see the screenshots a worker handed in.
 - **Commands that write to the repo,** such as a build or a test that saves files beside the code, in any role but a worker.
 - **Writing to GitHub,** such as `gh issue comment` or `git push`. Workers can't reach GitHub at all. In a role that can, the answer is `Orbit lets this session read GitHub, not change it`. A few reads go the same way: Git LFS files, cloning a gist, and GitHub's own MCP server.
 - **Anything but web requests,** where GitHub is within reach. ssh and databases are refused. So is a program that accepts only a site's own certificate, because the sandbox reads the traffic to tell a read from a write.
