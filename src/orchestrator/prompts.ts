@@ -1,15 +1,13 @@
+import type { SandboxState } from "../acp/session.ts";
 import type { IdleWake } from "../tasks/store.ts";
 import { withShellOutput } from "../tui/model.ts";
 import type { News } from "./files.ts";
 
 // What the orchestrator is told around your words and the news. Only conversation.ts uses it.
 
-/** Where a session runs. Undefined: its agent or this machine has no sandbox, so there's nothing to say about one. */
-export type SandboxState = "inside" | "outside" | undefined;
-
 /** What a session is told about the sandbox as it starts, and again with a resumed one's first turn. */
 export function sandboxInstructions(state: SandboxState): string {
-  if (!state) return "";
+  if (state === "none") return "";
   if (state === "outside")
     return "## Sandbox\n\nThis session runs outside Orbit's sandbox, whatever an earlier message says. If a tool fails, the sandbox isn't why.";
   return `## Sandbox

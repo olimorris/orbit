@@ -1,5 +1,5 @@
 // What the supervisor and the reloadable part send each other (ADR 0019): one JSON object per line, in UTF-8.
-import type { AgentCommand, AgentEvent, Image, OfferedOption, SessionOptions } from "../acp/session.ts";
+import type { AgentCommand, AgentEvent, Image, OfferedOption, SandboxState, SessionOptions } from "../acp/session.ts";
 import type { GrantContext, StageRole } from "../tasks/stages.ts";
 
 /** Raise it when a change means an old supervisor and a new client can't talk. */
@@ -74,11 +74,22 @@ export type SessionInfo = {
 type Buffered = { seq: number; session: string; seen?: true };
 
 export type SupervisorMessage =
-  /** changed: the supervisor's own files that differ from the ones it started with. */
-  | { kind: "welcome"; protocol: number; mcp: string; changed: string[]; sessions: SessionInfo[] }
+  /**
+   * changed: the supervisor's own files that differ from the ones it started with.
+   * picksInstructions: session.start can carry instructionsBySandbox. A supervisor from before that field never sends it,
+   * and would start the session with no instructions.
+   */
+  | {
+      kind: "welcome";
+      protocol: number;
+      mcp: string;
+      changed: string[];
+      sessions: SessionInfo[];
+      picksInstructions?: true;
+    }
   /** Why this client can't connect. */
   | { kind: "refused"; reason: string }
-  /** images answers session.start: whether the agent takes images in a prompt. */
+  /** images and sandbox answer session.start: whether the agent takes images in a prompt, and where it runs. */
   | {
       kind: "ok";
       req: number;
@@ -87,6 +98,7 @@ export type SupervisorMessage =
       sessionId?: string;
       resumed?: boolean;
       resumeFailed?: string;
+      sandbox?: SandboxState;
     }
   /** guard: the session was refused because its guard check failed. A supervisor from before this field never sends it. */
   | { kind: "failed"; req: number; error: string; guard?: true }

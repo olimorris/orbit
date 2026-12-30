@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { Socket } from "bun";
-import { GuardError } from "../src/acp/session.ts";
+import { GuardError, type SessionOptions } from "../src/acp/session.ts";
 import { sessionStore } from "../src/supervisor/sessions.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { Stages } from "../src/tasks/stages.ts";
@@ -188,6 +188,35 @@ test("a failed guard check keeps its type across the supervisor's socket, and an
   expect(guard!.message).toBe("no proof");
   expect(other).not.toBeInstanceOf(GuardError);
   expect(other!.message).toBe("no proof");
+});
+
+test("the supervisor says it can pick the instructions, and where a session it started runs", async () => {
+  const wordings = { inside: "in", outside: "out", none: "" };
+  let given: SessionOptions | undefined;
+  const store = sessionStore({
+    start: async (o) => {
+      given = o;
+      return { prompt: async () => {}, cancel: async () => {}, close: () => {}, resumed: true, sandbox: "outside" };
+    },
+  });
+  let link: ReturnType<typeof store.connect> | undefined;
+  const sup = fake({
+    answer: (m) => {
+      (link ??= store.connect({ send: sup.send, close: () => {} })).receive(m);
+      return true;
+    },
+  });
+  const client = await join(sup.path);
+  expect(client.welcome.picksInstructions).toBe(true);
+  const session = await client.start({
+    cwd: "/x",
+    role: "orchestrator",
+    resume: "acp-1",
+    instructionsBySandbox: wordings,
+    onEvent: () => {},
+  });
+  expect(given!.instructionsBySandbox).toEqual(wordings);
+  expect(session).toMatchObject({ resumed: true, sandbox: "outside" });
 });
 
 test("events reach their own session in order and are acked", async () => {

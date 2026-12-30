@@ -2288,7 +2288,7 @@ test("the orchestrator is started with the sandbox settings, and no other role g
   expect(await given()).toEqual([{ sandboxAllows: allows, allowedSites: ["docs.example.com"], withoutSandbox: true }]);
 });
 
-test("the orchestrator is told it's in the sandbox only when its session is", async () => {
+test("under a supervisor that can't pick, the orchestrator is told it's in the sandbox only when its session is", async () => {
   const told = async ({ off = false, agentName }: { off?: boolean; agentName?: string } = {}) => {
     const dir = await repo(),
       home = tempDir("orbit-home-");
@@ -2300,21 +2300,12 @@ test("the orchestrator is told it's in the sandbox only when its session is", as
         ...(agentName ? { orchestrator: { agent: agentName } } : {}),
       }),
     );
-    let instructions = "";
-    const r = await startRuntime({
-      cwd: dir,
-      demo: false,
-      home,
-      agents: {
-        orchestrator: async (o) => {
-          instructions = o.instructions!;
-          return agent().session;
-        },
-      },
-    });
+    const sup = supervisor([], [], undefined, "older");
+    const r = await startRuntime({ cwd: dir, demo: false, home, supervisor: sup.client });
     running.push(r);
     await r.ready;
     r.stop();
+    const instructions = sup.starts[0]!.instructions!;
     expect(instructions).toContain("## Memory");
     return /This session runs (inside|outside) Orbit's sandbox/.exec(instructions)?.[1];
   };

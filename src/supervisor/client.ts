@@ -197,7 +197,7 @@ export async function connect(path: string): Promise<SupervisorClient> {
   const proxy = (
     id: string,
     images?: boolean,
-    acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed" | "options"> = {},
+    acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed" | "sandbox" | "options"> = {},
   ): ClientSession => {
     const session: ClientSession = {
       id,
@@ -245,6 +245,7 @@ export async function connect(path: string): Promise<SupervisorClient> {
           sessionId: ok.sessionId,
           resumed: ok.resumed,
           ...(ok.resumeFailed ? { resumeFailed: ok.resumeFailed } : {}),
+          sandbox: ok.sandbox,
         });
       } catch (e) {
         sessions.delete(id);

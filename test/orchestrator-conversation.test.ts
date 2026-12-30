@@ -2,12 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { UsageLimitError } from "../src/acp/limits.ts";
-import type { Image, SessionOptions } from "../src/acp/session.ts";
+import type { Image, SandboxState, SessionOptions } from "../src/acp/session.ts";
 import { defaultSettings, type Settings } from "../src/config/workflow.ts";
 import { watchRefusals } from "../src/guard/refusals.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { Conversation } from "../src/orchestrator/conversation.ts";
-import { sandboxInstructions, type SandboxState } from "../src/orchestrator/prompts.ts";
+import { sandboxInstructions } from "../src/orchestrator/prompts.ts";
 import type { Ending } from "../src/orchestrator/saved.ts";
 import type { ClientEvent } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
@@ -46,7 +46,7 @@ const seed = (dir: string, queue: object) => put(file(dir), JSON.stringify(queue
 type Setup = {
   start?: StartAgent;
   settings?: Partial<Settings["orchestrator"]>;
-  /** Where each session runs, as it starts. */
+  /** What Orbit's own check before a start says. Only an older supervisor needs it, so by default it fails the test. */
   sandbox?: () => Promise<SandboxState>;
   store?: TaskStore;
   /** What the engine says is idle, as each turn asks. */
@@ -72,7 +72,7 @@ function opening(dir: string, sup?: ReturnType<typeof supervisor>, o: Setup = {}
     supervisor: sup?.client,
     start: o.start ?? ((s) => sup!.client.start(s)),
     instructions: "Be the orchestrator.",
-    sandbox: o.sandbox ?? (async () => undefined),
+    sandbox: o.sandbox ?? (() => Promise.reject(new Error("Checked the sandbox before the start"))),
     access: () => ({ mcp: [], agentMcp: false, skills: "all" }),
     fingerprint: () => (sup ? Promise.resolve("print") : undefined),
     engine: {
@@ -319,17 +319,25 @@ test("a hostile name in a refusal stays on its line and inside its backticks", a
 
 // Whether it's in the sandbox
 
-test("each session is told where it runs as it starts, and a resumed one again with its first turn that goes through", async () => {
+test.each([
+  ["the start finds, with no check before it", false],
+  ["Orbit finds first, under a supervisor from before it could pick", true],
+])("each session is told where %s, and a resumed one again with its first turn that goes through", async (_, older) => {
+  let state: SandboxState = "inside",
+    checks = 0;
+  const under = () => supervisor([], [], { id: "acp-1" }, older ? "older" : () => state);
+  const sandbox = async () => {
+    checks++;
+    return state;
+  };
   const dir = repo(),
-    sup = supervisor([], [], { id: "acp-1" });
-  let state: SandboxState = "inside";
-  const sandbox = async () => state;
+    sup = under();
   const a = await start(dir, sup, { sandbox });
   expect(sup.starts[0]!.instructions).toStartWith(
     "Be the orchestrator.\n\n## Sandbox\n\nThis session runs inside Orbit's sandbox",
   );
   expect(await ask(a, sup, "one")).toBe("one");
-  state = undefined;
+  state = "none";
   fresh(a);
   await a.c.ready;
   expect(sup.starts[1]!.instructions).not.toMatch(/sandbox/i);
@@ -337,7 +345,7 @@ test("each session is told where it runs as it starts, and a resumed one again w
 
   // Resumed after the user took the repo out: what it was told before no longer holds.
   state = "outside";
-  const next = supervisor([], [], { id: "acp-1" }),
+  const next = under(),
     b = await start(dir, next, { sandbox });
   expect(next.starts[0]!.resume).toBe("acp-1");
   expect(next.starts[0]!.instructions).toContain("This session runs outside Orbit's sandbox");
@@ -350,11 +358,34 @@ test("each session is told where it runs as it starts, and a resumed one again w
   await b.c.idle();
   expect(await ask(b, next, "three")).toBe(told + "three");
   expect(await ask(b, next, "four")).toBe("four");
+  expect(checks).toBe(older ? 3 : 0);
+});
+
+test("with no supervisor, the start gets every wording and says which one fits", async () => {
+  const a = agent();
+  let given: SessionOptions | undefined;
+  const r = await start(repo(), undefined, {
+    start: async (o) => {
+      given = o;
+      return { ...a.session, resumed: true, sandbox: "inside" };
+    },
+  });
+  expect(given!.instructions).toBeUndefined();
+  const { inside, outside, none } = given!.instructionsBySandbox!;
+  const memory = none.slice("Be the orchestrator.\n\n".length);
+  expect(memory).toStartWith("## Memory");
+  expect([inside, outside]).toEqual(
+    (["inside", "outside"] as const).map((s) => `Be the orchestrator.\n\n${sandboxInstructions(s)}\n\n${memory}`),
+  );
+  expect(await ask(r, a, "one")).toBe(`${NO_MEMORY}[Orbit sandbox]\n${sandboxInstructions("inside")}\n\none`);
 });
 
 test("a reload that keeps the session tells it nothing new about the sandbox", async () => {
   const dir = repo(),
-    a = await start(dir, supervisor([], [], { id: "acp-1" }), { sandbox: async () => "inside" });
+    a = await start(
+      dir,
+      supervisor([], [], { id: "acp-1" }, () => "inside"),
+    );
   await reload(a);
   stop(a, "reload");
   let asked = 0;
@@ -369,8 +400,8 @@ test("a reload that keeps the session tells it nothing new about the sandbox", a
   expect([asked, notices(b)]).toEqual([0, []]);
 });
 
-test("an Orbit that stops while the sandbox is checked starts no agent", async () => {
-  const sup = supervisor(),
+test("an Orbit that stops while it checks the sandbox for an older supervisor starts no agent", async () => {
+  const sup = supervisor([], [], undefined, "older"),
     checked = Promise.withResolvers<SandboxState>();
   const r = opening(repo(), sup, { sandbox: () => checked.promise });
   stop(r, "quit");

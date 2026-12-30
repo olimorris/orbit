@@ -1,5 +1,5 @@
 import { limitOf } from "../acp/limits.ts";
-import type { AgentSession, Image, SessionOptions } from "../acp/session.ts";
+import type { AgentSession, Image, SandboxState, SessionOptions } from "../acp/session.ts";
 import type { AgentRef, Settings } from "../config/workflow.ts";
 import { refusedForOrchestrator, refusedInChat, untold } from "../guard/refusals.ts";
 import { log, logError } from "../log.ts";
@@ -14,7 +14,7 @@ import { counted, type IdleWake, type TaskStore } from "../tasks/store.ts";
 import type { coalesce } from "../tui/coalesce.ts";
 import type { Model } from "../tui/model.ts";
 import type { News, Queued, Saved, SavedPick } from "./files.ts";
-import { idleText, messagePrompt, sandboxInstructions, stillOpen, wakeUp, type SandboxState } from "./prompts.ts";
+import { idleText, messagePrompt, sandboxInstructions, stillOpen, wakeUp } from "./prompts.ts";
 import { SavedConversation, type Ending } from "./saved.ts";
 
 type Options = {
@@ -30,13 +30,13 @@ type Options = {
   store: Pick<TaskStore, "load" | "idleWake" | "dropIdleWake" | "planQuestion" | "addOrchestratorTokens">;
   /** Keeps the session across a reload (ADR 0019). Without one it stops with Orbit. */
   supervisor?: Pick<SupervisorClient, "attach" | "setMeta"> & {
-    welcome: Pick<SupervisorClient["welcome"], "sessions">;
+    welcome: Pick<SupervisorClient["welcome"], "sessions" | "picksInstructions">;
   };
   /** Starts the orchestrator's agent. */
   start: StartAgent;
   /** The session's instructions, less the sandbox and the memory. */
   instructions: string;
-  /** Whether a session started now runs in the sandbox. Asked before each start. It never rejects. */
+  /** Where a session started now would run. Asked before a start only when the supervisor can't pick the instructions itself. It never rejects. */
   sandbox: () => Promise<SandboxState>;
   /** The session's link to its tools. The demo has none. */
   link?: Pick<OrchestratorLink, "open" | "close">;
@@ -910,12 +910,12 @@ export class Conversation {
   };
 
   private startSession(resume?: string): Promise<void> {
-    const { repo, home, settings, instructions } = this.o;
+    const { repo, home, settings, instructions, supervisor } = this.o;
     this.startError = undefined;
     this.saved.starting();
     // A link of its own, so the last session's stops working.
     const link = this.o.link?.open();
-    const options: Omit<SessionOptions, "instructions"> & { meta: SessionMeta } = {
+    const options: Omit<SessionOptions, "instructions" | "instructionsBySandbox"> & { meta: SessionMeta } = {
       meta: { role: "orchestrator", label: "orchestrator", ...(link ? { orchestrator: { token: link.token } } : {}) },
       resume,
       cwd: repo,
@@ -932,22 +932,26 @@ export class Conversation {
       ...this.o.access(link?.url),
       onEvent: this.onEvent,
     };
-    return this.o
-      .sandbox()
-      .then(async (state) => {
+    // The start checks the sandbox and picks the instructions that fit. An older supervisor can't, so they're picked here.
+    const picks = !supervisor || supervisor.welcome.picksInstructions;
+    return Promise.resolve(picks ? undefined : this.o.sandbox())
+      .then(async (checked) => {
         if (this.stopped) return;
-        const sandbox = sandboxInstructions(state);
         // Read as each session starts, so a preference saved since Orbit launched is in it.
         const memory = readMemory(repo, home);
+        const told = (state: SandboxState) =>
+          [instructions, sandboxInstructions(state), memoryInstructions(memory)].filter(Boolean).join("\n\n");
         const s = await this.o.start({
           ...options,
-          instructions: [instructions, sandbox, memoryInstructions(memory)].filter(Boolean).join("\n\n"),
+          ...(checked
+            ? { instructions: told(checked) }
+            : { instructionsBySandbox: { inside: told("inside"), outside: told("outside"), none: told("none") } }),
         });
         if (this.stopped) return s.close();
         this.live = s;
         // A resumed session holds whatever it was given before, so it gets both again.
         this.memoryGiven = s.resumed ? undefined : memory;
-        this.sandboxOwed = s.resumed ? sandbox : "";
+        this.sandboxOwed = s.resumed ? sandboxInstructions(checked ?? s.sandbox ?? "none") : "";
         this.o.sessionChanged();
         await this.saved.started(s as Partial<ClientSession>, resume, this.o.fingerprint());
       })

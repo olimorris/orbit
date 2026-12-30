@@ -1,6 +1,6 @@
 import { createModel, recordDecision, recordReply } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
-import { killAgents, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
+import { killAgents, sandboxState, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
 import { spec as agentSpec, withDefinition, type AgentKind } from "./acp/agents.ts";
 import { sandboxLine } from "./acp/capability.ts";
 import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
@@ -288,20 +288,20 @@ export async function startRuntime(opts: {
         sandboxAllows: settings.orchestrator.sandboxAllows,
       }),
     instructions: orchestratorInstructions,
-    // The same check, with the same inputs, that the session's own start makes.
+    // The same check, with the same inputs, that the session's own start makes. Only for a supervisor that can't pick the instructions.
     async sandbox() {
       try {
         const needs = agentSpec(settings.orchestrator.agent as AgentKind).guard.sandbox;
-        if (!needs) return undefined;
+        if (!needs) return "none";
         const check = await checkSandbox(
           process.env,
           withoutSandbox ? offBy("reposWithoutSandbox") : undefined,
           reachOf(needs, allowedSites),
         );
-        return check.works ? "inside" : check.reason === "platform" ? undefined : "outside";
+        return sandboxState(check);
       } catch (e) {
         logError("engine", "check_orchestrator_sandbox", e);
-        return undefined;
+        return "none";
       }
     },
     link,
