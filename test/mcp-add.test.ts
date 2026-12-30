@@ -44,7 +44,7 @@ test("orchestrator.mcpServers merges both config files by name, the personal one
   ] } }));
   await Bun.write(config(home), JSON.stringify({ orchestrator: { mcpServers: [{ name: "a", command: "mine", args: ["x"] }, { name: "c", url: "http://c" }] } }));
   expect((await loadSettings(repo, home)).orchestrator.mcpServers).toEqual([
-    { name: "a", command: "mine", args: ["x"] }, { name: "b", command: "team-b" }, { name: "c", url: "http://c" },
+    { name: "a", command: "mine", args: ["x"], runByOrbit: true }, { name: "b", command: "team-b" }, { name: "c", url: "http://c" },
   ]);
 });
 
@@ -250,7 +250,7 @@ test("top-level mcpServers merge both files by name, keep roles and drop bad one
   ], orchestrator: { mcpServers: [{ name: "bear", command: "bear" }] } }));
   await Bun.write(config(home), JSON.stringify({ mcpServers: [{ name: "a", command: "mine", roles: ["reviewer"] }, { name: "c", url: "http://c" }] }));
   const s = await loadSettings(repo, home);
-  expect(s.mcpServers).toEqual([{ name: "a", command: "mine", roles: ["reviewer"] }, { name: "b", command: "team-b", roles: ["worker"] }, { name: "c", url: "http://c" }]);
+  expect(s.mcpServers).toEqual([{ name: "a", command: "mine", roles: ["reviewer"], runByOrbit: true }, { name: "b", command: "team-b", roles: ["worker"] }, { name: "c", url: "http://c" }]);
   // orchestrator.mcpServers stays orchestrator-only.
   expect(s.orchestrator.mcpServers).toEqual([{ name: "bear", command: "bear" }]);
   expect(serversFor(s.allServers, "orchestrator").map((x) => x.name)).toEqual(["bear", "c"]);

@@ -7,6 +7,7 @@ import type { Socket } from "bun";
 import type { AgentSession, SessionOptions } from "../acp/session.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { flushLog, initLog, log, logError } from "../log.ts";
+import { outsideStopped } from "../mcp/outside.ts";
 import { claimRepo, RELOAD_EXIT, RESTART_EXIT, takeReloaded } from "../reload.ts";
 import { watchFiles } from "./files.ts";
 import { serveSupervisorMcp } from "./mcp.ts";
@@ -241,9 +242,11 @@ export async function supervise(opts: {
   } finally {
     clearInterval(halt);
     giveBack();
-    for (const signal of SIGNALS) process.off(signal, onSignal);
     client?.drop();
     closeSessions();
+    // The user's own MCP servers get a moment to end by themselves. A signal meanwhile mustn't end this before they have.
+    await outsideStopped();
+    for (const signal of SIGNALS) process.off(signal, onSignal);
     listener.stop(true);
     mcp.stop();
     rmSync(dir, { recursive: true, force: true });

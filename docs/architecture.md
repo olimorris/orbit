@@ -25,7 +25,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 
 `orbit` and `orbit serve` run as the **Supervisor** with the **Reloadable part** as its child (ADR 0019).
 
-- The supervisor holds every agent session and the MCP listener. It decides nothing about tasks.
+- The supervisor holds every agent session, the MCP listener and [the user's own MCP servers](#the-users-own-mcp-servers) that run outside the sandbox. It decides nothing about tasks.
 - The reloadable part holds the engine, the TUI or `orbit serve`, and the MCP tools themselves.
 - The two talk over a unix socket, one JSON message per line (`src/supervisor/wire.ts`).
 - `session.config` is the one request that changes a live session without ending it: `{ session, what: "model" | "effort", value }`. The supervisor calls `AgentSession.setOption`, which `session.ts` answers with ACP `session/set_config_option` on the model option (ID or category `model`) or the agent's effort option (`effortId` in the registry). The `ok` carries the session's options as they stand. `session.start`'s `ok` and `welcome`'s `SessionInfo` carry the options too (each select option's current value, and every value with its name and description), so the child can list models without asking the agent. A supervisor that predates the request answers "can't do session.config", and `/model` starts a fresh orchestrator session instead (`/restart` loads the new one).
@@ -209,7 +209,7 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 
 1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
 2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. `runCheck` in `src/tasks/git.ts` calls it for each check, once the check has its slot. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
-3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so are a spec agent's and the orchestrator's, which work in the repo itself. A helper's isn't, because it's never resumed.
+3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. For the orchestrator that's also the port of [the servers outside](#the-users-own-mcp-servers). It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so are a spec agent's and the orchestrator's, which work in the repo itself. A helper's isn't, because it's never resumed.
 4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
 5. **The log.** The `session_start` line has `sandbox: { on: true }`, or `on: false` and why. So does each check's `run` line.
 
@@ -474,7 +474,7 @@ The orchestrator's prompts are your messages, your replies in a **Thread**, and 
 
 ## How an agent answers
 
-Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator, every helper and every stage session. One with `roles` reaches only those: `orchestrator`, `helper`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. `/mcp add` and `/mcp agent` check everything that could stop the orchestrator starting before they write the config, such as a command that doesn't exist or an agent that can't keep its own servers. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
+Every session also gets the user's MCP servers from `mcpServers` in the config (`Settings.allServers`, `serversFor`). A server with no `roles` reaches the orchestrator, every helper and every stage session. One with `roles` reaches only those: `orchestrator`, `helper`, `spec`, `report` (research, design), `worker` (build, fixes) and `reviewer`. `orchestrator.mcpServers` reaches the orchestrator only. `/mcp add` and `/mcp agent` check what they're given before they write the config, such as a command that doesn't exist or an agent that can't keep its own servers. The engine adds them in `openSession` after Orbit's own `/stage/<token>` link. `orbit run` gets only Orbit's. A Claude session with any such server keeps `ToolSearch` (`claudeTools`). MCP tools are outside the owned-path guard.
 
 Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The supervisor owns the address and passes each call on to the reloadable part. The path decides which tools a caller gets:
 
@@ -493,6 +493,19 @@ Any other path gets a 404 and reaches no tool, `/mcp` with no token included. Th
 - **A restart, `/new` or any other new session** gets a new token. A resumed session is given the new link in `session/resume`.
 - **No file holds it.** It isn't in the log, a prompt or a process's arguments.
 - **A session from before the token** has none in its `meta`. `Conversation.relink` closes it and resumes the same conversation on a new link. A turn it was on is cut off, and the resumed session is asked to carry on. The runtime also closes `/mcp`, which the old version had opened in the supervisor.
+
+### The user's own MCP servers
+
+The orchestrator's servers that start as a program and come from the personal config run outside its sandbox (`src/mcp/outside.ts`, [ADR 0082](adr/0082-run-the-users-own-mcp-servers-outside-the-orchestrators.md)). The agent starts every other one, inside.
+
+- **Which ones.** `markMine` in `src/config/workflow.ts` sets `runByOrbit` on an entry the personal config gave, and takes it off any other. `serversFor` keeps it for the orchestrator alone. In `launch()`, `orchestratorServers` leaves one inside when `leadsInto` finds that its program is in one of the repo's folders, or that a link takes it through one.
+- **Who starts them.** `launch()`, so in practice the supervisor, before it builds the sandbox's policy. Each is a process in a group of its own, in the home folder, with Orbit's environment less what points into the repo (`outsideEnv`).
+- **How a call reaches one.** The session has an HTTP listener of its own, and each server a path on it, `/server/<token>`. The agent gets that in place of the command. A call goes from the agent to the supervisor to the server's stdin, and never through the reloadable part. So a reload doesn't touch it.
+- **What Orbit changes on the way.** Request IDs and progress tokens, so two connections can share a server. An agent that connects again gets the answer to the first `initialize`. A server's requests to the agent are refused, and `initialize` leaves out the abilities that invite them. Everything else goes as it came. Each answer is an event stream, whose headers go at once.
+- **The timeout.** `OUTSIDE_SERVER_TIMEOUT_MS`, sent as Orbit's own server's is. It's what Claude Code gives a server it starts itself.
+- **When one fails.** `launch()` sends a `notice` event, and `Conversation` puts it in the chat. It holds what the server wrote to stderr only if it never started, because later lines can hold a call's words. A command that doesn't exist is said the same way, for the repo's servers too.
+- **When they stop.** With the session: closed, failed to start, or its process gone. Each gets SIGTERM with all it started, then SIGKILL after 2 seconds. The next session's wait for that. The supervisor waits for it before it exits, and `killOutside` ends what's left.
+- **The log** has each start, stop and failure, with the server's name. It has no link, and nothing of a call.
 
 The knowledge tools also serve one skill that ships with Orbit, `prompts/skills/saving-knowledge/SKILL.md` (ADR 0044). It says where to save something: the repo's knowledge, project memory, global memory or nowhere. `knowledge_read` with the name `saving-knowledge` returns its body on all three paths, read from Orbit's install and never from the user's repo. It isn't a note, so the list of notes and `knowledge_search` leave it out. The `knowledge_add` and `update_memory` descriptions and the prompts tell an agent to read it before it first saves in a session. Code doesn't check that it did. `orbit run` sessions have no knowledge tools, so they don't get it.
 
@@ -769,6 +782,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
+| The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
 | The sandbox around an agent or a check | `src/guard/sandbox.ts` |
 | Owned paths in the sandbox's terms | `src/guard/owned-policy.ts` |

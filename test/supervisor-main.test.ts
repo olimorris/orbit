@@ -4,7 +4,7 @@ import { $ } from "bun";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { SessionOptions } from "../src/acp/session.ts";
+import { startAgent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { remote } from "../src/commands/remote.ts";
 import { runningOrbit } from "../src/commands/reset.ts";
 import { halt } from "../src/halt/state.ts";
@@ -68,17 +68,17 @@ afterEach(async () => {
   }
 });
 
-/** `orbit serve` under a supervisor in this process. While <repo>/broken exists, a new child fails to start. before: runs on the repo first. on: a repo to use again. */
-async function serve(source?: string, before?: (dir: string) => Promise<unknown>, on?: string) {
+/** `orbit serve` under a supervisor in this process. start: in place of the fake agents. While <repo>/broken exists, a new child fails to start. before: runs on the repo first. on: a repo to use again. */
+async function serve(source?: string, before?: (dir: string) => Promise<unknown>, on?: string, start?: (options: SessionOptions) => Promise<AgentSession>) {
   const dir = on ?? (await tempRepo());
   await before?.(dir);
   const a = agents();
   const done = supervise({
-    repo: dir, args: ["serve"], source, start: a.start, tty: false, retryMs: 100, env: { HOME: dir },
+    repo: dir, args: ["serve"], source, start: start ?? a.start, tty: false, retryMs: 100, env: { HOME: dir },
     command: ["sh", "-c", 'if [ -e broken ]; then echo >> tries; exit 1; fi; exec "$0" "$@"', process.execPath, "--preload", noNpm, cli, "serve"],
   });
   repos.push({ dir, done });
-  await until(() => runningServe(dir) !== undefined && a.sessions.length);
+  await until(() => runningServe(dir) !== undefined && (start || a.sessions.length));
   return { dir, done, ...a };
 }
 
@@ -128,6 +128,39 @@ test("a reload mid-turn keeps the agent's session, and the new part finishes the
   // The MCP URL it was given still works.
   expect((await rpc(url, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toContain("create_task");
 });
+
+test("the user's own MCP server carries on through a reload as the same process, answers the call it was on, and goes when Orbit stops", async () => {
+  // The supervisor starts the real session code here, on a fake agent.
+  const urls: string[] = [], pids = join(tempDir("orbit-pids-"), "pids");
+  const start = async (o: SessionOptions) => {
+    const said: string[] = [];
+    const s = await startAgent({ ...o, model: undefined, withoutSandbox: true, env: { FAKE_MODES: "read-only,workspace-write" }, command: [process.execPath, fileURLToPath(new URL("fixtures/fake-agent.ts", import.meta.url))], onEvent: (e) => { if (e.kind === "text") said.push(e.text); else if (e.kind === "notice") o.onEvent(e); } });
+    await s.prompt("params");
+    urls.push(JSON.parse(said.join("")).session._meta.claudeCode.options.mcpServers.notes.url);
+    return s;
+  };
+  const { dir, done } = await serve(undefined, async (repo) => {
+    mkdirSync(join(repo, ".config/orbit"), { recursive: true });
+    const server = (name: string, env = {}) => ({ name, command: process.execPath, args: [fileURLToPath(new URL("fixtures/mcp-server.ts", import.meta.url)), name === "notes" ? pids : ""], env });
+    writeFileSync(join(repo, ".config/orbit/config.json"), JSON.stringify({ orchestrator: { mcpServers: [server("notes"), server("broken", { FAKE_SERVER: "dies", KEY: "s3cret" })] } }));
+  }, undefined, start);
+  await until(() => urls.length === 1);
+  const tool = async (name: string, args: object) => (await (await fetch(urls[0]!, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).text());
+  await until(async () => (await remote(dir, "chat", [])).out.includes('The MCP server "broken" didn\'t start: it ended with exit code 7. It said: Error: the key … was refused'));
+
+  const slow = tool("wait", { ms: 4000 });
+  await reload(dir);
+  expect(await slow).toContain("waited 4000");
+  expect(await tool("start", { apart: true })).toContain("result");
+  expect(urls).toHaveLength(1);
+  const all = readFileSync(pids, "utf8").trim().split("\n").map(Number);
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  // The server, once, and what it started.
+  expect(all.map(alive)).toEqual([true, true]);
+  await remote(dir, "stop", []);
+  await done;
+  expect(all.map(alive)).toEqual([false, false]);
+}, 40_000);
 
 test("the orchestrator's link outlives a reload, and a full restart resumes its session on a new one", async () => {
   const { dir, sessions, done } = await serve();

@@ -132,7 +132,7 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 
 > The sandbox refused the orchestrator a write to `~/Notes` (`orchestrator.sandboxAllows.writableFolders`). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart.
 
-**Why.** The orchestrator runs in the [sandbox](agents.md#sandbox), and so do the tools and MCP servers it starts. One of them tried something that isn't open. The chat says each one once. Writes inside a repo's `.git/objects` count as one, however many files they were for.
+**Why.** The orchestrator runs in the [sandbox](agents.md#sandbox), and so do the command-line tools it runs. So do a few MCP servers, such as the repo's own. [Yours run outside](skills-and-tools.md#servers-that-run-outside-the-sandbox). Something inside tried something that isn't open. The chat says each one once. Writes inside a repo's `.git/objects` count as one, however many files they were for.
 
 **What to do.** If the tool worked anyway, nothing. A program can try something it doesn't need. Git often tries to write to `.git/objects`, and the chat leaves out the tries known to be harmless. `.orbit/state/log.jsonl` has every path.
 
@@ -143,7 +143,22 @@ You can still make the change by hand. If you trust the tool, add what the messa
 - **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on this Mac only.
 - **"No setting opens that":** the sandbox never opens it to the orchestrator, such as a file in the repo or Orbit's own config. For a change to the repo, ask for a task.
 - **You already listed it:** check for a warning about the entry, and run `/restart`. `/reload` alone doesn't reach the orchestrator. A socket entry that is a folder, or Orbit's own socket, is dropped with no warning.
-- **A tool says `Operation not permitted` and the chat says nothing:** macOS doesn't report everything, such as a tool that opens an app. No setting allows that. You can [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo.
+- **A tool says `Operation not permitted` and the chat says nothing:** macOS doesn't report everything, such as a tool that opens an app. No setting allows that. The same goes for a tool that ends at once with exit code 134, which is what one from a Mac app with its own sandbox does. If it has an MCP server, [add that](skills-and-tools.md#servers-that-run-outside-the-sandbox) to your personal config. Otherwise you can [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo.
+
+## An MCP server didn't start
+
+> The MCP server "notes" didn't start: it ended with exit code 1. It said: Error: NOTES_KEY isn't set
+
+**Why.** Orbit started one of [your own servers](skills-and-tools.md#servers-that-run-outside-the-sandbox) for the orchestrator, and it failed. The orchestrator and its other servers carry on. The values in the entry's `env` are shown as `…`.
+
+**What to do.** Fix what the message says, then run `/new`. If you changed `config.json`, run `/reload` first.
+
+| Message | Fix |
+| --- | --- |
+| `there's no command "..."` | Install it, or put its full path in `command` |
+| `it ended with ...` | Run the command in your home folder, which is where Orbit starts it. If it needs the repo, put the repo's full path in `args` |
+| `hasn't answered in 30 seconds` | A first run can be slow, such as `npx` downloading a package. Run `/new` to try again |
+| `stopped: ...` | It started, then ended. Its tools fail until you run `/new` |
 
 ## The sandbox may be why this failed
 
