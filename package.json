@@ -22,6 +22,7 @@
   },
   "scripts": {
     "test": "bun test --parallel",
+    "test:changed": "bun scripts/test-changed.ts",
     "typecheck": "tsc --noEmit",
     "dev": "bun src/cli.ts",
     "scaffold": "bun scripts/scaffold.ts",

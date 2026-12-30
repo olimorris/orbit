@@ -24,11 +24,20 @@ There's no build step: `bin/orbit` runs the TypeScript in your clone, so the `or
 ## Tests and types
 
 ```sh
-bun run test        # every test, with the test files in parallel
-bun run typecheck   # tsc, with no output files
+bun run test           # every test, with the test files in parallel
+bun run test:changed   # only the test files your branch adds or changes
+bun run typecheck      # tsc, with no output files
 ```
 
 To run one test file, use `bun test test/<name>.test.ts`.
+
+Outside an Orbit task, run everything before you open a PR.
+
+In an Orbit task, run the tests that cover the code you changed, by name. Then run `bun run test:changed` and the typecheck. GitHub runs the rest before merge.
+
+- `test:changed` compares the files on disk with the commit your branch left `main` at, so work you haven't committed counts. It doesn't work out which tests cover a change.
+- In a task's worktree, under `.orbit/state/worktrees/`, a run that names no test file stops at once and says what to run instead.
+- If a task's spec asks for a full run, turn the stop off: `ORBIT_ALLOW_FULL_TEST_RUN=1 bun run test`.
 
 CI runs three kinds of job on each PR (`.github/workflows/ci.yml`):
 

@@ -28,6 +28,8 @@ bun run typecheck
 bun run test
 ```
 
+In an Orbit task, don't run every test. Run the tests that cover the code you changed, by name, then `bun run test:changed` and the typecheck. GitHub runs the rest before merge.
+
 If you changed the guides or the docs site, run `bun run docs:build` too. CI doesn't.
 
 ## Open the PR
