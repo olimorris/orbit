@@ -147,9 +147,16 @@ async function start(o: { saved?: typeof night; reply: () => unknown }) {
   await settle(t);
   const themes = () => {
     flushLog();
-    return readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === "theme").map((l) => l.palette as string);
+    const log = join(dir, ".orbit/state/log.jsonl");
+    if (!existsSync(log)) return [];
+    // The log is appended in the background, so the last line may be only part written.
+    return readFileSync(log, "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l)).filter((l) => l.event === "theme").map((l) => l.palette as string);
   };
-  return { t, asked, themes, saved: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined) };
+  /** themes(), once n of them have reached the file. */
+  const logged = async (n: number) => { await until(() => themes().length >= n); return themes(); };
+  // The launch's own query can outlast settle() on a busy machine, and nothing is logged until it's handled.
+  await logged(1);
+  return { t, asked, logged, saved: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined) };
 }
 afterEach(() => stopLog());
 
@@ -158,14 +165,14 @@ for (const [name, saved, first] of [["saved", day, "saved"], ["built-in", undefi
     const { colour, stageColour } = await import("../src/tui/theme.ts");
     let reply: unknown;
     const a = await start({ saved, reply: () => reply });
-    expect(a.themes()).toEqual([first]);
+    expect(await a.logged(1)).toEqual([first]);
     if (saved) expect(colour.background).toBe(day.defaultBackground);
     await until(() => a.asked.count === 1);
     reply = night;
     await until(() => colour.background === night.defaultBackground);
     expect(stageColour.plan).toBe(night.palette[5]!);
     expect(a.saved()).toEqual({ palette: night.palette, foreground: night.defaultForeground, background: night.defaultBackground });
-    expect(a.themes()).toEqual([first, "terminal"]);
+    expect(await a.logged(2)).toEqual([first, "terminal"]);
     await Bun.sleep(1200);
     expect(a.asked.count).toBe(2);
   });
@@ -188,7 +195,7 @@ test("a terminal that never answers is asked a fixed number of times, and the fi
   await Bun.sleep(1200);
   expect(a.asked.count).toBe(COLOUR_TRIES - 1);
   expect(colour.background).toBe(night.defaultBackground);
-  expect(a.themes()).toEqual(["saved"]);
+  expect(await a.logged(1)).toEqual(["saved"]);
 }, 15_000);
 
 test("closing the app ends the asking, and drops an answer on its way", async () => {
@@ -220,6 +227,6 @@ test("a light or dark switch while Orbit is asking drops the older query's answe
   const light = { ...day, defaultBackground: "#eeeeee" };
   reply = () => light;
   await until(() => colour.background === "#eeeeee");
-  expect(a.themes()).toEqual(["saved", "fallback", "terminal"]);
+  expect(await a.logged(3)).toEqual(["saved", "fallback", "terminal"]);
   expect(a.saved().background).toBe("#eeeeee");
 });

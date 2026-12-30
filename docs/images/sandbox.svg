@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="800" height="520">
+<style>
+:root { --bg:#1e1f2e; --fg:#e9e9ea; --dim:#b4b5bf; --line:#666877; --fill:#282a3a;
+  --os:#f0c674; --orbit:#7aa6da; --sandbox:#c397d8; }
+#light:target ~ .page { --bg:#fafafa; --fg:#1f2024; --dim:#53545c; --line:#8b8c94; --fill:#eeeef1;
+  --os:#b5820f; --orbit:#3f74b5; --sandbox:#9457b0; }
+text { font-family: Menlo, "DejaVu Sans Mono", monospace; font-size:17px; fill:var(--dim); text-anchor:middle; }
+.title { font-size:24px; font-weight:bold; fill:var(--fg); } .name { font-size:21px; font-weight:bold; fill:var(--fg); }
+.label { fill:var(--fg); } .end { text-anchor:end; }
+rect { stroke-width:3; fill:none; }
+.bg { fill:var(--bg); stroke:none; }
+.box { fill:var(--fill); stroke:var(--line); stroke-width:1.5; }
+.os { stroke:var(--os); }
+.orbit { stroke:var(--orbit); }
+.sandbox { stroke:var(--sandbox); stroke-dasharray:10 6; }
+.arrow { fill:none; stroke:var(--dim); stroke-width:2.5; }
+.head { fill:var(--dim); }
+</style>
+<!-- Dark as it is. Open sandbox.svg#light for the light one. -->
+<g id="light"/>
+<g class="page">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="bg" width="800" height="520"/>
+<rect class="os" x="12" y="12" width="776" height="496" rx="20"/>
+<text class="title" x="400" y="54">Operating system (macOS or Linux)</text>
+<text class="sub" x="400" y="82">enforces the sandbox</text>
+<rect class="orbit" x="40" y="116" width="250" height="230" rx="14"/>
+<text class="title" x="165" y="206">Orbit</text>
+<text class="sub" x="165" y="240">plans, checks,</text>
+<text class="sub" x="165" y="264">commits and merges</text>
+<rect class="sandbox" x="484" y="116" width="276" height="230" rx="14"/>
+<text class="title" x="622" y="152">Sandbox</text>
+<text class="sub" x="622" y="180">limits what the agent</text>
+<text class="sub" x="622" y="203">can change</text>
+<rect class="box" x="502" y="224" width="240" height="104" rx="10"/>
+<text class="name" x="622" y="258">Agent</text>
+<text class="sub" x="622" y="287">Claude, Codex or</text>
+<text class="sub" x="622" y="309">any ACP agent</text>
+<rect class="box" x="40" y="418" width="720" height="66" rx="14"/>
+<text class="name" x="400" y="459">Your files</text>
+<path class="arrow" d="M290 250 H482" marker-end="url(#head)"/>
+<text class="label" x="387" y="238">starts</text>
+<path class="arrow" d="M502 298 H292" marker-end="url(#head)"/>
+<text class="label" x="387" y="286">hands in</text>
+<path class="arrow" d="M622 346 V416" marker-end="url(#head)"/>
+<text class="label end" x="606" y="388">only what Orbit allows</text>
+<path class="arrow" d="M165 346 V416" marker-end="url(#head)"/>
+</g>
+</svg>
