@@ -314,7 +314,7 @@ type PermissionParams = {
 /** A call to one of Orbit's own MCP tools (hand-in, report_blocked, report_progress, knowledge). Agents name them differently, such as mcp__orbit__submit_spec. It's how a read-only session hands in its work, so it isn't an edit. */
 // The whole title must be the tool's name, so a shell command that merely mentions one ("echo orbit: submit_spec") never passes.
 // Every tool on /mcp must be listed here, or a Codex orchestrator can't call it. test/session.test.ts checks the list against the server's.
-const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|start_helper|stop_helper|send_back|overrule|ask_user|write_files|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise|update_config|update_memory|add_owned_paths|waive|approve_spec|revise_spec|review_spec|docs_search|docs_read)\s*$/i.test(title);
+const orbitTool = (title: unknown) => typeof title === "string" && /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|start_helper|stop_helper|send_back|overrule|ask_user|write_files|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise|update_config|propose_model|update_memory|add_owned_paths|waive|approve_spec|revise_spec|review_spec|docs_search|docs_read)\s*$/i.test(title);
 
 /** Whether a tool call's title is Orbit's run_checks, however the agent writes it. */
 export const isChecksCall = (title: string) => /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)run_checks\s*$/i.test(title);

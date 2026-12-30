@@ -24,7 +24,7 @@ While it's open, the question stays at the bottom of the chat, above the input. 
 
 **To answer**, leave the input empty and use `↑`/`↓` and `enter`. Or type the option's letter and press `enter`. `Write your own…` takes any words you like.
 
-**To dismiss it**, move to the last row, `Dismiss question`, and press `enter`. The question closes with no answer, and any config change or files waiting on it aren't written. The orchestrator doesn't reply. It hears at the start of its next turn that you said neither yes nor no, and is told not to ask again unless you bring it up.
+**To dismiss it**, move to the last row, `Dismiss question`, and press `enter`. The question closes with no answer, and any config change or files waiting on it aren't written. A [model](tasks-and-threads.md#ask-in-the-chat) waiting on it stays as it was. The orchestrator doesn't reply. It hears at the start of its next turn that you said neither yes nor no, and is told not to ask again unless you bring it up.
 
 **To talk first**, send a message. A typed message, or `orbit say`, answers the question only when it names an option, in any letter case:
 
@@ -34,7 +34,7 @@ While it's open, the question stays at the bottom of the chat, above the input. 
 
 Any other message leaves the question open, and the input says `plan question open`. Slash commands and `!` lines never answer it. When you scroll away, the top line of the chat shows `◆` and the question. Click it to go back.
 
-One plan question is open at a time, and it stays open through `/reload` and restarts. The orchestrator can close it when your words settle it or it's out of date. The chat says why, and any config change or files waiting on it aren't written.
+One plan question is open at a time, and it stays open through `/reload` and restarts. The orchestrator can close it when your words settle it or it's out of date. The chat says why, and any config change or files waiting on it aren't written. A model waiting on it stays as it was.
 
 A question about one task shows in [that task's thread](tasks-and-threads.md#waiting-messages) instead.
 

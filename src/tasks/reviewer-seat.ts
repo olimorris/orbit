@@ -98,8 +98,8 @@ export type Round = {
   start(ref: AgentRef): Promise<SeatSession>;
 };
 
-/** error: why the review can't be judged, as the task's block reason. */
-export type Outcome = { verdict: Verdict } | { wait: Limited } | { error: unknown };
+/** asked: it needs a new session, and the user is being asked which model that runs. error: why the review can't be judged, as the task's block reason. */
+export type Outcome = { verdict: Verdict } | { wait: Limited } | { asked: true } | { error: unknown };
 
 type Deps = {
   store: Pick<TaskStore, "read" | "write" | "models" | "patchModels" | "limits" | "saveLimit" | "state" | "patchState">;
@@ -109,6 +109,8 @@ type Deps = {
   reload: Pick<Reload, "draining" | "closing" | "stopIfDraining" | "handedOver" | "paused">;
   /** Whether a quit, a halt or a drop has stopped the task. */
   stopped: (taskId: string) => Promise<boolean>;
+  /** Whether the user is being asked about this reviewer's model, so it starts no new session. key: its reviewerKey. */
+  asked: (taskId: string, key: string) => boolean;
   /** Throws once the task's budget is spent. */
   settle: (task: Task) => Promise<void>;
   /** Whether an error is the task's budget being spent. */
@@ -295,6 +297,7 @@ export class ReviewerSeat {
     // The turn in hand ended, or never went out before a reload, so a waiting pick takes over in a new session. So does
     // the agent it goes to now, when a usage limit or its reset has changed that.
     if (!reload.draining && (!pending || pending.unsent)) {
+      if (!this.held.session && this.asked()) return { asked: true };
       const next = this.next(review);
       if (!("ref" in next)) return next;
       ref = next.ref;
@@ -335,6 +338,8 @@ export class ReviewerSeat {
   /** Opens a session on ref. Returns how the try ended when it can't be prompted. */
   private async start(review: Review, ref: AgentRef, attempt: number): Promise<Try | undefined> {
     const { reload } = this.deps;
+    // Again, as the session it had can have closed since. A reload stops the start itself.
+    if (!reload.draining && this.asked()) return { asked: true };
     if (this.stage.fallback) await this.save();
     let session: SeatSession;
     try { session = await review.round.start(ref); }
@@ -492,10 +497,11 @@ export class ReviewerSeat {
   /** What its session runs now or ran last, a live model change included. */
   private last(): Running | undefined { return this.deps.store.models(this.taskId).running?.[this.name]; }
   private limited(ref: AgentRef, known = this.deps.store.limits()): boolean { return (known[refName(ref)] ?? 0) > this.deps.now(); }
-  /** Whether a pick waits for its next session. One on the fallback stays there: only a new pick moves it. Never while draining, when no session starts. */
+  private asked(): boolean { return this.deps.asked(this.taskId, this.key); }
+  /** Whether a pick waits for its next session. One on the fallback stays there: only a new pick moves it. Never while draining or while the user is asked about another, when no session starts. */
   private owesPick(): boolean {
     const pick = this.pick();
-    return !this.deps.reload.draining && !this.onFallback() && !!pick && !sameRun(this.last(), pick);
+    return !this.deps.reload.draining && !this.onFallback() && !this.asked() && !!pick && !sameRun(this.last(), pick);
   }
 
   // Its line in the feed

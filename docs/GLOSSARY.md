@@ -209,7 +209,7 @@ Planning a repo's config with the **Orchestrator**, started by `/setup`. It ends
 _Avoid_: onboarding, wizard, init (that's the command that writes the starting files)
 
 **Model pick**:
-An **Agent**, model and effort you choose in the picker. It's never written to config. `/model` and `/agents` set the **Orchestrator**'s, for this run of Orbit: it survives `/reload` and `/new`, and a fresh start uses the config again. `/model` in a **Thread** sets one of that **Task**'s workers or reviewers: it's kept with the task, so it survives a restart too. A pick **waits** when the running session can't switch, until that worker or reviewer's next session.
+An **Agent**, model and effort you choose in the picker. It's never written to config. `/model` and `/agents` set the **Orchestrator**'s, for this run of Orbit: it survives `/reload` and `/new`, and a fresh start uses the config again. `/model` in a **Thread** sets one of that **Task**'s workers or reviewers: it's kept with the task, so it survives a restart too. A pick **waits** when the running session can't switch, until that worker or reviewer's next session. When you name a task's model in the chat, the **Orchestrator** proposes the pick and Orbit asks you in a **Plan question**. Only your yes makes it. Until you answer, that worker or reviewer starts no new session.
 _Avoid_: model switch, saved model
 
 **Image**:

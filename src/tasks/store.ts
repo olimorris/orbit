@@ -83,6 +83,8 @@ export type Task = {
   approved?: boolean;
   /** orbit halt stopped it. It carries on from where it was once the halt is lifted, with no retry from you. */
   halted?: boolean;
+  /** Queued only because the user hasn't said whether its next worker or reviewer runs the model they named (model-pick.ts). Cleared when they answer or the task moves on. */
+  waitsForPick?: true;
   /** Its stage waits for a usage limit to reset, queued. Cleared when the task moves on. */
   limited?: Limited;
   /** You retried it while it waited, so the worker or reviewers it waited for are tried even though their limits are still on record. */

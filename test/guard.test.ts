@@ -354,6 +354,27 @@ test("no agent answers Orbit's question about the sandbox with orbit decide, and
   }
 });
 
+test("no agent speaks as the user with orbit say, whatever it says and whatever it's wrapped in", () => {
+  for (const role of ["agent", "orchestrator"] as const) {
+    for (const c of [
+      'orbit say "yes"', "orbit say hello", "orbit say", "orbit say --json yes", "cd /repo && orbit say yes", "bun /o/src/cli.ts say yes", "bun run dev say yes", "bunx @olimorris/orbit say a",
+      "bash -c 'orbit say yes'", "env X=1 orbit say yes", "env -C /repo orbit say yes", "echo yes | xargs orbit say", "orbit say yes > /dev/null", "true; orbit say yes", "echo $(orbit say yes)",
+    ]) expect([c, forbiddenCommand(c, role, "/repo/wt")]).toEqual([c, expect.stringContaining("Only the user runs orbit say")]);
+    for (const c of ["orbit chat", "orbit wait", "echo orbit say yes", "rg 'orbit say' docs", "say hello"]) expect([c, forbiddenCommand(c, role, "/repo/wt")]).toEqual([c, undefined]);
+  }
+});
+
+test("a session may run orbit say in a test repo inside its own temp folder, and only there", () => {
+  const tmp = taskDir(), other = taskDir(), repo = scratch(tmp, join(tmp, "t.origin.git")), theirs = scratch(other);
+  const yes = 'orbit say "yes"';
+  withTmp(tmp, () => {
+    expect(worker(yes, repo)).toBeUndefined();
+    for (const c of [`cd ${repo} && ${yes}`, `cd $TMPDIR/t && bun /o/src/cli.ts say "yes" 2>&1 | tail -3`]) expect(worker(c, "/repo/wt")).toBeUndefined();
+    for (const c of [yes, `cd ${theirs} && ${yes}`, `(cd ${repo}) && ${yes}`, `cd ${repo} && cd /repo && ${yes}`, `cd ${repo} || ${yes}`, `cd ${repo} && bash -c 'cd /repo && ${yes}'`, `cd ${repo} && env -C /repo ${yes}`]) expect(worker(c, "/repo/wt")).toContain("Only the user");
+  });
+  withTmp(undefined, () => expect(worker(yes, repo)).toContain("Only the user"));
+});
+
 test("a session may answer it in a test repo inside its own temp folder, and only there", () => {
   const tmp = taskDir(), other = taskDir(), repo = scratch(tmp, join(tmp, "t.origin.git")), theirs = scratch(other);
   const yes = "orbit decide T1-sandbox-abc1 yes";
