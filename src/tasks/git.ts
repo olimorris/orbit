@@ -4,6 +4,9 @@ import { chmodSync, existsSync, lstatSync,mkdirSync, mkdtempSync, readlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
+import { offBy } from "../config/without-sandbox.ts";
+import { buildNote } from "../guard/refusals.ts";
+import { checkSandbox, sandboxedCheck, type Build, type SandboxCheck, type Sandboxed } from "../guard/sandbox.ts";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { HOLD_MS, type Machine, type Short } from "../machine.ts";
@@ -511,6 +514,11 @@ function stopGroup(pid: number) {
   try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ }
 }
 
+/** refused: set when it failed inside the sandbox and that may be why. It says what was refused, and the setting that helps. */
+export type CheckRun = { ok: boolean; output: string; refused?: string };
+/** Set for a check on a task's code: what its worker may write, and whether the user turned the sandbox off for this repo's workers. */
+export type CheckBuild = Build & { off: boolean };
+
 /** The default time a check gets before Orbit stops it. `checks.timeoutMinutes` in config.json changes it. */
 export const CHECK_MINUTES = 15;
 
@@ -522,30 +530,39 @@ export const CHECK_MINUTES = 15;
  *
  * Aborting `stop` kills a running check's process group and drops a waiting one, and no check given it starts after.
  * Each call rejects with the signal's reason, so a stopped check is never read as a result.
+ *
+ * With `build`, it runs inside the sandbox where that works, and as it always has where it doesn't (ADR 0075). One that
+ * fails inside is never run again outside.
  */
-export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal, onWait?: OnWait): Promise<{ ok: boolean; output: string }> {
+export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal, onWait?: OnWait, build?: CheckBuild): Promise<CheckRun> {
   stop?.throwIfAborted();
   const give = await takeSlot(cwd, command, task, stop);
   try {
     // It can be stopped between getting its slot and getting here.
     stop?.throwIfAborted();
-    if (machine) {
-      const before = quits;
-      await machineRoom(machine, cwd, command, task, stop, onWait);
-      if (quits !== before) {
-        give();
-        return await new Promise<never>(() => {});
-      }
-      stop?.throwIfAborted();
+    const before = quits;
+    if (machine) await machineRoom(machine, cwd, command, task, stop, onWait);
+    const sandbox = quits === before && build ? await checkSandbox(process.env, build.off ? offBy("reposWithoutWorkerSandbox") : undefined) : undefined;
+    if (quits !== before) {
+      give();
+      return await new Promise<never>(() => {});
     }
-    return await spawnCheck(cwd, command, task, minutes, stop);
+    stop?.throwIfAborted();
+    return await spawnCheck(cwd, command, task, minutes, stop, build, sandbox);
   } finally {
     give();
   }
 }
 
-async function spawnCheck(cwd: string, command: string, task: string | undefined, minutes: number, stop?: AbortSignal): Promise<{ ok: boolean; output: string }> {
-  const p = Bun.spawn(["nice", "-n", "10", "sh", "-c", command], { cwd, env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+async function spawnCheck(cwd: string, command: string, task: string | undefined, minutes: number, stop?: AbortSignal, build?: CheckBuild, sandbox?: SandboxCheck): Promise<CheckRun> {
+  if (build?.tmp && sandbox?.works) mkdirSync(build.tmp, { recursive: true, mode: 0o700 });
+  const box = build && sandbox?.works ? sandboxedCheck(sandbox.srt, command, cwd, build) : undefined;
+  try { return await spawnIn(box, cwd, command, task, minutes, stop, sandbox && (sandbox.works ? { on: true } : { on: false, why: sandbox.why })); }
+  finally { box?.remove(); }
+}
+
+async function spawnIn(box: Sandboxed | undefined, cwd: string, command: string, task: string | undefined, minutes: number, stop: AbortSignal | undefined, sandbox: object | undefined): Promise<CheckRun> {
+  const p = Bun.spawn(["nice", "-n", "10", ...(box?.command ?? ["sh", "-c", command])], { cwd, env: { ...process.env, ...box?.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   runningChecks.add(p.pid);
   const kill = () => stopGroup(p.pid);
   stop?.addEventListener("abort", kill, { once: true });
@@ -556,7 +573,9 @@ async function spawnCheck(cwd: string, command: string, task: string | undefined
     const code = await p.exited;
     // Anything the check left running goes too. It could hold the output open, and a check has no business outliving itself.
     stopGroup(p.pid);
-    const [out, err] = await reads;
+    const [out, said] = await reads;
+    // srt says on stderr which sites it refused, among the check's own lines.
+    const err = box?.refusals ? said.split("\n").filter((l) => !box.refusals!.line(l)).join("\n") : said;
     if (stop?.aborted) {
       log("check", "stopped", { command, cwd }, task);
       throw stop.reason;
@@ -564,8 +583,10 @@ async function spawnCheck(cwd: string, command: string, task: string | undefined
     const note = timedOut ? `\nTimed out after ${minutes} minute${minutes === 1 ? "" : "s"}, so Orbit stopped it.\n` : "";
     const output = (out + err + note).slice(-4000);
     const exit = timedOut ? "timeout" : code;
-    log("check", "run", { command, cwd, exit, tail: output.trim().split("\n").slice(-10).join("\n") }, task);
-    return { ok: !timedOut && code === 0, output };
+    const ok = !timedOut && code === 0;
+    const refused = !ok && box ? buildNote((await box.refusals?.settled("")) ?? "", out + err) : "";
+    log("check", "run", { command, cwd, exit, ...(sandbox ? { sandbox } : {}), ...(refused ? { refused } : {}), tail: output.trim().split("\n").slice(-10).join("\n") }, task);
+    return { ok, output, ...(refused ? { refused } : {}) };
   } finally {
     clearTimeout(timer);
     stop?.removeEventListener("abort", kill);

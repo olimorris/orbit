@@ -1,5 +1,6 @@
 // An engine in a process of its own, for test/engine-places.test.ts. Its agents are fakes. It starts the repo's saved
 // tasks once the go file is there, and writes when each worker and check starts and ends to a file every Orbit shares.
+import "../no-npm.ts";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow } from "../../src/config/workflow.ts";

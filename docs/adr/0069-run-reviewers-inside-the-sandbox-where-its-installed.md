@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
 amends: [67]
-amended_by: [70, 72, 74]
+amended_by: [70, 72, 74, 75]
 ---
 
 # Run reviewers inside the sandbox where it's installed
@@ -17,6 +17,8 @@ Changes part of [0067](0067-describe-every-agents-guard-in-one-shape.md): a guar
 Partly changed by [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md): an agent the user adds has no lock of its own, so it never starts without the sandbox. The user says which sites and folders it opens.
 
 Changed in part by [0074](0074-run-every-agent-that-only-reads-inside-the-sandbox.md): spec, research, design and helper agents are sandboxed too, and can reach more than their agent's own sites. Where the text below says no other role is sandboxed, 0074 replaces it.
+
+[0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md) puts Claude workers and the checks Orbit runs for a task in the sandbox too. Where the text below says only a reviewer runs in it, 0075 replaces it.
 
 ## Context
 

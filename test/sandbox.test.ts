@@ -244,7 +244,7 @@ test("those roles reach any site until a list limits them, and a reviewer never 
 
 test("a session that may reach any site still can't reach this machine through srt's proxy", async () => {
   const { modules } = onMachine("darwin", "installed");
-  const check = await checkSandbox(process.env, false, true);
+  const check = await checkSandbox(process.env, undefined, true);
   if (!check.works) throw new Error(check.why);
   expect(check.srt.command[1]).toBe("--import");
   // It can't be changed from inside, wherever the session may write.
@@ -260,7 +260,7 @@ test("a session that may reach any site still can't reach this machine through s
 
 test("a page arrives whole through srt's proxy when the site closes the connection after it", async () => {
   const { modules } = onMachine("darwin", "installed");
-  const check = await checkSandbox(process.env, false, true);
+  const check = await checkSandbox(process.env, undefined, true);
   if (!check.works) throw new Error(check.why);
   // srt's real proxy, on a unix socket as srt has it, and clients that start reading late. These sizes leave the end of the page waiting in the proxy.
   const proxy = realSrt("dist/sandbox/http-proxy.js");
@@ -320,14 +320,12 @@ test("a new spec session starts in a repo with hundreds of saved sessions, and h
   expect(AGENTS.claude.guard.sandbox!.writes!({ cwd: repo })).toEqual({ allow: [] });
 }, 60_000);
 
-test("a worker and the orchestrator aren't sandboxed, and their log line says nothing about it", async () => {
+test("the orchestrator isn't sandboxed, and its log line says nothing about it", async () => {
   onMachine("darwin", "installed");
-  for (const [role, access] of [["implement", "workspace-write"], ["orchestrator", "read-only"]] as const) {
-    const r = await review("claude", { role, access, allowedSites: "any" });
-    (await r.start()).close();
-    expect(r.policy()).toBeUndefined();
-    expect(await r.started()).not.toHaveProperty("sandbox");
-  }
+  const r = await review("claude", { role: "orchestrator", access: "read-only", allowedSites: "any" });
+  (await r.start()).close();
+  expect(r.policy()).toBeUndefined();
+  expect(await r.started()).not.toHaveProperty("sandbox");
 });
 
 test("without a working srt the other roles start with their own lock too, and Codex keeps its own sandbox mode", async () => {
@@ -438,7 +436,7 @@ test("in a repo the user listed, a reviewer starts with its own lock alone, and 
   }
   // `orbit run` passes nothing, so the session looks in the personal config itself.
   const home = temp("orbit-home-"), { listedNow } = off;
-  const looks = spyOn(off, "listedNow").mockImplementation((repo) => listedNow(repo, home));
+  const looks = spyOn(off, "listedNow").mockImplementation((repo, name) => listedNow(repo, name, home));
   onTestFinished(() => { looks.mockRestore(); });
   const r = await review("claude");
   mkdirSync(join(home, ".config/orbit"), { recursive: true });

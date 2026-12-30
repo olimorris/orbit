@@ -5,7 +5,7 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
-import { allowedSitesNow, listedNow } from "../config/without-sandbox.ts";
+import { allowedSitesNow, listedNow, offBy } from "../config/without-sandbox.ts";
 import { cantHold, checkSandbox, isSandboxed, removeSandboxes, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { addedSpec, agentCommand, AGENTS, DEFAULT_AGENT, effortOption, isAgent, isNewer, isVersion, roleRefusal, spec, type AddedAgent, type AgentKind, type AgentSpec } from "./agents.ts";
@@ -26,7 +26,7 @@ export type AgentEvent =
   | { kind: "error"; message: string }
   /** Orbit refused a permission request in this turn, such as a command in a read-only session. title names what was refused. */
   | { kind: "denied"; title: string }
-  /** What the sandbox has refused the agent so far, and the setting that allows each. Only for an agent whose sandbox the user can open. */
+  /** What the sandbox has refused the agent so far, and the setting that helps. Only for a worker, and for an agent whose sandbox the user can open. */
   | { kind: "refused"; note: string }
   /** The slash commands the agent offers now. Each one replaces the list before it. */
   | { kind: "commands"; commands: AgentCommand[] };
@@ -140,9 +140,9 @@ export type SessionOptions = {
    * adapter doesn't offer it. Claude ignores it: its hook keeps it to `owned`.
    */
   access?: "read-only" | "workspace-write";
-  /** Whether the user turned the sandbox off for this repo (reposWithoutSandbox). Only a role that can be sandboxed reads it. Unset, it's looked up in the personal config, as `orbit run` has it. */
+  /** Whether the user turned the sandbox off for this repo: reposWithoutWorkerSandbox for a worker, reposWithoutSandbox for any other role. Only a role that can be sandboxed reads it. Unset, it's looked up in the personal config, as `orbit run` has it. */
   withoutSandbox?: boolean;
-  /** The sites it may reach inside the sandbox, besides its agent's own. A reviewer never reads it. Unset, it's looked up as withoutSandbox is. */
+  /** The sites it may reach inside the sandbox, besides its agent's own. A reviewer or a worker never reads it. Unset, it's looked up as withoutSandbox is. */
   allowedSites?: string[] | "any";
   /** The paths the session may edit, relative to cwd. Claude's guard enforces them. Defaults to none. */
   owned?: string[];
@@ -691,12 +691,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let proc: ReturnType<typeof spawn>;
   try {
     if (isSandboxed(opts.role)) {
-      // A reviewer reads code that may be hostile, so it reaches only its agent's own sites.
-      const sites = opts.role === "review" ? [] : opts.allowedSites ?? allowedSitesNow();
-      const check = guard.sandbox ? await checkSandbox(env, opts.withoutSandbox ?? listedNow(repoOf(opts.cwd)), sites === "any") : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
+      const works = opts.role === "implement", list = works ? "reposWithoutWorkerSandbox" : "reposWithoutSandbox";
+      // A reviewer reads code that may be hostile, and a worker runs what it wrote, so neither gets the sites the others can reach.
+      const sites = works || opts.role === "review" ? [] : opts.allowedSites ?? allowedSitesNow();
+      const check = guard.sandbox ? await checkSandbox(env, opts.withoutSandbox ?? listedNow(repoOf(opts.cwd), list) ? offBy(list) : undefined, sites === "any") : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
       // Nothing else would hold it, so it never starts.
       if (!check.works && guard.onlySandbox) throw new GuardError("reason" in check ? cantHold(agent.label, check) : `${agent.label} can't start: ${check.why}.`);
-      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, saved: opts.role === "spec", sites: check.onlyListed ? [] : sites, lock, mcp: opts.mcp, onRefused: () => refusedNews() });
+      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, saved: opts.role === "spec", sites: check.onlyListed ? [] : sites, ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}), lock, mcp: opts.mcp, onRefused: () => refusedNews() });
       sandbox = check.works ? { on: true, ...(check.onlyListed ? { onlyListedSites: check.onlyListed } : {}) } : { on: false, why: check.why };
     }
     proc = spawn();
@@ -1095,7 +1096,7 @@ export async function probeAgent(kind: AgentKind, cwd: string, command?: string[
   let proc: ReturnType<typeof spawn>;
   try {
     if (guard.onlySandbox) {
-      const check = await checkSandbox(env, listedNow(repoOf(cwd)));
+      const check = await checkSandbox(env, listedNow(repoOf(cwd)) ? offBy("reposWithoutSandbox") : undefined);
       if (!check.works) throw new GuardError(cantHold(agent.label, check));
       box = sandboxed(check.srt, full, { needs: guard.sandbox!, cwd, lock });
     }

@@ -30,6 +30,8 @@ export type Guard = {
    * agent words a request.
    */
   onlySandbox?: true;
+  /** The environment variables that can log the agent in. A sandboxed check gets none of them. */
+  logins?: string[];
   /** Doctor's login check. It never signs in or sends a prompt. None: Orbit doesn't know how the agent logs in. */
   login?(on: { exec: Exec; repo: string }): Promise<Login>;
 };
@@ -68,7 +70,7 @@ export type SandboxNeeds = {
    * that could run later, outside the sandbox. A `deny` wins over an `allow`. Both take globs. `make` is a folder Orbit makes
    * first, when the agent may write only the files in it.
    */
-  writes?(session: { cwd: string; /** The session it resumes. */ resume?: string }): { allow: string[]; deny?: string[]; make?: string };
+  writes?(session: { cwd: string; /** The session it resumes. */ resume?: string; /** It's a worker's. */ build?: boolean }): { allow: string[]; deny?: string[]; make?: string };
   /**
    * Folders it may write in every session and probe, in full, that the user picked. They can hold the repo or Orbit's own
    * files, so the policy shuts those again.
@@ -78,12 +80,20 @@ export type SandboxNeeds = {
   widenIn?: string;
   /** It can't check a site's certificate without macOS's trust service. This opens a way to leak data. */
   weakerNetwork?: boolean;
-  /** It runs a server of its own on localhost. This opens every port there. */
+  /** It runs a server of its own on localhost. This opens every port there. A worker always has it, for the tests it runs. */
   localBinding?: boolean;
   /** It needs a terminal. */
   pty?: boolean;
   /** Settings for the session's `_meta`, such as turning its own sandbox off. */
   settings?: Record<string, unknown>;
+  /**
+   * What it tries by itself in every session and works without: writes to any path that starts with one of `paths`, and sites. A worker's message about
+   * what was refused leaves these out, or they'd hide what its work was refused. `startSites` are left out only in its
+   * first minute, because its work may need them too.
+   */
+  worksWithout?: WorksWithout;
 };
+
+export type WorksWithout = { paths: string[]; sites: string[]; startSites: string[] };
 
 export type Login = { ok: boolean; detail: string; fix: string };

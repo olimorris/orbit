@@ -3,6 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions", "config"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/config/without-sandbox.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69, 70, 73]
+amended_by: [75]
 ---
 
 # Run every agent that only reads inside the sandbox
@@ -14,6 +15,8 @@ Changes part of three decisions. The rest of each stands:
 - [0069](0069-run-reviewers-inside-the-sandbox-where-its-installed.md): more roles than a reviewer are sandboxed, and those roles can reach more than their agent's own sites.
 - [0070](0070-ship-the-sandbox-with-orbit-on-by-default.md): `reposWithoutSandbox` covers these roles too, and so do the check, doctor's line and the chat's warning.
 - [0073](0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md): it left open whether these roles keep web pages and GitHub issues. They do. The four roles are now in the sandbox on macOS.
+
+Changed in part by [0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md): workers and the checks Orbit runs for a task are sandboxed too, with a setting of their own. Where the text below says workers aren't, that decision replaces it.
 
 ## Context
 

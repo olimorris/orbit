@@ -98,9 +98,9 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 ## The sandbox is off
 
-> Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
+> Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
-**Why.** The [sandbox](agents.md#sandbox) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that one of those agents sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
+**Why.** The [sandbox](agents.md#sandbox) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that an agent or a check sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
 **What to do.** It depends on what the message names:
 
@@ -114,17 +114,37 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `srt didn't run a write it should allow` | If Orbit is itself inside a sandbox, start it outside: one can't run inside another. Otherwise reinstall Orbit |
 | `srt let through a write it should refuse`, or `srt couldn't be checked` | Reinstall Orbit. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) |
 
-Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next session is then in the sandbox, with no restart, unless the fix changed your PATH.
+Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next agent or check is then in the sandbox, with no restart, unless the fix changed your PATH.
 
-If the message says `on`, but that no session can open other sites or GitHub, the sandbox still holds every write. Only the part that opens the web is broken. Reinstall Orbit.
+If the message says `on`, but that none can open other sites or GitHub, the sandbox still holds every write. Only the part that opens the web is broken. Reinstall Orbit.
 
-To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo).
+To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo). That takes both settings.
+
+## The sandbox may be why this failed
+
+> `bun run build` failed. The sandbox may be why this failed: it refused a write to dist/index.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.
+
+**Why.** A check or a worker failed, and the [sandbox](agents.md#sandbox) had stopped it doing something. That may not be the cause: a program can try a write it doesn't need. The message names the site or file when macOS says which. For some, such as Docker or a program with its own sandbox, it can only say that something was refused.
+
+**What to do.** It depends on what was refused:
+
+- **A file the task should own:** reply in the task's thread and ask for the path to be added.
+- **A folder that a check always writes, such as `dist/`:** add it to [`owned.alsoEditable`](configuration.md#settings), or have the check write to `$TMPDIR`.
+- **A site, a browser, Docker or another sandbox:** no setting opens these. [Turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo's workers and checks, then retry.
+
+When such a check fails on the base commit too, Orbit doesn't create a task to fix the base, because its code may be fine.
+
+> The sandbox never opens .vscode, so the worker can't write there, though the task owns it.
+
+**Why.** Files like this set up programs that run later, outside the sandbox. [The guide lists them](agents.md#what-may-not-work-inside-it).
+
+**What to do.** Make that edit yourself, or turn the sandbox off for the repo's workers and checks.
 
 ## `orbit sandbox setup` fails
 
 > The sandbox doesn't work on this machine: srt didn't run a write it should allow: the system refused it a user namespace.
 
-**Why.** Something on this Linux machine still stops the sandbox. Your tasks aren't affected: on Linux, every agent runs outside it for now. Setup hasn't been run on a real Linux machine yet, so there may be causes that aren't listed here.
+**Why.** Something on this Linux machine still stops the sandbox. Your tasks aren't affected: on Linux, everything runs outside it for now. Setup hasn't been run on a real Linux machine yet, so there may be causes that aren't listed here.
 
 **What to do.** It depends on what setup says:
 
@@ -194,7 +214,7 @@ To run without it in one repo, and lose the warning there, [turn it off](agents.
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxAcrossReposWhenQuiet` | No extra tasks |
 | `holdNewWorkWhenMachineBusy` | Off |
-| `reposWithoutSandbox` | The folders that are written in full. The sandbox stays on everywhere else |
+| `reposWithoutSandbox`, `reposWithoutWorkerSandbox` | The folders that are written in full. The sandbox stays on everywhere else |
 | `allowedSitesForSpecReportAndHelperAgents` | The entries that are host names. With none, those agents reach only their own sites |
 
 ## A setting has a new name

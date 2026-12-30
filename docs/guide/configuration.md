@@ -17,7 +17,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 - `skills`, `plugins` and MCP servers merge by name, and `modelSkills` by agent and model. Your personal entry replaces the repo's.
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
-- `addedAgents`, `tui`, `editor`, `pruneTasksAfterDays`, `orchestrator.editableFolders`, `workers.maxAcrossRepos`, `workers.maxAcrossReposWhenQuiet`, `holdNewWorkWhenMachineBusy`, `reposWithoutSandbox` and `allowedSitesForSpecReportAndHelperAgents` are read from your personal file only.
+- `addedAgents`, `tui`, `editor`, `pruneTasksAfterDays`, `orchestrator.editableFolders`, `workers.maxAcrossRepos`, `workers.maxAcrossReposWhenQuiet`, `holdNewWorkWhenMachineBusy`, `reposWithoutSandbox`, `reposWithoutWorkerSandbox` and `allowedSitesForSpecReportAndHelperAgents` are read from your personal file only.
 
 **Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
@@ -74,7 +74,8 @@ These go in either `config.json`, unless the row says personal file only.
 | `checks.concurrency` | A whole number above 0: [how many checks run at once](checks-and-hooks.md#check-limits) | `1` |
 | `keepAwake` | `true` or `false`: whether your machine stays awake while a task is working. macOS only. On battery it stops idle sleep only | `true` |
 | `holdNewWorkWhenMachineBusy` | `true` or `false`: whether new work waits [while your machine is short of CPU or memory](#hold-new-work-while-the-machine-is-busy). Personal file only | `false` |
-| `reposWithoutSandbox` | A list of repo folders, each absolute or starting with `~/`, where every role runs [outside the sandbox](agents.md#turn-it-off-for-a-repo). Folders are matched by real path, so a link to one works. Personal file only | None |
+| `reposWithoutSandbox` | A list of repo folders, each absolute or starting with `~/`, where every agent but the workers runs [outside the sandbox](agents.md#turn-it-off-for-a-repo). Folders are matched by real path, so a link to one works. Personal file only | None |
+| `reposWithoutWorkerSandbox` | The same kind of list, for repos whose workers and checks run [outside the sandbox](agents.md#turn-it-off-for-a-repo). The other agents there stay in it. Personal file only | None |
 | `allowedSitesForSpecReportAndHelperAgents` | A list of host names, such as `docs.example.com` or `*.example.com`: [the only sites](agents.md#limit-the-sites-agents-can-reach) that spec, research, design and helper agents can reach in the sandbox, besides their agent's own. Personal file only | Any site |
 | `roadmap` | A path from the repo root: where the orchestrator writes the [roadmap](getting-started.md#your-first-task). Orbit never commits it | `"docs/ROADMAP.md"` |
 | `adr` | The folder your architecture decision records are in, from the repo root. Spec, design and review agents then check a task against them. A task that needs a new one writes it there | Unset |

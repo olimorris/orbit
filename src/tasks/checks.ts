@@ -11,7 +11,7 @@ import type { Short } from "../machine.ts";
  */
 export const RUN_CHECKS_WAIT_MS = 30 * 60_000;
 
-export type CheckResult = { cmd: string; ok: boolean; output: string };
+export type CheckResult = { cmd: string } & git.CheckRun;
 
 /** tree: the worktree's files as the run started. */
 type Result = { tree: string; ran: CheckResult[] };
@@ -26,8 +26,9 @@ export class CheckRuns {
   /**
    * stop: aborted to stop every run (Reload.checkSignal). A stopped run rejects with its reason.
    * onWait: told when a task's check waits for the machine, and when that ends (git.runCheck).
+   * build: what the task's checks may write, for the sandbox.
    */
-  constructor(private minutes?: number, private stop?: AbortSignal, private onWait?: (task: string, what: Short | undefined) => Promise<void>) {}
+  constructor(private minutes?: number, private stop?: AbortSignal, private onWait?: (task: string, what: Short | undefined) => Promise<void>, private build?: (task: string) => Promise<git.CheckBuild | undefined>) {}
 
   /**
    * Waits up to `wait` ms for the task's run in flight, starting one if there's none. Returns its results, or undefined
@@ -88,8 +89,9 @@ export class CheckRuns {
     const run = { settled: false, owed: false } as Run;
     run.done = (async () => {
       const tree = await git.worktreeTree(worktree);
+      const build = await this.build?.(task);
       const ran: CheckResult[] = [];
-      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what))) });
+      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what), build)) });
       return (run.result = { tree, ran });
     })().finally(() => { run.settled = true; });
     // A call that stopped waiting leaves nobody to hear a failure.

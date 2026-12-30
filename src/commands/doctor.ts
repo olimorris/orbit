@@ -14,7 +14,7 @@ import { checkPlugins } from "../acp/plugins.ts";
 import { checkSandbox } from "../guard/sandbox.ts";
 import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
 import { checkConfig, isAgent, instructionSkills, loadAddedAgents, loadSettings, loadWorkflow, modelSkills, pluginSkillRefusal, pluginsFor, skillsFor, type AgentRef, type SkillRole, type Settings, type Stage, type Workflow } from "../config/workflow.ts";
-import { isListed } from "../config/without-sandbox.ts";
+import { isListed, offBy } from "../config/without-sandbox.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = { ok: boolean | "warn"; label: string; detail: string; fix?: string; group: "Repo" | "Agents" | "Config" };
@@ -72,11 +72,13 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
   ];
 }
 
-/** The roles whose sessions run in the sandbox where their agent can. A helper has no skill. */
+/** The roles that only read, whose sessions run in the sandbox where their agent can. A helper has no skill. */
 export const sandboxedRoles = (roles: Role[]): SandboxedRole[] => roles.flatMap((r) => {
   const role = r.label === "Helper" ? "helper" as const : r.skill === "spec" || r.skill === "report" || r.skill === "reviewer" ? r.skill : undefined;
   return role && isAgent(r.ref.agent) ? [{ role, agent: r.ref.agent }] : [];
 });
+/** The agents that build, each once, the ones a stage escalates to included. */
+export const workerAgents = (roles: Role[]): AgentKind[] => [...new Set(roles.filter((r) => r.skill === "worker" && isAgent(r.ref.agent)).map((r) => r.ref.agent))];
 
 /** Checks what Orbit needs, and says what to do about anything missing. A probe also checks each role's agent offers what the role needs. */
 export async function doctor(repo: string, forge: Pick<Forge, "required" | "squashAllowed"> = ghForge, probe?: Probe, exec: Exec = run, home = homedir(), awake = canKeepAwake(), root?: string, machine = systemReadings()): Promise<Check[]> {
@@ -102,7 +104,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   let keepAwake: boolean | undefined;
   let holdNewWorkWhenMachineBusy = false;
   let maxAcrossReposWhenQuiet: number | undefined;
-  let reposWithoutSandbox: string[] = [];
+  let reposWithoutSandbox: string[] = [], reposWithoutWorkerSandbox: string[] = [];
   let anySite = true;
   let skills: Settings["skills"];
   let models: Settings["modelSkills"];
@@ -115,6 +117,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     maxAcrossReposWhenQuiet = settings.workers.maxAcrossReposWhenQuiet;
     reposWithoutSandbox = settings.reposWithoutSandbox;
     anySite = !settings.allowedSitesForSpecReportAndHelperAgents;
+    reposWithoutWorkerSandbox = settings.reposWithoutWorkerSandbox;
     skills = settings.skills;
     models = settings.modelSkills;
     plugins = settings.plugins;
@@ -137,7 +140,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   const onlySandbox = (k: AgentKind) => !!spec(k).guard.onlySandbox;
   // An adapter bundled with Orbit is always checked, and so is an agent the user added. Another started from PATH only when a role uses it.
   const withoutSandbox = isListed(repo, reposWithoutSandbox, home);
-  const sandboxed = agentKinds().some(onlySandbox) ? await checkSandbox(process.env, withoutSandbox) : undefined;
+  const sandboxed = agentKinds().some(onlySandbox) ? await checkSandbox(process.env, withoutSandbox ? offBy("reposWithoutSandbox") : undefined) : undefined;
   /** Agents already reported as unable to start, so their roles don't say it again. */
   const down = new Set<AgentKind>();
   for (const kind of agentKinds().filter((k) => used(k) || spec(k).package || onlySandbox(k))) {
@@ -157,7 +160,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
   // Each role's agent, model and effort, and whether the agent offers what the role needs: what its guard needs, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
-  const sandbox = await sandboxLine(sandboxedRoles(roles), withoutSandbox, anySite, linuxReady);
+  const sandbox = await sandboxLine(sandboxedRoles(roles), withoutSandbox, anySite, linuxReady, { workers: workerAgents(roles), off: isListed(repo, reposWithoutWorkerSandbox, home) });
   if (sandbox) add(sandbox.ok, sandbox.label, sandbox.detail, sandbox.fix);
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();

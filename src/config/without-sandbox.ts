@@ -3,13 +3,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 /**
- * The two settings about the sandbox, both from the personal config only. reposWithoutSandbox lists the repos whose agents run
- * with their own lock alone (ADR 0070). The other limits the sites that agents which look things up can reach (ADR 0074).
+ * The settings about the sandbox, all from the personal config only. Two list the repos it's off in, and neither touches the
+ * other. reposWithoutSandbox: every agent but a worker runs with its own lock alone (ADR 0070). reposWithoutWorkerSandbox: so do
+ * the workers, and Orbit runs their checks outside it (ADR 0075). The third limits the sites that agents which look things up
+ * can reach (ADR 0074).
  * They're apart from settings.ts because src/acp/session.ts needs them too, and the supervisor loads that.
  */
+export type SandboxList = "reposWithoutSandbox" | "reposWithoutWorkerSandbox";
 
-/** Why the sandbox is off in a listed repo, for the session's log and doctor. */
-export const WITHOUT_SANDBOX = "this repo is in reposWithoutSandbox in ~/.config/orbit/config.json";
+/** Why the sandbox is off in a listed repo, for the log and doctor. */
+export const offBy = (list: SandboxList) => `this repo is in ${list} in ~/.config/orbit/config.json`;
 
 /** Whether an entry names a folder in full: absolute, or from the home folder. */
 export const isFullFolder = (v: unknown): v is string => typeof v === "string" && (v.startsWith("/") || v.startsWith("~/"));
@@ -23,9 +26,9 @@ export function isListed(repo: string, folders: string[], home = homedir()): boo
 }
 
 /** Whether the personal config lists the repo now. One that can't be read lists nothing, so the sandbox stays on. */
-export function listedNow(repo: string, home = homedir()): boolean {
+export function listedNow(repo: string, name: SandboxList = "reposWithoutSandbox", home = homedir()): boolean {
   let list: unknown;
-  try { list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.reposWithoutSandbox; } catch {}
+  try { list = JSON.parse(readFileSync(join(home, ".config/orbit/config.json"), "utf8"))?.[name]; } catch {}
   return Array.isArray(list) && isListed(repo, list.filter(isFullFolder), home);
 }
 

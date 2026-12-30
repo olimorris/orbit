@@ -146,6 +146,7 @@ export const SETTINGS = {
   "holdNewWorkWhenMachineBusy": setting({ files: PERSONAL, read: mustBe(onOff, "true or false", off), default: () => false, changeCounts: "reload" }),
   "reposWithoutSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
   [ALLOWED_SITES]: setting<string[] | undefined>({ files: PERSONAL, read: sites, default: () => undefined, changeCounts: "reload", show: (v) => (v ? v.join(", ") || "none but each agent's own" : "any") }),
+  "reposWithoutWorkerSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
   "checks.timeoutMinutes": setting({ files: EITHER, read: mustBe(aboveZero, "a number above 0", skipped), default: () => 15, changeCounts: "reload" }),
   "checks.concurrency": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => 1, changeCounts: "reload" }),
   "keepAwake": setting({ files: EITHER, read: mustBe(onOff, "true or false", skipped), default: () => true, changeCounts: "reload" }),
