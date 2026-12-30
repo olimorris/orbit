@@ -46,7 +46,9 @@ test("a letter past a question's rows answers nothing and keeps its job", async 
   await t.press("e");
   await t.press("r");
   await t.press("d");
-  expect(t.model.state.showDone).toBe(true);
+  const quiet = t.model.state.quiet;
+  await t.press("f");
+  expect(t.model.state.quiet).toBe(!quiet);
   await t.press("c");
   expect(t.model.state.breakdown).toBe(true);
   expect(t.replies).toEqual([]);

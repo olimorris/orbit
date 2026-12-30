@@ -181,7 +181,7 @@ const idColour = (t: Task) =>
  * `width` is the text width inside the rail.
  */
 export function Rail(props: {
-  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; spinner?: string; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void;
+  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; spinner?: string; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void; onToggleDone?: () => void;
 }) {
   // Memos, worked out once per change: every row reads them.
   const askedIds = createMemo(() => new Set(props.groups.waiting.map((t) => t.id)));
@@ -258,8 +258,10 @@ export function Rail(props: {
     );
   };
 
-  const Header = (p: { title: string; count: number; colour: string; hint?: string; first: boolean }) => (
-    <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}>{clip(p.title + "  " + p.count + (p.hint ? " · " + p.hint : ""), props.width)}</text>
+  const Header = (p: { title: string; count: number; colour: string; hint?: string; first: boolean; onClick?: () => void }) => (
+    <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}
+      // preventDefault: the click takes the focus from nothing, so what you're typing stays typed into.
+      onMouseDown={(e: MouseEvent) => { if (e.button !== 0 || !p.onClick) return; e.preventDefault(); p.onClick(); }}>{clip(p.title + "  " + p.count + (p.hint ? " · " + p.hint : ""), props.width)}</text>
   );
   /** "+ 3 more T8 T9 T10": the IDs that fit. */
   const More = (p: { tasks: Task[] }) => {
@@ -299,7 +301,7 @@ export function Rail(props: {
         <Show when={l().queued.more.length}><More tasks={l().queued.more} /></Show>
       </Show>
       <Show when={g().finished.length}>
-        <Header title="Done" count={g().finished.length} hint={keyOf("toggleDone") + (props.showDone ? " to hide" : " to show")} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} />
+        <Header title="Done" count={g().finished.length} hint={keyOf("toggleDone") + (props.showDone ? " to hide" : " to show")} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} onClick={props.onToggleDone} />
         <For each={l().finished}>{(t) => <Row t={t} />}</For>
       </Show>
     </scrollbox>

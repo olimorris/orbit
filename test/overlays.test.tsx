@@ -245,7 +245,7 @@ const TASKS_RIGHT = [
   "Show or hide",
   " f           quiet or full thread",
   " x           full dock text",
-  " d           done tasks",
+  " ctrl+g      done tasks",
   " ctrl+r      task panel",
   " ctrl+t      tool calls",
   "",
@@ -275,7 +275,7 @@ for (const width of [80, 130]) {
     const anywhere = ["Anywhere", " (shift+)tab switch screen", " ctrl+t      fold tool calls", " ctrl+c      clear, or quit x2", " ctrl+v      paste an image", " ?           this list"];
     const chat = (await keyBox("keys-chat", { width, height: 24 })).read();
     expect(chat.left).toEqual(["Chat", " enter       send", " shift+enter new line", " !           run a shell command", " ctrl+u/d    scroll half a page", " PgUp/PgDn   scroll a page",
-      " cmd+up/down top or latest", " Home/gg     scroll to top", " End/G       scroll to latest", " ctrl+r      show or hide tasks", " ctrl+o      open folded code"]);
+      " cmd+up/down top or latest", " Home/gg     scroll to top", " End/G       scroll to latest", " ctrl+r      show or hide tasks", " ctrl+g      show or hide done tasks", " ctrl+o      open folded code"]);
     expect(chat.right).toEqual([" ↑/↓         pick a / command", " ↑/↓         past prompts", " esc         leave the input", " j/k         scroll a few lines", " i/enter     back to typing", "", ...anywhere]);
     const orbit = (await keyBox("keys-orbit", { width, height: 24 })).read();
     expect(orbit.left).toEqual(["Orbit", " h           task to the left", " j           task below", " k           task above", " l           task to the right", " enter       open a task's thread",

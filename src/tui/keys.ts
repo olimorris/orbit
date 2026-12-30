@@ -33,7 +33,7 @@ export const ACTIONS = {
   nextTask: action("j", "thread", "list"),
   previousTask: action("k", "thread", "list"),
   openMarked: action("space", "thread"),
-  toggleDone: action("d", "thread", "list"),
+  toggleDone: action("ctrl+g", "chat", "chatInput", "thread", "reply", "list"),
   openOrbit: action("l", "thread", "list"),
   toggleQuiet: action("f", "thread"),
   openWalkthrough: action("w", "thread"),
@@ -83,7 +83,7 @@ const isFixed = (text: string) => /^((ctrl|alt|shift|cmd|super|meta)\+)*(enter|r
 const doubled = (text: string) => (/^(\p{L})\1$/u.test(text) ? parseKey([...text][0]!) : undefined);
 
 /** Whether a key types a character into an input. */
-const types = (key: string) => !/(ctrl|alt)\+/.test(key) && /^(shift\+)?(space|.)$/u.test(key);
+export const types = (key: string) => !/(ctrl|alt)\+/.test(key) && /^(shift\+)?(space|.)$/u.test(key);
 
 /** The key an action holds in its places: a doubled letter uses up that letter. */
 const held = (value: string) => doubled(value) ?? value;
@@ -105,7 +105,8 @@ function readKey(name: ActionName, v: unknown): { key: string } | { why: string 
   if (name === "showKeys") {
     const symbol = /^[\p{P}\p{S}]$/u.test(key) && key !== "/" && key !== "!";
     if (types(key) && !symbol) return { why: "starts a message, so it needs a symbol or a key that types nothing" };
-  } else if (share(ACTIONS[name].places, INPUTS) && types(key)) return { why: "types into an input, so it needs a key that types nothing" };
+  // toggleDone may have one: it then works only while you're not typing.
+  } else if (name !== "toggleDone" && share(ACTIONS[name].places, INPUTS) && types(key)) return { why: "types into an input, so it needs a key that types nothing" };
   return { key };
 }
 

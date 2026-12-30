@@ -18,6 +18,7 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 | `?` | `showKeys` | List the keys for this screen. Any key closes it, but a list too long for the terminal scrolls with `up`/`down` or `j`/`k` | Everywhere but Reply. In an input, only while it's empty |
 | `ctrl+t` | `toggleTools` | Show tool calls, or fold them to one line | Everywhere |
 | `ctrl+r` | `toggleTaskList` | Show or hide the task list, from 96 columns | Chat, Chat input, Thread, Reply, Task list |
+| `ctrl+g` | `toggleDone` | Show or fold done and dropped tasks, which start folded. A click on the Done heading does the same | Chat, Chat input, Thread, Reply, Task list |
 | `ctrl+c` | - | Clear the input. When it's empty, press twice to quit | Everywhere |
 | `enter` | - | Send | Chat input, Orbit input, Reply |
 | `shift+enter`, `alt+enter` or `ctrl+j` | - | Start a new line | Chat input, Orbit input, Reply |
@@ -61,7 +62,6 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 | `E` | `openEditor` | [Open the task's changed files](tasks-and-threads.md#opening-the-files-in-your-editor) in your editor. In a walkthrough, only the file you're on, at that line | Thread |
 | `c` | `openCost` | Show the task's tokens and models by stage | Thread, Orbit |
 | `s` | `switchLifecycle` | Switch the task's lifecycle while it's at spec. Only in a repo with `lifecycles:` | Thread |
-| `d` | `toggleDone` | Show or fold done and dropped tasks, which start folded | Thread, Task list |
 | `l` | `openOrbit` | Open the Orbit tab | Thread, Task list |
 | `esc` | - | Close the cost view or walkthrough, else clear the mark, else go back to the Task list when it's full width, or to Chat | Thread |
 | `esc` | - | Close the `/` list, else stop the reply | Reply |
@@ -97,7 +97,7 @@ Some terminals keep `cmd+up` and `cmd+down` for themselves, Terminal.app among t
 
 A key is one printable character, or `tab`, `space`, `home`, `end`, `pageup`, `pagedown` or `f1` to `f12`. Any of them may have `ctrl+`, `alt+` or `shift+` in front. A capital means shift, so `G` and `shift+g` are the same key. Some terminals can't tell `ctrl+shift+x` from `ctrl+x`, or never pass a combination on.
 
-- An action that works in an input needs a key that types nothing, so not a bare character, a capital or `space`.
+- An action that works in an input needs a key that types nothing, so not a bare character, a capital or `space`. `toggleDone` is the exception: give it one of those and it works only while you're not typing.
 - `showKeys` may also be a symbol, but not `/` or `!`, which start a command.
 - `jumpToTop` may also be one letter twice, such as `"zz"`. It's the only action that can.
 

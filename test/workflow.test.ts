@@ -348,7 +348,7 @@ test("tui.keys is read from the personal config only, and each bad entry is repo
   const team = await setup({ team: { tui: { keys: { openWalkthrough: "p", nope: "x" } } } });
   expect(tuiKeys(team.home)).toEqual({});
   expect((await checkConfig(team.repo, team.home)).skipped).toEqual([]);
-  const r = await setup({ mine: { tui: { keys: { openWalkthrough: "p", nope: "x", toggleQuiet: "enter", toggleTools: "z", openCost: "d" } } } });
+  const r = await setup({ mine: { tui: { keys: { openWalkthrough: "p", nope: "x", toggleQuiet: "enter", toggleTools: "z", openCost: "l" } } } });
   expect(tuiKeys(r.home)).toEqual({ openWalkthrough: "p" });
   const found = await checkConfig(r.repo, r.home);
   expect(found.lifecycle).toEqual([]);

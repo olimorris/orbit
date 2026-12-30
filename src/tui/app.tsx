@@ -18,7 +18,7 @@ import type { Task } from "./model.ts";
 import { Rail, askOf, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx";
 import type { RailChoice, RailStore } from "./rail.ts";
 import { icons } from "./icons.ts";
-import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys } from "./keys.ts";
+import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys, types } from "./keys.ts";
 import { dockOf, foldLead, shortTokens, movedAt } from "./dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
@@ -1509,6 +1509,8 @@ export function App(props: AppProps) {
     ] },
     // Orbit has no rail.
     { enabled: () => s.screen !== "orbit", bindings: [{ key: keys.toggleTaskList, cmd: toggleRail, desc: "show or hide tasks", group: "Chat" }] },
+    // It works while you type, unless yours is a key that types: then the input keeps it.
+    { enabled: () => s.screen !== "orbit" && !(m.typing() && types(keys.toggleDone)), bindings: [{ key: keys.toggleDone, cmd: () => m.toggleDone(), desc: "show or hide done tasks", group: "Chat" }] },
     // While / lists commands, up and down move its highlight, not the input's cursor.
     // openCode (ctrl+o) opens the newest folded code block, typing or not. The input has no binding for it.
     { enabled: () => s.screen === "chat", bindings: [
@@ -1573,7 +1575,6 @@ export function App(props: AppProps) {
       { key: keys.scrollToBottom, cmd: () => scroller()?.scrollTo(Infinity) },
       { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
       { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
-      { key: keys.toggleDone, cmd: () => m.toggleDone() },
       { key: keys.toggleQuiet, cmd: () => m.toggleQuiet() },
       { key: keys.openWalkthrough, cmd: toggleWalkthrough },
       { key: keys.commentOnLine, cmd: startPicking },
@@ -1605,7 +1606,6 @@ export function App(props: AppProps) {
       { key: keys.nextTask, cmd: () => moveTask(1) },
       { key: "return", cmd: openCurrent },
       { key: "space", cmd: openCurrent },
-      { key: keys.toggleDone, cmd: () => m.toggleDone() },
       { key: keys.openOrbit, cmd: openOrbit },
       { key: "escape", cmd: () => m.openTab("chat") },
     ] },
@@ -1790,7 +1790,7 @@ export function App(props: AppProps) {
           <box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} visible={s.screen !== "orbit"}>
           <Show when={under() !== "chat"}>
             <Show when={!listing()} fallback={
-              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
+              <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={current()} showDone={s.showDone} onToggleDone={() => m.toggleDone()} width={dims().width - 2} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
             }>
               <box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
                 <Show when={openedTask()} fallback={<text fg={colour.dim} marginTop={1}>{s.tasks.length ? (allDone() ? `Every task is done. ${keyOf("toggleDone")} shows the done tasks.` : `Pick a task. ${keyOf("nextTask")}/${keyOf("previousTask")} moves between them.`) : `No tasks yet. Plan with the orchestrator. ${keyOf("nextTab")} goes back to the chat.`}</text>}>
@@ -1879,7 +1879,7 @@ export function App(props: AppProps) {
 
         <Show when={showPanel()}>
           <box width={rail()} flexDirection="column" border={["left"]} borderColor={colour.faint} paddingLeft={1} paddingRight={1}>
-            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} width={rail() - 3} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
+            <Rail groups={groups()} tasks={s.tasks} asks={asks()} selected={railSelected()} showDone={s.showDone} onToggleDone={() => m.toggleDone()} width={rail() - 3} wide={true} spinner={spinnerFrames[spin()]} onOpen={openTask} onOpenUrl={props.onOpenUrl} />
           </box>
         </Show>
       </box>

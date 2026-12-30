@@ -543,7 +543,7 @@ test("under 60 columns or 16 rows the screen only asks for a bigger terminal, an
   expect({ screen: t.model.state.screen, selected: t.model.state.selectedTask, items: t.model.state.items.length }).toEqual(before);
 });
 
-test("the Tasks tab says d shows the done tasks when every task is done and Done is folded", async () => {
+test("the Tasks tab says ctrl+g shows the done tasks when every task is done and Done is folded", async () => {
   const model = createModel();
   model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }]);
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
@@ -551,11 +551,11 @@ test("the Tasks tab says d shows the done tasks when every task is done and Done
     model.openTab("tasks");
     await settle(t);
     const f = t.captureCharFrame();
-    expect(f).toContain("d shows the done tasks");
+    expect(f).toContain("ctrl+g shows the done tasks");
     expect(f).not.toContain("Pick a task");
     // With a task still running, the plain line stays.
     model.setTasks([{ id: "T1", title: "Title T1", stage: "merge", status: "done", owned: [] }, { id: "T2", title: "Title T2", stage: "build", status: "working", owned: [] }]);
     await settle(t);
-    expect(t.captureCharFrame()).not.toContain("d shows the done tasks");
+    expect(t.captureCharFrame()).not.toContain("ctrl+g shows the done tasks");
   } finally { t.renderer.destroy(); }
 });
