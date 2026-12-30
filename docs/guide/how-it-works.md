@@ -71,7 +71,7 @@ Codex has its own sandbox mode instead, in every role.
 
 On Linux nothing is in the sandbox, until a real agent has been tested in it. [`orbit sandbox setup`](commands.md#sandbox) installs what it needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on.
 
-If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-for-a-repo), Claude and Antigravity have their guard alone and checks run as you. An agent you added doesn't start.
+If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-for-a-repo), Claude and Antigravity have their guard alone and checks run as you. An agent you added doesn't start. With no sandbox, nothing below applies, and a script can change things on GitHub with your login.
 
 **It stops a worker or a check:**
 
@@ -87,6 +87,8 @@ If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-fo
 - in Claude's case, changing a chat that was already saved when it started
 - reading `.orbit/`, apart from its task's worktree
 - connecting to a server on your own machine other than Orbit's, apart from the last two cases below
+- changing anything on GitHub. It can read issues, pull requests and code, but a comment, a push, a merge or any other write is refused, even from a script that has your login. ssh is refused too
+- as a spec, research or design agent or a helper, reading your ssh keys in `~/.ssh`
 - as a reviewer, reaching any site but its model's and its login's, or an added agent's `allowedSites`
 
 **It doesn't stop any of them:**
@@ -102,7 +104,7 @@ If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-fo
 
 **It doesn't stop any other agent in it:**
 
-- as a spec, research or design agent or a helper, reaching any site. A script it sets off can send what it can read anywhere, and can use your GitHub login if it can read it. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
+- as a spec, research or design agent or a helper, reaching any other site, and sending what it can read there. That includes your GitHub token: a hostile script can read it from the macOS keychain and send it to another site, where it can be used as you. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
 - in those same roles, reaching other machines on your network
 - in Antigravity's case, reaching every port on your machine, such as a local database, and changing its other saved conversations
 - in an added agent's case, reaching those ports with `allowLocalPorts`, and changing settings or code in a folder you opened, which can run later with no sandbox

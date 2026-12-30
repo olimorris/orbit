@@ -116,7 +116,15 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next agent or check is then in the sandbox, with no restart, unless the fix changed your PATH.
 
-If the message says `on`, but that none can open other sites or GitHub, the sandbox still holds every write. Only the part that opens the web is broken. Reinstall Orbit.
+### On, but GitHub is shut
+
+> Sandbox on · Claude's spec and helper sessions run inside it, but none can open other sites or GitHub: srt didn't refuse a write to GitHub. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit doctor --all` to check again.
+
+**Why.** Before a session that can reach GitHub starts, Orbit checks that the sandbox refuses a write there. This time it didn't, or the part that opens the web is broken. So Orbit shut GitHub, instead of letting a script use your login. The sandbox still stops every write to your files. With no [list of sites](agents.md#limit-the-sites-agents-can-reach), the agent reaches only its own sites. With one, it reaches the rest of the list, and the message says `none can open GitHub`.
+
+An added agent whose `allowedSites` names GitHub gets the same. The reason in the task's thread starts with `The sandbox can't stop writes to GitHub here`.
+
+**What to do.** Reinstall Orbit, then run `orbit doctor --all`. The next session can open GitHub again. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) with the message.
 
 To run without it in one repo, and lose the warning there, [turn it off](agents.md#turn-it-off-for-a-repo). That takes both settings.
 

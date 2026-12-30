@@ -20,7 +20,7 @@ const STARTING_MS = 60_000;
 const LATE_MS = 400;
 
 const DEBUG = "[SandboxDebug] ";
-const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):\d+$/;
+const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):(\d+)$/;
 const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: .*? deny\(\d+\) (\S+) (.*)/;
 
 export type Refusals = {
@@ -67,12 +67,13 @@ const NOT_MISSED = /\/mise\/tracked-configs\/|\/go\/telemetry\/|\/(?:\.pytest_ca
 export const buildNote = (note: string, output = "") => note || (output.split("\n").some((l) => REFUSED.test(l) && !NOT_MISSED.test(l)) ? `${MAY_BE_WHY}: something it ran was refused by macOS. ${TAKE_OUT}` : "");
 
 /**
- * id: the session's, 24 characters. onNew runs on each new refusal. log: the command that reads macOS's log.
+ * id: the session's, 24 characters. shutSite: whether the policy never opens a site, so no setting helps. githubClosed: why
+ * GitHub is shut to it, and the fix. onNew runs on each new refusal. log: the command that reads macOS's log.
  * For an added agent, shut: paths the policy never opens, so no setting helps, and widenIn: where the user opens more.
  * build: the folder a build works in. Everything it was refused is named, since one setting takes it all out. breaks: how
  * many line breaks its command has, because srt says the command back. without: for a worker, what its agent works without.
  */
-export function watchRefusals({ id, shut = [], widenIn, build, breaks = 0, without, onNew, log = "/usr/bin/log" }: { id: string; shut?: string[]; widenIn?: string; build?: string; breaks?: number; without?: WorksWithout; onNew?: () => void; log?: string }): Refusals {
+export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, build, breaks = 0, without, onNew, log = "/usr/bin/log" }: { id: string; shut?: string[]; shutSite?: (host: string, port: string) => boolean; githubClosed?: string; widenIn?: string; build?: string; breaks?: number; without?: WorksWithout; onNew?: () => void; log?: string }): Refusals {
   const sites = new Set<string>(), paths = new Set<string>(), other = new Set<string>();
   const add = (to: Set<string>, what: string) => { if (to.size < KEEP && !to.has(what)) { to.add(what); onNew?.(); } };
   const started = performance.now();
@@ -119,9 +120,10 @@ export function watchRefusals({ id, shut = [], widenIn, build, breaks = 0, witho
   /** A path as a build's own output would show it. */
   const short = (path: string) => (build && inside(path, build) ? path.slice(build.length + 1) || "." : home(path));
   const note = (agent: string) => {
+    const shutNote = githubClosed ? [`The sandbox can't stop writes to GitHub here, so ${agent} can't open it: ${githubClosed}`] : [];
     if (build) {
       const what = [...(sites.size ? [`the ${sites.size > 1 ? "sites" : "site"} ${some([...sites])}`] : []), ...(paths.size ? [`a write to ${some([...paths].map(short))}`] : []), ...(other.size ? [some([...other])] : [])];
-      return what.length ? `${MAY_BE_WHY}: it refused ${what.join(", and ")}. ${TAKE_OUT}` : "";
+      return [...shutNote, ...(what.length ? [`${MAY_BE_WHY}: it refused ${what.join(", and ")}. ${TAKE_OUT}`] : [])].join(" ");
     }
     const all = [...new Set([...paths].map(folderOf))];
     const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);
@@ -130,7 +132,10 @@ export function watchRefusals({ id, shut = [], widenIn, build, breaks = 0, witho
       ...(folders.length ? [`a write to ${some(folders)} (\`writableFolders\`)`] : []),
       ...other,
     ];
-    return what.length ? `The sandbox refused ${what.join(", and ")}. If ${agent} needs that, set the key in brackets in ${widenIn}, then /reload.` : "";
+    return [
+      ...shutNote,
+      ...(what.length ? [`The sandbox refused ${what.join(", and ")}. If ${agent} needs that, set the key in brackets in ${widenIn}, then /reload.`] : []),
+    ].join(" ");
   };
   return {
     line(line) {
@@ -139,8 +144,8 @@ export function watchRefusals({ id, shut = [], widenIn, build, breaks = 0, witho
       if (!line.startsWith(DEBUG)) return false;
       rules = line === `${DEBUG}{`;
       if (line.startsWith(`${DEBUG}Original command: `)) command = breaks;
-      const site = BLOCKED.exec(line)?.[1];
-      if (site && missed(site)) add(sites, site);
+      const [, site, port] = BLOCKED.exec(line) ?? [];
+      if (site && missed(site) && !shutSite?.(site, port!)) add(sites, site);
       return true;
     },
     note,

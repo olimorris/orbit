@@ -76,7 +76,7 @@ If it can't run, Claude and Antigravity carry on with their own guard, checks ru
 
 ### Limit the sites agents can reach
 
-Spec, research, design and helper agents can open any web page and read GitHub issues, as they could before the sandbox. So can any script they set off. To limit them, list the sites in your personal `config.json`, then run `/reload`:
+Spec, research, design and helper agents can open any web page and read GitHub, and so can any script they set off. None of them can [change anything on GitHub](how-it-works.md#the-sandbox). To limit them, list the sites in your personal `config.json`, then run `/reload`:
 
 ```json
 { "allowedSitesForSpecReportAndHelperAgents": ["docs.example.com", "*.python.org"] }
@@ -156,6 +156,8 @@ For agents:
 - **Other ways to log in.** Workers and reviewers reach only the sites a normal login uses. One that goes through a company gateway or a cloud provider may fail. The same goes for the other roles once you limit their sites.
 - **Files in `.orbit/`.** A spec agent or helper can't open anything there, such as Orbit's log or another task's files. The other roles can open only their task's worktree. So a reviewer can't see the screenshots a worker handed in.
 - **Commands that write to the repo,** such as a build or a test that saves files beside the code, in any role but a worker.
+- **Writing to GitHub,** such as `gh issue comment` or `git push`. Workers can't reach GitHub at all. In a role that can, the answer is `Orbit lets this session read GitHub, not change it`. A few reads go the same way: Git LFS files, cloning a gist, and GitHub's own MCP server.
+- **Anything but web requests,** where GitHub is within reach. ssh and databases are refused. So is a program that accepts only a site's own certificate, because the sandbox reads the traffic to tell a read from a write.
 - **Servers on your own machine,** such as a dev server on `localhost`, in any role but a worker.
 - **Resuming a spec session in a repo with about 1,000 saved Claude chats.** The sandbox can't protect that many, so Orbit doesn't let it save its own. If Orbit restarts before you approve the spec, a new session takes over without the earlier conversation.
 
@@ -209,7 +211,7 @@ It can't be limited to a list of skills. As with Antigravity, a [`skills`](skill
 | --- | --- |
 | `name` | What `agent:` calls it. It can't be the name of an agent Orbit already runs |
 | `command` | The program that starts its ACP server, then its arguments. The program is a name on your PATH, or a path that starts with `/` or `~/` |
-| `allowedSites` | The sites it can reach, such as `api.example.com`, or `*.example.com` for every site under one. It can reach no others |
+| `allowedSites` | The sites it can reach, such as `api.example.com`, or `*.example.com` for every site under one. It can reach no others. If one is GitHub's, it can [read there and change nothing](how-it-works.md#the-sandbox) |
 | `writableFolders` | Folders it can write, each starting with `/` or `~/`. Without any, it can write only a temp folder that goes when it stops |
 | `allowLocalPorts` | `true` lets it run a server of its own on your machine. It opens every local port, so the agent can also reach a database or dev server you have running |
 | `allowSystemCertificateCheck` | `true` lets it ask macOS whether a site's certificate is good. The sandbox's makers warn that this opens a way to send data past `allowedSites` |
