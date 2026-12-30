@@ -79,7 +79,7 @@ test("Orbits in separate processes never run more tasks than the shared limit, n
   expect(most("task a")).toBe(1);
   expect(lines.filter((l) => l.startsWith("+check")).length).toBeGreaterThanOrEqual(6);
   expect(most("check")).toBe(1);
-}, 60_000);
+});
 
 // With workers at 0, every task starts as an extra, so the ceiling is the only limit.
 for (const [what, max, workers] of [["set", 2, 3], ["unset", undefined, 0]] as const) {
@@ -101,7 +101,7 @@ for (const [what, max, workers] of [["set", 2, 3], ["unset", undefined, 0]] as c
     for (const l of lines) most = Math.max(most, (now += l[0] === "+" ? 1 : -1));
     expect(lines.filter((l) => l[0] === "+")).toHaveLength(9);
     expect(most).toBe(3);
-  }, 60_000);
+  });
 }
 
 test("a task over the shared limit says so, and starts within 5 seconds of a place freeing up in another repo", async () => {

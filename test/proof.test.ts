@@ -87,7 +87,7 @@ for (const [name, text, said] of brokenCases) {
     expect(r.reason).toContain("broken on the base commit");
     expect(r.reason).toContain(said);
     expect(r.files[0]!.base.every((x) => x.kind === "broken")).toBe(true);
-  }, 60_000);
+  });
 }
 
 test("a test red on the base in some runs and green in others is flaky and fails", async () => {

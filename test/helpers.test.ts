@@ -1,5 +1,5 @@
 // Helpers (ADR 0045), through the runtime with fake agents and Orbit's real MCP server.
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -16,7 +16,6 @@ import { Reload } from "../src/tasks/reload.ts";
 import { callTool, rpc } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const running: Runtime[] = [];

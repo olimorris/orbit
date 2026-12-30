@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,8 +13,6 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
-
-setDefaultTimeout(60_000);
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });

@@ -1,5 +1,5 @@
 // Tasks an engine starts past its limits while the machine is quiet (workers.maxAcrossReposWhenQuiet, ADR 0062).
-import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,6 @@ import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";
 
 skipOriginCheck();
-setDefaultTimeout(30_000);
 
 const temp = () => mkdtempSync(join(tmpdir(), "orbit-eq-"));
 const queued = (i: number, over: Partial<Task> = {}): Task => ({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`], ...over });

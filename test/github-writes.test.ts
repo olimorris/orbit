@@ -127,13 +127,17 @@ test("a session gets the block when it can reach GitHub, by any site or by name,
   for (const policy of [policyFor({ needs, cwd: "/code/app", tmp: "/t/tmp", hideKeys: true }), policyFor({ needs, githubClosed: true, cwd: "/code/app", tmp: "/t/tmp" })]) expect(SandboxRuntimeConfigSchema.safeParse(policy).error).toBeUndefined();
 });
 
-test("the check passes only when each kind of write is refused, with the files the session loads", async () => {
-  onMachine("darwin", "installed");
-  for (const [sites, files] of [["any", 3], [["github.com"], 2], [["example.com"], 0]] as const) {
+for (const [sites, files] of [["any", 3], [["github.com"], 2], [["example.com"], 0]] as const) {
+  test(`the check passes when each kind of write is refused, with the files a session that reaches ${sites} loads`, async () => {
+    onMachine("darwin", "installed");
     const check = await checkSandbox({ ...process.env }, undefined, sites as string[] | "any");
     if (!check.works) throw new Error(check.why);
     expect([sites, check.githubClosed, check.srt.folders.length - 1]).toEqual([sites, undefined, files]);
-  }
+  });
+}
+
+test("the check fails when a write isn't refused, and only for a session that reaches GitHub", async () => {
+  onMachine("darwin", "installed");
   const broken = await checkSandbox({ ...process.env, FAKE_SRT: "writes" }, undefined, ["github.com"]);
   expect(broken).toMatchObject({ works: true, githubClosed: "srt didn't refuse a write to GitHub" });
   // One that has nothing to do with GitHub isn't asked.
@@ -155,67 +159,100 @@ async function started(opts: Partial<SessionOptions>, env: Record<string, string
 }
 const CLOSED = ["github.com", "*.github.com", "*.githubusercontent.com", "ghcr.io", "*.githubcopilot.com"];
 
-test("when the block fails, a session that reaches any site starts in the sandbox with its agent's own sites, and one with a list with GitHub shut", async () => {
+const WRITES = "srt didn't refuse a write to GitHub";
+
+test("when the block fails, a session that reaches any site starts in the sandbox with its agent's own sites", async () => {
   onMachine("darwin", "installed");
-  const why = "srt didn't refuse a write to GitHub", writes = { FAKE_SRT: "writes" };
-  const any = await started({ role: "research", allowedSites: "any" }, writes);
+  const any = await started({ role: "research", allowedSites: "any" }, { FAKE_SRT: "writes" });
   any.session.close();
-  expect(any.sandbox).toEqual({ on: true, onlyListedSites: why });
+  expect(any.sandbox).toEqual({ on: true, onlyListedSites: WRITES });
   expect(any.policy.network).toMatchObject({ allowedDomains: ["api.anthropic.com"], deniedDomains: CLOSED });
   expect(any.policy).not.toHaveProperty("asks");
-  const list = await started({ role: "helper", allowedSites: ["docs.example.com", "api.github.com"] }, writes);
+});
+
+test("when the block fails, a session with a list of sites starts in the sandbox with GitHub shut", async () => {
+  onMachine("darwin", "installed");
+  const list = await started({ role: "helper", allowedSites: ["docs.example.com", "api.github.com"] }, { FAKE_SRT: "writes" });
   list.session.close();
-  expect(list.sandbox).toEqual({ on: true, githubClosed: why });
+  expect(list.sandbox).toEqual({ on: true, githubClosed: WRITES });
   // A denied site wins over an allowed one.
   expect(list.policy.network).toMatchObject({ allowedDomains: ["api.anthropic.com", "docs.example.com", "api.github.com"], deniedDomains: CLOSED });
+});
+
+test("when the block works, a session with GitHub in its list starts with the rules on and GitHub open", async () => {
+  onMachine("darwin", "installed");
   const fine = await started({ role: "helper", allowedSites: ["api.github.com"] });
   fine.session.close();
   expect([fine.sandbox, fine.policy.judges, fine.policy.network.refuseOpaqueTunnels]).toEqual([{ on: true }, true, true]);
-}, 30_000);
+});
 
-test("the callback failing to load shuts GitHub too", async () => {
+for (const sites of ["any", ["github.com"]] as const) test(`the callback failing to load shuts GitHub too, for a session that reaches ${sites}`, async () => {
   const { modules } = onMachine("darwin", "installed");
   // The manager is there, and has nothing to start it with.
   const index = join(modules, "@anthropic-ai/sandbox-runtime/dist/index.js");
   writeFileSync(index, "export const SandboxManager = {};\n");
   writeFileSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/cli.js"), `globalThis.callbacks = {};\nawait import(${JSON.stringify(join(import.meta.dir, "fixtures/fake-srt.ts"))});\n`);
-  for (const sites of ["any", ["github.com"]] as const) expect(await checkSandbox({ ...process.env }, undefined, sites as string[] | "any")).toMatchObject({ works: true, githubClosed: expect.stringContaining("srt didn't run a write it should allow: ") });
+  expect(await checkSandbox({ ...process.env }, undefined, sites as string[] | "any")).toMatchObject({ works: true, githubClosed: expect.stringContaining("srt didn't run a write it should allow: ") });
 });
 
-test("doctor's line and the chat's warning say why GitHub is shut, for any site, a list and an added agent", async () => {
+/** A machine for doctor's line, with an added agent that reaches GitHub, and a repo that lists these sites. fake: what its srt gets wrong. */
+function doctorOn(sites: string[], fake?: string) {
   onMachine("darwin", "installed");
   const before = process.env.FAKE_SRT;
   onTestFinished(() => { if (before === undefined) delete process.env.FAKE_SRT; else process.env.FAKE_SRT = before; });
-  const list = spyOn(config, "allowedSitesNow").mockReturnValue(["github.com"]);
+  if (fake) process.env.FAKE_SRT = fake;
+  const list = spyOn(config, "allowedSitesNow").mockReturnValue(sites);
   onTestFinished(() => { list.mockRestore(); });
-  const helper = [{ role: "helper", agent: "claude" }] as const, reviewer = [{ role: "reviewer", agent: "my-agent" }] as const;
   useAddedAgents([{ name: "my-agent", command: ["a"], allowedSites: ["api.github.com"] }]);
+}
+const helper = [{ role: "helper", agent: "claude" }] as const, reviewer = [{ role: "reviewer", agent: "my-agent" }] as const;
+const fix = "Run `bun install` in Orbit's folder. Run `orbit doctor --all` to check again.";
+
+test("doctor's line and the chat's warning say nothing of GitHub when the block works", async () => {
+  doctorOn(["github.com"]);
   expect(await sandboxLine([...helper], false, false)).toMatchObject({ ok: true });
   expect(await sandboxLine([...reviewer])).toBeUndefined();
-  process.env.FAKE_SRT = "writes";
-  const fix = "Run `bun install` in Orbit's folder. Run `orbit doctor --all` to check again.";
+});
+
+test("doctor's line says why GitHub is shut to a session that reaches any site", async () => {
+  doctorOn(["github.com"], "writes");
   expect(await sandboxLine([...helper])).toEqual({ ok: "warn", label: "Sandbox", detail: "on · Claude's helper sessions run inside it, but none can open other sites or GitHub: srt didn't refuse a write to GitHub", fix });
+});
+
+test("doctor's line says why GitHub is shut to a session with a list", async () => {
+  doctorOn(["github.com"], "writes");
   expect(await sandboxLine([...helper], false, false)).toEqual({ ok: "warn", label: "Sandbox", detail: "on · Claude's helper sessions run inside it, but none can open GitHub: srt didn't refuse a write to GitHub", fix });
+});
+
+test("doctor's line says why GitHub is shut to an added agent", async () => {
+  doctorOn(["github.com"], "writes");
   expect(await sandboxLine([...reviewer])).toMatchObject({ ok: "warn", detail: "on · my-agent's reviewer sessions run inside it, but none can open GitHub: srt didn't refuse a write to GitHub" });
-  // A list without GitHub, and Claude as a reviewer, never needed it.
-  list.mockReturnValue(["example.com"]);
+});
+
+test("doctor's line doesn't warn for a list without GitHub, or for Claude as a reviewer, which never needed it", async () => {
+  doctorOn(["example.com"], "writes");
   expect(await sandboxLine([...helper], false, false)).toMatchObject({ ok: true });
   expect(await sandboxLine([{ role: "reviewer", agent: "claude" }])).toMatchObject({ ok: true });
-}, 30_000);
+});
+
+const added = { name: "my-agent", command: ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname], allowedSites: ["api.github.com"] };
+const SHUT = "The sandbox can't stop writes to GitHub here, so my-agent can't open it: srt didn't refuse a write to GitHub. Run `bun install` in Orbit's folder.";
 
 test("an added agent whose sites name GitHub starts with it shut when the block fails, and is told why, not to list the site", async () => {
   onMachine("darwin", "installed");
-  const added = { name: "my-agent", command: ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname], allowedSites: ["api.github.com"] };
   const said = "[SandboxDebug] Connection blocked to api.github.com:443\n[SandboxDebug] Connection blocked to other.example:443";
-  const why = "The sandbox can't stop writes to GitHub here, so my-agent can't open it: srt didn't refuse a write to GitHub. Run `bun install` in Orbit's folder.";
   const { session, events, policy, sandbox } = await started({ agent: "my-agent", added, role: "review", command: undefined }, { FAKE_SRT: "writes", FAKE_SRT_SAYS: said });
   expect(sandbox).toEqual({ on: true, githubClosed: "srt didn't refuse a write to GitHub" });
   expect(policy.network.deniedDomains).toEqual(CLOSED);
   const note = () => events.flatMap((e) => (e.kind === "refused" ? [e.note] : [])).at(-1);
   await pollUntil(() => !!note()?.includes("other.example"));
-  expect(note()).toStartWith(`${why} The sandbox refused other.example (\`allowedSites\`).`);
+  expect(note()).toStartWith(`${SHUT} The sandbox refused other.example (\`allowedSites\`).`);
   session.close();
+});
+
+test("a probe of an added agent whose sites name GitHub says why it's shut when the block fails", async () => {
+  onMachine("darwin", "installed");
   useAddedAgents([added]);
   process.env.FAKE_SRT = "writes";
-  try { expect((await probeAgent("my-agent", temp())).refused).toStartWith(why); } finally { delete process.env.FAKE_SRT; }
-}, 30_000);
+  try { expect((await probeAgent("my-agent", temp())).refused).toStartWith(SHUT); } finally { delete process.env.FAKE_SRT; }
+});

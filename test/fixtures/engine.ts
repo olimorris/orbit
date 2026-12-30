@@ -16,9 +16,11 @@ import { skipOriginCheck } from "./origin.ts";
 import { withStages } from "./lifecycle.ts";
 import { initRepo, initWithOrigin } from "../repo.ts";
 
-/** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
-// Generous: a whole build and review can pass 10 seconds on a busy machine.
-export const until = async (f: () => boolean, ms = 25_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+/**
+ * Polls f every 25ms until it holds, for up to 100 seconds, then asserts it. A whole build and review can pass 25 seconds
+ * on a busy machine. It's under the default limit in test/preload.ts, so a wait that fails says which one it was.
+ */
+export const until = async (f: () => boolean, ms = 100_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 /** A forge that refuses every call, so no test here pushes, calls gh or reaches GitHub. */
 export const offline: Forge = {

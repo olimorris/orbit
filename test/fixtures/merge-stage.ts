@@ -1,5 +1,5 @@
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
-import { afterAll, setDefaultTimeout } from "bun:test";
+import { afterAll } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -155,6 +155,5 @@ export async function handedShots(h: Awaited<ReturnType<typeof setup>>) {
 
 /** Call it once at the top of a file. */
 export function setUpMergeStage() {
-  setDefaultTimeout(30_000);
   afterAll(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
 }

@@ -1,5 +1,5 @@
 import { TaskStore } from "../src/tasks/store.ts";
-import { afterEach, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +34,6 @@ async function tempRepo() {
 }
 
 // Each test starts a serve and a git repo, which can be slow on a busy machine. The waits below are on conditions.
-setDefaultTimeout(30_000);
 
 /** Polls f every 25ms until it holds, for up to 10 seconds, then asserts it. */
 const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };

@@ -1,5 +1,5 @@
 // A task's lifecycle in a repo with lifecycles: (ADR 0025).
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +16,6 @@ import { callTool } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const servers: { stop(): void }[] = [];

@@ -1,5 +1,5 @@
 // Changing the model of one of a task's workers or reviewers (changeModel): what's listed, when a pick takes over, and what survives.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { readdirSync, readFileSync } from "node:fs";
@@ -20,7 +20,6 @@ import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initRepo } from "./repo.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 const until = async (f: () => unknown, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(10); expect(f()).toBeTruthy(); };
 const servers: { stop(): void }[] = [];

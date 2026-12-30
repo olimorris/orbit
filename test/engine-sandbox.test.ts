@@ -79,23 +79,24 @@ test("an owned path the sandbox can't open is said in the thread and to the work
   expect(r.told[0]).toContain("The sandbox never opens .vscode, pkg/.mcp.json, so the worker can't write there, though the task owns it. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`");
   expect(r.prompts[0]).toContain("a sandbox that never opens .vscode, pkg/.mcp.json");
   expect(r.prompts[0]).toContain("`reposWithoutWorkerSandbox`");
-  for (const without of [true, false]) {
-    // Turned off, or where the sandbox can't run.
-    onMachine(without ? "darwin" : "linux", "installed");
-    const other = await run("true", { owned: ["src", ".vscode/"], without });
-    await until(() => other.tasks.get("T1")?.status === "done");
-    expect([...other.prompts, ...other.thread].join("\n")).not.toContain("sandbox");
-  }
 });
 
-test("with the repo in reposWithoutWorkerSandbox, or where the sandbox can't run, checks run as they always have", async () => {
-  for (const without of [true, false]) {
-    onMachine(without ? "darwin" : "linux", "installed");
+for (const [where, platform, without] of [["with the repo in reposWithoutWorkerSandbox", "darwin", true], ["where the sandbox can't run", "linux", false]] as const) {
+  test(`${where}, nothing is said of an owned path the sandbox can't open`, async () => {
+    onMachine(platform, "installed");
+    skipSandboxWaits();
+    const r = await run("true", { owned: ["src", ".vscode/"], without });
+    await until(() => r.tasks.get("T1")?.status === "done");
+    expect([...r.prompts, ...r.thread].join("\n")).not.toContain("sandbox");
+  });
+
+  test(`${where}, checks run as they always have`, async () => {
+    onMachine(platform, "installed");
     const runs = await runsFile(), r = await run(mark(runs), { without });
     await until(() => r.tasks.get("T1")?.status === "done");
     expect(new Set(marks(runs))).toEqual(new Set(["T1"]));
-  }
-});
+  });
+}
 
 test("a check may write what the task owns and may also edit, and its temp folder", async () => {
   onMachine("darwin", "installed");

@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,7 +20,6 @@ import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } 
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { onMachine } from "./fixtures/srt.ts";
 
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const running: Runtime[] = [];

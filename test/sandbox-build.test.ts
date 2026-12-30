@@ -57,11 +57,11 @@ const boxes = () => readdirSync(realpathSync(tmpdir())).filter((f) => f.startsWi
 /** What a build may write, for both a worker and a check. */
 const buildWrites = (s: ReturnType<typeof setUp>, owned: unknown[]) => [{ path: s.tmp, literal: true }, ...owned, { path: join(s.cwd, "node_modules"), literal: true }, `${s.cwd}/**/sh-thd-*`];
 
-test("a Claude worker starts inside the sandbox, new or resumed, with its hook on and only its own paths open", async () => {
-  onMachine("darwin", "installed");
-  setEnv({ GH_TOKEN: "gh", SSH_AUTH_SOCK: "/agent.sock", ANTHROPIC_API_KEY: "key" });
-  const saved = (cwd: string) => join(claudeHome, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
-  for (const resume of [undefined, "s7"]) {
+for (const resume of [undefined, "s7"]) {
+  test(`a Claude worker ${resume ? "resumes" : "starts"} inside the sandbox, with its hook on and only its own paths open`, async () => {
+    onMachine("darwin", "installed");
+    setEnv({ GH_TOKEN: "gh", SSH_AUTH_SOCK: "/agent.sock", ANTHROPIC_API_KEY: "key" });
+    const saved = (cwd: string) => join(claudeHome, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
     const s = setUp();
     let said = "";
     const session = await worker(s, { resume, env: { FAKE_RESUME: "1" }, onEvent: (e) => { if (e.kind === "text") said += e.text; } });
@@ -85,9 +85,9 @@ test("a Claude worker starts inside the sandbox, new or resumed, with its hook o
     expect(env).toMatchObject({ ANTHROPIC_API_KEY: "key", CLAUDE_CODE_TMPDIR: s.tmp, TMPPREFIX: join(s.tmp, "zsh"), BUN_INSTALL_CACHE_DIR: join(s.tmp, "cache/bun"), npm_config_cache: join(s.tmp, "cache/npm") });
     expect([env.GH_TOKEN, env.SSH_AUTH_SOCK]).toEqual([undefined, undefined]);
     expect(JSON.stringify(preloads)).toContain("new-folders.mjs");
-  }
-  expect(REGISTRIES.some((r) => r.includes("github"))).toBe(false);
-}, 60_000);
+    expect(REGISTRIES.some((r) => r.includes("github"))).toBe(false);
+  });
+}
 
 test("bun's temporary lockfile is open only to a task that owns both package files", async () => {
   onMachine("darwin", "installed");
@@ -110,26 +110,33 @@ test("a temp folder that was swapped for a link is never opened", async () => {
   expect(s.policy()).toBeUndefined();
 });
 
-test("a worker starts with its lock alone where the sandbox can't run or the user turned it off, and the log says why", async () => {
-  const why = async (opts: Partial<SessionOptions> = {}) => { const s = setUp(); (await worker(s, opts)).close(); expect(s.policy()).toBeUndefined(); return (await s.logged("session_start")).sandbox; };
-  onMachine("linux", "installed");
-  expect(await why()).toEqual({ on: false, why: "it hasn't been tested on Linux yet" });
-  onMachine("darwin", "installed");
-  expect(await why({ env: { FAKE_SRT: "leaky" } })).toEqual({ on: false, why: "srt let through a write it should refuse" });
-  expect(await why({ withoutSandbox: true })).toEqual({ on: false, why: "this repo is in reposWithoutWorkerSandbox in ~/.config/orbit/config.json" });
-  expect(await why({ agent: "codex", env: { FAKE_MODES: "read-only,workspace-write" } })).toEqual({ on: false, why: "Orbit has no sandbox settings for Codex" });
-  // A worker that isn't told looks itself up, and only in its own list.
-  const home = temp("orbit-home-"), { listedNow } = off;
-  const looks = spyOn(off, "listedNow").mockImplementation((repo, name) => listedNow(repo, name, home));
-  onTestFinished(() => { looks.mockRestore(); });
-  mkdirSync(join(home, ".config/orbit"), { recursive: true });
-  for (const [list, on] of [["reposWithoutSandbox", true], ["reposWithoutWorkerSandbox", false]] as const) {
+for (const [what, platform, opts, why] of [
+  ["where the sandbox can't run", "linux", {}, "it hasn't been tested on Linux yet"],
+  ["when srt lets a write through", "darwin", { env: { FAKE_SRT: "leaky" } }, "srt let through a write it should refuse"],
+  ["when the user turned the sandbox off", "darwin", { withoutSandbox: true }, "this repo is in reposWithoutWorkerSandbox in ~/.config/orbit/config.json"],
+  ["when Orbit has no sandbox settings for its agent", "darwin", { agent: "codex", env: { FAKE_MODES: "read-only,workspace-write" } }, "Orbit has no sandbox settings for Codex"],
+] as [string, "darwin" | "linux", Partial<SessionOptions>, string][]) {
+  test(`a worker starts with its lock alone ${what}, and the log says why`, async () => {
+    onMachine(platform, "installed");
     const s = setUp();
+    (await worker(s, opts)).close();
+    expect(s.policy()).toBeUndefined();
+    expect((await s.logged("session_start")).sandbox).toEqual({ on: false, why });
+  });
+}
+
+for (const [list, on] of [["reposWithoutSandbox", true], ["reposWithoutWorkerSandbox", false]] as const) {
+  test(`a worker that isn't told looks itself up, and ${on ? "isn't taken out by" : "is taken out by"} ${list}`, async () => {
+    onMachine("darwin", "installed");
+    const home = temp("orbit-home-"), { listedNow } = off, s = setUp();
+    const looks = spyOn(off, "listedNow").mockImplementation((repo, name) => listedNow(repo, name, home));
+    onTestFinished(() => { looks.mockRestore(); });
+    mkdirSync(join(home, ".config/orbit"), { recursive: true });
     writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ [list]: [s.repo] }));
     (await worker(s)).close();
     expect((await s.logged("session_start")).sandbox.on).toBe(on);
-  }
-}, 60_000);
+  });
+}
 
 test("a worker that fails inside is told what the sandbox refused and the setting that helps, and isn't started outside", async () => {
   const s = setUp(), notes: string[] = [];
@@ -140,7 +147,7 @@ test("a worker that fails inside is told what the sandbox refused and the settin
   const dead = await worker(s, { env: { FAKE_DIE_INIT: "no luck", FAKE_SRT_SAYS: ["downloads.claude.ai", "github.com"].map((d) => `[SandboxDebug] Connection blocked to ${d}:443`).join("\n") }, onEvent: (e) => { if (e.kind === "refused") notes.push(e.note); } }).then(() => undefined, (e: Error) => e);
   expect(dead?.message).toContain(`(This session ran inside the sandbox.) The sandbox may be why this failed: it refused a write to other/x.ts. ${TAKE_OUT}`);
   expect(notes).toEqual([`The sandbox may be why this failed: it refused a write to other/x.ts. ${TAKE_OUT}`]);
-}, 30_000);
+});
 
 test("a check that writes outside the owned paths runs wrapped in srt, and its failure says what was refused", async () => {
   const s = setUp();
@@ -159,7 +166,7 @@ test("a check that writes outside the owned paths runs wrapped in srt, and its f
   // srt's own lines aren't in the check's output.
   expect(run).toEqual({ ok: false, output: "tried\n", refused: `The sandbox may be why this failed: it refused the site example.com, and a write to ${s.repo}/planted. ${TAKE_OUT}` });
   expect(await s.logged("run")).toMatchObject({ sandbox: { on: true }, refused: run.refused });
-}, 30_000);
+});
 
 test("an ordinary failing check doesn't blame the sandbox, and a refusal macOS doesn't tag is still told apart", async () => {
   onMachine("darwin", "installed", { reported: ["Sandbox: bun(1) deny(1) sysctl-read kern.iossupportversion", "Sandbox: bun(1) deny(1) mach-lookup com.apple.SystemConfiguration.configd"] });
@@ -171,14 +178,14 @@ test("an ordinary failing check doesn't blame the sandbox, and a refusal macOS d
   expect(await check(s, "echo '1 fail'; exit 1")).toEqual({ ok: false, output: "1 fail\n" });
   expect((await check(s, "echo 'mise WARN failed to ln -sf /x/.local/state/mise/tracked-configs/a: Operation not permitted'; exit 1")).refused).toBeUndefined();
   expect(await check(s, "echo 'EPERM, but fine'")).toEqual({ ok: true, output: "EPERM, but fine\n" });
-}, 30_000);
+});
 
 test("a command of several lines runs as written, and srt's copy of it stays out of the output", async () => {
   onMachine("darwin", "installed");
   const s = setUp(), command = "cat <<X >&2\nhello\nX\necho }\nexit 1";
   setEnv({ FAKE_SRT_SAYS: `[SandboxDebug] Original command: sh -c '${command}'\n[SandboxDebug] {\n  "a": 1\n}` });
   expect(await check(s, command)).toEqual({ ok: false, output: "}\nhello\n" });
-}, 30_000);
+});
 
 test("a check gets no login of GitHub's or an agent's, and a check outside the sandbox gets what it always has", async () => {
   onMachine("darwin", "installed");
@@ -194,7 +201,7 @@ test("a check gets no login of GitHub's or an agent's, and a check outside the s
   // The guide lists every one.
   const guide = readFileSync(new URL("../docs/guide/agents.md", import.meta.url), "utf8");
   for (const name of names) expect(guide).toContain(`\`${name}\``);
-}, 30_000);
+});
 
 test("a check is never run again outside, and one SIGTERM ends is a failure", async () => {
   onMachine("darwin", "installed");
@@ -203,38 +210,48 @@ test("a check is never run again outside, and one SIGTERM ends is a failure", as
   expect(readFileSync(join(s.cwd, "src/runs"), "utf8")).toBe("x\n");
   // srt itself exits 0 when its command is ended by SIGTERM.
   expect((await check(s, "kill -TERM $$")).ok).toBe(false);
-}, 30_000);
+});
 
-test("stopping a sandboxed check leaves no process, policy or temp folder, and its time limit still holds", async () => {
+/** A check that runs until it's stopped. started waits for it to run in its one sandbox, and gone for both to go. */
+function longCheck() {
   onMachine("darwin", "installed");
   // Other test files make sandboxes at the same time, so this one's are in a folder of their own.
   setEnv({ TMPDIR: temp("orbit-boxes-") });
-  const s = setUp(), left = boxes;
-  const pid = join(s.cwd, "src/pid");
+  const s = setUp(), pid = join(s.cwd, "src/pid");
   const alive = () => { try { process.kill(Number(readFileSync(pid, "utf8")), 0); return true; } catch { return false; } };
-  const started = async () => { await pollUntil(() => existsSync(pid) && readFileSync(pid, "utf8").trim() !== ""); expect([alive(), left().length]).toEqual([true, 1]); };
-  const long = "sleep 30 & echo $! > src/pid; wait";
+  const run = (minutes?: number, stop?: AbortSignal) => runCheck(s.cwd, "sleep 60 & echo $! > src/pid; wait", "T1", minutes, stop, undefined, build(s));
+  const started = async () => { await pollUntil(() => existsSync(pid) && readFileSync(pid, "utf8").trim() !== "", 30_000); expect([alive(), boxes().length]).toEqual([true, 1]); };
+  const gone = async () => { await pollUntil(() => !alive() && !boxes().length, 30_000); expect([alive(), boxes()]).toEqual([false, []]); };
+  return { run, started, gone };
+}
+
+test("stopping a sandboxed check leaves no process, policy or temp folder", async () => {
+  const { run, started, gone } = longCheck();
   const stop = new AbortController(), reason = new Error("reload");
-  const run = runCheck(s.cwd, long, "T1", undefined, stop.signal, undefined, build(s));
-  run.catch(() => {});
+  const stopped = run(undefined, stop.signal);
+  stopped.catch(() => {});
   await started();
   stop.abort(reason);
-  await expect(run).rejects.toBe(reason);
-  await pollUntil(() => !alive() && !left().length);
-  expect([alive(), left()]).toEqual([false, []]);
-  rmSync(pid);
-  const late = await runCheck(s.cwd, long, "T1", 0.05, undefined, undefined, build(s));
-  expect(late).toMatchObject({ ok: false, output: expect.stringContaining("Timed out after 0.05 minutes") });
-  await pollUntil(() => !alive() && !left().length);
-  expect([alive(), left()]).toEqual([false, []]);
-  // Quitting.
-  rmSync(pid);
-  void runCheck(s.cwd, long, "T1", undefined, undefined, undefined, build(s));
+  await expect(stopped).rejects.toBe(reason);
+  await gone();
+});
+
+test("a sandboxed check's time limit still holds, and leaves no process, policy or temp folder", async () => {
+  const { run, started, gone } = longCheck();
+  // Long enough for the check to be running when it ends, even on a busy machine.
+  const late = run(0.2);
+  await started();
+  expect(await late).toMatchObject({ ok: false, output: expect.stringContaining("Timed out after 0.2 minutes") });
+  await gone();
+});
+
+test("quitting leaves no process, policy or temp folder of a sandboxed check", async () => {
+  const { run, started, gone } = longCheck();
+  void run();
   await started();
   stopChecks();
-  await pollUntil(() => !alive() && !left().length);
-  expect([alive(), left()]).toEqual([false, []]);
-}, 60_000);
+  await gone();
+});
 
 test("doctor's line covers workers and checks, and says when the setting has taken them out", async () => {
   onMachine("darwin", "installed");

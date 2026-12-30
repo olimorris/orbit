@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -14,7 +14,6 @@ import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
 
-setDefaultTimeout(60_000);
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 const tmp = () => mkdtemp(join(tmpdir(), "orbit-br-"));

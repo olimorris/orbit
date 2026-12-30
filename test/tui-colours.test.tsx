@@ -196,7 +196,7 @@ test("a terminal that never answers is asked a fixed number of times, and the fi
   expect(a.asked.count).toBe(COLOUR_TRIES - 1);
   expect(colour.background).toBe(night.defaultBackground);
   expect(await a.logged(1)).toEqual(["saved"]);
-}, 15_000);
+});
 
 test("closing the app ends the asking, and drops an answer on its way", async () => {
   const { colour } = await import("../src/tui/theme.ts");

@@ -296,7 +296,7 @@ test("the row above names the item at the top and the lines shown, and shows at 
     names.add(/^(?:(.*) · )?lines/.exec(above()!)![1] ?? "");
   }
   expect([...names].sort()).toEqual(["", "Brief", "Build", "Review", "Spec v1", "Spec v2"]);
-}, 20_000);
+});
 
 // 10. A spec waiting for you.
 for (const quiet of [true, false]) test(`a spec waiting for you is open, can be closed, and folds once answered (${quiet ? "quiet" : "full"})`, async () => {

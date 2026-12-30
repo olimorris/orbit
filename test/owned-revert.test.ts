@@ -1,4 +1,4 @@
-import { afterAll, expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -16,7 +16,6 @@ import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 
 // A worker that changes files outside its owned paths, the way a real agent might. Orbit puts them back after the turn.
-setDefaultTimeout(30_000);
 skipOriginCheck();
 
 const until = async (f: () => boolean, ms = 25_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };

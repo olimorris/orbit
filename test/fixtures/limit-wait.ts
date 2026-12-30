@@ -1,5 +1,5 @@
 // What the usage limit tests share: agents that hit a limit when told to, and an engine on them.
-import { afterAll, afterEach, expect, setDefaultTimeout } from "bun:test";
+import { afterAll, afterEach, expect } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -105,7 +105,6 @@ export const ran = (w: World) => w.reviews.map((r) => r.ran);
 
 /** Call it once at the top of a file: each test's engines close after it, and the MCP servers stop when the file ends. */
 export function setUpLimits() {
-  setDefaultTimeout(30_000);
   skipOriginCheck();
   afterEach(() => { for (const e of engines.splice(0)) e.closeAll(); });
   afterAll(() => { for (const s of open.splice(0)) s.stop(); });

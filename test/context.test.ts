@@ -1,12 +1,10 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
-
-setDefaultTimeout(30_000);
 
 const running: Runtime[] = [];
 afterEach(() => { for (const r of running.splice(0)) r.stop(); });

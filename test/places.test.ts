@@ -40,7 +40,7 @@ test("separate processes never hold more places or check slots than the limit, a
   expect(most("check")).toBe(1);
   // Each took itself off as it closed.
   expect(newest(home).state.orbits).toEqual({});
-}, 60_000);
+});
 
 test("an Orbit killed with its supervisor gives back its places, check slots and spots in line", async () => {
   const home = temp();

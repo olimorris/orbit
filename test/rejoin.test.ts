@@ -1,5 +1,5 @@
 // An engine picking up stage sessions that outlived a reload (ADR 0019), with a fake supervisor holding them.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,8 +18,6 @@ import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initRepo } from "./repo.ts";
-
-setDefaultTimeout(30_000);
 
 // These tests' repos have no GitHub origin, so nothing can reach GitHub.
 skipOriginCheck();

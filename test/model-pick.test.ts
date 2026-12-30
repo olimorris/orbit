@@ -1,5 +1,5 @@
 // /model: the picker's lists, and what enter does. Fake agents stand in for real ones.
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
@@ -13,7 +13,6 @@ import { TaskStore, reviewerKey, workerKey, type Task } from "../src/tasks/store
 import type { SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
 
-setDefaultTimeout(30_000);
 type Runtime = Awaited<ReturnType<typeof startRuntime>>;
 const live: Runtime[] = [];
 afterEach(() => { for (const r of live.splice(0)) r.stop(); });

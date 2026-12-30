@@ -1,5 +1,5 @@
 // What the queue tests share: repos with an origin, scripted agents, a fake forge and an engine on them.
-import { afterAll, setDefaultTimeout } from "bun:test";
+import { afterAll } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -118,6 +118,5 @@ export const gate = () => { let open!: () => void; const p = new Promise<void>((
 /** Call it once at the top of a file. */
 export function setUpQueue() {
   skipOriginCheck();
-  setDefaultTimeout(60_000);
   afterAll(() => { for (const s of servers.splice(0)) s.stop(); });
 }

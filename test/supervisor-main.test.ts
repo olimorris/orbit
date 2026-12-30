@@ -1,5 +1,5 @@
 // The supervisor running the real `orbit serve` as its child, with fake agents (ADR 0019).
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -18,8 +18,6 @@ import { Places } from "../src/tasks/places.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { rpc, specMarkdown } from "./fixtures/stage.ts";
 import { initRepo } from "./repo.ts";
-
-setDefaultTimeout(60_000);
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 /** The child is a process of its own, so the preload's block on npm doesn't reach it. */

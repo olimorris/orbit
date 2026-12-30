@@ -1,5 +1,5 @@
 // The worker-resolved rebase on its own: a temp repo with an origin, a scripted worker, and fake checks. No engine.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,8 +11,6 @@ import { Moves } from "../src/tasks/moves.ts";
 import { Rebase, type RebaseRejoin, type RebaseTurn } from "../src/tasks/rebase.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { fromSeed, initBare } from "./repo.ts";
-
-setDefaultTimeout(30_000);
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
