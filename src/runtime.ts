@@ -797,7 +797,7 @@ export async function startRuntime(opts: {
     engine,
     orchestratorName,
     agentFor,
-    /** The orchestrator's agent alone, like "claude". */
+    /** The orchestrator's agent alone, without its model. */
     orchestratorAgent: () => settings.orchestrator.agent,
     /** True when this start follows a reload. */
     reloaded,
