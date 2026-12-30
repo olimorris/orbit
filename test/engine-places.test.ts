@@ -20,7 +20,9 @@ import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 const temp = () => tempDir("orbit-ep-");
 const NOTE = "Waiting for the limit shared by your open Orbits. It lets 1 task run at once.";
@@ -32,30 +34,70 @@ async function repoWith(tasks: number) {
   const github = "https://github.com/o/r.git";
   await $`git remote add origin ${github} && git config url.${join(repo, ".git")}.insteadOf ${github}`.cwd(repo);
   const store = new TaskStore(repo);
-  for (let i = 1; i <= tasks; i++) await store.save({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`] });
+  for (let i = 1; i <= tasks; i++)
+    await store.save({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`] });
   return repo;
 }
 
 type Held = { o: StageSessionOptions; meta: SessionMeta; closed: boolean };
 /** An Orbit whose workers never end their turn. held: the sessions a supervisor kept from the one before it. */
-async function orbit(home: string, repo: string, o: { max?: number; workers?: number; held?: Held[]; owner?: number } = {}) {
+async function orbit(
+  home: string,
+  repo: string,
+  o: { max?: number; workers?: number; held?: Held[]; owner?: number } = {},
+) {
   const held = o.held ?? [];
-  const session = (h: Held) => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() { h.closed = true; }, setMeta(meta: SessionMeta) { h.meta = meta; } });
-  const start: StartAgent = async (s: StageSessionOptions) => { const h = { o: s, meta: s.meta!, closed: false }; held.push(h); return session(h); };
+  const session = (h: Held) => ({
+    prompt: () => new Promise<void>(() => {}),
+    async cancel() {},
+    close() {
+      h.closed = true;
+    },
+    setMeta(meta: SessionMeta) {
+      h.meta = meta;
+    },
+  });
+  const start: StartAgent = async (s: StageSessionOptions) => {
+    const h = { o: s, meta: s.meta!, closed: false };
+    held.push(h);
+    return session(h);
+  };
   const store = new TaskStore(repo);
   const notices: string[] = [];
   const places = await Places.open({ home, repo, max: o.max ?? 1, owner: o.owner });
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, start, { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers ?? 3, places }, offline);
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    start,
+    { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: o.workers ?? 3, places },
+    offline,
+  );
   servers.push(serveMcp(engine, store));
-  onTestFinished(() => { engine.closeAll(); places.close(); });
-  const live = (): LiveSession[] => held.filter((h) => !h.closed).map((h) => ({ meta: h.meta, attach: () => ({ session: session(h), turn: new Promise<void>(() => {}) }) }));
+  onTestFinished(() => {
+    engine.closeAll();
+    places.close();
+  });
+  const live = (): LiveSession[] =>
+    held
+      .filter((h) => !h.closed)
+      .map((h) => ({ meta: h.meta, attach: () => ({ session: session(h), turn: new Promise<void>(() => {}) }) }));
   /** Waits until these tasks are the ones working. */
   const works = (...ids: string[]) => pollUntil(async () => (await working()).join() === ids.join(), 5_000);
   const working = async () => (await store.list()).filter((t) => t.status === "working").map((t) => t.id);
-  const note = async (id: string) => { const t = await store.load(id); return t?.status === "queued" ? t.note : `it's ${t?.status}`; };
+  const note = async (id: string) => {
+    const t = await store.load(id);
+    return t?.status === "queued" ? t.note : `it's ${t?.status}`;
+  };
   /** Every worker's turn has started, so a handover finds it part way through. */
-  const turning = (n: number) => pollUntil(() => held.filter((h) => !h.closed).length === n && held.every((h) => h.closed || !!store.state(h.meta.task!).seats?.[h.meta.label]?.turn));
+  const turning = (n: number) =>
+    pollUntil(
+      () =>
+        held.filter((h) => !h.closed).length === n &&
+        held.every((h) => h.closed || !!store.state(h.meta.task!).seats?.[h.meta.label]?.turn),
+    );
   return { engine, store, notices, places, held, live, working, works, note, turning };
 }
 
@@ -65,7 +107,11 @@ test("Orbits in separate processes never run more tasks than the shared limit, n
   const repos = await Promise.all([repoWith(2), repoWith(2), repoWith(2)]);
   const all = repos.map((repo, i) => {
     const options: OrbitOptions = { home, repo, name: "abc"[i]!, max: 2, workers: i ? 3 : 1, together: 2, go, order };
-    const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/orbit.ts"), JSON.stringify(options)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/orbit.ts"), JSON.stringify(options)], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
+    });
     onTestFinished(() => p.kill("SIGKILL"));
     return p;
   });
@@ -73,7 +119,16 @@ test("Orbits in separate processes never run more tasks than the shared limit, n
   writeFileSync(go, "");
   expect(await Promise.all(all.map((p) => p.exited))).toEqual([0, 0, 0]);
   const lines = readFileSync(order, "utf8").trim().split("\n");
-  const most = (what: string) => lines.filter((l) => l.slice(1).startsWith(what)).reduce((a, l) => { const now = a.now + (l[0] === "+" ? 1 : -1); return { now, most: Math.max(a.most, now) }; }, { now: 0, most: 0 }).most;
+  const most = (what: string) =>
+    lines
+      .filter((l) => l.slice(1).startsWith(what))
+      .reduce(
+        (a, l) => {
+          const now = a.now + (l[0] === "+" ? 1 : -1);
+          return { now, most: Math.max(a.most, now) };
+        },
+        { now: 0, most: 0 },
+      ).most;
   expect(lines.filter((l) => l.startsWith("+task"))).toHaveLength(6);
   expect(most("task")).toBe(2);
   expect(most("task a")).toBe(1);
@@ -82,22 +137,43 @@ test("Orbits in separate processes never run more tasks than the shared limit, n
 });
 
 // With workers at 0, every task starts as an extra, so the ceiling is the only limit.
-for (const [what, max, workers] of [["set", 2, 3], ["unset", undefined, 0]] as const) {
+for (const [what, max, workers] of [
+  ["set", 2, 3],
+  ["unset", undefined, 0],
+] as const) {
   test(`with workers.maxAcrossRepos ${what}, extra tasks of Orbits in separate processes never go past the ceiling`, async () => {
     const [home, shared] = [temp(), temp()];
     const [go, order] = [join(shared, "go"), join(shared, "order")];
     const repos = await Promise.all([repoWith(3), repoWith(3), repoWith(3)]);
     const all = repos.map((repo, i) => {
-      const options: OrbitOptions = { home, repo, name: "abc"[i]!, max, maxAcrossReposWhenQuiet: 3, workers, together: 3, go, order };
-      const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/orbit.ts"), JSON.stringify(options)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+      const options: OrbitOptions = {
+        home,
+        repo,
+        name: "abc"[i]!,
+        max,
+        maxAcrossReposWhenQuiet: 3,
+        workers,
+        together: 3,
+        go,
+        order,
+      };
+      const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/orbit.ts"), JSON.stringify(options)], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "inherit",
+      });
       onTestFinished(() => p.kill("SIGKILL"));
       return p;
     });
     for (const p of all) await p.stdout.getReader().read();
     writeFileSync(go, "");
     expect(await Promise.all(all.map((p) => p.exited))).toEqual([0, 0, 0]);
-    let now = 0, most = 0;
-    const lines = readFileSync(order, "utf8").trim().split("\n").filter((l) => l.slice(1).startsWith("task"));
+    let now = 0,
+      most = 0;
+    const lines = readFileSync(order, "utf8")
+      .trim()
+      .split("\n")
+      .filter((l) => l.slice(1).startsWith("task"));
     for (const l of lines) most = Math.max(most, (now += l[0] === "+" ? 1 : -1));
     expect(lines.filter((l) => l[0] === "+")).toHaveLength(9);
     expect(most).toBe(3);
@@ -114,7 +190,9 @@ test("a task over the shared limit says so, and starts within 5 seconds of a pla
   await b.engine.decide("T1-blocked-1", "approve");
   await a.works("T1");
   expect(await b.note("T1")).toBe(NOTE);
-  expect(b.notices.at(-1)).toBe("Retrying T1. It's queued: waiting for the limit shared by your open Orbits. It lets 1 task run at once.");
+  expect(b.notices.at(-1)).toBe(
+    "Retrying T1. It's queued: waiting for the limit shared by your open Orbits. It lets 1 task run at once.",
+  );
   const freed = Date.now();
   await a.engine.dropTask("T1", "Not needed");
   await b.works("T1");
@@ -134,7 +212,11 @@ test("this Orbit's own workers.max still holds, with its own note, and leaves th
 
 test("an Orbit in line whose tasks can't start any more lets the next one go", async () => {
   const home = temp();
-  const [a, b, c] = [await orbit(home, await repoWith(1)), await orbit(home, await repoWith(1)), await orbit(home, await repoWith(1))];
+  const [a, b, c] = [
+    await orbit(home, await repoWith(1)),
+    await orbit(home, await repoWith(1)),
+    await orbit(home, await repoWith(1)),
+  ];
   for (const o of [a, b, c]) await o.engine.resume();
   expect([await b.note("T1"), await c.note("T1")]).toEqual([NOTE, NOTE]);
   halt((b.engine as unknown as { repo: string }).repo);
@@ -145,7 +227,11 @@ test("an Orbit in line whose tasks can't start any more lets the next one go", a
 
 test("an Orbit waiting to restart leaves the line", async () => {
   const home = temp();
-  const [a, b, c] = [await orbit(home, await repoWith(1)), await orbit(home, await repoWith(1)), await orbit(home, await repoWith(1))];
+  const [a, b, c] = [
+    await orbit(home, await repoWith(1)),
+    await orbit(home, await repoWith(1)),
+    await orbit(home, await repoWith(1)),
+  ];
   for (const o of [a, b, c]) await o.engine.resume();
   void b.engine.drain();
   await a.engine.dropTask("T1", "Not needed");
@@ -153,7 +239,10 @@ test("an Orbit waiting to restart leaves the line", async () => {
   expect(await b.working()).toEqual([]);
 });
 
-for (const [what, dropped] of [["a rejoined task and one that's queued again keep their places, whatever the limit is now", false], ["the place of a task that didn't carry on goes to another repo", true]] as const) {
+for (const [what, dropped] of [
+  ["a rejoined task and one that's queued again keep their places, whatever the limit is now", false],
+  ["the place of a task that didn't carry on goes to another repo", true],
+] as const) {
   test(`through a reload, ${what}`, async () => {
     const home = temp();
     const repo = await repoWith(dropped ? 2 : 3);

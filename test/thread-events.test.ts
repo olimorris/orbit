@@ -16,16 +16,26 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const running: Runtime[] = [];
-afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+afterEach(() => {
+  for (const r of running.splice(0)) r.stop();
+});
 
 const until = async (what: string, f: () => unknown) => {
   const end = Date.now() + 25_000;
-  while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting for " + what); await Bun.sleep(20); }
+  while (!(await f())) {
+    if (Date.now() > end) throw new Error("timed out waiting for " + what);
+    await Bun.sleep(20);
+  }
 };
 
 const lifecycle = (when: string) => ({
   when,
-  stages: [{ kind: "spec", advance: "approve" }, { kind: "build" }, { kind: "review", reviewers: [{ agent: "claude", model: "opus" }], maxReviews: 20 }, { kind: "merge", maxRisk: "low" }],
+  stages: [
+    { kind: "spec", advance: "approve" },
+    { kind: "build" },
+    { kind: "review", reviewers: [{ agent: "claude", model: "opus" }], maxReviews: 20 },
+    { kind: "merge", maxRisk: "low" },
+  ],
 });
 
 /** Runs two tasks through every sort of move, and returns what Orbit saved of them. */
@@ -34,7 +44,13 @@ async function saved() {
   await initRepo(dir);
   const level = (autonomy: string) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
   await level("balanced");
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ defaultLifecycle: "feature", lifecycles: { feature: lifecycle("New"), bugfix: lifecycle("Broken") } }));
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    JSON.stringify({
+      defaultLifecycle: "feature",
+      lifecycles: { feature: lifecycle("New"), bugfix: lifecycle("Broken") },
+    }),
+  );
   let builds = 0;
   let verdict: "approve" | "changes" = "changes";
   const start: StartAgent = async (o: StageSessionOptions) => ({
@@ -47,16 +63,27 @@ async function saved() {
       }
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { start, orchestrator: async () => agent().session } });
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    agents: { start, orchestrator: async () => agent().session },
+  });
   running.push(r);
   await r.ready;
   const { engine, model } = r;
   const store = new TaskStore(dir);
   /** Waits for the task to stop at review with a card of its own. */
-  const stopped = (id: string) => until(`${id} to stop at review`, async () => { const t = await store.load(id); return t?.stage === "review" && t.status === "needs-you" && card(id)?.stage === "review"; });
-  const ended = (id: string, status: string) => until(`${id} to end`, async () => (await store.load(id))?.status === status);
+  const stopped = (id: string) =>
+    until(`${id} to stop at review`, async () => {
+      const t = await store.load(id);
+      return t?.stage === "review" && t.status === "needs-you" && card(id)?.stage === "review";
+    });
+  const ended = (id: string, status: string) =>
+    until(`${id} to end`, async () => (await store.load(id))?.status === status);
   const card = (id: string) => model.waiting().find((m) => m.taskId === id);
   const make = (title: string) => engine.createTask({ title, brief: "Make a", owned: ["a.txt"] });
 
@@ -96,8 +123,15 @@ async function saved() {
 
   // What's on disk, once every write has landed.
   const onDisk = () => store.threads();
-  await until("the saves", async () => { const saved = await onDisk(); return ["T1", "T2"].every((id) => saved[id]?.length === model.state.threads[id]!.length); });
-  return { events: await onDisk(), messages: JSON.parse(JSON.stringify(model.state.messages)) as Message[], tasks: { T1: (await store.load("T1"))!, T2: (await store.load("T2"))! } };
+  await until("the saves", async () => {
+    const saved = await onDisk();
+    return ["T1", "T2"].every((id) => saved[id]?.length === model.state.threads[id]!.length);
+  });
+  return {
+    events: await onDisk(),
+    messages: JSON.parse(JSON.stringify(model.state.messages)) as Message[],
+    tasks: { T1: (await store.load("T1"))!, T2: (await store.load("T2"))! },
+  };
 }
 
 type Saved = Awaited<ReturnType<typeof saved>>;
@@ -106,15 +140,30 @@ const isMove = (e: ThreadEvent): e is Move => e.kind === "move";
 
 /** Changes each of Orbit's own lines: a move, or an answer that dealt with a message. */
 const rewrite = (events: ThreadEvent[], f: <T extends { text: string }>(line: T, n: number) => T): ThreadEvent[] =>
-  events.map((e, n) => (e.kind === "move" ? f(e, n) : e.kind === "answer" && e.answer.kind === "handled" ? { ...e, answer: f(e.answer, n) } : e));
+  events.map((e, n) =>
+    e.kind === "move"
+      ? f(e, n)
+      : e.kind === "answer" && e.answer.kind === "handled"
+        ? { ...e, answer: f(e.answer, n) }
+        : e,
+  );
 const reworded = (events: ThreadEvent[]) => rewrite(events, (line, n) => ({ ...line, text: `Other words ${n}` }));
-const withoutData = (events: ThreadEvent[]) => rewrite(events, (line) => {
-  const { what, note, outcome, ...rest } = line as typeof line & { what?: string; note?: string; outcome?: string };
-  return rest as typeof line;
-});
+const withoutData = (events: ThreadEvent[]) =>
+  rewrite(events, (line) => {
+    const { what, note, outcome, ...rest } = line as typeof line & { what?: string; note?: string; outcome?: string };
+    return rest as typeof line;
+  });
 
 const show = (s: Saved, id: "T1" | "T2", events: ThreadEvent[], quiet: boolean) =>
-  threadItems(events, s.messages.filter((m) => m.taskId === id), [], undefined, true, quiet, s.tasks[id] as Task);
+  threadItems(
+    events,
+    s.messages.filter((m) => m.taskId === id),
+    [],
+    undefined,
+    true,
+    quiet,
+    s.tasks[id] as Task,
+  );
 /** An item without its sentence. An outcome keeps its words: they're saved apart. */
 const shape = (i: ThreadItem) => (i.kind === "answered" || i.kind === "progress" ? { ...i, text: "" } : i);
 const pathOf = (items: ThreadItem[]) => items.flatMap((i) => (i.kind === "outcome" && i.path ? [i.path] : []));
@@ -126,8 +175,19 @@ test("each move is saved with what happened, and the thread's view reads that an
 
   // Every sort of move happened, and none was saved without its data.
   expect(of(undefined)).toEqual([]);
-  expect([...new Set(moves.map((e) => e.what))].sort()).toEqual(["decided", "ended", "lifecycle", "model", "note", "sent-back", "stage"]);
-  expect(of("ended")).toMatchObject([{ outcome: "done", note: s.tasks.T1.note }, { outcome: "dropped", note: s.tasks.T2.note }]);
+  expect([...new Set(moves.map((e) => e.what))].sort()).toEqual([
+    "decided",
+    "ended",
+    "lifecycle",
+    "model",
+    "note",
+    "sent-back",
+    "stage",
+  ]);
+  expect(of("ended")).toMatchObject([
+    { outcome: "done", note: s.tasks.T1.note },
+    { outcome: "dropped", note: s.tasks.T2.note },
+  ]);
   // One decided for you, then one of Orbit's own.
   // No matcher inside toMatchObject here: Bun writes it into the event it checks.
   const [forYou, orbits, ...rest] = of("sent-back").map((e) => (e.what === "sent-back" ? e.note : undefined));
@@ -135,15 +195,19 @@ test("each move is saved with what happened, and the thread's view reads that an
   expect(orbits).toContain("ci");
   // The orchestrator's own says why. The one decided for you leaves that to its line.
   const answers = s.events.T1!.flatMap((e) => (e.kind === "answer" && e.answer.what ? [e.answer] : []));
-  expect(answers.map((a) => [a.kind, a.what, a.note])).toEqual([["handled", "sent-back", "Use tabs."], ["handled", "sent-back", undefined]]);
+  expect(answers.map((a) => [a.kind, a.what, a.note])).toEqual([
+    ["handled", "sent-back", "Use tabs."],
+    ["handled", "sent-back", undefined],
+  ]);
 
-  for (const id of ["T1", "T2"] as const) for (const quiet of [false, true]) {
-    const items = show(s, id, s.events[id]!, quiet);
-    // The wording is free to change.
-    expect(show(s, id, reworded(s.events[id]!), quiet).map(shape)).toEqual(items.map(shape));
-    // Threads saved before the data look the same.
-    expect(show(s, id, withoutData(s.events[id]!), quiet)).toEqual(items);
-  }
+  for (const id of ["T1", "T2"] as const)
+    for (const quiet of [false, true]) {
+      const items = show(s, id, s.events[id]!, quiet);
+      // The wording is free to change.
+      expect(show(s, id, reworded(s.events[id]!), quiet).map(shape)).toEqual(items.map(shape));
+      // Threads saved before the data look the same.
+      expect(show(s, id, withoutData(s.events[id]!), quiet)).toEqual(items);
+    }
   const items = show(s, "T1", s.events.T1!, false);
   const reasons = pathOf(items)[0]!.reasons.map((x) => x.text);
   // The review's own fix rounds come first: they have no send-back, so they give the finding.

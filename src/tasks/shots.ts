@@ -5,7 +5,8 @@ import { basename, extname, isAbsolute, join } from "node:path";
 export type Shot = { name: string; size?: string; path: string };
 
 /** A TUI task is one that owns a path under src/tui. Screenshots only make sense for those. */
-export const isTuiTask = (task: { owned: string[] }): boolean => task.owned.some((p) => p === "src/tui" || p.startsWith("src/tui/"));
+export const isTuiTask = (task: { owned: string[] }): boolean =>
+  task.owned.some((p) => p === "src/tui" || p.startsWith("src/tui/"));
 
 /** Why a screenshots argument can't be taken, naming the first bad path, or undefined when each is an existing .png. */
 export function checkShots(paths: string[]): string | undefined {
@@ -34,21 +35,39 @@ export function saveShots(dir: string, paths: string[]): Shot[] {
     let meta: { name?: unknown; size?: unknown } = {};
     if (existsSync(sidecar(from))) {
       copyFileSync(sidecar(from), sidecar(path));
-      try { meta = JSON.parse(readFileSync(sidecar(from), "utf8")); } catch {}
+      try {
+        meta = JSON.parse(readFileSync(sidecar(from), "utf8"));
+      } catch {}
     }
-    return { name: typeof meta.name === "string" && meta.name.trim() ? meta.name : basename(file, ".png"), ...(typeof meta.size === "string" && meta.size ? { size: meta.size } : {}), path };
+    return {
+      name: typeof meta.name === "string" && meta.name.trim() ? meta.name : basename(file, ".png"),
+      ...(typeof meta.size === "string" && meta.size ? { size: meta.size } : {}),
+      path,
+    };
   });
 }
 
 /** The shots saved in dir, in file order, read from their sidecars. */
 export function readShots(dir: string): Shot[] {
   let files: string[];
-  try { files = readdirSync(dir).filter((f) => f.endsWith(".png")).sort(); } catch { return []; }
+  try {
+    files = readdirSync(dir)
+      .filter((f) => f.endsWith(".png"))
+      .sort();
+  } catch {
+    return [];
+  }
   return files.map((file) => {
     const path = join(dir, file);
     let meta: { name?: unknown; size?: unknown } = {};
-    try { meta = JSON.parse(readFileSync(sidecar(path), "utf8")); } catch {}
-    return { name: typeof meta.name === "string" && meta.name.trim() ? meta.name : basename(file, ".png"), ...(typeof meta.size === "string" && meta.size ? { size: meta.size } : {}), path };
+    try {
+      meta = JSON.parse(readFileSync(sidecar(path), "utf8"));
+    } catch {}
+    return {
+      name: typeof meta.name === "string" && meta.name.trim() ? meta.name : basename(file, ".png"),
+      ...(typeof meta.size === "string" && meta.size ? { size: meta.size } : {}),
+      path,
+    };
   });
 }
 

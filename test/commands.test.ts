@@ -26,7 +26,7 @@ async function repo() {
 test("init keeps config.json out of git, and works outside a git repo", async () => {
   const dir = await repo();
   expect((await init(dir, false, false, false, await temp())).lines.join("\n")).not.toContain("Commit both");
-  expect((await $`git status --porcelain`.cwd(dir).text())).not.toContain("config.json");
+  expect(await $`git status --porcelain`.cwd(dir).text()).not.toContain("config.json");
   expect(await Bun.file(join(dir, ".git/info/exclude")).text()).toContain(".orbit/config.json");
   const plain = tempDir("orbit-plain-");
   expect((await init(plain, false, false, false, await temp())).ok).toBe(true);
@@ -63,7 +63,8 @@ test("init --lifecycle writes a lifecycle: with the same settings, and no stages
   expect(Object.keys(y)).toEqual(["done", "lifecycle"]);
   expect(y.lifecycle.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks"]) expect(text).toContain(`    # ${key}:`);
+  for (const key of ["maxRisk", "protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks"])
+    expect(text).toContain(`    # ${key}:`);
   const home = join(dir, "home");
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const [wf, old] = [await loadWorkflow(dir, home), await loadWorkflow(plain, home)];
@@ -72,7 +73,8 @@ test("init --lifecycle writes a lifecycle: with the same settings, and no stages
 });
 
 test("uncommenting the default template's merge example gives a merge policy under stages:", async () => {
-  const dir = await repo(), home = await temp();
+  const dir = await repo(),
+    home = await temp();
   await init(dir, false, false, false, home);
   const file = join(dir, ".orbit/workflow.yaml");
   const text = await Bun.file(file).text();
@@ -81,7 +83,14 @@ test("uncommenting the default template's merge example gives a merge policy und
   await Bun.write(file, text.slice(0, from) + text.slice(from).replace(/^  # /gm, "  "));
   expect(Object.keys(parse(await Bun.file(file).text()).stages)).toEqual(["spec", "build", "review", "merge"]);
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
-  expect((await loadWorkflow(dir, home)).merge).toMatchObject({ maxRisk: "none", protect: [".github/**", "**/migrations/**"], maxLines: 400, maxFiles: 15, cooldown: 0, required: ["ci"] });
+  expect((await loadWorkflow(dir, home)).merge).toMatchObject({
+    maxRisk: "none",
+    protect: [".github/**", "**/migrations/**"],
+    maxLines: 400,
+    maxFiles: 15,
+    cooldown: 0,
+    required: ["ci"],
+  });
 });
 
 test("orbit init --lifecycle won't overwrite without --force", async () => {
@@ -100,7 +109,10 @@ test("orbit init --lifecycle won't overwrite without --force", async () => {
 
 test("doctor flags a repo with no commits and a workflow with an unsupported agent", async () => {
   const dir = await repo();
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: aider\n        model: gpt\n");
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: aider\n        model: gpt\n",
+  );
   const checks = await doctor(dir, undefined, undefined, offline);
   expect(checks.find((c) => c.label === "Git")?.ok).toBe(false);
   expect(checks.find((c) => c.label === "Remote")).toMatchObject({ ok: false, group: "Repo" });
@@ -120,13 +132,27 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   // origin's default branch is trunk, while the checkout is on another.
   const bare = tempDir("orbit-remote-");
   await $`git init -q --bare -b trunk`.cwd(bare).quiet();
-  await $`git checkout -qb mine && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`.cwd(dir).quiet();
+  await $`git checkout -qb mine && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`
+    .cwd(dir)
+    .quiet();
   await githubOrigin(dir, bare);
   await $`git push -q origin mine:trunk`.cwd(dir).quiet();
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "merge:\n  maxRisk: low\n");
   const find = async (required: string[] | undefined, yaml?: string) => {
     if (yaml) await Bun.write(join(dir, ".orbit/workflow.yaml"), yaml);
-    return (await doctor(dir, { required: async (_, base) => { expect(base).toBe("trunk"); return required; } }, undefined, offline)).find((c) => c.label === "Required checks");
+    return (
+      await doctor(
+        dir,
+        {
+          required: async (_, base) => {
+            expect(base).toBe("trunk");
+            return required;
+          },
+        },
+        undefined,
+        offline,
+      )
+    ).find((c) => c.label === "Required checks");
   };
   const c = await find(undefined);
   expect(c?.ok).toBe("warn");
@@ -140,8 +166,14 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
 
 test("doctor fails without an origin on GitHub, and says how to fix it", async () => {
   const dir = await repo();
-  const remote = async () => (await doctor(dir, { required: async () => ["ci"] }, undefined, offline)).find((c) => c.label === "Remote")!;
-  const none = { ok: false, group: "Repo", detail: expect.stringContaining("no remote named origin"), fix: expect.stringContaining("git remote add origin") };
+  const remote = async () =>
+    (await doctor(dir, { required: async () => ["ci"] }, undefined, offline)).find((c) => c.label === "Remote")!;
+  const none = {
+    ok: false,
+    group: "Repo",
+    detail: expect.stringContaining("no remote named origin"),
+    fix: expect.stringContaining("git remote add origin"),
+  };
   expect(await remote()).toMatchObject(none);
   await $`git remote add upstream https://github.com/o/r.git`.cwd(dir);
   expect(await remote()).toMatchObject(none);
@@ -156,7 +188,10 @@ test("doctor fails without an origin on GitHub, and says how to fix it", async (
 test("doctor says per agent whether it takes pasted images, and a missing capability is a warning", async () => {
   const dir = await repo();
   const probe = (images: boolean) => async () => ({ options: [{ id: "effort", values: ["low"] }], images });
-  const line = async (images: boolean) => (await doctor(dir, { required: async () => ["ci"] }, probe(images), offline)).filter((c) => c.label.startsWith("Images"));
+  const line = async (images: boolean) =>
+    (await doctor(dir, { required: async () => ["ci"] }, probe(images), offline)).filter((c) =>
+      c.label.startsWith("Images"),
+    );
   // An agent that takes images is no check to print.
   expect(await line(true)).toEqual([]);
   const without = await line(false);
@@ -166,7 +201,8 @@ test("doctor says per agent whether it takes pasted images, and a missing capabi
 
 const loggedOut: Exec = async (cmd, cwd) => (cmd[0] === "claude" ? { ok: false, out: "" } : offline(cmd, cwd));
 const doctorWith = async (files: Record<string, string>, exec: Exec = offline) => {
-  const dir = await repo(), home = tempDir("orbit-home-");
+  const dir = await repo(),
+    home = tempDir("orbit-home-");
   for (const [path, text] of Object.entries(files)) await Bun.write(join(dir, path), text);
   return doctor(dir, { required: async () => ["ci"] }, undefined, exec, home);
 };
@@ -177,16 +213,26 @@ test("doctor fails an unknown agent on any role, naming the role and the agent",
     ".orbit/config.json": JSON.stringify({ orchestrator: { agent: "aider" } }),
   });
   const failed = checks.filter((c) => c.ok === false).map((c) => c.detail);
-  expect(failed).toContain('.orbit/workflow.yaml: implement.escalate names the agent "aider". Orbit runs claude, codex, gemini or antigravity.');
-  expect(failed).toContain('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex, gemini or antigravity.');
+  expect(failed).toContain(
+    '.orbit/workflow.yaml: implement.escalate names the agent "aider". Orbit runs claude, codex, gemini or antigravity.',
+  );
+  expect(failed).toContain(
+    '.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex, gemini or antigravity.',
+  );
 });
 
 test("doctor only fails a missing Claude login when a role uses Claude", async () => {
-  const claude = async (files: Record<string, string>) => (await doctorWith(files, loggedOut)).find((c) => c.label === "Claude")?.ok;
+  const claude = async (files: Record<string, string>) =>
+    (await doctorWith(files, loggedOut)).find((c) => c.label === "Claude")?.ok;
   const codex = { ".orbit/config.json": JSON.stringify({ defaultAgent: "codex" }) };
   expect(await claude(codex)).toBe("warn");
   expect(await claude({})).toBe(false);
-  expect(await claude({ ...codex, ".orbit/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: claude\n" })).toBe(false);
+  expect(
+    await claude({
+      ...codex,
+      ".orbit/workflow.yaml": "stages:\n  build:\n    implement:\n      escalate:\n        agent: claude\n",
+    }),
+  ).toBe(false);
 });
 
 test("doctor warns about badly shaped entries, naming the file and key", async () => {
@@ -194,7 +240,10 @@ test("doctor warns about badly shaped entries, naming the file and key", async (
     ".orbit/workflow.yaml": "hooks:\n  taskBlocked: { run: c }\nshared: [a, 1]\n",
     ".orbit/config.json": JSON.stringify({ orchestrator: { mcpServers: [{ name: "empty" }] } }),
   });
-  const warned = checks.filter((c) => c.ok === "warn").map((c) => c.detail).join("\n");
+  const warned = checks
+    .filter((c) => c.ok === "warn")
+    .map((c) => c.detail)
+    .join("\n");
   expect(warned).toContain(".orbit/workflow.yaml: hooks.taskBlocked");
   expect(warned).toContain(".orbit/workflow.yaml: shared");
   expect(warned).toContain(".orbit/config.json: orchestrator.mcpServers[0]");
@@ -215,13 +264,22 @@ test("doctor checks required checks for a merge policy under stages", async () =
 });
 
 test("orbit and orbit serve refuse an unknown agent with one line, before any supervisor", async () => {
-  const dir = await repo(), home = tempDir("orbit-home-");
+  const dir = await repo(),
+    home = tempDir("orbit-home-");
   await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "aider" } }));
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
-    const run = Bun.spawn([process.execPath, cli, ...args], { cwd: dir, env: { ...process.env, HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const run = Bun.spawn([process.execPath, cli, ...args], {
+      cwd: dir,
+      env: { ...process.env, HOME: home },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     expect(await run.exited).toBe(1);
-    expect((await new Response(run.stderr).text()).trim()).toBe('.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex, gemini or antigravity.');
+    expect((await new Response(run.stderr).text()).trim()).toBe(
+      '.orbit/config.json: orchestrator names the agent "aider". Orbit runs claude, codex, gemini or antigravity.',
+    );
   }
 });
 
@@ -233,7 +291,12 @@ test("init --lifecycles writes two named lifecycles that load and pass checkConf
   expect(Object.keys(y)).toEqual(["done", "defaultLifecycle", "lifecycles"]);
   expect(y.defaultLifecycle).toBe("feature");
   expect(Object.keys(y.lifecycles)).toEqual(["feature", "bugfix"]);
-  expect(y.lifecycles.feature.stages.map((s: { kind: string }) => s.kind)).toEqual(["spec", "build", "review", "merge"]);
+  expect(y.lifecycles.feature.stages.map((s: { kind: string }) => s.kind)).toEqual([
+    "spec",
+    "build",
+    "review",
+    "merge",
+  ]);
   expect(y.lifecycles.feature.stages[0].advance).toBe("approve");
   expect(y.lifecycles.feature.stages[2].reviewers).toHaveLength(2);
   expect(y.lifecycles.feature.stages[3].maxRisk).toBe("none");
@@ -242,7 +305,8 @@ test("init --lifecycles writes two named lifecycles that load and pass checkConf
   expect(y.lifecycles.feature.when).toBeTruthy();
   expect(y.lifecycles.bugfix.when).toBeTruthy();
   expect(y.done.checks).toEqual(["bun run test", "bun run typecheck"]);
-  for (const key of ["protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks"]) expect(text).toContain(`# ${key}:`);
+  for (const key of ["protect", "maxLines", "maxFiles", "cooldownMinutes", "requiredChecks"])
+    expect(text).toContain(`# ${key}:`);
   const home = join(dir, "home");
   expect(await checkConfig(dir, home)).toEqual({ unknownAgents: [], lifecycle: [], skipped: [] });
   const wf = await loadWorkflow(dir, home);
@@ -262,17 +326,25 @@ test("orbit init --lifecycles won't overwrite without --force, and --help lists 
   expect(await yaml()).toContain("\nstages:");
   expect((await run("--lifecycles", "--force")).exitCode).toBe(0);
   expect(await yaml()).toContain("\nlifecycles:");
-  expect((await $`${process.execPath} ${cli} --help`.quiet().text())).toContain("--lifecycles");
+  expect(await $`${process.execPath} ${cli} --help`.quiet().text()).toContain("--lifecycles");
 });
 
 test("config prints a sample commit message, and doctor names a bad commits: line", async () => {
   const dir = tempDir();
   await $`git init -q`.cwd(dir);
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n",
+  );
   const shown = await configReport(dir, join(dir, "home"));
-  expect(shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example")).toMatchObject({ value: "feat(tui): add a --json flag", source: ".orbit/workflow.yaml" });
+  expect(
+    shown.ok && shown.groups.find((g) => g.title === "Commit format")!.rows.find((r) => r.label === "example"),
+  ).toMatchObject({ value: "feat(tui): add a --json flag", source: ".orbit/workflow.yaml" });
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "commits:\n  format: '{oops}'\n");
-  const bad = (await doctor(dir, undefined, undefined, offline)).filter((c) => c.ok === false).map((c) => c.detail).join("\n");
+  const bad = (await doctor(dir, undefined, undefined, offline))
+    .filter((c) => c.ok === false)
+    .map((c) => c.detail)
+    .join("\n");
   expect(bad).toContain("unknown placeholder {oops}");
   expect((await doctor(dir, undefined, undefined, offline)).some((c) => c.label === "Commits")).toBe(false);
 });
@@ -295,7 +367,10 @@ test("init uses the built-in template with no personal file, or with --lifecycle
   const none = await repo();
   const r = await init(none, false, false, false, home);
   expect(r.lines[0]).toContain("built-in template");
-  expect(parse(await Bun.file(join(none, ".orbit/workflow.yaml")).text()).done.checks).toEqual(["bun run test", "bun run typecheck"]);
+  expect(parse(await Bun.file(join(none, ".orbit/workflow.yaml")).text()).done.checks).toEqual([
+    "bun run test",
+    "bun run typecheck",
+  ]);
   await Bun.write(join(home, ".config/orbit/workflow.yaml"), "done:\n  checks: []\n");
   const flag = await repo();
   const f = await init(flag, false, true, false, home);

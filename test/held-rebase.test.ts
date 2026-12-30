@@ -14,7 +14,9 @@ import { initWithOrigin } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 
 const tmp = () => tempDir("orbit-held-");
 const CONFLICT = "X Pull request o/r#1 is not mergeable: the merge commit cannot be cleanly created.";
@@ -30,30 +32,57 @@ async function repoWithOrigin() {
 
 const until = async (f: () => boolean, ms = 15_000) => {
   const end = Date.now() + ms;
-  while (!f()) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
+  while (!f()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await Bun.sleep(20);
+  }
 };
 
-const remote = async (repo: string, branch: string) => (await $`git ls-remote --heads origin ${branch}`.cwd(repo).text()).split("\t")[0]!;
+const remote = async (repo: string, branch: string) =>
+  (await $`git ls-remote --heads origin ${branch}`.cwd(repo).text()).split("\t")[0]!;
 /** A file at the branch's head on origin. The worktrees share the repo's objects, so there's nothing to fetch. */
-const onOrigin = async (repo: string, branch: string, file: string) => $`git show ${(await remote(repo, branch)) + ":" + file}`.cwd(repo).text();
+const onOrigin = async (repo: string, branch: string, file: string) =>
+  $`git show ${(await remote(repo, branch)) + ":" + file}`.cwd(repo).text();
 
 /** A forge over a real origin: open sends the branch there, view reads its head, and merge answers from errors, in turn. */
 function originForge(errors: (string | undefined)[]) {
   const merges: string[] = [];
   let at: { cwd: string; branch: string };
   const forge: Forge = {
-    async open(cwd, branch) { at = { cwd, branch }; await push(cwd, branch); return "https://example.test/pr/1"; },
-    async view(): Promise<PrView> {
-      return { state: "OPEN", sha: await remote(at.cwd, at.branch), base: "main", checks: [{ name: "ci", state: "pass" }] };
+    async open(cwd, branch) {
+      at = { cwd, branch };
+      await push(cwd, branch);
+      return "https://example.test/pr/1";
     },
-    async required() { return ["ci"]; },
-    async merge(_cwd, _pr, sha) { merges.push(sha); return errors[merges.length - 1]; },
-    async close() { return undefined; },
+    async view(): Promise<PrView> {
+      return {
+        state: "OPEN",
+        sha: await remote(at.cwd, at.branch),
+        base: "main",
+        checks: [{ name: "ci", state: "pass" }],
+      };
+    },
+    async required() {
+      return ["ci"];
+    },
+    async merge(_cwd, _pr, sha) {
+      merges.push(sha);
+      return errors[merges.length - 1];
+    },
+    async close() {
+      return undefined;
+    },
   };
   return { forge, merges };
 }
 
-type Setup = { errors: (string | undefined)[]; main?: Record<string, string>; resolve?: string; fix?: string; checks?: string[] };
+type Setup = {
+  errors: (string | undefined)[];
+  main?: Record<string, string>;
+  resolve?: string;
+  fix?: string;
+  checks?: string[];
+};
 
 /** T1's PR is open and held, then main moves on. */
 async function held(o: Setup) {
@@ -67,11 +96,20 @@ async function held(o: Setup) {
   const store = new TaskStore(repo);
   const agents: StartAgent = async (a) => ({
     async prompt(text: string) {
-      if (a.instructions?.includes("You are a spec agent")) await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-      else if (a.instructions?.includes("You are a reviewer")) { reviews++; await callTool(a, "submit_verdict", verdictArgs("approve")); }
-      else {
+      if (a.instructions?.includes("You are a spec agent"))
+        await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
+      else if (a.instructions?.includes("You are a reviewer")) {
+        reviews++;
+        await callTool(a, "submit_verdict", verdictArgs("approve"));
+      } else {
         prompts.push(text);
-        const edit = text.includes("Orbit is rebasing") ? o.resolve : text.includes("Orbit rebased") ? o.fix : text.includes("## From the orchestrator") ? `task\n${prompts.length}\n` : "task\n";
+        const edit = text.includes("Orbit is rebasing")
+          ? o.resolve
+          : text.includes("Orbit rebased")
+            ? o.fix
+            : text.includes("## From the orchestrator")
+              ? `task\n${prompts.length}\n`
+              : "task\n";
         if (edit !== undefined) await Bun.write(join(a.cwd, "README.md"), edit);
         await callTool(a, "submit_build", { summary: "Done." });
       }
@@ -81,11 +119,27 @@ async function held(o: Setup) {
     close() {},
   });
   // Built once: a test changes it while the engine runs.
-  const workflow = withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: o.checks ?? [], criteria: [], docsToKeepCurrent: [] } });
-  const engine = new Engine(repo, workflow, store, agents,
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {}, thread: (_id, text) => thread.push(text) },
+  const workflow = withStages({
+    ...defaultWorkflow,
+    spec: { ...defaultWorkflow.spec, advance: "auto" },
+    done: { checks: o.checks ?? [], criteria: [], docsToKeepCurrent: [] },
+  });
+  const engine = new Engine(
+    repo,
+    workflow,
+    store,
+    agents,
+    {
+      task: (t) => tasks.set(t.id, t),
+      card: (c) => cards.push(c),
+      feed: () => {},
+      notice: () => {},
+      thread: (_id, text) => thread.push(text),
+    },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: 1, checkWait: { total: 0, every: 1 } }, f.forge);
+    { workers: 1, checkWait: { total: 0, every: 1 } },
+    f.forge,
+  );
   servers.push(serveMcp(engine, store));
 
   await engine.createTask({ title: "Add a", brief: "a", owned: ["README.md"] });
@@ -103,7 +157,21 @@ async function held(o: Setup) {
     await until(() => tasks.get("T1")?.status === "done" || tasks.get("T1")?.status === "blocked");
     return (await store.load("T1"))!;
   };
-  return { repo, engine, store, workflow, cards, tasks, f, task, before, approve, prompts, thread, reviews: () => reviews };
+  return {
+    repo,
+    engine,
+    store,
+    workflow,
+    cards,
+    tasks,
+    f,
+    task,
+    before,
+    approve,
+    prompts,
+    thread,
+    reviews: () => reviews,
+  };
 }
 
 const conflicting = { "README.md": "main\n" };
@@ -124,10 +192,18 @@ test("an approved PR that conflicts is rebased and merged without asking again",
 });
 
 test("a conflicting rebase goes to the worker, and the checks run before the PR is updated", async () => {
-  const s = await held({ errors: [CONFLICT], main: conflicting, resolve: "broken\n", fix: "both\n", checks: ["! grep broken README.md"] });
+  const s = await held({
+    errors: [CONFLICT],
+    main: conflicting,
+    resolve: "broken\n",
+    fix: "both\n",
+    checks: ["! grep broken README.md"],
+  });
   const done = await s.approve();
   expect(done.status).toBe("done");
-  expect(s.prompts.some((p) => p.includes("so its PR can merge") && p.includes("conflict markers: README.md"))).toBe(true);
+  expect(s.prompts.some((p) => p.includes("so its PR can merge") && p.includes("conflict markers: README.md"))).toBe(
+    true,
+  );
   expect(s.prompts.at(-1)).toContain("its checks now fail");
   expect(await onOrigin(s.repo, s.task.branch!, "README.md")).toBe("both\n");
   expect(done.rounds ?? 0).toBe(0);
@@ -135,8 +211,16 @@ test("a conflicting rebase goes to the worker, and the checks run before the PR 
 });
 
 const failures: [string, Partial<Setup>, string][] = [
-  ["leftover markers", { resolve: "<<<<<<< HEAD\nmain\n=======\ntask\n>>>>>>> task\n" }, "conflict markers in README.md"],
-  ["checks that keep failing", { resolve: "broken\n", checks: ["! grep broken README.md"] }, "Checks still fail after rebasing"],
+  [
+    "leftover markers",
+    { resolve: "<<<<<<< HEAD\nmain\n=======\ntask\n>>>>>>> task\n" },
+    "conflict markers in README.md",
+  ],
+  [
+    "checks that keep failing",
+    { resolve: "broken\n", checks: ["! grep broken README.md"] },
+    "Checks still fail after rebasing",
+  ],
 ];
 for (const [name, setup, note] of failures) {
   test(`${name} block the task at merge, and the PR isn't updated`, async () => {
@@ -187,7 +271,8 @@ test("a send-back at merge gives the worker the note, reviews again and updates 
   const heldCards = () => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length;
   let head = s.before;
   for (const n of [1, 2]) {
-    const cards = heldCards(), reviews = s.reviews();
+    const cards = heldCards(),
+      reviews = s.reviews();
     await s.engine.sendBack("T1", `Note ${n}.`);
     await until(() => heldCards() > cards);
     expect(s.prompts.at(-1)).toContain(`## From the orchestrator\nNote ${n}.`);
@@ -199,7 +284,9 @@ test("a send-back at merge gives the worker the note, reviews again and updates 
     head = now;
   }
   const turns = s.prompts.length;
-  await expect(s.engine.sendBack("T1", "Note 3.")).rejects.toThrow("Ask the user to retry it in its thread, or drop it");
+  await expect(s.engine.sendBack("T1", "Note 3.")).rejects.toThrow(
+    "Ask the user to retry it in its thread, or drop it",
+  );
   expect(s.tasks.get("T1")).toMatchObject({ stage: "merge", status: "needs-you" });
   expect(s.prompts.length).toBe(turns);
   expect(s.f.merges.length).toBe(1);
@@ -209,7 +296,9 @@ test("a send-back at merge gives the worker the note, reviews again and updates 
 async function pushElsewhere(repo: string, branch: string) {
   const clone = await tmp();
   const url = (await $`git remote get-url origin`.cwd(repo).text()).trim();
-  await $`git clone -q -b ${branch} ${url} . && git config user.email o@o && git config user.name o && echo theirs > theirs.txt && git add . && git commit -qm theirs`.cwd(clone).quiet();
+  await $`git clone -q -b ${branch} ${url} . && git config user.email o@o && git config user.name o && echo theirs > theirs.txt && git add . && git commit -qm theirs`
+    .cwd(clone)
+    .quiet();
   await push(clone, branch);
   return remote(repo, branch);
 }
@@ -224,7 +313,9 @@ for (const fetched of [false, true]) {
     // No rejected push: the retry reaches the gate, which holds the PR for you again.
     await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length === 2);
     expect(await remote(s.repo, s.task.branch!)).toBe(theirs);
-    expect(s.thread.filter((t) => t.includes("has commits the task's branch lacks, so Orbit pushed nothing")).length).toBe(1);
+    expect(
+      s.thread.filter((t) => t.includes("has commits the task's branch lacks, so Orbit pushed nothing")).length,
+    ).toBe(1);
   });
 }
 

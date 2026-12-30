@@ -14,7 +14,9 @@ for (const width of [60, 100, 130]) {
       try {
         const { t } = await draw(v, width);
         expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
-      } finally { setIcons(); }
+      } finally {
+        setIcons();
+      }
     });
   }
 }

@@ -183,7 +183,10 @@ export function reviewerSeats(stages: LifecycleStage[], stage: ReviewStage): { n
 }
 
 /** The task's stages: the ones it started with, else the workflow's for a task that saved none. */
-export function lifecycleOf(task: Pick<Task, "lifecycle">, workflow: { lifecycle: LifecycleStage[] }): LifecycleStage[] {
+export function lifecycleOf(
+  task: Pick<Task, "lifecycle">,
+  workflow: { lifecycle: LifecycleStage[] },
+): LifecycleStage[] {
   return task.lifecycle ?? workflow.lifecycle;
 }
 
@@ -195,7 +198,12 @@ export function addTokens(a: StageTokens = {}, b: StageTokens): StageTokens {
   const sum = { ...a };
   for (const [stage, x] of Object.entries(b)) {
     const had = sum[stage];
-    sum[stage] = { input: (had?.input ?? 0) + x.input, output: (had?.output ?? 0) + x.output, cacheRead: (had?.cacheRead ?? 0) + x.cacheRead, cacheWrite: (had?.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
+    sum[stage] = {
+      input: (had?.input ?? 0) + x.input,
+      output: (had?.output ?? 0) + x.output,
+      cacheRead: (had?.cacheRead ?? 0) + x.cacheRead,
+      cacheWrite: (had?.cacheWrite ?? 0) + (x.cacheWrite ?? 0),
+    };
   }
   return sum;
 }
@@ -243,7 +251,9 @@ let saves = 0;
 
 export class TaskStore {
   constructor(readonly repo: string) {}
-  dir(id: string) { return join(this.repo, ".orbit/state/tasks", id); }
+  dir(id: string) {
+    return join(this.repo, ".orbit/state/tasks", id);
+  }
 
   /** Writes the whole task. Only for a new one: change() is for one that's there. It's on disk before this first yields, which change() relies on. */
   async save(task: Task) {
@@ -265,13 +275,21 @@ export class TaskStore {
   }
   async load(id: string): Promise<Task | undefined> {
     // One read of the whole file. Bun.file can read a length it found before a save replaced the file, and cut the JSON short.
-    const text = await readFile(join(this.dir(id), "task.json"), "utf8").catch((e) => { if (e?.code === "ENOENT") return undefined; throw e; });
+    const text = await readFile(join(this.dir(id), "task.json"), "utf8").catch((e) => {
+      if (e?.code === "ENOENT") return undefined;
+      throw e;
+    });
     return text === undefined ? undefined : this.parsed(text);
   }
   /** load(), read at once. */
   private readTask(id: string): Task | undefined {
     let text: string;
-    try { text = readFileSync(join(this.dir(id), "task.json"), "utf8"); } catch (e) { if ((e as { code?: string }).code === "ENOENT") return undefined; throw e; }
+    try {
+      text = readFileSync(join(this.dir(id), "task.json"), "utf8");
+    } catch (e) {
+      if ((e as { code?: string }).code === "ENOENT") return undefined;
+      throw e;
+    }
     return this.parsed(text);
   }
   private parsed(text: string): Task {
@@ -283,14 +301,22 @@ export class TaskStore {
   }
   /** The task as saved, read at once. For showing a change made outside the task's own flow. */
   current(id: string): Task | undefined {
-    try { return this.readTask(id); } catch { return undefined; }
+    try {
+      return this.readTask(id);
+    } catch {
+      return undefined;
+    }
   }
   /**
    * What you picked for a task's workers and reviewers, and what each session runs. Its own file, so a pick is on disk
    * at once, with no change to the task to wait for. Every load and save puts it on the task. Missing or unreadable counts as empty.
    */
   models(id: string): TaskModels {
-    try { return JSON.parse(readFileSync(join(this.dir(id), MODELS), "utf8")); } catch { return {}; }
+    try {
+      return JSON.parse(readFileSync(join(this.dir(id), MODELS), "utf8"));
+    } catch {
+      return {};
+    }
   }
   patchModels(id: string, change: (m: TaskModels) => void) {
     const m = this.models(id);
@@ -300,25 +326,33 @@ export class TaskStore {
   }
   private withModels(task: Task): Task {
     const { picks, running, ran } = this.models(task.id);
-    if (picks && Object.keys(picks).length) task.picks = picks; else delete task.picks;
-    if (running) task.running = running; else delete task.running;
+    if (picks && Object.keys(picks).length) task.picks = picks;
+    else delete task.picks;
+    if (running) task.running = running;
+    else delete task.running;
     for (const [label, r] of Object.entries(running ?? {})) {
       if (r.name) (task.live ??= {})[label] = { agent: r.agent, name: r.name };
       else if (task.live) delete task.live[label];
     }
-    for (const [stage, labels] of Object.entries(ran ?? {})) (task.models ??= {})[stage] = [...new Set([...(task.models[stage] ?? []), ...labels])];
+    for (const [stage, labels] of Object.entries(ran ?? {}))
+      (task.models ??= {})[stage] = [...new Set([...(task.models[stage] ?? []), ...labels])];
     return task;
   }
   /**
    * The last reading of the checks on a task's PR. Its own file, as with the models, so a reading is saved without a change to the task. Missing or unreadable counts as none.
    */
   prChecks(id: string): PrChecksFile {
-    try { return JSON.parse(readFileSync(join(this.dir(id), PR_CHECKS), "utf8")) ?? {}; } catch { return {}; }
+    try {
+      return JSON.parse(readFileSync(join(this.dir(id), PR_CHECKS), "utf8")) ?? {};
+    } catch {
+      return {};
+    }
   }
   /** Changes it. Returns whether what the task shows changed. */
   patchPrChecks(id: string, change: (c: PrChecksFile) => void): boolean {
     const c = this.prChecks(id);
-    const was = JSON.stringify(c), shown = JSON.stringify(c.counts);
+    const was = JSON.stringify(c),
+      shown = JSON.stringify(c.counts);
     change(c);
     if (JSON.stringify(c) !== was) this.replace(id, PR_CHECKS, JSON.stringify(c, null, 2) + "\n");
     return JSON.stringify(c.counts) !== shown;
@@ -326,7 +360,8 @@ export class TaskStore {
   /** Puts the last reading on the task, or takes an earlier one off it. */
   withPrChecks(task: Task): Task {
     const { counts } = this.prChecks(task.id);
-    if (counts) task.prChecks = counts; else delete task.prChecks;
+    if (counts) task.prChecks = counts;
+    else delete task.prChecks;
     return task;
   }
   async list(): Promise<Task[]> {
@@ -340,19 +375,28 @@ export class TaskStore {
    * Read and written synchronously, so a total is on disk the moment an event is handled: a quit loses nothing,
    * and a budget check never sees an old total.
    */
-  async orchestratorTokens(): Promise<Tokens> { return this.readOrchestratorTokens(); }
+  async orchestratorTokens(): Promise<Tokens> {
+    return this.readOrchestratorTokens();
+  }
   private readOrchestratorTokens(): Tokens {
     const zero: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     try {
       const t = JSON.parse(readFileSync(join(this.repo, ".orbit/state/orchestrator.json"), "utf8"));
       const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
       return { input: n(t?.input), output: n(t?.output), cacheRead: n(t?.cacheRead), cacheWrite: n(t?.cacheWrite) };
-    } catch { return zero; }
+    } catch {
+      return zero;
+    }
   }
   /** Adds a turn's tokens, the orchestrator's or a helper's, to the saved totals. */
   addOrchestratorTokens(x: Tokens): Tokens {
     const t = this.readOrchestratorTokens();
-    const next: Tokens = { input: t.input + x.input, output: t.output + x.output, cacheRead: t.cacheRead + x.cacheRead, cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0) };
+    const next: Tokens = {
+      input: t.input + x.input,
+      output: t.output + x.output,
+      cacheRead: t.cacheRead + x.cacheRead,
+      cacheWrite: (t.cacheWrite ?? 0) + (x.cacheWrite ?? 0),
+    };
     mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
     // Write beside it and rename over it, so an interrupted write leaves the old total, never a truncated file.
     const file = join(this.repo, ".orbit/state/orchestrator.json");
@@ -363,8 +407,11 @@ export class TaskStore {
   }
   /** The open plan question. Missing or unreadable counts as none. Synchronous, so two ask_user calls at once can't both save one. */
   planQuestion(): PlanQuestion | undefined {
-    try { return JSON.parse(readFileSync(join(this.repo, ".orbit/state/plan-question.json"), "utf8")); }
-    catch { return undefined; }
+    try {
+      return JSON.parse(readFileSync(join(this.repo, ".orbit/state/plan-question.json"), "utf8"));
+    } catch {
+      return undefined;
+    }
   }
   /** Saves the open plan question, or with none, clears it. */
   savePlanQuestion(q: PlanQuestion | undefined) {
@@ -380,8 +427,12 @@ export class TaskStore {
    * It outlives a restart and a quit, so the next Orbit still sends the wake-up. Missing or unreadable counts as none.
    */
   idleWake(): IdleWake[] {
-    try { const w = JSON.parse(readFileSync(join(this.repo, ".orbit/state/idle-wake.json"), "utf8")); return Array.isArray(w) ? w : []; }
-    catch { return []; }
+    try {
+      const w = JSON.parse(readFileSync(join(this.repo, ".orbit/state/idle-wake.json"), "utf8"));
+      return Array.isArray(w) ? w : [];
+    } catch {
+      return [];
+    }
   }
   /** Records a task that ended or stopped. A later one for the same task replaces it. Synchronous, so it's on disk before the news of it goes anywhere. */
   addIdleWake(w: Omit<IdleWake, "key">) {
@@ -401,17 +452,29 @@ export class TaskStore {
     renameSync(tmp, file);
   }
   /** Whether the user said no to turning the sandbox off for this repo's workers. */
-  sandboxKept(): boolean { return existsSync(join(this.repo, SANDBOX_KEPT)); }
+  sandboxKept(): boolean {
+    return existsSync(join(this.repo, SANDBOX_KEPT));
+  }
   saveSandboxKept(task: string) {
     mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
-    writeFileSync(join(this.repo, SANDBOX_KEPT), JSON.stringify({ task, at: new Date().toISOString() }, null, 2) + "\n");
+    writeFileSync(
+      join(this.repo, SANDBOX_KEPT),
+      JSON.stringify({ task, at: new Date().toISOString() }, null, 2) + "\n",
+    );
   }
   /** When each limited agent and model is due back, in ms, by refName. One that's due stays until its next limit. Missing or unreadable counts as none. */
   limits(): Record<string, number> {
     try {
       const saved = JSON.parse(readFileSync(join(this.repo, LIMITS), "utf8")) as Record<string, { until?: string }>;
-      return Object.fromEntries(Object.entries(saved).flatMap(([ref, l]) => { const until = Date.parse(l?.until ?? ""); return Number.isNaN(until) ? [] : [[ref, until]]; }));
-    } catch { return {}; }
+      return Object.fromEntries(
+        Object.entries(saved).flatMap(([ref, l]) => {
+          const until = Date.parse(l?.until ?? "");
+          return Number.isNaN(until) ? [] : [[ref, until]];
+        }),
+      );
+    } catch {
+      return {};
+    }
   }
   /** Saves when an agent and model is due back, or with no time, forgets what it said before. */
   saveLimit(ref: AgentRef, until: number | undefined) {
@@ -420,12 +483,23 @@ export class TaskStore {
     mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
     const file = join(this.repo, LIMITS);
     const tmp = `${file}.${process.pid}.${++saves}.tmp`;
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries(Object.entries(all).map(([name, at]) => [name, { until: new Date(at).toISOString() }])), null, 2) + "\n");
+    writeFileSync(
+      tmp,
+      JSON.stringify(
+        Object.fromEntries(Object.entries(all).map(([name, at]) => [name, { until: new Date(at).toISOString() }])),
+        null,
+        2,
+      ) + "\n",
+    );
     renameSync(tmp, file);
   }
   /** Every counted token on record: all tasks' and `orbit run`s' plus the orchestrator's saved total. A budget reset doesn't change it. */
   async lifetimeTokens(all?: Task[]): Promise<number> {
-    return (all ? all.reduce((n, t) => n + spent(t), 0) : await this.savedTokens()) + await this.namedRunTokens() + counted(await this.orchestratorTokens());
+    return (
+      (all ? all.reduce((n, t) => n + spent(t), 0) : await this.savedTokens()) +
+      (await this.namedRunTokens()) +
+      counted(await this.orchestratorTokens())
+    );
   }
   /** Each saved run's tokens, by the file they were read from, as spentCache does for tasks. */
   private runCache = new Map<string, { key: string; spent: number }>();
@@ -433,19 +507,23 @@ export class TaskStore {
   private async namedRunTokens(): Promise<number> {
     const dir = join(this.repo, ".orbit/state/runs");
     const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
-    const each = await Promise.all(names.map(async (name) => {
-      const s = await stat(join(dir, name)).catch(() => undefined);
-      if (!s) return 0;
-      const key = `${s.ino}:${s.size}:${s.mtimeMs}`;
-      const hit = this.runCache.get(name);
-      if (hit?.key === key) return hit.spent;
-      try {
-        const run = JSON.parse(await readFile(join(dir, name), "utf8")) as { steps?: { tokens?: Tokens }[] };
-        const n = (run.steps ?? []).reduce((sum, step) => sum + (step.tokens ? counted(step.tokens) : 0), 0);
-        this.runCache.set(name, { key, spent: n });
-        return n;
-      } catch { return 0; }
-    }));
+    const each = await Promise.all(
+      names.map(async (name) => {
+        const s = await stat(join(dir, name)).catch(() => undefined);
+        if (!s) return 0;
+        const key = `${s.ino}:${s.size}:${s.mtimeMs}`;
+        const hit = this.runCache.get(name);
+        if (hit?.key === key) return hit.spent;
+        try {
+          const run = JSON.parse(await readFile(join(dir, name), "utf8")) as { steps?: { tokens?: Tokens }[] };
+          const n = (run.steps ?? []).reduce((sum, step) => sum + (step.tokens ? counted(step.tokens) : 0), 0);
+          this.runCache.set(name, { key, spent: n });
+          return n;
+        } catch {
+          return 0;
+        }
+      }),
+    );
     return each.reduce((a, b) => a + b, 0);
   }
   /** Each task's spent tokens, by the task.json it was read from. A save renames a new file over it, so a file that's the same is the same task. */
@@ -453,17 +531,22 @@ export class TaskStore {
   /** Every saved task's spent tokens. The TUI asks every 2 seconds, so only a task.json that changed is read again. */
   private async savedTokens(): Promise<number> {
     const ids = await readdir(join(this.repo, ".orbit/state/tasks")).catch(() => [] as string[]);
-    const each = await Promise.all(ids.map(async (id) => {
-      const s = await stat(join(this.dir(id), "task.json")).catch(() => undefined);
-      if (!s) { this.spentCache.delete(id); return 0; }
-      const key = `${s.ino}:${s.size}:${s.mtimeMs}`;
-      const hit = this.spentCache.get(id);
-      if (hit?.key === key) return hit.spent;
-      const t = await this.load(id).catch(() => undefined);
-      const n = t ? spent(t) : 0;
-      if (t) this.spentCache.set(id, { key, spent: n });
-      return n;
-    }));
+    const each = await Promise.all(
+      ids.map(async (id) => {
+        const s = await stat(join(this.dir(id), "task.json")).catch(() => undefined);
+        if (!s) {
+          this.spentCache.delete(id);
+          return 0;
+        }
+        const key = `${s.ino}:${s.size}:${s.mtimeMs}`;
+        const hit = this.spentCache.get(id);
+        if (hit?.key === key) return hit.spent;
+        const t = await this.load(id).catch(() => undefined);
+        const n = t ? spent(t) : 0;
+        if (t) this.spentCache.set(id, { key, spent: n });
+        return n;
+      }),
+    );
     for (const id of this.spentCache.keys()) if (!ids.includes(id)) this.spentCache.delete(id);
     return each.reduce((a, b) => a + b, 0);
   }
@@ -475,7 +558,9 @@ export class TaskStore {
     try {
       const n = JSON.parse(readFileSync(join(this.repo, ".orbit/state/budget.json"), "utf8"))?.baseline;
       return typeof n === "number" && Number.isFinite(n) ? n : 0;
-    } catch { return 0; }
+    } catch {
+      return 0;
+    }
   }
   saveBaseline(baseline: number) {
     mkdirSync(join(this.repo, ".orbit/state"), { recursive: true });
@@ -488,7 +573,11 @@ export class TaskStore {
   async lastId(): Promise<number> {
     const file = join(this.repo, ".orbit/state/next-task-id");
     let last = 0;
-    try { last = parseInt(readFileSync(file, "utf8")) || 0; } catch { /* no counter yet */ }
+    try {
+      last = parseInt(readFileSync(file, "utf8")) || 0;
+    } catch {
+      /* no counter yet */
+    }
     const n = (await this.list()).map((t) => parseInt(t.id.slice(1)) || 0);
     const top = Math.max(last, 0, ...n);
     if (top !== last || !existsSync(file)) {
@@ -523,7 +612,11 @@ export class TaskStore {
   }
   /** A task's saved step state. Missing or unreadable counts as empty. Synchronous, like the writes, so none is lost between two. */
   state(id: string): StepState {
-    try { return JSON.parse(readFileSync(join(this.dir(id), "step.json"), "utf8")); } catch { return {}; }
+    try {
+      return JSON.parse(readFileSync(join(this.dir(id), "step.json"), "utf8"));
+    } catch {
+      return {};
+    }
   }
   patchState(id: string, change: (s: StepState) => void) {
     const s = this.state(id);
@@ -539,7 +632,11 @@ export class TaskStore {
   setNextJob(id: string, { job, waited }: NextJob) {
     const status = this.current(id)?.status;
     if ((!job && !waited) || status === "done" || status === "dropped") return this.clearNextJob(id);
-    this.replace(id, NEXT_JOB, JSON.stringify({ ...(job ? { job } : {}), ...(waited ? { waited } : {}) } satisfies NextJob));
+    this.replace(
+      id,
+      NEXT_JOB,
+      JSON.stringify({ ...(job ? { job } : {}), ...(waited ? { waited } : {}) } satisfies NextJob),
+    );
   }
   clearNextJob(id: string) {
     rmSync(join(this.dir(id), NEXT_JOB), { force: true });
@@ -552,22 +649,34 @@ export class TaskStore {
     const note = (this.state(id) as { note?: string }).note;
     const waited = this.json<NextJob>(id, "waited.json");
     const due = this.json<{ note?: string }>(id, "rebase-due.json");
-    const job = note !== undefined ? { note } : waited?.job ?? (due?.note !== undefined ? { note: due.note } : undefined);
+    const job =
+      note !== undefined ? { note } : (waited?.job ?? (due?.note !== undefined ? { note: due.note } : undefined));
     if (job || waited) {
       const now = this.nextJob(id);
       this.setNextJob(id, { job: job ?? now?.job, waited: !!waited || now?.waited });
     }
-    if (note !== undefined) this.patchState(id, (s) => { delete (s as { note?: string }).note; });
+    if (note !== undefined)
+      this.patchState(id, (s) => {
+        delete (s as { note?: string }).note;
+      });
     rmSync(join(this.dir(id), "waited.json"), { force: true });
     if (due?.note !== undefined) this.replace(id, "rebase-due.json", JSON.stringify({ ...due, note: undefined }));
   }
   /** One of a task's JSON files, read at once. Missing, empty or unreadable counts as none. */
   private json<T extends object>(id: string, name: string): T | undefined {
-    try { return JSON.parse(readFileSync(join(this.dir(id), name), "utf8")) ?? undefined; } catch { return undefined; }
+    try {
+      return JSON.parse(readFileSync(join(this.dir(id), name), "utf8")) ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
   /** The warning on a merged task that waits until you dismiss it, in its warning.md. Missing or unreadable counts as none. */
   warning(id: string): string | undefined {
-    try { return readFileSync(join(this.dir(id), WARNING), "utf8"); } catch { return undefined; }
+    try {
+      return readFileSync(join(this.dir(id), WARNING), "utf8");
+    } catch {
+      return undefined;
+    }
   }
   /** Saves a task's warning, or with none, removes it. */
   saveWarning(id: string, text: string | undefined) {
@@ -576,7 +685,12 @@ export class TaskStore {
   }
   /** What the user told a task's worker directly (ADR 0024), oldest first. Saved before it's sent. */
   workerMessages(id: string): WorkerMessage[] {
-    try { const m = JSON.parse(readFileSync(join(this.dir(id), WORKER_MESSAGES), "utf8")); return Array.isArray(m) ? m : []; } catch { return []; }
+    try {
+      const m = JSON.parse(readFileSync(join(this.dir(id), WORKER_MESSAGES), "utf8"));
+      return Array.isArray(m) ? m : [];
+    } catch {
+      return [];
+    }
   }
   /** Saves a message for the worker, unsent. Synchronous, so it's on disk before anything sends it. */
   addWorkerMessage(id: string, text: string): WorkerMessage {
@@ -589,13 +703,29 @@ export class TaskStore {
   markWorkerMessagesSent(id: string, ids: string[]) {
     const all = this.workerMessages(id);
     if (!all.some((m) => ids.includes(m.id) && !m.sent)) return;
-    this.replace(id, WORKER_MESSAGES, JSON.stringify(all.map((m) => (ids.includes(m.id) ? { ...m, sent: true } : m)), null, 2) + "\n");
+    this.replace(
+      id,
+      WORKER_MESSAGES,
+      JSON.stringify(
+        all.map((m) => (ids.includes(m.id) ? { ...m, sent: true } : m)),
+        null,
+        2,
+      ) + "\n",
+    );
   }
   /** Adds token counts to the saved task at once, leaving the rest of it alone. False, saving nothing, when it can't be read. */
   keepTokens(id: string, counted: StageTokens): boolean {
     let saved: Task;
-    try { saved = renamed(JSON.parse(readFileSync(join(this.dir(id), "task.json"), "utf8"))); } catch { return false; }
-    this.replace(id, "task.json", JSON.stringify({ ...saved, tokens: addTokens(saved.tokens, counted) }, null, 2) + "\n");
+    try {
+      saved = renamed(JSON.parse(readFileSync(join(this.dir(id), "task.json"), "utf8")));
+    } catch {
+      return false;
+    }
+    this.replace(
+      id,
+      "task.json",
+      JSON.stringify({ ...saved, tokens: addTokens(saved.tokens, counted) }, null, 2) + "\n",
+    );
     return true;
   }
   /** Written beside the file and renamed over it, so a load never reads half of one. */
@@ -618,11 +748,16 @@ export class TaskStore {
   }
   private saving: Promise<void> = Promise.resolve();
   /** When you last had a task's thread open, in ms. */
-  async saveSeen(id: string, at: number) { await this.write(id, "seen", String(at)); }
+  async saveSeen(id: string, at: number) {
+    await this.write(id, "seen", String(at));
+  }
   /** Every task's last-seen time, read back on launch. */
   async seen(): Promise<Record<string, number>> {
     const out: Record<string, number> = {};
-    for (const t of await this.list()) { const n = Number(await this.read(t.id, "seen")); if (n > 0) out[t.id] = n; }
+    for (const t of await this.list()) {
+      const n = Number(await this.read(t.id, "seen"));
+      if (n > 0) out[t.id] = n;
+    }
     return out;
   }
   /** Every task's thread, read back on launch. A line that won't parse is skipped. */
@@ -632,7 +767,13 @@ export class TaskStore {
     for (const id of ids) {
       const text = await this.read(id, "thread.jsonl");
       if (!text) continue;
-      out[id] = text.split("\n").flatMap((line) => { try { return line ? [JSON.parse(line) as ThreadEvent] : []; } catch { return []; } });
+      out[id] = text.split("\n").flatMap((line) => {
+        try {
+          return line ? [JSON.parse(line) as ThreadEvent] : [];
+        } catch {
+          return [];
+        }
+      });
     }
     return out;
   }
@@ -644,9 +785,16 @@ export class TaskStore {
 
 /** A task's messages to its worker, saved in this file under the task's folder. */
 export const WORKER_MESSAGES = "worker-messages.json";
-export type WorkerMessage = { id: string; at: number; text: string; /** The worker has been prompted with it. */ sent?: boolean };
+export type WorkerMessage = {
+  id: string;
+  at: number;
+  text: string /** The worker has been prompted with it. */;
+  sent?: boolean;
+};
 
 /** The messages as a prompt section under a heading, or "" when there are none. */
 export function workerMessagesSection(heading: string, messages: Pick<WorkerMessage, "text">[]): string {
-  return messages.length ? `\n\n## ${heading}\n${messages.map((m) => "- " + m.text.replace(/\n/g, "\n  ")).join("\n")}` : "";
+  return messages.length
+    ? `\n\n## ${heading}\n${messages.map((m) => "- " + m.text.replace(/\n/g, "\n  ")).join("\n")}`
+    : "";
 }

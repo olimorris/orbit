@@ -9,7 +9,8 @@ import { realPath } from "./paths.ts";
 const SAVED = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\.jsonl)?$/;
 const ANY_ID = [8, 4, 4, 4, 12].map((n) => "?".repeat(n)).join("-");
 /** How many names share a pattern, and how much of each it reads. With 900 saved, a new session's random name fits one about once in 2,000, and then it isn't saved. */
-const TOGETHER = 8, READS = 12;
+const TOGETHER = 8,
+  READS = 12;
 /** Most of the 65,535 bytes macOS takes for a whole policy. srt writes each pattern twice, with some 50 bytes around it. */
 const ROOM = 48_000;
 
@@ -39,22 +40,43 @@ const within = (path: string, folder: string) => path === folder || path.startsW
  * says. The orchestrator may write all of its own session's folder, where a result too big for its context goes, and the folders
  * already there are held as well.
  */
-function transcript({ cwd, resume, build, orchestrator, opened = [] }: Parameters<NonNullable<NonNullable<Guard["sandbox"]>["writes"]>>[0]) {
+function transcript({
+  cwd,
+  resume,
+  build,
+  orchestrator,
+  opened = [],
+}: Parameters<NonNullable<NonNullable<Guard["sandbox"]>["writes"]>>[0]) {
   const name = cwd.normalize("NFC").replace(/[^a-zA-Z0-9]/g, "-");
   // srt doesn't follow a link in a pattern, and `~/.claude` can be one.
   const projects = realPath(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects"));
   // Claude Code shortens a longer name in its own way. The session then isn't saved, and a restart begins a fresh one.
-  if (name.length > 200) return opened.some((f) => within(projects, f) || within(f, projects)) ? { allow: [], deny: [projects] } : { allow: [] };
+  if (name.length > 200)
+    return opened.some((f) => within(projects, f) || within(f, projects))
+      ? { allow: [], deny: [projects] }
+      : { allow: [] };
   const dir = join(projects, name);
   const open = opened.some((f) => within(dir, f) || within(f, dir));
   const own = join(dir, resume ?? ANY_ID);
-  const long = orchestrator ? [own, join(own, "**/*")] : build ? [own, join(own, "tool-results"), join(own, "tool-results/*")] : [];
+  const long = orchestrator
+    ? [own, join(own, "**/*")]
+    : build
+      ? [own, join(own, "tool-results"), join(own, "tool-results/*")]
+      : [];
   const allow = [join(dir, `${resume ?? ANY_ID}.jsonl`), ...long];
   // Nothing else is open there, so nothing has to be held.
   if (resume && !open) return { make: dir, allow };
   let saved: string[] = [];
-  try { saved = readdirSync(dir).flatMap((f) => { const [, id, file] = SAVED.exec(f) ?? []; return id && id !== resume && (file || orchestrator) ? [id] : []; }); } catch {}
-  const deny = [...holding(dir, [...new Set(saved)], orchestrator ? "*" : "*.jsonl", resume), ...(open ? [join(dir, "memory")] : [])];
+  try {
+    saved = readdirSync(dir).flatMap((f) => {
+      const [, id, file] = SAVED.exec(f) ?? [];
+      return id && id !== resume && (file || orchestrator) ? [id] : [];
+    });
+  } catch {}
+  const deny = [
+    ...holding(dir, [...new Set(saved)], orchestrator ? "*" : "*.jsonl", resume),
+    ...(open ? [join(dir, "memory")] : []),
+  ];
   // Too many to hold, so the session isn't saved, as above.
   if (!fits(deny)) return open ? { allow: [], deny: [dir] } : { allow: [] };
   return { make: dir, allow, deny };
@@ -72,15 +94,24 @@ export const claudeGuard: Guard = {
     settings: { sandbox: { enabled: false } },
     // Locks and copies of its plugins, its list of sessions, its `~/.claude.json`, and usage reports (docs/findings.md, T381). It looks for plugins on GitHub as it starts.
     worksWithout: {
-      paths: [process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), join(homedir(), "Library/Caches/claude-cli-nodejs")],
-      sites: ["downloads.claude.ai", "http-intake.logs.us5.datadoghq.com"], startSites: ["github.com"],
+      paths: [
+        process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+        join(homedir(), "Library/Caches/claude-cli-nodejs"),
+      ],
+      sites: ["downloads.claude.ai", "http-intake.logs.us5.datadoghq.com"],
+      startSites: ["github.com"],
     },
   },
   lock: (session) => (session ? { settings: guardSettings(session.owned, session.role) } : {}),
   async login({ exec, repo }) {
     let auth: { loggedIn?: boolean; authMethod?: string } = {};
-    try { auth = JSON.parse((await exec(["claude", "auth", "status"], repo)).out); } catch {}
-    return { ok: !!auth.loggedIn, detail: auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in",
-      fix: "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`." };
+    try {
+      auth = JSON.parse((await exec(["claude", "auth", "status"], repo)).out);
+    } catch {}
+    return {
+      ok: !!auth.loggedIn,
+      detail: auth.loggedIn ? `logged in with ${auth.authMethod ?? "an unknown method"}` : "not logged in",
+      fix: "Run `claude` and log in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.",
+    };
   },
 };

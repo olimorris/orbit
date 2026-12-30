@@ -11,18 +11,38 @@ import { createEditor, READ_ONLY } from "../src/tui/editor.ts";
 import { createModel } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { colour, setColour } from "../src/tui/theme.ts";
-import { closeRenders, darkTerminal, testRender, setup, still, settle, landOnSpec, highlightThread, withKeys } from "./fixtures/tui.tsx";
+import {
+  closeRenders,
+  darkTerminal,
+  testRender,
+  setup,
+  still,
+  settle,
+  landOnSpec,
+  highlightThread,
+  withKeys,
+} from "./fixtures/tui.tsx";
 import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
 
 /** The picked line's rows: the ones drawn on the selection band, without the rail. */
-const banded = (t: { captureSpans(): { lines: { spans: { text: string; bg: { toInts(): number[] } }[] }[] } }, band: string) =>
+const banded = (
+  t: { captureSpans(): { lines: { spans: { text: string; bg: { toInts(): number[] } }[] }[] } },
+  band: string,
+) =>
   t.captureSpans().lines.flatMap((l) => {
     let x = 0;
-    const on = l.spans.filter((s) => { const at = x; x += s.text.length; return at < 90 && String(s.bg.toInts()) === String(RGBA.fromHex(band).toInts()); });
-    const text = on.map((s) => s.text).join("").trim();
+    const on = l.spans.filter((s) => {
+      const at = x;
+      x += s.text.length;
+      return at < 90 && String(s.bg.toInts()) === String(RGBA.fromHex(band).toInts());
+    });
+    const text = on
+      .map((s) => s.text)
+      .join("")
+      .trim();
     // The active tab sits on the band too.
     return text && !/^Tasks/.test(text) ? [text] : [];
   });
@@ -37,17 +57,27 @@ async function commenting(id: string, open: "spec" | "walkthrough", width = 130,
   t.model.openThread(id);
   await settle(t);
   if (open === "spec") await landOnSpec(t);
-  else { t.mockInput.pressKey("w"); await settle(t); }
+  else {
+    t.mockInput.pressKey("w");
+    await settle(t);
+  }
   const press = async (...keys: string[]) => {
     for (const k of keys) {
-      if (k === "esc") { t.mockInput.pressEscape(); await Bun.sleep(50); }
-      else if (k === "enter") t.mockInput.pressEnter();
+      if (k === "esc") {
+        t.mockInput.pressEscape();
+        await Bun.sleep(50);
+      } else if (k === "enter") t.mockInput.pressEnter();
       else t.mockInput.pressKey(k);
       await settle(t);
     }
   };
   const band = () => banded(t, "#333355");
-  const keyRow = () => t.captureCharFrame().split("\n").map((l) => l.split("│")[0]!.trim()).findLast((l) => !l.startsWith("─") && /move|send|reply|walkthrough/.test(l));
+  const keyRow = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .map((l) => l.split("│")[0]!.trim())
+      .findLast((l) => !l.startsWith("─") && /move|send|reply|walkthrough/.test(l));
   return { ...t, press, band, keyRow };
 }
 
@@ -63,9 +93,18 @@ test("n picks a line of an open spec, and j, k and the arrows move the band over
     if (seen.at(-1) !== t.band()[0]) seen.push(...t.band());
   }
   expect(seen).toEqual([
-    "ACP session wrapper", "What to build", "One class that owns an agent process and its session.", "Acceptance criteria",
-    "1. prompt streams text and tool calls.", "+ 2. close stops the process, also when initialize fails.", "+ 3. A test starts a fake agent and checks both.",
-    "Out of scope", "- The orchestrator's prompts.", "Owned paths", "src/acp/session.ts", "+ test/session.test.ts",
+    "ACP session wrapper",
+    "What to build",
+    "One class that owns an agent process and its session.",
+    "Acceptance criteria",
+    "1. prompt streams text and tool calls.",
+    "+ 2. close stops the process, also when initialize fails.",
+    "+ 3. A test starts a fake agent and checks both.",
+    "Out of scope",
+    "- The orchestrator's prompts.",
+    "Owned paths",
+    "src/acp/session.ts",
+    "+ test/session.test.ts",
   ]);
   await t.press("k");
   expect(t.band()).toEqual(["src/acp/session.ts"]);
@@ -76,7 +115,17 @@ test("n picks a line of an open spec, and j, k and the arrows move the band over
 test("a long line is one pick with its band on all its rows, and picking scrolls it into view at 80x24", async () => {
   const t = await commenting("T3", "spec", 80, 24);
   const long = "4. " + "a very long criterion that wraps ".repeat(6);
-  t.model.addThread("T3", { kind: "result", stage: "spec", role: "spec", text: "## What to build\n" + Array.from({ length: 30 }, (_, i) => "Line " + i).join("\n") + "\n\n## Acceptance criteria\n" + long + "\n" });
+  t.model.addThread("T3", {
+    kind: "result",
+    stage: "spec",
+    role: "spec",
+    text:
+      "## What to build\n" +
+      Array.from({ length: 30 }, (_, i) => "Line " + i).join("\n") +
+      "\n\n## Acceptance criteria\n" +
+      long +
+      "\n",
+  });
   await landOnSpec(t);
   await t.press("n");
   for (let i = 0; i < 40; i++) t.mockInput.pressKey("j");
@@ -110,7 +159,9 @@ test("enter takes a note with the line still picked, and enter again sends one r
   expect(t.model.state.comment?.typing).toBeDefined();
   await t.mockInput.typeText("Name the error.");
   await t.press("enter");
-  expect(t.replies).toEqual(["T3: On Spec v2, Acceptance criteria:\n> 2. `close` stops the process, also when `initialize` fails.\n\nName the error."]);
+  expect(t.replies).toEqual([
+    "T3: On Spec v2, Acceptance criteria:\n> 2. `close` stops the process, also when `initialize` fails.\n\nName the error.",
+  ]);
   expect(t.model.state.highlight).toBeUndefined();
   expect(t.model.state.comment).toBeNull();
   const f = t.captureCharFrame();
@@ -165,7 +216,9 @@ test("n picks any line of a walkthrough, and a comment on it names the step and 
   expect(t.captureCharFrame()).toContain("comment on T9");
   await t.mockInput.typeText("Why drop this?");
   await t.press("enter");
-  expect(t.replies).toEqual(["T9: On the walkthrough, step 1, src/engine/queue.ts:\n> -  return tasks.find((t) => ready(t));\n\nWhy drop this?"]);
+  expect(t.replies).toEqual([
+    "T9: On the walkthrough, step 1, src/engine/queue.ts:\n> -  return tasks.find((t) => ready(t));\n\nWhy drop this?",
+  ]);
   expect(t.model.state.walkOpen).toBe(false);
   expect(t.captureCharFrame()).toContain("> -  return tasks.find");
 });
@@ -176,10 +229,25 @@ async function withEditor(width = 130, height = 24) {
   loadDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   const opened: [string, { path: string; line?: number } | undefined][] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenEditor={(task, at) => opened.push([task.id, at])} />, { width, height });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+        onOpenEditor={(task, at) => opened.push([task.id, at])}
+      />
+    ),
+    { width, height },
+  );
   model.openThread("T9");
   await settle(t);
-  const press = async (...keys: string[]) => { for (const k of keys) { t.mockInput.pressKey(k); await settle(t); } };
+  const press = async (...keys: string[]) => {
+    for (const k of keys) {
+      t.mockInput.pressKey(k);
+      await settle(t);
+    }
+  };
   return { model, opened, press, ...t };
 }
 
@@ -198,13 +266,14 @@ test("E opens the task's files from its thread, is under ? and isn't in the thre
   expect(t.captureCharFrame()).toMatch(/E\s+files in your editor/);
 });
 
-test("openEditor can have another key", () => withKeys({ openEditor: "z" }, async () => {
-  const t = await withEditor();
-  await t.press("E");
-  expect(t.opened).toEqual([]);
-  await t.press("z");
-  expect(t.opened).toHaveLength(1);
-}));
+test("openEditor can have another key", () =>
+  withKeys({ openEditor: "z" }, async () => {
+    const t = await withEditor();
+    await t.press("E");
+    expect(t.opened).toEqual([]);
+    await t.press("z");
+    expect(t.opened).toHaveLength(1);
+  }));
 
 test("in a walkthrough E opens the file of the first diff line in view, or of the picked line, at its number in the new file", async () => {
   const wt = tempDir("orbit-walk-");
@@ -217,21 +286,36 @@ test("in a walkthrough E opens the file of the first diff line in view, or of th
   await Bun.write(join(wt, "b.txt"), lines.map((l) => "b " + l).join("\n") + "\n");
   await $`git add . && git commit -qm work`.cwd(wt).quiet();
   const t = await withEditor();
-  t.model.upsertTask({ ...t.model.state.tasks.find((x) => x.id === "T9")!, worktree: wt, base, walkthrough: [
-    { title: "One", why: "Why.", blocks: [{ path: "a.txt", lines: [" line 4", "-line 5", " line 6"], numbers: [5, 5, 6] }] },
-    { title: "Two", why: "Why.", blocks: [{ path: "b.txt", lines: lines.map((l) => "+b " + l) }] },
-    { title: "Three", why: "Why.", blocks: [{ path: "c.txt", lines: ["+not there"] }] },
-  ] });
+  t.model.upsertTask({
+    ...t.model.state.tasks.find((x) => x.id === "T9")!,
+    worktree: wt,
+    base,
+    walkthrough: [
+      {
+        title: "One",
+        why: "Why.",
+        blocks: [{ path: "a.txt", lines: [" line 4", "-line 5", " line 6"], numbers: [5, 5, 6] }],
+      },
+      { title: "Two", why: "Why.", blocks: [{ path: "b.txt", lines: lines.map((l) => "+b " + l) }] },
+      { title: "Three", why: "Why.", blocks: [{ path: "c.txt", lines: ["+not there"] }] },
+    ],
+  });
   await t.press("w", "E");
   expect(t.opened).toEqual([["T9", { path: "a.txt", line: 5 }]]);
   // Picking: the title comes before a.txt's lines. Its removed line has the number of the line now in its place.
   await t.press("n", "E", "j", "j", "j", "j", "E");
-  expect(t.opened.slice(1)).toEqual([["T9", { path: "a.txt", line: 5 }], ["T9", { path: "a.txt", line: 6 }]]);
+  expect(t.opened.slice(1)).toEqual([
+    ["T9", { path: "a.txt", line: 5 }],
+    ["T9", { path: "a.txt", line: 6 }],
+  ]);
   expect(t.model.state.comment).toBeDefined();
   t.mockInput.pressEscape();
   await Bun.sleep(50);
   await settle(t);
-  for (let i = 0; i < 3; i++) { t.mockInput.pressKey("d", { ctrl: true }); await settle(t); }
+  for (let i = 0; i < 3; i++) {
+    t.mockInput.pressKey("d", { ctrl: true });
+    await settle(t);
+  }
   const first = Number(t.captureCharFrame().match(/\+b line (\d+)/)![1]);
   expect(first).toBeGreaterThan(1);
   await t.press("E");
@@ -246,7 +330,8 @@ test("in a walkthrough E opens the file of the first diff line in view, or of th
 
 test("a terminal editor leaves the thread and its scroll position as they were, and Orbit draws nothing meanwhile", async () => {
   const root = tempDir("orbit-ed-");
-  const wt = join(root, "wt"), fake = join(root, "ed");
+  const wt = join(root, "wt"),
+    fake = join(root, "ed");
   await $`git init -q -b main ${wt}`.quiet();
   await $`git config user.email t@t && git config user.name t && git commit -qm base --allow-empty`.cwd(wt).quiet();
   await Bun.write(join(wt, "a.txt"), "x\n");
@@ -256,7 +341,19 @@ test("a terminal editor leaves the thread and its scroll position as they were, 
   loadDemo(model);
   setFallbackLifecycle(defaultWorkflow.lifecycle);
   let done: Promise<void> | undefined;
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onOpenEditor={(task, at) => { done = editor.open(task, at); }} />, { width: 130, height: 20 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+        onOpenEditor={(task, at) => {
+          done = editor.open(task, at);
+        }}
+      />
+    ),
+    { width: 130, height: 20 },
+  );
   // The test renderer leaves the terminal alone until it's asked, and only one that's set up can be suspended.
   await t.renderer.setupTerminal();
   const editor = createEditor({ renderer: t.renderer, command: () => [fake], hint: (x) => model.setHint(x) });
@@ -273,7 +370,9 @@ test("a terminal editor leaves the thread and its scroll position as they were, 
   t.mockInput.pressKey("E");
   await pollUntil(async () => Bun.file(join(root, "up")).exists());
   let frames = 0;
-  t.renderer.on(CliRenderEvents.FRAME, () => { frames++; });
+  t.renderer.on(CliRenderEvents.FRAME, () => {
+    frames++;
+  });
   model.setHint("meanwhile");
   await Bun.sleep(200);
   expect(String(t.renderer.currentControlState)).toBe("explicit_suspended");
@@ -308,12 +407,20 @@ test("n is in the key list", async () => {
 
 test("a comment on a spec at its spec stage is one reply for the spec agent", async () => {
   const t = await setup(130, 40);
-  t.model.addThread("T7", { kind: "result", stage: "spec", role: "spec", text: "## What to build\nRemove the drawer.\n" });
+  t.model.addThread("T7", {
+    kind: "result",
+    stage: "spec",
+    role: "spec",
+    text: "## What to build\nRemove the drawer.\n",
+  });
   t.model.openThread("T7");
   await settle(t);
   expect(t.captureCharFrame()).toContain("i reply to the spec agent");
   await landOnSpec(t);
-  for (const k of ["n", "j"]) { t.mockInput.pressKey(k); await settle(t); }
+  for (const k of ["n", "j"]) {
+    t.mockInput.pressKey(k);
+    await settle(t);
+  }
   t.mockInput.pressEnter();
   await settle(t);
   await t.mockInput.typeText("Keep the keys.");
@@ -326,10 +433,20 @@ test("n keeps your place in a spec with a table and folded code above the view",
   const t = await commenting("T3", "spec", 80, 24);
   const code = Array.from({ length: 20 }, (_, i) => "step " + i).join("\n");
   const list = Array.from({ length: 30 }, (_, i) => "- item " + i).join("\n\n");
-  t.model.addThread("T3", { kind: "result", stage: "spec", role: "spec", text: `## What to build\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n\`\`\`\n${code}\n\`\`\`\n\n## Notes\n\n${list}\n` });
+  t.model.addThread("T3", {
+    kind: "result",
+    stage: "spec",
+    role: "spec",
+    text: `## What to build\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n\`\`\`\n${code}\n\`\`\`\n\n## Notes\n\n${list}\n`,
+  });
   await landOnSpec(t);
   // The view's rows, without the header above it and the count of lines below it.
-  const view = () => t.captureCharFrame().split("\n").slice(4, 18).map((l) => l.trimEnd());
+  const view = () =>
+    t
+      .captureCharFrame()
+      .split("\n")
+      .slice(4, 18)
+      .map((l) => l.trimEnd());
   await t.press("\x04", "\x04", "\x04", "\x04");
   const before = view();
   expect(before.join("\n")).toContain("item ");
@@ -340,35 +457,55 @@ test("n keeps your place in a spec with a table and folded code above the view",
   expect(t.band()).toEqual([before[0]!.replace("│", "").trim()]);
 });
 
-test.each([60, 120])("n keeps your place under blocks whose lines wrap, and wraps them as you pick, at %i columns", async (width) => {
-  const t = await commenting("T3", "spec", width, 24);
-  const wide = (tag: string, n: number) => Array.from({ length: n }, (_, i) => (i === 2 ? "" : `${tag} ${i} ` + "w".repeat(150) + "!")).join("\n");
-  const list = Array.from({ length: 30 }, (_, i) => "- item " + i).join("\n");
-  // One that folds, a short one, a table, and a command, which never folds. A criterion's own block is drawn the same either way.
-  t.model.addThread("T3", { kind: "result", stage: "spec", role: "spec", text: `## Acceptance criteria\n1. Run this:\n   \`\`\`\n   ${"c".repeat(150)}\n   \`\`\`\n\n## What to build\n\n\`\`\`\n${wide("fold", 12)}\n\`\`\`\n\nThen:\n\n\`\`\`\n${wide("short", 3)}\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`command\n${wide("cmd", 10)}\n\`\`\`\n\n## Notes\n\n${list}\n` });
-  await landOnSpec(t);
-  const view = () => t.captureCharFrame().split("\n").slice(4, 16).map((l) => l.trimEnd());
-  for (let i = 0; i < 30 && !/item \d/.test(view()[0]!); i++) await t.press("\x04");
-  const before = view();
-  expect(before[0]).toMatch(/item \d/);
-  await t.press("n");
-  await settle(t);
-  expect(view()).toEqual(before);
-  // Up to the command's last line: one pick, on every row it wraps to, with nothing cut.
-  for (let i = 0; i < 40 && !t.band()[0]!.includes("cmd 9"); i++) await t.press("k");
-  const band = t.band();
-  expect(band.length).toBeGreaterThan(1);
-  expect(band.every((l) => l.startsWith("│"))).toBe(true);
-  expect(band.map((l) => l.slice(2)).join("")).toBe("cmd 9 " + "w".repeat(150) + "!");
-});
+test.each([60, 120])(
+  "n keeps your place under blocks whose lines wrap, and wraps them as you pick, at %i columns",
+  async (width) => {
+    const t = await commenting("T3", "spec", width, 24);
+    const wide = (tag: string, n: number) =>
+      Array.from({ length: n }, (_, i) => (i === 2 ? "" : `${tag} ${i} ` + "w".repeat(150) + "!")).join("\n");
+    const list = Array.from({ length: 30 }, (_, i) => "- item " + i).join("\n");
+    // One that folds, a short one, a table, and a command, which never folds. A criterion's own block is drawn the same either way.
+    t.model.addThread("T3", {
+      kind: "result",
+      stage: "spec",
+      role: "spec",
+      text: `## Acceptance criteria\n1. Run this:\n   \`\`\`\n   ${"c".repeat(150)}\n   \`\`\`\n\n## What to build\n\n\`\`\`\n${wide("fold", 12)}\n\`\`\`\n\nThen:\n\n\`\`\`\n${wide("short", 3)}\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`command\n${wide("cmd", 10)}\n\`\`\`\n\n## Notes\n\n${list}\n`,
+    });
+    await landOnSpec(t);
+    const view = () =>
+      t
+        .captureCharFrame()
+        .split("\n")
+        .slice(4, 16)
+        .map((l) => l.trimEnd());
+    for (let i = 0; i < 30 && !/item \d/.test(view()[0]!); i++) await t.press("\x04");
+    const before = view();
+    expect(before[0]).toMatch(/item \d/);
+    await t.press("n");
+    await settle(t);
+    expect(view()).toEqual(before);
+    // Up to the command's last line: one pick, on every row it wraps to, with nothing cut.
+    for (let i = 0; i < 40 && !t.band()[0]!.includes("cmd 9"); i++) await t.press("k");
+    const band = t.band();
+    expect(band.length).toBeGreaterThan(1);
+    expect(band.every((l) => l.startsWith("│"))).toBe(true);
+    expect(band.map((l) => l.slice(2)).join("")).toBe("cmd 9 " + "w".repeat(150) + "!");
+  },
+);
 
 test("the highlight stays on screen in a short terminal, and leaving the thread or replying clears it", async () => {
   const { t, model, press, marked } = await highlightThread(100, 20);
   try {
     await press("space");
-    for (let i = 0; i < 5; i++) { await press("k"); expect(marked()).toHaveLength(1); }
+    for (let i = 0; i < 5; i++) {
+      await press("k");
+      expect(marked()).toHaveLength(1);
+    }
     expect(marked()[0]).toMatch(/^› Spec v1/);
-    for (let i = 0; i < 4; i++) { await press("j"); expect(marked()).toHaveLength(1); }
+    for (let i = 0; i < 4; i++) {
+      await press("j");
+      expect(marked()).toHaveLength(1);
+    }
     await press("i");
     expect(model.state.highlight).toBeUndefined();
     await press("esc");
@@ -381,7 +518,9 @@ test("the highlight stays on screen in a short terminal, and leaving the thread 
     expect(model.state.highlight).toBeUndefined();
     await press("k");
     expect(model.state.thread).toBe("T1");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("a comment on a replaced spec says so, and one on the latest doesn't", async () => {
@@ -403,13 +542,22 @@ test("a comment on a replaced spec says so, and one on the latest doesn't", asyn
     await press("x");
     await press("enter");
     expect(sent.at(-1)).toStartWith("On Spec v2, Acceptance criteria:\n> 2. It stops.");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("with a question open, space starts the highlight except on the row you write on", async () => {
   const { t, model, press, frame, marked, sent } = await highlightThread();
   try {
-    model.message({ id: "T1-question-1", taskId: "T1", stage: "review", from: "Orchestrator", title: "T1 a - a question", summary: "Which one?\na) left\nb) right" });
+    model.message({
+      id: "T1-question-1",
+      taskId: "T1",
+      stage: "review",
+      from: "Orchestrator",
+      title: "T1 a - a question",
+      summary: "Which one?\na) left\nb) right",
+    });
     await settle(t);
     await press("i");
     await press("o");
@@ -430,7 +578,9 @@ test("with a question open, space starts the highlight except on the row you wri
     expect(model.state.highlight).toBeUndefined();
     await press("enter");
     expect(sent).toEqual(["a) left"]);
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });
 
 test("the key list names space and still fits 24 rows", async () => {
@@ -443,5 +593,7 @@ test("the key list names space and still fits 24 rows", async () => {
     await press("?");
     expect(frame()).toMatch(/space +the marked item/);
     expect(frame()).toContain("any key closes this");
-  } finally { t.renderer.destroy(); }
+  } finally {
+    t.renderer.destroy();
+  }
 });

@@ -17,13 +17,33 @@ test("each stage session gets Orbit's server plus the user's MCP servers for its
   const repo = await tempRepo();
   const seen = new Map<string, string[]>();
   const inner = fakeAgents({ write: ["src/a.ts"] });
-  const agents: StartAgent = async (o) => { seen.set(o.role!, (o.mcp ?? []).map((s) => s.name)); return inner(o); };
+  const agents: StartAgent = async (o) => {
+    seen.set(
+      o.role!,
+      (o.mcp ?? []).map((s) => s.name),
+    );
+    return inner(o);
+  };
   const cards: Card[] = [];
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow }), store, agents,
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow }),
+    store,
+    agents,
     { task: () => {}, card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {} },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: 3, mcpServers: [{ name: "all", url: "http://all" }, { name: "build", url: "http://build", roles: ["worker"] }, { name: "look", command: "look", roles: ["spec", "reviewer"] }, { name: "boss", url: "http://boss", roles: ["orchestrator"] }] }, offline);
+    {
+      workers: 3,
+      mcpServers: [
+        { name: "all", url: "http://all" },
+        { name: "build", url: "http://build", roles: ["worker"] },
+        { name: "look", command: "look", roles: ["spec", "reviewer"] },
+        { name: "boss", url: "http://boss", roles: ["orchestrator"] },
+      ],
+    },
+    offline,
+  );
   serve(engine, store);
   await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => cards.some((c) => c.id.includes("-spec-")));
@@ -38,9 +58,16 @@ test("each stage session gets the skills its role is given, plus the ones its st
   const repo = await tempRepo();
   const inner = fakeAgents({ write: ["a.txt"] });
   const skills = new Map<string, unknown>();
-  const agents: StartAgent = async (o) => { if (!skills.has(o.role ?? "?")) skills.set(o.role ?? "?", o.skills); return inner(o); };
+  const agents: StartAgent = async (o) => {
+    if (!skills.has(o.role ?? "?")) skills.set(o.role ?? "?", o.skills);
+    return inner(o);
+  };
   const h = harness(repo, agents, 3, undefined, { instructions: "Use these skills: grill." });
-  h.engine.skillRules = () => [{ name: "typescript-magician", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }, { name: "everywhere" }];
+  h.engine.skillRules = () => [
+    { name: "typescript-magician", roles: ["worker"] },
+    { name: "code-review", roles: ["reviewer"] },
+    { name: "everywhere" },
+  ];
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "done");
@@ -54,7 +81,10 @@ test("with no skills entries a stage session gets no skills", async () => {
   const repo = await tempRepo();
   const inner = fakeAgents({ write: ["a.txt"] });
   const seen: unknown[] = [];
-  const agents: StartAgent = async (o) => { seen.push(o.skills); return inner(o); };
+  const agents: StartAgent = async (o) => {
+    seen.push(o.skills);
+    return inner(o);
+  };
   const h = harness(repo, agents);
   h.engine.skillRules = () => [];
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -73,7 +103,10 @@ async function skilledRepo(...names: string[]) {
 /** Agents that record what each role's first session started with. */
 function recorded(inner = fakeAgents({ write: ["a.txt"] })) {
   const seen = new Map<string, { skills: unknown; instructions: string }>();
-  const agents: StartAgent = async (o) => { if (!seen.has(o.role!)) seen.set(o.role!, { skills: o.skills, instructions: o.instructions ?? "" }); return inner(o); };
+  const agents: StartAgent = async (o) => {
+    if (!seen.has(o.role!)) seen.set(o.role!, { skills: o.skills, instructions: o.instructions ?? "" });
+    return inner(o);
+  };
   return { seen, agents };
 }
 
@@ -82,13 +115,21 @@ test("a task's skills reach only its named roles, on top of the config's and wit
   const { seen, agents } = recorded();
   const h = harness(repo, agents);
   h.engine.skillRules = () => [{ name: "house" }];
-  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }, { name: "house", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }] });
+  const t = await h.engine.createTask({
+    title: "Add a",
+    brief: "x",
+    owned: ["a.txt"],
+    skills: [{ name: "pdf" }, { name: "house", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }],
+  });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "done");
   expect(seen.get("spec")).toEqual({ skills: ["house"], instructions: "You are a spec agent" });
   expect(seen.get("implement")!.skills).toEqual(["house", "pdf"]);
   expect(seen.get("implement")!.instructions).toEndWith("\n\nUse these skills: pdf, house.");
-  expect(seen.get("review")).toEqual({ skills: ["house", "code-review"], instructions: "You are a reviewer\n\nUse these skills: code-review." });
+  expect(seen.get("review")).toEqual({
+    skills: ["house", "code-review"],
+    instructions: "You are a reviewer\n\nUse these skills: code-review.",
+  });
 
   // Another task gets what the config gives and nothing more.
   seen.clear();
@@ -106,10 +147,24 @@ test("a task's skills reach only its named roles, on top of the config's and wit
 test("a task's skills for the spec and report roles reach the spec agent, research and design", async () => {
   const repo = await skilledRepo("map");
   const instructions: string[] = [];
-  const h = stepHarness(repo, { research: { agent: "claude", checks: [] }, design: { agent: "claude", checks: [] } }, [], undefined, undefined, undefined, instructions);
-  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "map", roles: ["spec", "report"] }] });
+  const h = stepHarness(
+    repo,
+    { research: { agent: "claude", checks: [] }, design: { agent: "claude", checks: [] } },
+    [],
+    undefined,
+    undefined,
+    undefined,
+    instructions,
+  );
+  await h.engine.createTask({
+    title: "Add a",
+    brief: "x",
+    owned: ["a.txt"],
+    skills: [{ name: "map", roles: ["spec", "report"] }],
+  });
   await until(() => instructions.some((i) => i.includes("You are a reviewer")));
-  const has = (who: string) => instructions.filter((i) => i.includes(who)).map((i) => i.includes("Use these skills: map."));
+  const has = (who: string) =>
+    instructions.filter((i) => i.includes(who)).map((i) => i.includes("Use these skills: map."));
   expect(has("You are a spec agent")).toEqual([true]);
   expect(has("researching")).toEqual([true]);
   expect(has("designing")).toEqual([true]);
@@ -124,7 +179,12 @@ test("on an agent that can't limit skills, a task's skills are named but not lis
   const run = async () => {
     seen.clear();
     // Orbit can't see which skills Codex has, so it passes the name on.
-    const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "not-in-any-folder" }] });
+    const t = await h.engine.createTask({
+      title: "Add a",
+      brief: "x",
+      owned: ["a.txt"],
+      skills: [{ name: "not-in-any-folder" }],
+    });
     await h.engine.decide(await h.specCard(t.id), "approve");
     await h.reach(t.id, "done");
     return seen.get("implement")!;
@@ -140,16 +200,33 @@ test("on an agent that can't limit skills, a task's skills are named but not lis
 
 test("a skill the agent can't load is refused, and no task is created", async () => {
   const repo = await skilledRepo("pdf");
-  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { implement: { agent: "codex" }, reviewers: [{ agent: "codex" }], reviewFallback: { agent: "claude" } });
-  const refused = (name: string, roles?: string[]) => h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }, { name, ...(roles ? { roles } : {}) }] }).then(() => "", (e: Error) => e.message);
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], {
+    implement: { agent: "codex" },
+    reviewers: [{ agent: "codex" }],
+    reviewFallback: { agent: "claude" },
+  });
+  const refused = (name: string, roles?: string[]) =>
+    h.engine
+      .createTask({
+        title: "Add a",
+        brief: "x",
+        owned: ["a.txt"],
+        skills: [{ name: "pdf" }, { name, ...(roles ? { roles } : {}) }],
+      })
+      .then(
+        () => "",
+        (e: Error) => e.message,
+      );
   // A plugin's skill, whichever agent runs the role, and with no stage for it.
   h.engine.pluginRules = () => [];
   h.engine.pluginExec = async () => ({ ok: true, out: "[]" });
-  expect(await refused("tools:lint")).toMatch(/"tools:lint" can't be given to the worker: it comes from a plugin.*No task was created.*create the task without it/);
+  expect(await refused("tools:lint")).toMatch(
+    /"tools:lint" can't be given to the worker: it comes from a plugin.*No task was created.*create the task without it/,
+  );
   expect(await refused("tools:lint", ["report"])).toContain("it comes from a plugin");
   // The review's fallback limits skills, so the name is checked though the reviewer itself doesn't.
   const missing = await refused("no-such-skill", ["worker", "reviewer"]);
-  expect(missing).toContain('"no-such-skill" can\'t be given to the worker or reviewer: it isn\'t in');
+  expect(missing).toContain("\"no-such-skill\" can't be given to the worker or reviewer: it isn't in");
   expect(missing).toContain(join(repo, ".claude/skills"));
   expect(await refused("no-such-skill", ["spec"])).toContain("it isn't in");
   expect(await refused("pdf", ["orchestrator"])).toContain('names "orchestrator"');
@@ -161,31 +238,58 @@ test("a plugin's skill reaches the roles its plugin is on for, from the config, 
   const repo = await tempRepo();
   const shelf = pluginShelf();
   onTestFinished(shelf.install());
-  shelf.add("tools@m", Object.fromEntries(["cfg", "stage", "model", "task"].map((n) => [`skills/${n}/SKILL.md`, skillMd(n)])));
+  shelf.add(
+    "tools@m",
+    Object.fromEntries(["cfg", "stage", "model", "task"].map((n) => [`skills/${n}/SKILL.md`, skillMd(n)])),
+  );
   const seen = new Map<string, SessionOptions>();
   const inner = fakeAgents({ write: ["a.txt"] });
-  const agents: StartAgent = async (o) => { if (!seen.has(o.role!)) seen.set(o.role!, o); return inner(o); };
-  const h = harness(repo, agents, 3, undefined, {}, offline, [], { implement: { agent: "claude", model: "haiku", instructions: "Use these skills: tools:stage." } });
+  const agents: StartAgent = async (o) => {
+    if (!seen.has(o.role!)) seen.set(o.role!, o);
+    return inner(o);
+  };
+  const h = harness(repo, agents, 3, undefined, {}, offline, [], {
+    implement: { agent: "claude", model: "haiku", instructions: "Use these skills: tools:stage." },
+  });
   h.engine.skillRules = () => [{ name: "tools:cfg", roles: ["worker"] }];
   h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["tools:model"] }];
   h.engine.pluginRules = () => [{ name: "tools@m", roles: ["worker"] }];
-  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "tools:task" }] });
+  const t = await h.engine.createTask({
+    title: "Add a",
+    brief: "x",
+    owned: ["a.txt"],
+    skills: [{ name: "tools:task" }],
+  });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "done");
-  expect(seen.get("implement")).toMatchObject({ plugins: ["tools@m"], skills: ["tools:cfg", "tools:stage", "tools:task", "tools:model"] });
+  expect(seen.get("implement")).toMatchObject({
+    plugins: ["tools@m"],
+    skills: ["tools:cfg", "tools:stage", "tools:task", "tools:model"],
+  });
   // Roles it isn't on for start with no word of it.
-  for (const role of ["spec", "review"]) { expect(seen.get(role)!.skills).toEqual([]); expect("plugins" in seen.get(role)!).toBe(false); }
+  for (const role of ["spec", "review"]) {
+    expect(seen.get(role)!.skills).toEqual([]);
+    expect("plugins" in seen.get(role)!).toBe(false);
+  }
 });
 
 test("create_task refuses a plugin's skill whose plugin is off for a role that gets it, or that its agent can't load", async () => {
   const shelf = pluginShelf();
   onTestFinished(shelf.install());
   shelf.add("tools@m", { "skills/lint/SKILL.md": skillMd("lint") });
-  const h = harness(await tempRepo(), fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { reviewers: [{ agent: "codex" }] });
+  const h = harness(await tempRepo(), fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], {
+    reviewers: [{ agent: "codex" }],
+  });
   h.engine.skillRules = () => [];
   h.engine.pluginRules = () => [{ name: "tools@m", roles: ["worker"] }];
-  const refused = (name: string, roles: string[]) => h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name, roles }] }).then(() => "", (e: Error) => e.message);
-  expect(await refused("tools:lint", ["worker", "spec"])).toContain('can\'t be given to the spec: it comes from a plugin that\'s off for the spec. This entry in `plugins` in config.json turns it on: {"name":"tools@m","roles":["worker","spec"]}. No task was created.');
+  const refused = (name: string, roles: string[]) =>
+    h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name, roles }] }).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+  expect(await refused("tools:lint", ["worker", "spec"])).toContain(
+    'can\'t be given to the spec: it comes from a plugin that\'s off for the spec. This entry in `plugins` in config.json turns it on: {"name":"tools@m","roles":["worker","spec"]}. No task was created.',
+  );
   expect(await refused("tools:nope", ["worker"])).toContain("tools@m has no such skill. It has tools:lint");
   h.engine.pluginRules = () => [{ name: "tools@m" }];
   expect(await refused("tools:lint", ["reviewer"])).toContain("Codex can't load Claude Code plugins");
@@ -198,14 +302,19 @@ test("a session doesn't start when the config names a plugin's skill with its pl
   shelf.add("tools@m", { "skills/lint/SKILL.md": skillMd("lint") });
   const started: string[] = [];
   const inner = fakeAgents({ write: ["a.txt"] });
-  const h = harness(await tempRepo(), async (o) => { started.push(o.role!); return inner(o); });
+  const h = harness(await tempRepo(), async (o) => {
+    started.push(o.role!);
+    return inner(o);
+  });
   h.engine.skillRules = () => [{ name: "tools:lint", roles: ["worker"] }];
   h.engine.pluginRules = () => [];
   const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "blocked");
   expect(started).not.toContain("implement");
-  expect(h.cards.map((c) => c.summary).join("\n")).toContain('off for the worker. This entry in `plugins` in config.json turns it on: {"name":"tools@m","roles":["worker"]}');
+  expect(h.cards.map((c) => c.summary).join("\n")).toContain(
+    'off for the worker. This entry in `plugins` in config.json turns it on: {"name":"tools@m","roles":["worker"]}',
+  );
 });
 
 test("a task's skills are saved, so a new Orbit's sessions get them, and so does a recreated copy", async () => {
@@ -226,16 +335,31 @@ test("a task's skills are saved, so a new Orbit's sessions get them, and so does
 
   await next.engine.createTask({ title: "Add b", brief: "x", owned: ["b.txt"], skills });
   const { copy } = await next.engine.recreateTask("T2", "fresh start");
-  expect((await next.store.load(copy.id))!.skills).toEqual([{ name: "pdf", roles: ["worker"] }, { name: "code-review", roles: ["reviewer", "worker"] }]);
+  expect((await next.store.load(copy.id))!.skills).toEqual([
+    { name: "pdf", roles: ["worker"] },
+    { name: "code-review", roles: ["reviewer", "worker"] },
+  ]);
 });
 
 /** What each role's session started with, in a task run with every stage on this model. Only haiku has an entry for Claude. */
 async function seenOn(model: string) {
   const { seen, agents } = recorded();
   const ref = { agent: "claude" as const, model };
-  const h = harness(await skilledRepo("pdf", "house", "magic"), agents, 3, undefined, { ...ref, instructions: "Use these skills: grill." }, offline, [], { implement: ref, reviewers: [ref] });
+  const h = harness(
+    await skilledRepo("pdf", "house", "magic"),
+    agents,
+    3,
+    undefined,
+    { ...ref, instructions: "Use these skills: grill." },
+    offline,
+    [],
+    { implement: ref, reviewers: [ref] },
+  );
   h.engine.skillRules = () => [{ name: "house" }];
-  h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["magic", "house"] }, { agent: "codex", model: "opus", skills: ["other"] }];
+  h.engine.modelRules = () => [
+    { agent: "claude", model: "haiku", skills: ["magic", "house"] },
+    { agent: "codex", model: "opus", skills: ["other"] },
+  ];
   const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }] });
   await h.engine.decide(await h.specCard(t.id), "approve");
   await h.reach(t.id, "done");
@@ -248,7 +372,9 @@ test("every stage session on a model with an entry gets its skills on top of the
   expect(seen.get("implement")!.skills).toEqual(["house", "pdf", "magic"]);
   expect(seen.get("review")!.skills).toEqual(["house", "magic"]);
   for (const s of seen.values()) {
-    expect(s.instructions).toContain("These skills come with your model: magic, house. Use each one when it fits the work.");
+    expect(s.instructions).toContain(
+      "These skills come with your model: magic, house. Use each one when it fits the work.",
+    );
     expect(s.instructions).toContain("aren't always needed");
   }
   expect(seen.get("implement")!.instructions).toContain("Use these skills: pdf.");
@@ -268,19 +394,37 @@ test("research and design get their model's skills, and an escalated worker gets
   const agents: StartAgent = async (o) => {
     seen.push({ who: o.role!, model: o.model, skills: o.skills });
     if (o.role !== "research" && o.role !== "design") return inner(o);
-    return { async prompt() { await callTool(o, "submit_report", { report: "NOTES" }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} };
+    return {
+      async prompt() {
+        await callTool(o, "submit_report", { report: "NOTES" });
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
   };
   const step = { agent: "claude" as const, model: "haiku", checks: [] };
   // The check never passes, so the first failure escalates.
-  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { research: step, design: step, implement: { agent: "claude", model: "haiku", escalate: { agent: "claude", model: "opus" } }, done: { checks: ["test ! -f a.txt"], criteria: [], docsToKeepCurrent: [] } });
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], {
+    research: step,
+    design: step,
+    implement: { agent: "claude", model: "haiku", escalate: { agent: "claude", model: "opus" } },
+    done: { checks: ["test ! -f a.txt"], criteria: [], docsToKeepCurrent: [] },
+  });
   h.engine.skillRules = () => [];
-  h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["small"] }, { agent: "claude", model: "opus", skills: ["big"] }];
+  h.engine.modelRules = () => [
+    { agent: "claude", model: "haiku", skills: ["small"] },
+    { agent: "claude", model: "opus", skills: ["big"] },
+  ];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   await until(() => seen.some((s) => s.model === "opus"));
   const of = (who: string) => seen.filter((s) => s.who === who).map((s) => [s.model, s.skills]);
   expect(of("research")).toEqual([["haiku", ["small"]]]);
   expect(of("design")).toEqual([["haiku", ["small"]]]);
-  expect(of("implement")).toEqual([["haiku", ["small"]], ["opus", ["big"]]]);
+  expect(of("implement")).toEqual([
+    ["haiku", ["small"]],
+    ["opus", ["big"]],
+  ]);
 });
 
 test("the modelSkills entries are read from the config each time a session starts", async () => {
@@ -289,7 +433,8 @@ test("the modelSkills entries are read from the config each time a session start
   const ref = { agent: "claude" as const, model: "a-model-only-this-test-names" };
   const h = harness(repo, agents, 3, undefined, ref, offline, [], { implement: ref });
   h.engine.skillRules = () => [];
-  const write = (skills: string[]) => Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ modelSkills: [{ ...ref, skills }] }));
+  const write = (skills: string[]) =>
+    Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ modelSkills: [{ ...ref, skills }] }));
   await write(["one"]);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   const card = await h.specCard("T1");
@@ -302,7 +447,10 @@ test("the modelSkills entries are read from the config each time a session start
 
 test("a model's skills are listed for an agent that can't limit skills, so its session refuses to start", async () => {
   const { seen, agents } = recorded();
-  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { implement: { agent: "codex", model: "gpt-5" }, reviewers: [{ agent: "codex", model: "gpt-6" }] });
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], {
+    implement: { agent: "codex", model: "gpt-5" },
+    reviewers: [{ agent: "codex", model: "gpt-6" }],
+  });
   h.engine.skillRules = () => [];
   h.engine.modelRules = () => [{ agent: "codex", model: "gpt-5", skills: ["pdf"] }];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
@@ -314,19 +462,27 @@ test("a model's skills are listed for an agent that can't limit skills, so its s
 /** A repo with these skills committed, so a worker's worktree has them. Each is a folder and its SKILL.md's frontmatter. */
 async function committedSkills(skills: Record<string, string>) {
   const repo = await tempRepo();
-  for (const [folder, front] of Object.entries(skills)) await Bun.write(join(repo, ".claude/skills", folder, "SKILL.md"), `---\n${front}\n---\nBody\n`);
+  for (const [folder, front] of Object.entries(skills))
+    await Bun.write(join(repo, ".claude/skills", folder, "SKILL.md"), `---\n${front}\n---\nBody\n`);
   // Forced, since your own global gitignore may leave .claude out.
   await $`git add -f . && git commit -qm skills`.cwd(repo);
   return repo;
 }
 /** Agents whose worker opens these skills, a list for each of its turns, and whose reviewer's prompts are kept. */
-function skillAgents(turns: string[][], prompts: string[], verdict: (n: number) => "approve" | "changes" = () => "approve", write: (model?: string) => string[] = () => ["a.txt"]): StartAgent {
+function skillAgents(
+  turns: string[][],
+  prompts: string[],
+  verdict: (n: number) => "approve" | "changes" = () => "approve",
+  write: (model?: string) => string[] = () => ["a.txt"],
+): StartAgent {
   return async (o) => {
     const session = await fakeAgents({ write: write(o.model) })(o);
     return {
       ...session,
       async prompt(text: string) {
-        if (o.role === "implement") for (const skill of turns.shift() ?? []) o.onEvent({ kind: "tool", id: skill, title: "", status: "completed", skill });
+        if (o.role === "implement")
+          for (const skill of turns.shift() ?? [])
+            o.onEvent({ kind: "tool", id: skill, title: "", status: "completed", skill });
         if (o.role !== "review") return session.prompt(text);
         prompts.push(text);
         await callTool(o, "submit_verdict", verdictArgs(verdict(prompts.length)));
@@ -339,7 +495,10 @@ const haiku = { agent: "claude" as const, model: "haiku" };
 const oneReviewer = { reviewers: [{ agent: "claude" as const }] };
 const SKILLS_HEADING = "\n\n## Skills that came with the worker's model\n";
 /** The section on the worker's skills, which ends where the next heading starts. */
-const skillsSection = (prompt: string) => { const at = prompt.indexOf(SKILLS_HEADING); return at < 0 ? undefined : prompt.slice(at, prompt.indexOf("\n\n## ", at + 5)); };
+const skillsSection = (prompt: string) => {
+  const at = prompt.indexOf(SKILLS_HEADING);
+  return at < 0 ? undefined : prompt.slice(at, prompt.indexOf("\n\n## ", at + 5));
+};
 
 test("reviewers are told which of the worker's model skills it opened, and a re-review shows the ones opened since", async () => {
   const repo = await committedSkills({
@@ -350,7 +509,16 @@ test("reviewers are told which of the worker's model skills it opened, and a re-
     "t280-three": "name: t280-alias\ndescription: Third",
   });
   const prompts: string[] = [];
-  const h = harness(repo, skillAgents([["t280-one"], ["t280-alias"]], prompts, (n) => (n === 1 ? "changes" : "approve")), 3, undefined, { advance: "auto" }, offline, [], { implement: haiku, ...oneReviewer });
+  const h = harness(
+    repo,
+    skillAgents([["t280-one"], ["t280-alias"]], prompts, (n) => (n === 1 ? "changes" : "approve")),
+    3,
+    undefined,
+    { advance: "auto" },
+    offline,
+    [],
+    { implement: haiku, ...oneReviewer },
+  );
   h.engine.skillRules = () => [{ name: "from-the-skills-list" }];
   h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one", "t280-two", "t280-three", "t280-gone"] }];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
@@ -373,17 +541,36 @@ test("reviewers are told which of the worker's model skills it opened, and a re-
   expect(skillsSection(prompts[1]!)).toContain(list("opened"));
   expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
   expect(prompts[0]!.indexOf(SKILLS_HEADING)).toBeLessThan(prompts[0]!.indexOf("## Diff"));
-  expect(prompts[1]!.indexOf(SKILLS_HEADING)).toBeLessThan(prompts[1]!.indexOf("## What changed since your last review"));
+  expect(prompts[1]!.indexOf(SKILLS_HEADING)).toBeLessThan(
+    prompts[1]!.indexOf("## What changed since your last review"),
+  );
   for (const p of prompts) {
     expect(p).not.toContain("from-the-skills-list");
-    for (const rule of ["skipping one isn't a fault by itself", "read its `SKILL.md` and judge the change against it", "You don't need the skill itself", "only when skipping it left a real problem in this change", "with file:line", "It isn't proof that the worker ignored it"]) expect(skillsSection(p)).toContain(rule);
+    for (const rule of [
+      "skipping one isn't a fault by itself",
+      "read its `SKILL.md` and judge the change against it",
+      "You don't need the skill itself",
+      "only when skipping it left a real problem in this change",
+      "with file:line",
+      "It isn't proof that the worker ignored it",
+    ])
+      expect(skillsSection(p)).toContain(rule);
   }
 });
 
 test("with no skills from models, both review prompts are the same as without the section", async () => {
   const run = async (model: string, extra: { skills?: { name: string }[] } = {}) => {
     const prompts: string[] = [];
-    const h = harness(await committedSkills({ "t280-one": "name: t280-one" }), skillAgents([["t280-one"]], prompts, (n) => (n === 1 ? "changes" : "approve")), 3, undefined, { advance: "auto" }, offline, [], { implement: { agent: "claude", model }, ...oneReviewer });
+    const h = harness(
+      await committedSkills({ "t280-one": "name: t280-one" }),
+      skillAgents([["t280-one"]], prompts, (n) => (n === 1 ? "changes" : "approve")),
+      3,
+      undefined,
+      { advance: "auto" },
+      offline,
+      [],
+      { implement: { agent: "claude", model }, ...oneReviewer },
+    );
     h.engine.skillRules = () => [{ name: "t280-one", roles: ["worker"] }];
     h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one"] }];
     await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], ...extra });
@@ -405,13 +592,25 @@ test.each([
 ])("after an escalation, a model %s", async (_, big, listed) => {
   const prompts: string[] = [];
   // Only the escalated model writes the file the check needs. The check passes on the base commit, so it isn't excused.
-  const agents = skillAgents([["t280-small"]], prompts, undefined, (model) => (model === "opus" ? ["a.txt", "b.txt"] : ["a.txt"]));
-  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], { implement: { ...haiku, escalate: { agent: "claude", model: "opus" } }, ...oneReviewer, done: { checks: ["test ! -f a.txt || test -f b.txt"], criteria: [], docsToKeepCurrent: [] } });
+  const agents = skillAgents([["t280-small"]], prompts, undefined, (model) =>
+    model === "opus" ? ["a.txt", "b.txt"] : ["a.txt"],
+  );
+  const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], {
+    implement: { ...haiku, escalate: { agent: "claude", model: "opus" } },
+    ...oneReviewer,
+    done: { checks: ["test ! -f a.txt || test -f b.txt"], criteria: [], docsToKeepCurrent: [] },
+  });
   h.engine.skillRules = () => [];
-  h.engine.modelRules = () => [{ ...haiku, skills: ["t280-old", "t280-small"] }, { agent: "claude", model: "opus", skills: big }];
+  h.engine.modelRules = () => [
+    { ...haiku, skills: ["t280-old", "t280-small"] },
+    { agent: "claude", model: "opus", skills: big },
+  ];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt", "b.txt"] });
   await until(() => prompts.length === 1);
-  const lines = skillsSection(prompts[0]!)?.split("\n").filter((l) => l.startsWith("- `")).map((l) => l.slice(2));
+  const lines = skillsSection(prompts[0]!)
+    ?.split("\n")
+    .filter((l) => l.startsWith("- `"))
+    .map((l) => l.slice(2));
   expect(lines).toEqual(listed);
 });
 
@@ -420,9 +619,21 @@ test("the skills a worker opened are still known after a full restart", async ()
   const prompts: string[] = [];
   const working = skillAgents([["t280-one"]], prompts);
   // The reviewer fails until the restart, so the review runs again after it.
-  const failing: StartAgent = async (o) => (o.role === "review" ? { async prompt() { throw new Error("no reviewer"); }, async cancel() {}, close() {} } : working(o));
+  const failing: StartAgent = async (o) =>
+    o.role === "review"
+      ? {
+          async prompt() {
+            throw new Error("no reviewer");
+          },
+          async cancel() {},
+          close() {},
+        }
+      : working(o);
   const on = (agents: StartAgent) => {
-    const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, [], { implement: haiku, ...oneReviewer });
+    const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, [], {
+      implement: haiku,
+      ...oneReviewer,
+    });
     h.engine.skillRules = () => [];
     h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one", "t280-two"] }];
     return h;

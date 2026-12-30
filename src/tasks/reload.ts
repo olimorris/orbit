@@ -35,11 +35,18 @@ class Held extends Error {}
  */
 export class CheckSet {
   private begun = false;
-  constructor(readonly taskId: string, private reload: Reload) {}
+  constructor(
+    readonly taskId: string,
+    private reload: Reload,
+  ) {}
 
-  get started() { return this.begun; }
+  get started() {
+    return this.begun;
+  }
   /** Aborted while the set is held. None once it has started a command. */
-  get held(): AbortSignal | undefined { return this.begun ? undefined : this.reload.holdSignal; }
+  get held(): AbortSignal | undefined {
+    return this.begun ? undefined : this.reload.holdSignal;
+  }
   /** Resolves once the set may line up a command. Rejects with stop's reason if that's aborted first. */
   async open(stop?: AbortSignal): Promise<void> {
     stop?.throwIfAborted();
@@ -47,15 +54,22 @@ export class CheckSet {
       const stopped = Promise.withResolvers<never>();
       const leave = () => stopped.reject(stop!.reason);
       stop?.addEventListener("abort", leave, { once: true });
-      try { await Promise.race([this.reload.released, stopped.promise]); }
-      finally { stop?.removeEventListener("abort", leave); }
+      try {
+        await Promise.race([this.reload.released, stopped.promise]);
+      } finally {
+        stop?.removeEventListener("abort", leave);
+      }
       stop?.throwIfAborted();
     }
   }
   /** One of its commands is starting. */
-  start() { this.begun = true; }
+  start() {
+    this.begun = true;
+  }
   /** Every command has ended, or the set won't run any more. */
-  end() { this.reload.endCheckSet(this); }
+  end() {
+    this.reload.endCheckSet(this);
+  }
 }
 
 /**
@@ -81,13 +95,21 @@ export class Reload {
   }
 
   /** Aborted by handOver(), with Paused: every check given it stops, and none starts (git.runCheck). */
-  get checkSignal(): AbortSignal { return this.checks.signal; }
+  get checkSignal(): AbortSignal {
+    return this.checks.signal;
+  }
   /** Aborted while sets that haven't started a command are held. */
-  get holdSignal(): AbortSignal { return this.hold.signal; }
+  get holdSignal(): AbortSignal {
+    return this.hold.signal;
+  }
   /** Set while sets are held. Resolves once they're let go. */
-  get released(): Promise<void> | undefined { return this.release?.promise; }
+  get released(): Promise<void> | undefined {
+    return this.release?.promise;
+  }
   /** The tasks with a set of checks that has started a command. */
-  get checking(): string[] { return [...new Set([...this.sets].filter((s) => s.started).map((s) => s.taskId))]; }
+  get checking(): string[] {
+    return [...new Set([...this.sets].filter((s) => s.started).map((s) => s.taskId))];
+  }
 
   /** Registers a set of checks. Its end() must be called, however it ends. */
   checkSet(taskId: string): CheckSet {
@@ -115,23 +137,35 @@ export class Reload {
   }
 
   /** Set by drain() or handOver(): no task starts and no prompt goes out. */
-  get draining() { return this.mode !== "running"; }
+  get draining() {
+    return this.mode !== "running";
+  }
   /** Set by handOver(): turns aren't waited for, and no session closes. */
-  get handingOver() { return this.mode === "handingOver"; }
+  get handingOver() {
+    return this.mode === "handingOver";
+  }
   /** Set by close(): Orbit is quitting. Nothing that ends after that counts as a result. */
-  get closing() { return this.closed; }
+  get closing() {
+    return this.closed;
+  }
 
   /** Registers work. The returned function ends it, and is safe to call twice. */
   begin(kind: Work, taskId?: string): () => void {
     const item: Item = { kind, taskId };
     this.items.add(item);
-    return () => { if (this.items.delete(item)) this.settle(); };
+    return () => {
+      if (this.items.delete(item)) this.settle();
+    };
   }
 
   /** Runs fn as registered work, ended however it ends. */
   async around<T>(kind: Work, taskId: string | undefined, fn: () => Promise<T>): Promise<T> {
     const end = this.begin(kind, taskId);
-    try { return await fn(); } finally { end(); }
+    try {
+      return await fn();
+    } finally {
+      end();
+    }
   }
 
   /**
@@ -140,9 +174,14 @@ export class Reload {
    */
   async turn(run: () => Promise<unknown>): Promise<void> {
     const end = this.begin("turn");
-    try { await Promise.race([run(), this.cut.promise]); }
-    catch (e) { if (this.closed) throw new Error("Orbit is closing"); throw e; }
-    finally { end(); }
+    try {
+      await Promise.race([run(), this.cut.promise]);
+    } catch (e) {
+      if (this.closed) throw new Error("Orbit is closing");
+      throw e;
+    } finally {
+      end();
+    }
     if (this.closed) throw new Error("Orbit is closing");
   }
 
@@ -187,19 +226,31 @@ export class Reload {
   }
 
   /** Orbit is quitting. */
-  close() { this.closed = true; }
+  close() {
+    this.closed = true;
+  }
 
   /** Throws Paused while draining or handing over. The work stops where it is, for the next Orbit. */
-  stopIfDraining() { if (this.draining) throw new Paused("Orbit is reloading"); }
+  stopIfDraining() {
+    if (this.draining) throw new Paused("Orbit is reloading");
+  }
   /** Throws Paused while handing over. The step's sessions stay open for the next Orbit. */
-  stopIfHandingOver() { if (this.handingOver) throw new Paused("Orbit is reloading"); }
+  stopIfHandingOver() {
+    if (this.handingOver) throw new Paused("Orbit is reloading");
+  }
 
   /** The error is a reload pausing the work, not a failure. */
-  paused(e: unknown): boolean { return e instanceof Paused; }
+  paused(e: unknown): boolean {
+    return e instanceof Paused;
+  }
   /** The error is a handover pausing the work. What it holds stays for the next Orbit. */
-  handedOver(e: unknown): boolean { return this.handingOver && e instanceof Paused; }
+  handedOver(e: unknown): boolean {
+    return this.handingOver && e instanceof Paused;
+  }
   /** No worker can take a new turn: Orbit is closing, or draining without a handover. A rejoined turn still runs while draining. */
-  noTurns(rejoined: boolean): boolean { return this.closed || (this.mode === "draining" && !rejoined); }
+  noTurns(rejoined: boolean): boolean {
+    return this.closed || (this.mode === "draining" && !rejoined);
+  }
 
   /** How much work of a kind is in flight, or of every kind. */
   count(kind?: Work): number {
@@ -210,7 +261,11 @@ export class Reload {
 
   /** Tasks a reload is waiting for: their flows and PR openings. */
   get waitingFor(): string[] {
-    return [...new Set([...this.items].filter((i) => i.taskId && (i.kind === "flow" || i.kind === "opening")).map((i) => i.taskId!))];
+    return [
+      ...new Set(
+        [...this.items].filter((i) => i.taskId && (i.kind === "flow" || i.kind === "opening")).map((i) => i.taskId!),
+      ),
+    ];
   }
 
   private settle() {
@@ -243,16 +298,30 @@ export class ConfigReload {
   private timer?: unknown;
   private front?: ReloadFront;
 
-  constructor(private reload: Reload, private o: { quietMs?: number; now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void } = {}) {
+  constructor(
+    private reload: Reload,
+    private o: {
+      quietMs?: number;
+      now?: () => number;
+      setTimer?: (fn: () => void, ms: number) => unknown;
+      clearTimer?: (t: unknown) => void;
+    } = {},
+  ) {
     reload.onChecksEnded = () => this.look();
   }
 
   /** Who reloads. One asked for before then waits for it. */
-  attach(front: ReloadFront) { this.front = front; this.look(); }
+  attach(front: ReloadFront) {
+    this.front = front;
+    this.look();
+  }
 
   /** A change that needs a reload was written. what: the part the reload applies. Returns the line that says so. */
   request(what: string): string {
-    if (this.restarting) { this.owed = true; return `The restart that's waiting will apply ${what}.`; }
+    if (this.restarting) {
+      this.owed = true;
+      return `The restart that's waiting will apply ${what}.`;
+    }
     const tasks = this.ended ? [] : this.reload.checking;
     if (!this.ended) {
       this.owed = true;
@@ -268,19 +337,35 @@ export class ConfigReload {
   }
 
   /** The input changed, or an editor closed. */
-  userChanged() { this.look(); }
+  userChanged() {
+    this.look();
+  }
 
   /** A restart waits, and applies the change itself. */
-  restartBegins() { this.restarting = true; this.stopTimer(); }
+  restartBegins() {
+    this.restarting = true;
+    this.stopTimer();
+  }
   /** The restart was cancelled, so the reload is owed again. */
-  restartCancelled() { this.restarting = false; this.since = this.now(); this.look(); }
+  restartCancelled() {
+    this.restarting = false;
+    this.since = this.now();
+    this.look();
+  }
 
   /** Orbit is reloading or stopping, however that began. Held checks stay held: a reload stops them, and after a quit none may start. */
-  end() { this.ended = true; this.owed = false; this.stopTimer(); }
+  end() {
+    this.ended = true;
+    this.owed = false;
+    this.stopTimer();
+  }
 
-  private now() { return (this.o.now ?? Date.now)(); }
+  private now() {
+    return (this.o.now ?? Date.now)();
+  }
   private stopTimer() {
-    if (this.timer !== undefined) (this.o.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)))(this.timer);
+    if (this.timer !== undefined)
+      (this.o.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)))(this.timer);
     this.timer = undefined;
   }
 
@@ -293,7 +378,13 @@ export class ConfigReload {
     this.reload.holdChecks(user !== Infinity && !(this.typed && user > 0));
     const left = Math.max(user, this.since + (this.o.quietMs ?? RELOAD_QUIET_MS) - this.now());
     if (left === Infinity) return;
-    if (left > 0) { this.timer = (this.o.setTimer ?? setTimeout)(() => { this.timer = undefined; this.look(); }, left); return; }
+    if (left > 0) {
+      this.timer = (this.o.setTimer ?? setTimeout)(() => {
+        this.timer = undefined;
+        this.look();
+      }, left);
+      return;
+    }
     if (this.reload.checking.length || !this.front) return;
     this.owed = false;
     log("engine", "config_reload");

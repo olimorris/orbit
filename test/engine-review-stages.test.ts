@@ -15,13 +15,29 @@ import { tempDir } from "./temp.ts";
 setUpEngine();
 
 // Several review stages, or none (ADR 0022). Each test sets its own list.
-const reviewStage = (name: string, maxReviews = 3): LifecycleStage => ({ kind: "review", name, reviewers: [{ agent: "claude", model: name }], maxReviews, checks: [], advance: "auto" });
-const lifecycle = (...reviews: LifecycleStage[]): LifecycleStage[] => [{ ...defaultWorkflow.lifecycle[0]!, advance: "auto" } as LifecycleStage, defaultWorkflow.lifecycle.find((s) => s.kind === "build")!, ...reviews, defaultWorkflow.lifecycle.at(-1)!];
+const reviewStage = (name: string, maxReviews = 3): LifecycleStage => ({
+  kind: "review",
+  name,
+  reviewers: [{ agent: "claude", model: name }],
+  maxReviews,
+  checks: [],
+  advance: "auto",
+});
+const lifecycle = (...reviews: LifecycleStage[]): LifecycleStage[] => [
+  { ...defaultWorkflow.lifecycle[0]!, advance: "auto" } as LifecycleStage,
+  defaultWorkflow.lifecycle.find((s) => s.kind === "build")!,
+  ...reviews,
+  defaultWorkflow.lifecycle.at(-1)!,
+];
 
 type Said = ["approve" | "changes", ("low" | "medium" | "high")?];
 
 /** says: each review stage's verdicts, in the order it gives them. Past the last, it approves. */
-async function reviews(stages: LifecycleStage[], says: Record<string, Said[]> = {}, o: { remote?: boolean; repo?: string; stuck?: () => string | undefined } = {}) {
+async function reviews(
+  stages: LifecycleStage[],
+  says: Record<string, Said[]> = {},
+  o: { remote?: boolean; repo?: string; stuck?: () => string | undefined } = {},
+) {
   const repo = o.repo ?? (await tempRepo());
   const opened: { body: string; after: number }[] = [];
   const merged: string[] = [];
@@ -33,10 +49,16 @@ async function reviews(stages: LifecycleStage[], says: Record<string, Said[]> = 
     await $`git push -q origin main`.cwd(repo).quiet();
     forge = {
       ...offline,
-      open: async (_cwd, _branch, _title, body) => { opened.push({ body, after: said.length }); return "https://example.test/pr/1"; },
+      open: async (_cwd, _branch, _title, body) => {
+        opened.push({ body, after: said.length });
+        return "https://example.test/pr/1";
+      },
       view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [] }),
       required: async () => [],
-      merge: async (_repo, pr) => { merged.push(pr); return undefined; },
+      merge: async (_repo, pr) => {
+        merged.push(pr);
+        return undefined;
+      },
     };
   }
   /** Each worker or reviewer turn, as "worker" or its stage. */
@@ -45,7 +67,8 @@ async function reviews(stages: LifecycleStage[], says: Record<string, Said[]> = 
   let writes = 0;
   const inner = fakeAgents({ write: () => ["src/a.ts"] });
   const agents: StartAgent = async (s) => {
-    if (!s.instructions?.includes("You are a worker") && !s.instructions?.includes("You are a reviewer")) return inner(s);
+    if (!s.instructions?.includes("You are a worker") && !s.instructions?.includes("You are a reviewer"))
+      return inner(s);
     const who = s.instructions.includes("You are a reviewer") ? s.model! : "worker";
     return {
       async prompt(text: string) {
@@ -57,18 +80,27 @@ async function reviews(stages: LifecycleStage[], says: Record<string, Said[]> = 
           await callTool(s, "submit_build", { summary: "Done." });
         } else {
           const [verdict, risk] = says[who]?.shift() ?? ["approve"];
-          await callTool(s, "submit_verdict", { verdict, risk: risk ?? "low", summary: `${who} says ${verdict}`, findings: verdict === "changes" ? [`${who} finding`] : [] });
+          await callTool(s, "submit_verdict", {
+            verdict,
+            risk: risk ?? "low",
+            summary: `${who} says ${verdict}`,
+            findings: verdict === "changes" ? [`${who} finding`] : [],
+          });
         }
         s.onEvent({ kind: "done", stopReason: "end_turn" });
       },
-      async cancel() {}, close() {},
+      async cancel() {},
+      close() {},
     };
   };
-  const workflow: Partial<Workflow> = { lifecycle: stages, merge: { ...defaultWorkflow.merge, maxRisk: "high", withoutChecks: true } };
+  const workflow: Partial<Workflow> = {
+    lifecycle: stages,
+    merge: { ...defaultWorkflow.merge, maxRisk: "high", withoutChecks: true },
+  };
   const h = harness(repo, agents, 3, undefined, {}, forge, [], workflow);
   const create = () => h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   const saved = async () => (await h.store.load("T1"))!;
-  const verdicts = async (file = "review.json") => (JSON.parse((await h.store.read("T1", file))!) as any);
+  const verdicts = async (file = "review.json") => JSON.parse((await h.store.read("T1", file))!) as any;
   const card = (kind: string) => h.cards.findLast((c) => c.id.startsWith(`T1-${kind}-`))!;
   return { ...h, repo, said, prompts, opened, merged, create, saved, verdicts, card };
 }
@@ -96,7 +128,10 @@ test("a fix for the second review stage goes to the worker, then the first stage
 });
 
 test("fix rounds are shared by every review stage, and past them the task needs you", async () => {
-  const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), { security: [["changes"]], code: [["changes"], ["changes"]] });
+  const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), {
+    security: [["changes"]],
+    code: [["changes"], ["changes"]],
+  });
   await h.create();
   await h.reach("T1", "needs-you");
   expect(h.said).toEqual(["worker", "security", "worker", "security", "code", "worker", "security", "code"]);
@@ -104,8 +139,14 @@ test("fix rounds are shared by every review stage, and past them the task needs 
 });
 
 test("the task's risk is the highest any review stage gave", async () => {
-  for (const [security, code] of [["low", "high"], ["high", "low"]] as const) {
-    const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), { security: [["approve", security]], code: [["approve", code]] });
+  for (const [security, code] of [
+    ["low", "high"],
+    ["high", "low"],
+  ] as const) {
+    const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), {
+      security: [["approve", security]],
+      code: [["approve", code]],
+    });
     await h.create();
     await h.reach("T1", "done");
     expect((await h.saved()).risk).toBe("high");
@@ -125,7 +166,11 @@ test("with no review stage, a built task goes to merge and its PR is held for yo
 });
 
 test("a review stage past its maxReviews doesn't judge again, holds the PR, and the next stage still runs", async () => {
-  const h = await reviews(lifecycle(reviewStage("security", 1), reviewStage("code")), { security: [["changes", "medium"]] }, { remote: true });
+  const h = await reviews(
+    lifecycle(reviewStage("security", 1), reviewStage("code")),
+    { security: [["changes", "medium"]] },
+    { remote: true },
+  );
   await h.create();
   await h.reach("T1", "needs-you");
   expect(h.said).toEqual(["worker", "security", "worker", "code"]);
@@ -145,11 +190,15 @@ test("each review stage counts its own reviews, and the last one past its cap go
 });
 
 test("an overrule acts on the review stage the task stopped at, and the later stages still review", async () => {
-  const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), { security: [["changes"], ["changes"], ["changes", "medium"]] });
+  const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), {
+    security: [["changes"], ["changes"], ["changes", "medium"]],
+  });
   await h.create();
   await h.reach("T1", "needs-you");
   expect((await h.saved()).step).toBe("security");
-  await expect(h.engine.overrule("T1", "code:claude/code", "No")).rejects.toThrow("Its reviewers are security:claude/security");
+  await expect(h.engine.overrule("T1", "code:claude/code", "No")).rejects.toThrow(
+    "Its reviewers are security:claude/security",
+  );
   await h.engine.overrule("T1", "security:claude/security", "Not in the spec");
   await h.reach("T1", "done");
   expect(h.said.at(-1)).toBe("code");
@@ -160,7 +209,11 @@ test("an overrule acts on the review stage the task stopped at, and the later st
 });
 
 test("opening the PR for you takes every review stage's latest verdicts", async () => {
-  const h = await reviews(lifecycle(reviewStage("security"), reviewStage("code")), { security: [["approve", "high"]], code: [["changes"], ["changes"], ["changes"]] }, { remote: true });
+  const h = await reviews(
+    lifecycle(reviewStage("security"), reviewStage("code")),
+    { security: [["approve", "high"]], code: [["changes"], ["changes"], ["changes"]] },
+    { remote: true },
+  );
   await h.create();
   await h.reach("T1", "needs-you");
   // The later rounds' security reviews said low.
@@ -200,7 +253,9 @@ test("a restart in the second review stage resumes there", async () => {
 test("a fix after a later review stage reruns the first, without building the stages in between again", async () => {
   const [spec, build, merge] = lifecycle() as [LifecycleStage, LifecycleStage, LifecycleStage];
   const second = { ...build, name: "polish" } as LifecycleStage;
-  const h = await reviews([spec, build, reviewStage("security"), second, reviewStage("code"), merge], { code: [["changes"]] });
+  const h = await reviews([spec, build, reviewStage("security"), second, reviewStage("code"), merge], {
+    code: [["changes"]],
+  });
   await h.create();
   await h.reach("T1", "done");
   expect(h.said).toEqual(["worker", "security", "worker", "code", "worker", "security", "code"]);

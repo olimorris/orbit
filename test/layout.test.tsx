@@ -21,8 +21,11 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
     const model = heavy();
     model.setContext(100);
     model.openThread("T2");
-    const t = await testRender(() => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />, { width, height: 40 });
-      await t.renderOnce();
+    const t = await testRender(
+      () => <App model={model} agent="claude (opus)" onSubmit={() => {}} onQuit={() => {}} />,
+      { width, height: 40 },
+    );
+    await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
     expect(t.captureCharFrame()).toMatch(/─ reply to T2 ─.*1\.2M tokens( \(100%\))? ─/);
   });
@@ -32,13 +35,19 @@ for (const width of [60, 80, 89, 100, 130, 170]) {
 for (const width of [126, 130, 170]) {
   test(`the whole rail at ${width} columns has its groups, height-filled rows and second lines`, async () => {
     const model = heavy();
-    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
-      await t.renderOnce();
+    const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+      width,
+      height: 90,
+    });
+    await t.renderOnce();
     await Bun.sleep(10);
     await t.renderOnce();
     expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
     const f = t.captureCharFrame();
-    const rail = f.split("\n").map((l) => l.slice(width - 35)).join("\n");
+    const rail = f
+      .split("\n")
+      .map((l) => l.slice(width - 35))
+      .join("\n");
     expect(rail).toMatch(/◆ Needs you {2}8/);
     // Each running row has its stage under it.
     const between = (from: RegExp, to: RegExp) => rail.split(from)[1]!.split(to)[0]!;
@@ -63,8 +72,11 @@ for (const width of [60, 89, 110, 125]) {
     test(`the narrow list and no task row at ${width} columns on the ${tab} tab`, async () => {
       const model = heavy();
       if (tab === "tasks") model.toggleScreen(true);
-      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height: 90 });
-          await t.renderOnce();
+      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+        width,
+        height: 90,
+      });
+      await t.renderOnce();
       await Bun.sleep(10);
       await t.renderOnce();
       expect(wrapped(t.renderer.root as unknown as Node)).toEqual([]);
@@ -90,12 +102,20 @@ for (const width of [60, 89, 110, 125]) {
   }
 }
 
-for (const [width, height] of [[80, 24], [130, 36]] as const) {
+for (const [width, height] of [
+  [80, 24],
+  [130, 36],
+] as const) {
   test(`the walkthrough scrolls to its last line at ${width}x${height}, with cut lines ending in …`, async () => {
     const model = heavy();
     model.openThread("T17");
     const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width, height });
-      const draw = async () => { for (let i = 0; i < 3; i++) { await Bun.sleep(60); await t.renderOnce(); } };
+    const draw = async () => {
+      for (let i = 0; i < 3; i++) {
+        await Bun.sleep(60);
+        await t.renderOnce();
+      }
+    };
     await draw();
     t.mockInput.pressKey("w");
     await draw();
@@ -108,7 +128,10 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
     expect(end).not.toMatch(/↓ \d+ more line/);
     // Every diff line is longer than the screen, so each one drawn is cut, the last step's last among them.
     expect(end).toContain("const line11 = ");
-    const code = end.split("\n").filter((l) => l.includes("const line")).map((l) => l.slice(l.indexOf("const line")).split(" │")[0]!.trimEnd());
+    const code = end
+      .split("\n")
+      .filter((l) => l.includes("const line"))
+      .map((l) => l.slice(l.indexOf("const line")).split(" │")[0]!.trimEnd());
     expect(code.length).toBeGreaterThan(0);
     for (const line of code) expect(line).toEndWith("…");
   });
@@ -121,7 +144,10 @@ test("the Tasks key list still fits 24 rows with the walkthrough's key", async (
   const before = { ...colour };
   setColour({ text: "#ffffff", background: "#000000" });
   onTestFinished(() => setColour({ text: before.text, background: before.background }));
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 80, height: 24 });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 80,
+    height: 24,
+  });
   await t.renderOnce();
   t.mockInput.pressKey("?");
   await Bun.sleep(20);
@@ -131,8 +157,14 @@ test("the Tasks key list still fits 24 rows with the walkthrough's key", async (
   expect(f).toContain("any key closes this");
 });
 
-for (const [width, height] of [[80, 24], [130, 36]] as const) {
-  for (const [name, id, key] of [["spec", "T7", undefined], ["walkthrough", "T17", "w"]] as const) {
+for (const [width, height] of [
+  [80, 24],
+  [130, 36],
+] as const) {
+  for (const [name, id, key] of [
+    ["spec", "T7", undefined],
+    ["walkthrough", "T17", "w"],
+  ] as const) {
     test(`picking a line in the ${name} works at ${width}x${height}: the band moves, stays in view and takes a note`, async () => {
       const model = heavy();
       model.openThread(id);
@@ -140,14 +172,30 @@ for (const [width, height] of [[80, 24], [130, 36]] as const) {
       setColour({ text: "#ffffff", background: "#000000", band: "#333355" });
       onTestFinished(() => setColour({ text: before.text, background: before.background, band: before.band }));
       const replies: string[] = [];
-      const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => replies.push(text)} />, { width, height });
-          const draw = async () => { for (let i = 0; i < 3; i++) { await Bun.sleep(30); await t.renderOnce(); } };
+      const t = await testRender(
+        () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onReply={(_, text) => replies.push(text)} />,
+        { width, height },
+      );
+      const draw = async () => {
+        for (let i = 0; i < 3; i++) {
+          await Bun.sleep(30);
+          await t.renderOnce();
+        }
+      };
       /** The text on the band, in the main pane. */
-      const band = () => t.captureSpans().lines.flatMap((l) => {
-        const on = l.spans.filter((s) => String(s.bg.toInts()) === "51,51,85,255").map((s) => s.text).join("").trim();
-        return on && !on.startsWith("Tasks") && !on.includes("T" + id.slice(1)) ? [on] : [];
-      });
-      const press = async (k: string, times = 1) => { for (let i = 0; i < times; i++) t.mockInput.pressKey(k); await draw(); };
+      const band = () =>
+        t.captureSpans().lines.flatMap((l) => {
+          const on = l.spans
+            .filter((s) => String(s.bg.toInts()) === "51,51,85,255")
+            .map((s) => s.text)
+            .join("")
+            .trim();
+          return on && !on.startsWith("Tasks") && !on.includes("T" + id.slice(1)) ? [on] : [];
+        });
+      const press = async (k: string, times = 1) => {
+        for (let i = 0; i < times; i++) t.mockInput.pressKey(k);
+        await draw();
+      };
       await draw();
       if (key) await press(key);
       await press("n");

@@ -5,7 +5,9 @@ const tasks = [{ id: "T3", title: "Do it" }];
 const msg = (id: string, title = "T3 Do it - approve the spec") => ({ id, taskId: "T3", title });
 
 test("the escape bytes are OSC 9, OSC 777 and a bell", () => {
-  expect(notifySequence("T3 needs you: approve the spec")).toBe("\x1b]9;T3 needs you: approve the spec\x07\x1b]777;notify;Orbit;T3 needs you: approve the spec\x07\x07");
+  expect(notifySequence("T3 needs you: approve the spec")).toBe(
+    "\x1b]9;T3 needs you: approve the spec\x07\x1b]777;notify;Orbit;T3 needs you: approve the spec\x07\x07",
+  );
   expect(notifySequence("a\x1b]b;\nc")).not.toContain("\x1b]b");
 });
 

@@ -13,9 +13,11 @@ setUpQueue();
 
 // Hooks: your own commands on Orbit's events.
 
-const lines = async (file: string) => ((await Bun.file(file).exists()) ? (await Bun.file(file).text()).trim().split("\n") : []);
+const lines = async (file: string) =>
+  (await Bun.file(file).exists()) ? (await Bun.file(file).text()).trim().split("\n") : [];
 /** A command that notes the event and its variables, one line per run. */
-const record = (file: string) => `echo "$ORBIT_EVENT|$ORBIT_TASK|$ORBIT_PR|$ORBIT_BASE|$ORBIT_SHA|$ORBIT_NOTE" >> ${file}`;
+const record = (file: string) =>
+  `echo "$ORBIT_EVENT|$ORBIT_TASK|$ORBIT_PR|$ORBIT_BASE|$ORBIT_SHA|$ORBIT_NOTE" >> ${file}`;
 
 test("loadWorkflow reads hooks as a command or a list, and tells an unset postMerge from an empty one", async () => {
   const repo = await tmp();
@@ -23,12 +25,18 @@ test("loadWorkflow reads hooks as a command or a list, and tells an unset postMe
     await Bun.write(join(repo, ".orbit/workflow.yaml"), yaml);
     return (await loadWorkflow(repo)).hooks;
   };
-  expect(await load("hooks:\n  postMerge: ./deploy.sh\n  taskDone:\n    - a\n    - b\n  taskBlocked: c\n"))
-    .toEqual({ postMerge: ["./deploy.sh"], taskDone: ["a", "b"], taskBlocked: ["c"] });
+  expect(await load("hooks:\n  postMerge: ./deploy.sh\n  taskDone:\n    - a\n    - b\n  taskBlocked: c\n")).toEqual({
+    postMerge: ["./deploy.sh"],
+    taskDone: ["a", "b"],
+    taskBlocked: ["c"],
+  });
   expect((await load("hooks:\n  postMerge: []\n")).postMerge).toEqual([]);
   expect((await load("done:\n  checks: []\n")).postMerge).toBeUndefined();
-  expect(await load("hooks:\n  postMerge: 3\n  taskDone: [a, 1]\n  taskBlocked: { run: c }\n"))
-    .toEqual({ postMerge: undefined, taskDone: undefined, taskBlocked: undefined });
+  expect(await load("hooks:\n  postMerge: 3\n  taskDone: [a, 1]\n  taskBlocked: { run: c }\n")).toEqual({
+    postMerge: undefined,
+    taskDone: undefined,
+    taskBlocked: undefined,
+  });
 });
 
 for (const empty of [false, true]) {
@@ -41,7 +49,9 @@ for (const empty of [false, true]) {
     f.forge.merge = async () => {
       const other = await tmp();
       await $`git clone -q ${origin} ${other}`.quiet();
-      await $`git config user.email t@t && git config user.name t && git commit -qm landed --allow-empty && git push -q origin main`.cwd(other).quiet();
+      await $`git config user.email t@t && git config user.name t && git commit -qm landed --allow-empty && git push -q origin main`
+        .cwd(other)
+        .quiet();
       return undefined;
     };
     const postMerge = empty ? [] : [record(out), `pwd -P >> ${out}`];
@@ -49,10 +59,15 @@ for (const empty of [false, true]) {
     await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
     await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
     await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
-    await until(async () => h.status("T1") === "done" && !h.tasks.get("T1")?.worktree && (await lines(out)).length === (empty ? 1 : 3));
+    await until(
+      async () =>
+        h.status("T1") === "done" && !h.tasks.get("T1")?.worktree && (await lines(out)).length === (empty ? 1 : 3),
+    );
     const pr = h.tasks.get("T1")!.pr!;
     const done = `taskDone|T1|${pr}|||Merged by Orbit, as you approved.`;
-    expect(await lines(out)).toEqual(empty ? [done] : [`postMerge|T1|${pr}|main|abc|Merged by Orbit, as you approved.`, realpathSync(repo), done]);
+    expect(await lines(out)).toEqual(
+      empty ? [done] : [`postMerge|T1|${pr}|main|abc|Merged by Orbit, as you approved.`, realpathSync(repo), done],
+    );
     expect(await $`git rev-parse HEAD`.cwd(repo).text()).toBe(before);
     expect(h.notices.some((n) => n.text.startsWith("Updated local"))).toBe(false);
   });
@@ -91,7 +106,15 @@ test("a failing hook leaves the task done, runs the rest, and reports the end of
 test("taskBlocked runs when a block is announced, not when an unchanged one is restored", async () => {
   const repo = await repoWith();
   const out = join(await tmp(), "out");
-  const h = harness(repo, { work: async () => { throw new Error("boom"); } }, { workflow: { hooks: { taskBlocked: [record(out)] } } });
+  const h = harness(
+    repo,
+    {
+      work: async () => {
+        throw new Error("boom");
+      },
+    },
+    { workflow: { hooks: { taskBlocked: [record(out)] } } },
+  );
   await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   await until(async () => (await lines(out)).length === 1);
   const task = (await h.store.load("T1"))!;
@@ -117,7 +140,11 @@ async function heldPr(repo: string, plan: Plan, forge: Forge, owned: string) {
 
 test("a parked merge whose PR conflicts is rebased by the worker, pushed, and gated", async () => {
   const repo = await repoWith(true);
-  const plan: Plan = { work: async ({ prompt, cwd }) => { await Bun.write(join(cwd, "README.md"), prompt.includes("Orbit is rebasing") ? "both\n" : "one\n"); } };
+  const plan: Plan = {
+    work: async ({ prompt, cwd }) => {
+      await Bun.write(join(cwd, "README.md"), prompt.includes("Orbit is rebasing") ? "both\n" : "one\n");
+    },
+  };
   const h = await heldPr(repo, plan, fakeForge().forge, "README.md");
   const t1 = (await h.store.load("T1"))!;
   h.engine.closeAll();
@@ -138,8 +165,18 @@ test("a parked merge whose PR conflicts is rebased by the worker, pushed, and ga
 
 test("a PR waiting on checks doesn't delay another that's ready to merge", async () => {
   const repo = await repoWith(true);
-  const f = fakeForge({ view: async (pr) => ({ checks: [{ name: "ci", state: pr.includes("/t1-") ? "pending" : "pass" }] }) });
-  const h = harness(repo, {}, { forge: f.forge, workflow: { merge: { ...defaultMerge, maxRisk: "high", required: ["ci"] } }, checkWait: { total: 60_000, every: 25 } });
+  const f = fakeForge({
+    view: async (pr) => ({ checks: [{ name: "ci", state: pr.includes("/t1-") ? "pending" : "pass" }] }),
+  });
+  const h = harness(
+    repo,
+    {},
+    {
+      forge: f.forge,
+      workflow: { merge: { ...defaultMerge, maxRisk: "high", required: ["ci"] } },
+      checkWait: { total: 60_000, every: 25 },
+    },
+  );
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.tasks.get("T1")?.stage === "merge" && !!h.tasks.get("T1")?.pr);
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt"] });
@@ -152,7 +189,12 @@ test("a PR waiting on checks doesn't delay another that's ready to merge", async
 test("an approved PR that a reload parked is merged as you approved, with no second gate", async () => {
   const repo = await repoWith(true);
   let stuck = false;
-  const h = await heldPr(repo, {}, fakeForge({ view: async () => (stuck ? new Promise<never>(() => {}) : {}) }).forge, "T1.txt");
+  const h = await heldPr(
+    repo,
+    {},
+    fakeForge({ view: async () => (stuck ? new Promise<never>(() => {}) : {}) }).forge,
+    "T1.txt",
+  );
   stuck = true;
   await h.engine.decide(h.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "approve");
   await until(async () => !!(await h.store.load("T1"))!.approved);

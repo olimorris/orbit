@@ -14,7 +14,9 @@ const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")
 export function holdText(what: Short, tasks: string[], checks: string[]): string {
   const waiting = [
     ...(tasks.length ? [`${andList(tasks)} ${tasks.length > 1 ? "are" : "is"} waiting to start`] : []),
-    ...(checks.length ? [checks.length > 1 ? `the checks for ${andList(checks)} are waiting` : `${checks[0]}'s check is waiting`] : []),
+    ...(checks.length
+      ? [checks.length > 1 ? `the checks for ${andList(checks)} are waiting` : `${checks[0]}'s check is waiting`]
+      : []),
   ];
   const starts = tasks.length + checks.length > 1 ? "they start" : "it starts";
   return `This machine is short of ${what}, so ${waiting.join(", and ")}. Free some up and ${starts}. (holdNewWorkWhenMachineBusy)`;
@@ -35,7 +37,11 @@ export class HoldNotice {
   readonly stop: () => void;
 
   /** waits: whether a task, or its check, that was held can still start. One that was dropped can't. */
-  constructor(private machine: Machine, private say: (text: string) => void, private waits: (id: string, held: "task" | "check") => boolean) {
+  constructor(
+    private machine: Machine,
+    private say: (text: string) => void,
+    private waits: (id: string, held: "task" | "check") => boolean,
+  ) {
     this.stop = machine.onReading(() => this.look());
   }
 
@@ -54,7 +60,11 @@ export class HoldNotice {
 
   /** What's held now, and what for. Memory comes first when both are short, as on the task's row. CPU holds no task. */
   private held() {
-    const what: Short | undefined = this.machine.isShort("memory") ? "memory" : this.machine.isShort("CPU") ? "CPU" : undefined;
+    const what: Short | undefined = this.machine.isShort("memory")
+      ? "memory"
+      : this.machine.isShort("CPU")
+        ? "CPU"
+        : undefined;
     if (!what) return undefined;
     const tasks = what === "memory" ? this.tasks.filter((id) => this.waits(id, "task")) : [];
     const checks = [...this.checks].filter((id) => this.waits(id, "check"));
@@ -66,7 +76,10 @@ export class HoldNotice {
     // Once it's said, only the end of the spell matters.
     if (this.said) return undefined;
     const held = this.held();
-    if (!held || !(held.tasks.length || held.checks.length)) { this.since = undefined; return undefined; }
+    if (!held || !(held.tasks.length || held.checks.length)) {
+      this.since = undefined;
+      return undefined;
+    }
     this.since ??= this.machine.now();
     return held;
   }

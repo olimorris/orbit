@@ -46,12 +46,26 @@ const codeOf = (e: unknown) => (e as { code?: string }).code;
 const empty = (): Pool => ({ held: [], line: [] });
 
 const isProc = (p: any): p is Proc => Number.isInteger(p?.pid) && p.pid > 0 && typeof p.started === "string";
-const isPlaces = (p: any): p is Pool => Array.isArray(p?.held) && Array.isArray(p.line) && p.line.every((s: any) => typeof s?.id === "string" && typeof s.ticket === "number" && typeof s.limit === "number");
-const isOrbit = (o: any): o is Orbit => typeof o?.repo === "string" && isProc(o.owner) && isProc(o.runner) && isPlaces(o.tasks) && isPlaces(o.checks) && (o.lastStart === undefined || typeof o.lastStart === "number");
+const isPlaces = (p: any): p is Pool =>
+  Array.isArray(p?.held) &&
+  Array.isArray(p.line) &&
+  p.line.every((s: any) => typeof s?.id === "string" && typeof s.ticket === "number" && typeof s.limit === "number");
+const isOrbit = (o: any): o is Orbit =>
+  typeof o?.repo === "string" &&
+  isProc(o.owner) &&
+  isProc(o.runner) &&
+  isPlaces(o.tasks) &&
+  isPlaces(o.checks) &&
+  (o.lastStart === undefined || typeof o.lastStart === "number");
 
 const exists = (pid: number) => {
   // EPERM means it exists but isn't ours to signal.
-  try { process.kill(pid, 0); return true; } catch (e) { return codeOf(e) === "EPERM"; }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return codeOf(e) === "EPERM";
+  }
 };
 
 /** When each process started. One that's gone, or that has exited and not been cleared away, is left out. Undefined when it can't be read. */
@@ -62,14 +76,24 @@ async function startTimes(pids: number[]): Promise<Map<number, string> | undefin
       const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
       for (const pid of pids) {
         let stat: string;
-        try { stat = readFileSync(`/proc/${pid}/stat`, "utf8"); } catch (e) { if (codeOf(e) === "ENOENT" || codeOf(e) === "ESRCH") continue; throw e; }
+        try {
+          stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        } catch (e) {
+          if (codeOf(e) === "ENOENT" || codeOf(e) === "ESRCH") continue;
+          throw e;
+        }
         // The name before the last ")" can hold spaces. After it come the state, then 18 fields, then the start time.
         const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
         if (fields[0] !== "Z") found.set(pid, `${boot} ${fields[19]}`);
       }
       return found;
     }
-    const p = Bun.spawn(["ps", "-o", "pid=,stat=,lstart=", "-p", pids.join(",")], { env: { PATH: process.env.PATH ?? "/bin:/usr/bin", LC_ALL: "C", TZ: "UTC" }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const p = Bun.spawn(["ps", "-o", "pid=,stat=,lstart=", "-p", pids.join(",")], {
+      env: { PATH: process.env.PATH ?? "/bin:/usr/bin", LC_ALL: "C", TZ: "UTC" },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
     const out = await new Response(p.stdout).text();
     // It exits 1 when a process is gone, and says nothing when none is left.
     if ((await p.exited) > 1) return undefined;
@@ -97,7 +121,16 @@ export class Places {
   closed = false;
 
   /** max: workers.maxAcrossRepos. ceiling: workers.maxAcrossReposWhenQuiet. */
-  private constructor(private dir: string, private key: string, repo: string, owner: Proc, runner: Proc, readonly max: number | undefined, private ceiling: number | undefined, private gap: number) {
+  private constructor(
+    private dir: string,
+    private key: string,
+    repo: string,
+    owner: Proc,
+    runner: Proc,
+    readonly max: number | undefined,
+    private ceiling: number | undefined,
+    private gap: number,
+  ) {
     this.mine = { repo, owner, runner, rev: "", tasks: empty(), checks: empty() };
   }
 
@@ -106,18 +139,36 @@ export class Places {
    * under one. After a reload, the tasks' places, the spot in line for a worker and the last start are still there. Checks
    * aren't. With no max, places are only counted, for extra tasks. startGap: only tests set it.
    */
-  static async open(o: { home: string; repo: string; max?: number; maxAcrossReposWhenQuiet?: number; owner?: number; startGap?: number }): Promise<Places> {
+  static async open(o: {
+    home: string;
+    repo: string;
+    max?: number;
+    maxAcrossReposWhenQuiet?: number;
+    owner?: number;
+    startGap?: number;
+  }): Promise<Places> {
     const pid = o.owner ?? process.pid;
     const started = await startTimes([pid, process.pid]);
     const proc = (n: number): Proc => ({ pid: n, started: started?.get(n) ?? "" });
     const owner = proc(pid);
-    const places = new Places(placesDir(o.home), `${procKey(owner)} ${o.repo}`, o.repo, owner, proc(process.pid), o.max, o.maxAcrossReposWhenQuiet, o.startGap ?? START_GAP_MS);
+    const places = new Places(
+      placesDir(o.home),
+      `${procKey(owner)} ${o.repo}`,
+      o.repo,
+      owner,
+      proc(process.pid),
+      o.max,
+      o.maxAcrossReposWhenQuiet,
+      o.startGap ?? START_GAP_MS,
+    );
     // A folder that can't be read is reported when the queue first asks for a place.
     try {
       const before = places.read().orbits[places.key];
       if (before) places.mine.tasks = o.max === undefined ? { held: before.tasks.held, line: [] } : before.tasks;
       if (before?.lastStart !== undefined && o.maxAcrossReposWhenQuiet) places.mine.lastStart = before.lastStart;
-    } catch (e) { logError("engine", "read_places", e); }
+    } catch (e) {
+      logError("engine", "read_places", e);
+    }
     return places;
   }
 
@@ -125,14 +176,21 @@ export class Places {
   async refresh(): Promise<void> {
     if (this.closed) return;
     const own = [procKey(this.mine.owner), procKey(this.mine.runner)];
-    const running = Object.values(this.read().orbits).flatMap((o) => [o.owner, o.runner]).filter((p) => {
-      if (own.includes(procKey(p)) || this.gone.has(procKey(p))) return false;
-      if (!exists(p.pid)) this.gone.add(procKey(p));
-      return !this.gone.has(procKey(p));
-    });
+    const running = Object.values(this.read().orbits)
+      .flatMap((o) => [o.owner, o.runner])
+      .filter((p) => {
+        if (own.includes(procKey(p)) || this.gone.has(procKey(p))) return false;
+        if (!exists(p.pid)) this.gone.add(procKey(p));
+        return !this.gone.has(procKey(p));
+      });
     /** Whether the process with this pid is still the one that joined. With no start time saved, any is. */
-    const same = (p: Proc, started: Map<number, string>) => started.has(p.pid) && (p.started === "" || started.get(p.pid) === p.started);
-    if (!running.length || (this.looked && Date.now() - this.looked.at < LOOK_MS && running.every((p) => same(p, this.looked!.started)))) return;
+    const same = (p: Proc, started: Map<number, string>) =>
+      started.has(p.pid) && (p.started === "" || started.get(p.pid) === p.started);
+    if (
+      !running.length ||
+      (this.looked && Date.now() - this.looked.at < LOOK_MS && running.every((p) => same(p, this.looked!.started)))
+    )
+      return;
     // Only a look taken after the state was read can say one is gone. An older one may be from before its process started.
     const started = await startTimes([...new Set(running.map((p) => p.pid))]);
     // Not known, so each is taken to be the process it was.
@@ -147,7 +205,10 @@ export class Places {
    * the back once it's served. With no max, a task always has one, even when it can't be saved.
    */
   take(task: string): boolean {
-    if (this.max === undefined) { this.put([task], true); return true; }
+    if (this.max === undefined) {
+      this.put([task], true);
+      return true;
+    }
     return this.ask("tasks", task, WORKER, this.max);
   }
 
@@ -174,19 +235,28 @@ export class Places {
   }
 
   private fitsExtra(m: Orbit, others: Orbit[], task?: string): boolean {
-    const held = [m, ...others].reduce((n, o) => n + o.tasks.held.length, 0) - (task && m.tasks.held.includes(task) ? 1 : 0);
+    const held =
+      [m, ...others].reduce((n, o) => n + o.tasks.held.length, 0) - (task && m.tasks.held.includes(task) ? 1 : 0);
     if (this.ceiling === undefined || held >= this.ceiling) return false;
     // One that's further ahead than the wait is from before the clock was set back, so it doesn't count.
-    if ([m, ...others].some((o) => o.lastStart !== undefined && Math.abs(Date.now() - o.lastStart) < this.gap)) return false;
-    const line = others.filter((o) => !this.gone.has(procKey(o.runner))).flatMap((o) => o.tasks.line).sort((a, b) => a.ticket - b.ticket);
+    if ([m, ...others].some((o) => o.lastStart !== undefined && Math.abs(Date.now() - o.lastStart) < this.gap))
+      return false;
+    const line = others
+      .filter((o) => !this.gone.has(procKey(o.runner)))
+      .flatMap((o) => o.tasks.line)
+      .sort((a, b) => a.ticket - b.ticket);
     // Each one in line has no normal place to take anyway, or can still take one after this.
     return line.every((s, i) => held >= s.limit || held + i + 1 < s.limit);
   }
 
-  private started(m: Orbit) { if (this.ceiling !== undefined) m.lastStart = Date.now(); }
+  private started(m: Orbit) {
+    if (this.ceiling !== undefined) m.lastStart = Date.now();
+  }
 
   /** Whether a task has a place. */
-  has(task: string): boolean { return this.mine.tasks.held.includes(task); }
+  has(task: string): boolean {
+    return this.mine.tasks.held.includes(task);
+  }
 
   /** Gives tasks their places, whatever the limit. starting: they start work now, rather than carry on. */
   put(tasks: string[], starting = false) {
@@ -197,13 +267,17 @@ export class Places {
   }
 
   give(task: string) {
-    this.settle((m) => { m.tasks.held = m.tasks.held.filter((t) => t !== task); });
+    this.settle((m) => {
+      m.tasks.held = m.tasks.held.filter((t) => t !== task);
+    });
   }
 
   /** These tasks have a worker, and no others: any other place goes back. */
   hold(tasks: Iterable<string>) {
     const held = [...tasks];
-    this.settle((m) => { m.tasks.held = held; });
+    this.settle((m) => {
+      m.tasks.held = held;
+    });
   }
 
   /** Whether a task could take a place now. Finds the Orbits that are gone first. */
@@ -215,7 +289,9 @@ export class Places {
 
   /** This Orbit has nothing to start, so it leaves the line for a worker. */
   leave() {
-    this.settle((m) => { m.tasks.line = []; });
+    this.settle((m) => {
+      m.tasks.line = [];
+    });
   }
 
   /** Takes a check slot, or a spot in line for one. limit: this Orbit's checks.concurrency. */
@@ -233,7 +309,10 @@ export class Places {
 
   /** This Orbit is stopping. keepTasks: a reload, so its tasks keep their places, and it keeps its spot in line for a worker. */
   close(keepTasks = false) {
-    if (keepTasks) this.settle((m) => { m.checks = empty(); });
+    if (keepTasks)
+      this.settle((m) => {
+        m.checks = empty();
+      });
     else this.settle(() => undefined, true);
     this.closed = true;
     clearTimeout(this.retry);
@@ -244,7 +323,10 @@ export class Places {
     const before = this.mine[kind].line.length;
     const got = this.change((m, others) => {
       const own = m[kind];
-      if (own.held.includes(id)) { if (kind === "tasks") this.started(m); return true; }
+      if (own.held.includes(id)) {
+        if (kind === "tasks") this.started(m);
+        return true;
+      }
       if (this.fits(kind, spot, limit, others, m)) {
         own.held.push(id);
         own.line = own.line.filter((s) => s.id !== spot);
@@ -254,10 +336,16 @@ export class Places {
       const has = own.line.find((s) => s.id === spot);
       if (has) has.limit = limit;
       // One above every ticket out, so it goes after them.
-      else own.line.push({ id: spot, ticket: 1 + Math.max(0, ...[m, ...others].flatMap((o) => o[kind].line.map((s) => s.ticket))), limit });
+      else
+        own.line.push({
+          id: spot,
+          ticket: 1 + Math.max(0, ...[m, ...others].flatMap((o) => o[kind].line.map((s) => s.ticket))),
+          limit,
+        });
       return false;
     });
-    if (kind === "tasks" && !got && this.mine[kind].line.length > before) log("engine", "place_wait", { max: limit }, id);
+    if (kind === "tasks" && !got && this.mine[kind].line.length > before)
+      log("engine", "place_wait", { max: limit }, id);
     return got;
   }
 
@@ -270,12 +358,18 @@ export class Places {
     const all = [m, ...others];
     const used = all.filter((o) => kind === "tasks" || runs(o)).reduce((n, o) => n + o[kind].held.length, 0);
     const own = m[kind].line.find((s) => s.id === spot);
-    const ahead = all.filter(runs).flatMap((o) => o[kind].line).filter((s) => s !== own && (!own || s.ticket < own.ticket)).sort((a, b) => a.ticket - b.ticket);
+    const ahead = all
+      .filter(runs)
+      .flatMap((o) => o[kind].line)
+      .filter((s) => s !== own && (!own || s.ticket < own.ticket))
+      .sort((a, b) => a.ticket - b.ticket);
     return used + ahead.length < limit && ahead.every((s, i) => used + i + 1 < s.limit);
   }
 
   private others(state: State): Orbit[] {
-    return Object.entries(state.orbits).flatMap(([key, o]) => (key === this.key || this.gone.has(procKey(o.owner)) ? [] : [o]));
+    return Object.entries(state.orbits).flatMap(([key, o]) =>
+      key === this.key || this.gone.has(procKey(o.owner)) ? [] : [o],
+    );
   }
 
   /**
@@ -290,11 +384,17 @@ export class Places {
       const out = fn(mine, others);
       const saved = state.orbits[this.key];
       const bare = (o: Orbit) => JSON.stringify({ ...o, rev: "" });
-      const idle = !mine.tasks.held.length && !mine.tasks.line.length && !mine.checks.held.length && !mine.checks.line.length;
+      const idle =
+        !mine.tasks.held.length && !mine.tasks.line.length && !mine.checks.held.length && !mine.checks.line.length;
       // Nothing to say that isn't there already.
-      if (saved ? !remove && bare(saved) === bare(mine) : remove || idle) { this.mine = mine; return out; }
+      if (saved ? !remove && bare(saved) === bare(mine) : remove || idle) {
+        this.mine = mine;
+        return out;
+      }
       mine.rev = randomUUID();
-      const orbits = Object.fromEntries(Object.entries(state.orbits).filter(([key, o]) => key !== this.key && others.includes(o)));
+      const orbits = Object.fromEntries(
+        Object.entries(state.orbits).filter(([key, o]) => key !== this.key && others.includes(o)),
+      );
       if (!remove) orbits[this.key] = mine;
       if (!this.write(state.version + 1, orbits)) continue;
       // Orbits that raced ahead may have cleared this number away, so it was free though the state had moved on.
@@ -309,8 +409,10 @@ export class Places {
   /** A change that can't be refused, so it never throws. One that can't be saved counts here, and is tried again. */
   private settle(fn: (mine: Orbit) => void, remove = false) {
     if (this.closed) return;
-    try { this.change(fn, remove); this.unsaved = false; }
-    catch (e) {
+    try {
+      this.change(fn, remove);
+      this.unsaved = false;
+    } catch (e) {
       if (!this.unsaved) logError("engine", "save_places", e);
       this.unsaved = true;
       fn(this.mine);
@@ -320,7 +422,12 @@ export class Places {
   }
 
   private files(): string[] {
-    try { return readdirSync(this.dir); } catch (e) { if (codeOf(e) === "ENOENT") return []; throw e; }
+    try {
+      return readdirSync(this.dir);
+    } catch (e) {
+      if (codeOf(e) === "ENOENT") return [];
+      throw e;
+    }
   }
 
   private read(): State {
@@ -329,11 +436,23 @@ export class Places {
       if (!version) return { version, orbits: {} };
       let text: string;
       // Cleared away since it was listed, so there are newer ones.
-      try { text = readFileSync(join(this.dir, `${version}.json`), "utf8"); } catch (e) { if (codeOf(e) === "ENOENT") continue; throw e; }
+      try {
+        text = readFileSync(join(this.dir, `${version}.json`), "utf8");
+      } catch (e) {
+        if (codeOf(e) === "ENOENT") continue;
+        throw e;
+      }
       let raw: any;
       // Only a power cut or an edit by hand leaves one that doesn't parse. Each open Orbit puts its own entry back with its next change.
-      try { raw = JSON.parse(text)?.orbits; } catch {}
-      return { version, orbits: Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {}).filter((e): e is [string, Orbit] => isOrbit(e[1]))) };
+      try {
+        raw = JSON.parse(text)?.orbits;
+      } catch {}
+      return {
+        version,
+        orbits: Object.fromEntries(
+          Object.entries(raw && typeof raw === "object" ? raw : {}).filter((e): e is [string, Orbit] => isOrbit(e[1])),
+        ),
+      };
     }
     throw new Error(`Orbit couldn't read the shared places in ${this.dir}.`);
   }
@@ -349,18 +468,29 @@ export class Places {
       // ENOENT: the folder was deleted, or this process slept so long that its temp file was cleared away.
       if (codeOf(e) === "EEXIST" || codeOf(e) === "ENOENT") return false;
       throw e;
-    } finally { this.remove(tmp); }
+    } finally {
+      this.remove(tmp);
+    }
     for (const f of this.files()) {
-      if (/^\d+\.json$/.test(f) ? parseInt(f, 10) <= version - KEEP : f.endsWith(".tmp") && this.isOld(f)) this.remove(join(this.dir, f));
+      if (/^\d+\.json$/.test(f) ? parseInt(f, 10) <= version - KEEP : f.endsWith(".tmp") && this.isOld(f))
+        this.remove(join(this.dir, f));
     }
     return true;
   }
 
   private isOld(file: string): boolean {
-    try { return Date.now() - statSync(join(this.dir, file)).mtimeMs > TMP_MS; } catch { return false; }
+    try {
+      return Date.now() - statSync(join(this.dir, file)).mtimeMs > TMP_MS;
+    } catch {
+      return false;
+    }
   }
 
   private remove(path: string) {
-    try { unlinkSync(path); } catch (e) { if (codeOf(e) !== "ENOENT") logError("engine", "remove_places_file", e); }
+    try {
+      unlinkSync(path);
+    } catch (e) {
+      if (codeOf(e) !== "ENOENT") logError("engine", "remove_places_file", e);
+    }
   }
 }

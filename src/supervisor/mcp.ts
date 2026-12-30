@@ -16,14 +16,17 @@ type Pending = { call: McpCall; answer: (response: Response) => void; timer?: Re
 const rpcError = (message: Rpc, code: number, text: string, status = 200) =>
   Response.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code, message: text } }, { status });
 
-const notOpen = (message: Rpc) => rpcError(message, -32001, "This stage link isn't open. Its session is over, or the link is wrong.", 404);
+const notOpen = (message: Rpc) =>
+  rpcError(message, -32001, "This stage link isn't open. Its session is over, or the link is wrong.", 404);
 
 /** A tool call fails in its result, so the agent reads why. Anything else fails as a JSON-RPC error. */
 function fail({ call, answer }: Pending, text: string) {
   const message = call.message as Rpc;
-  answer(message?.method === "tools/call"
-    ? Response.json({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text }], isError: true } })
-    : rpcError(message, -32000, text));
+  answer(
+    message?.method === "tools/call"
+      ? Response.json({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text }], isError: true } })
+      : rpcError(message, -32000, text),
+  );
 }
 
 export function serveSupervisorMcp({ holdMs = HOLD }: { holdMs?: number } = {}) {
@@ -61,8 +64,11 @@ export function serveSupervisorMcp({ holdMs = HOLD }: { holdMs?: number } = {}) 
     async fetch(req) {
       if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
       let message: Rpc;
-      try { message = (await req.json()) as Rpc; }
-      catch { return rpcError(null, -32700, "parse error", 400); }
+      try {
+        message = (await req.json()) as Rpc;
+      } catch {
+        return rpcError(null, -32700, "parse error", 400);
+      }
       const path = new URL(req.url).pathname;
       if (!paths.has(path)) return notOpen(message);
       // A notification takes no answer, and Orbit does nothing with one.
@@ -74,7 +80,9 @@ export function serveSupervisorMcp({ holdMs = HOLD }: { holdMs?: number } = {}) 
   return {
     /** The base URL. It stays the same for as long as the supervisor runs. */
     url: `http://127.0.0.1:${http.port}`,
-    open(path: string) { paths.add(path); },
+    open(path: string) {
+      paths.add(path);
+    },
     close(path: string) {
       paths.delete(path);
       for (const [id, pending] of held) {
@@ -98,7 +106,9 @@ export function serveSupervisorMcp({ holdMs = HOLD }: { holdMs?: number } = {}) 
       }
     },
     /** The client takes no more calls. It can still answer the ones it has. */
-    reloading() { isReady = false; },
+    reloading() {
+      isReady = false;
+    },
     /** The client is gone. What it had may or may not have happened, so it's never delivered again. */
     detach() {
       send = undefined;

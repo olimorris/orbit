@@ -3,7 +3,15 @@ import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { skillFolders, type SessionOptions } from "../src/acp/session.ts";
-import { configJson, init, isSetUp, lifecycleYaml, lifecyclesYaml, markSetUp, workflowYaml } from "../src/commands/init.ts";
+import {
+  configJson,
+  init,
+  isSetUp,
+  lifecycleYaml,
+  lifecyclesYaml,
+  markSetUp,
+  workflowYaml,
+} from "../src/commands/init.ts";
 import { remote } from "../src/commands/remote.ts";
 import { serve } from "../src/commands/serve.ts";
 import { savePendingChange } from "../src/config/change.ts";
@@ -16,7 +24,9 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const running: { stop(): unknown }[] = [];
-afterEach(async () => { for (const r of running.splice(0)) await r.stop(); });
+afterEach(async () => {
+  for (const r of running.splice(0)) await r.stop();
+});
 
 const temp = () => tempDir("orbit-setup-");
 async function repo() {
@@ -37,11 +47,23 @@ function orchestrator() {
   const starts: SessionOptions[] = [];
   const start: StartAgent = async (o) => {
     starts.push(o);
-    return { async prompt(text: string) { prompts.push(text); o.onEvent({ kind: "text", text: "Which team?" }); }, async cancel() {}, close() {} };
+    return {
+      async prompt(text: string) {
+        prompts.push(text);
+        o.onEvent({ kind: "text", text: "Which team?" });
+      },
+      async cancel() {},
+      close() {},
+    };
   };
   return { prompts, starts, start };
 }
-async function open(cwd: string, home: string, start: StartAgent = orchestrator().start, demo = false): Promise<Runtime> {
+async function open(
+  cwd: string,
+  home: string,
+  start: StartAgent = orchestrator().start,
+  demo = false,
+): Promise<Runtime> {
   const r = await startRuntime({ cwd, demo, home, agents: { orchestrator: start } });
   running.push(r);
   await r.ready;
@@ -56,12 +78,50 @@ test("a repo is set up once its config isn't what init writes, or /setup has run
     ["init --lifecycles", false, (dir, home) => init(dir, false, false, true, home)],
     ["other checks", false, (dir) => workflowIn(dir, workflowYaml(["cargo test", "cargo clippy"]))],
     ["other checks in a lifecycle list", false, (dir) => workflowIn(dir, lifecycleYaml(["make test"]))],
-    ["checks in brackets", false, (dir) => workflowIn(dir, lifecyclesYaml([]).replace("  checks:\n    # - npm test\n", "  checks: [make test, make lint]\n"))],
-    ["a copy of the personal file", false, async (dir, home) => { await Bun.write(join(home, ".config/orbit/workflow.yaml"), "stages: {}\n"); await init(dir, false, false, false, home); }],
-    ["an edited copy of the personal file", true, async (dir, home) => { await Bun.write(join(home, ".config/orbit/workflow.yaml"), "stages: {}\n"); await workflowIn(dir, "stages: {}\n# mine\n"); }],
-    ["an edited workflow", true, (dir) => workflowIn(dir, workflowYaml(["npm test"]).replace("model: sonnet", "model: opus"))],
-    ["written criteria", true, (dir) => workflowIn(dir, workflowYaml([]).replace("criteria: []", "criteria: [Docs match]"))],
-    ["a done setting beside the checks", true, (dir) => workflowIn(dir, workflowYaml(["npm test"]).replace("  # Written criteria", "  checkRetries: 2\n  # Written criteria"))],
+    [
+      "checks in brackets",
+      false,
+      (dir) =>
+        workflowIn(
+          dir,
+          lifecyclesYaml([]).replace("  checks:\n    # - npm test\n", "  checks: [make test, make lint]\n"),
+        ),
+    ],
+    [
+      "a copy of the personal file",
+      false,
+      async (dir, home) => {
+        await Bun.write(join(home, ".config/orbit/workflow.yaml"), "stages: {}\n");
+        await init(dir, false, false, false, home);
+      },
+    ],
+    [
+      "an edited copy of the personal file",
+      true,
+      async (dir, home) => {
+        await Bun.write(join(home, ".config/orbit/workflow.yaml"), "stages: {}\n");
+        await workflowIn(dir, "stages: {}\n# mine\n");
+      },
+    ],
+    [
+      "an edited workflow",
+      true,
+      (dir) => workflowIn(dir, workflowYaml(["npm test"]).replace("model: sonnet", "model: opus")),
+    ],
+    [
+      "written criteria",
+      true,
+      (dir) => workflowIn(dir, workflowYaml([]).replace("criteria: []", "criteria: [Docs match]")),
+    ],
+    [
+      "a done setting beside the checks",
+      true,
+      (dir) =>
+        workflowIn(
+          dir,
+          workflowYaml(["npm test"]).replace("  # Written criteria", "  checkRetries: 2\n  # Written criteria"),
+        ),
+    ],
     ["init's config.json", false, (dir) => configIn(dir, configJson)],
     ["an edited config.json", true, (dir) => configIn(dir, configJson.replace("3", "5"))],
     ["/setup has run", true, (dir) => markSetUp(dir)],
@@ -85,7 +145,8 @@ test("/setup shows as your message and sends the guidance in that turn only", as
   // The skill folders' real paths are filled in.
   for (const folder of skillFolders(dir)) expect(o.prompts[1]).toContain(`\`${folder}\``);
   expect(o.prompts[1]).not.toContain("{{");
-  for (const other of [o.prompts[0], o.prompts[2], JSON.stringify(o.starts)]) expect(other).not.toContain("Plan this repo's Orbit config");
+  for (const other of [o.prompts[0], o.prompts[2], JSON.stringify(o.starts)])
+    expect(other).not.toContain("Plan this repo's Orbit config");
   expect(r.model.state.items.filter((i) => i.kind === "you").map((i) => i.text)).toEqual(["hello", "/setup", "a team"]);
   expect(JSON.stringify(r.model.state.items)).not.toContain("Plan this repo's Orbit config");
 });
@@ -135,7 +196,9 @@ test("the hint shows until the repo is set up, at launch and after /new and /cle
 
 test("/setup doesn't count as run when the orchestrator couldn't start", async () => {
   const [dir, home] = [await repo(), await temp()];
-  const r = await open(dir, home, async () => { throw new Error("not logged in"); });
+  const r = await open(dir, home, async () => {
+    throw new Error("not logged in");
+  });
   await r.say("/setup");
   expect(isSetUp(dir, home)).toBe(false);
 });
@@ -146,7 +209,11 @@ test("the demo refuses /setup with a notice and never shows the hint", async () 
   const r = await open(dir, await temp(), o.start, true);
   expect(r.model.state.setupHint).toBe(false);
   await r.say("/setup");
-  expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "The demo can't plan a config." });
+  expect(r.model.state.items.at(-1)).toMatchObject({
+    kind: "notice",
+    tone: "bad",
+    text: "The demo can't plan a config.",
+  });
   expect(o.prompts).toEqual([]);
   expect(existsSync(join(dir, ".orbit"))).toBe(false);
 });
@@ -201,7 +268,7 @@ for (const ends of ["restart", "cancel"] as const) {
   });
 }
 
-test("orbit say \"/setup\" starts the same turn", async () => {
+test('orbit say "/setup" starts the same turn', async () => {
   const dir = await repo();
   const o = orchestrator();
   running.push(await serve(dir, { agents: { orchestrator: o.start } }));

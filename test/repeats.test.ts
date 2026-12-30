@@ -4,8 +4,16 @@ import { RepeatWatch } from "../src/tasks/repeats";
 
 type Tool = Extract<AgentEvent, { kind: "tool" }>;
 let n = 0;
-const call = (title: string, input?: unknown, extra: Partial<Tool> = {}): Tool => ({ kind: "tool", id: `c${n++}`, title, status: "completed", ...(input !== undefined ? { input } : {}), ...extra });
-const run = (w: RepeatWatch, times: number, make: () => Tool) => Array.from({ length: times }, () => w.feed(make())?.act);
+const call = (title: string, input?: unknown, extra: Partial<Tool> = {}): Tool => ({
+  kind: "tool",
+  id: `c${n++}`,
+  title,
+  status: "completed",
+  ...(input !== undefined ? { input } : {}),
+  ...extra,
+});
+const run = (w: RepeatWatch, times: number, make: () => Tool) =>
+  Array.from({ length: times }, () => w.feed(make())?.act);
 
 test("the same call 4 times asks for a nudge, 8 for a stop", () => {
   const w = new RepeatWatch();
@@ -51,7 +59,11 @@ test("a completed edit resets the counts, and is not counted itself", () => {
   expect(acts).not.toContain("stop");
   // Runs split by an edit never reach 8.
   const v = new RepeatWatch();
-  const all = [...run(v, 7, () => call("t")), v.feed(call("e", undefined, { toolKind: "delete" }))?.act, ...run(v, 7, () => call("t"))];
+  const all = [
+    ...run(v, 7, () => call("t")),
+    v.feed(call("e", undefined, { toolKind: "delete" }))?.act,
+    ...run(v, 7, () => call("t")),
+  ];
   expect(all).not.toContain("stop");
 });
 
@@ -63,7 +75,16 @@ test("a call that only waited isn't counted, and one that got its answer is", ()
   // Another tool counts as ever meanwhile.
   expect(run(w, 4, () => call("bun test")).at(-1)).toBe("nudge");
   waiting = false;
-  expect(run(w, 8, checks("completed"))).toEqual([undefined, undefined, undefined, "nudge", undefined, undefined, undefined, "stop"]);
+  expect(run(w, 8, checks("completed"))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    "nudge",
+    undefined,
+    undefined,
+    undefined,
+    "stop",
+  ]);
 });
 
 test("a changed file starts only that call's count over, with the call as its first", () => {
@@ -90,5 +111,9 @@ test("a failed edit does not reset the counts", () => {
 
 test("a repeat stop is never read as an outside error, whatever the call's title says", async () => {
   const { outsideError } = await import("../src/tasks/outside");
-  expect(outsideError(`The worker ran "curl: Could not resolve host" 8 times with the same input, so Orbit stopped the build stage.`)).toBeUndefined();
+  expect(
+    outsideError(
+      `The worker ran "curl: Could not resolve host" 8 times with the same input, so Orbit stopped the build stage.`,
+    ),
+  ).toBeUndefined();
 });

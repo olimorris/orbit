@@ -24,8 +24,9 @@ export function fenceTracker(): (line: string) => boolean {
   /** What closes the open fence. */
   let close: RegExp | undefined;
   return (line) => {
-    if (close) { if (close.test(line)) close = undefined; }
-    else {
+    if (close) {
+      if (close.test(line)) close = undefined;
+    } else {
       const marks = FENCE_OPEN.exec(line)?.[1];
       if (marks) close = new RegExp(`^\\s*${marks[0]}{${marks.length},}\\s*$`);
     }
@@ -42,20 +43,42 @@ export function parseSpec(markdown: string, owned?: string[]): ParsedSpec {
   const fence = fenceTracker();
   let prose: string[] = [];
   let items: Criterion[] | undefined;
-  const flushProse = () => { const text = prose.join("\n").trim(); if (text) blocks.push({ kind: "prose", text }); prose = []; };
-  const flushItems = () => { if (items?.length) { blocks.push({ kind: "criteria", items }); criteria.push(...items); } items = undefined; };
+  const flushProse = () => {
+    const text = prose.join("\n").trim();
+    if (text) blocks.push({ kind: "prose", text });
+    prose = [];
+  };
+  const flushItems = () => {
+    if (items?.length) {
+      blocks.push({ kind: "criteria", items });
+      criteria.push(...items);
+    }
+    items = undefined;
+  };
   for (const line of markdown.split("\n")) {
     const wasFenced = fenced;
     fenced = fence(line);
     const heading = fenced ? undefined : headingOf(line);
-    if (heading !== undefined) { flushItems(); flushProse(); section = heading; }
+    if (heading !== undefined) {
+      flushItems();
+      flushProse();
+      section = heading;
+    }
     if (section === "owned paths") continue;
     if (section === "acceptance criteria" && heading === undefined && (!fenced || (!wasFenced && itemOf(line)))) {
       // A fence opened on an item's own line is still that criterion.
       const m = itemOf(line);
-      if (m) { flushProse(); items = [...(items ?? []), { label: m[1]!.startsWith("*") ? "-" : m[1]!, text: m[2]! }]; continue; }
+      if (m) {
+        flushProse();
+        items = [...(items ?? []), { label: m[1]!.startsWith("*") ? "-" : m[1]!, text: m[2]! }];
+        continue;
+      }
       // A line indented under an item belongs to it. A blank line between items is dropped.
-      if (items?.length && line.trim() && /^\s/.test(line)) { const last = items[items.length - 1]!; last.text += "\n" + line.trim(); continue; }
+      if (items?.length && line.trim() && /^\s/.test(line)) {
+        const last = items[items.length - 1]!;
+        last.text += "\n" + line.trim();
+        continue;
+      }
       if (items?.length && !line.trim()) continue;
       flushItems();
     }
@@ -84,14 +107,18 @@ function missing(from: string[], against: string[]): number[] {
   for (const k of against) left.set(k, (left.get(k) ?? 0) + 1);
   return from.flatMap((k, i) => {
     const n = left.get(k) ?? 0;
-    if (n > 0) { left.set(k, n - 1); return []; }
+    if (n > 0) {
+      left.set(k, n - 1);
+      return [];
+    }
     return [i];
   });
 }
 
 /** What changed since the version before: criteria by their text, number and spacing ignored, and paths by exact path. */
 export function diffSpec(before: ParsedSpec, now: ParsedSpec): SpecDiff {
-  const was = before.criteria.map(keyOf), is = now.criteria.map(keyOf);
+  const was = before.criteria.map(keyOf),
+    is = now.criteria.map(keyOf);
   return {
     added: missing(is, was),
     removed: missing(was, is).map((i) => before.criteria[i]!),
@@ -101,7 +128,10 @@ export function diffSpec(before: ParsedSpec, now: ParsedSpec): SpecDiff {
 }
 
 /** How many were added and how many removed, criteria and paths together. */
-export const changeCounts = (d: SpecDiff) => ({ added: d.added.length + d.addedPaths.length, removed: d.removed.length + d.removedPaths.length });
+export const changeCounts = (d: SpecDiff) => ({
+  added: d.added.length + d.addedPaths.length,
+  removed: d.removed.length + d.removedPaths.length,
+});
 
 /** A version's label line: `Spec v2 · 2 added, 1 removed`. Version 1 has no count. One that isn't the latest ends `· replaced`. */
 export function specLabel(version: number, diff?: SpecDiff, replaced = false): string {

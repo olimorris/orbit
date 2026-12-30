@@ -1,12 +1,19 @@
 import { expect, test } from "bun:test";
 import { addTaskLine, replaceTaskItem, syncRoadmap, taskLine, type FinishedTask } from "../src/roadmap.ts";
 
-const done = (id: string, extra: Partial<FinishedTask> = {}): FinishedTask => ({ id, title: "Title", status: "done", ...extra });
+const done = (id: string, extra: Partial<FinishedTask> = {}): FinishedTask => ({
+  id,
+  title: "Title",
+  status: "done",
+  ...extra,
+});
 
 test("a done task's item moves to Done with its PR", () => {
   const md = "# R\n\n## Plan\n\n- **T99 - Title.** Do it.\n- **T5 - Other.** x\n\n## Done\n\n- **T1 - Old.** PR #1.\n";
   const out = syncRoadmap(md, [done("T99", { pr: "https://github.com/o/r/pull/12" })]);
-  expect(out).toBe("# R\n\n## Plan\n\n- **T5 - Other.** x\n\n## Done\n\n- **T1 - Old.** PR #1.\n- **T99 - Title.** PR #12.\n");
+  expect(out).toBe(
+    "# R\n\n## Plan\n\n- **T5 - Other.** x\n\n## Done\n\n- **T1 - Old.** PR #1.\n- **T99 - Title.** PR #12.\n",
+  );
 });
 
 test("plain items match, and a done task with no PR names its branch", () => {
@@ -15,9 +22,18 @@ test("plain items match, and a done task with no PR names its branch", () => {
 });
 
 test("a dropped task gets its note, and its PR when it had one", () => {
-  const t: FinishedTask = { id: "T2", title: "Two", status: "dropped", note: "The orchestrator dropped it: replaced by T100" };
-  expect(syncRoadmap("- **T2 - Two.** x\n", [t])).toContain("- **T2 - Two.** Dropped: The orchestrator dropped it: replaced by T100.\n");
-  expect(syncRoadmap("- **T2 - Two.** x\n", [{ ...t, pr: "https://github.com/o/r/pull/3" }])).toContain("Dropped: The orchestrator dropped it: replaced by T100. PR #3.\n");
+  const t: FinishedTask = {
+    id: "T2",
+    title: "Two",
+    status: "dropped",
+    note: "The orchestrator dropped it: replaced by T100",
+  };
+  expect(syncRoadmap("- **T2 - Two.** x\n", [t])).toContain(
+    "- **T2 - Two.** Dropped: The orchestrator dropped it: replaced by T100.\n",
+  );
+  expect(syncRoadmap("- **T2 - Two.** x\n", [{ ...t, pr: "https://github.com/o/r/pull/3" }])).toContain(
+    "Dropped: The orchestrator dropped it: replaced by T100. PR #3.\n",
+  );
 });
 
 test("an existing Done item is replaced in place, not duplicated", () => {
@@ -41,7 +57,9 @@ test("range and longer IDs are left alone", () => {
 
 test("indented continuation lines leave with their item", () => {
   const md = "## Plan\n\n- **T99 - Title.** x\n  - sub\n\n  para\n- Keep\n";
-  expect(syncRoadmap(md, [done("T99", { pr: "p/1" })])).toBe("## Plan\n\n- Keep\n\n## Done\n\n- **T99 - Title.** PR #1.\n");
+  expect(syncRoadmap(md, [done("T99", { pr: "p/1" })])).toBe(
+    "## Plan\n\n- Keep\n\n## Done\n\n- **T99 - Title.** PR #1.\n",
+  );
 });
 
 test("a second run changes nothing", () => {
@@ -59,7 +77,10 @@ test("a task line ends its title and summary with one full stop each", () => {
 
 test("a line goes after a section's last item and its continuation lines", () => {
   const md = "# R\n\n## Chat input\n\n- a\n- b\n  more\n\nProse.\n\n## Other\n\n- c\n";
-  expect(addTaskLine(md, line, "chat input")).toEqual({ markdown: md.replace("  more\n", `  more\n${line}\n`), section: "Chat input" });
+  expect(addTaskLine(md, line, "chat input")).toEqual({
+    markdown: md.replace("  more\n", `  more\n${line}\n`),
+    section: "Chat input",
+  });
 });
 
 test("a section with no items gets the line under it", () => {
@@ -69,7 +90,10 @@ test("a section with no items gets the line under it", () => {
 
 test("a missing section is made before Done, or at the end", () => {
   const md = "# R\n\n## Plan\n\n- a\n\n## Done\n\n- d\n";
-  expect(addTaskLine(md, line)).toEqual({ markdown: md.replace("## Done", `## Tasks\n\n${line}\n\n## Done`), section: "Tasks" });
+  expect(addTaskLine(md, line)).toEqual({
+    markdown: md.replace("## Done", `## Tasks\n\n${line}\n\n## Done`),
+    section: "Tasks",
+  });
   expect(addTaskLine("# R\n\n- a\n", line, "New bits").markdown).toBe(`# R\n\n- a\n\n## New bits\n\n${line}\n`);
 });
 
@@ -82,8 +106,12 @@ test("a copy takes the old item's place and keeps its text", () => {
   const md = "## A\n\n- **T1 - Old.** Text after T1 - x.\n  more\n- b\n";
   const copy = { id: "T3", title: "Old" };
   expect(replaceTaskItem(md, "T1", copy)).toEqual({ markdown: md.replace("**T1 - ", "**T3 - "), section: "A" });
-  expect(replaceTaskItem(md, "T1", { ...copy, summary: "Fresh" })!.markdown).toBe("## A\n\n- **T3 - Old.** Fresh.\n- b\n");
-  expect(replaceTaskItem("- T1 - Old\n", "T1", { ...copy, summary: "Fresh" })!.markdown).toBe("- **T3 - Old.** Fresh.\n");
+  expect(replaceTaskItem(md, "T1", { ...copy, summary: "Fresh" })!.markdown).toBe(
+    "## A\n\n- **T3 - Old.** Fresh.\n- b\n",
+  );
+  expect(replaceTaskItem("- T1 - Old\n", "T1", { ...copy, summary: "Fresh" })!.markdown).toBe(
+    "- **T3 - Old.** Fresh.\n",
+  );
 });
 
 test("an item only in Done isn't in the plan", () => {
@@ -110,7 +138,9 @@ test("a copy goes back where the old item was after it moved to Done", () => {
 test("a copy goes back beside lines added meanwhile", () => {
   const before = "## A\n\n- **T1 - Old.** Text.\n";
   const now = "## A\n\n- new\n\n## Done\n\n- **T1 - Old.** Dropped.\n";
-  expect(replaceTaskItem(now, "T1", { id: "T3", title: "Old" }, before)!.markdown).toBe(now.replace("- new", "- **T3 - Old.** Text.\n- new"));
+  expect(replaceTaskItem(now, "T1", { id: "T3", title: "Old" }, before)!.markdown).toBe(
+    now.replace("- new", "- **T3 - Old.** Text.\n- new"),
+  );
 });
 
 test("a retitled copy gets its new title and keeps the old item's text", () => {

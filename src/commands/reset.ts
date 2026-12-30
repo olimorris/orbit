@@ -9,7 +9,15 @@ import { pidFile, runningServe } from "../reload.ts";
  */
 
 /** The run's own state files, beside the tasks folder. */
-const RUN_FILES = ["orchestrator.json", "log.jsonl", "merges.jsonl", "budget.json", "orchestrator-queue.json", "idle-wake.json", "next-task-id"];
+const RUN_FILES = [
+  "orchestrator.json",
+  "log.jsonl",
+  "merges.jsonl",
+  "budget.json",
+  "orchestrator-queue.json",
+  "idle-wake.json",
+  "next-task-id",
+];
 
 /** Orbit's task branches: orbit/t<n>-<slug>. A user branch like orbit/tweaks is not one. */
 export const TASK_BRANCH = /^orbit\/t\d+-/;
@@ -33,10 +41,21 @@ export type ResetPlan = { worktrees: string[]; branches: string[]; files: string
 /** What reset would remove. */
 export async function resetPlan(repo: string): Promise<ResetPlan> {
   const list = await $`git worktree list --porcelain`.cwd(repo).quiet().nothrow().text();
-  const worktrees = list.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).filter((p) => p.includes("/.orbit/state/worktrees/"));
-  const branches = (await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()).split("\n").map((b) => b.trim()).filter((b) => TASK_BRANCH.test(b));
+  const worktrees = list
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice(9))
+    .filter((p) => p.includes("/.orbit/state/worktrees/"));
+  const branches = (
+    await $`git branch --list ${"orbit/t*"} --format=${"%(refname:short)"}`.cwd(repo).quiet().nothrow().text()
+  )
+    .split("\n")
+    .map((b) => b.trim())
+    .filter((b) => TASK_BRANCH.test(b));
   const state = join(repo, ".orbit/state");
-  const files = ["tasks", "worktrees", ...RUN_FILES].filter((f) => existsSync(join(state, f))).map((f) => ".orbit/state/" + f);
+  const files = ["tasks", "worktrees", ...RUN_FILES]
+    .filter((f) => existsSync(join(state, f)))
+    .map((f) => ".orbit/state/" + f);
   return { worktrees, branches, files };
 }
 
@@ -44,7 +63,7 @@ export const isEmpty = (p: ResetPlan) => !p.worktrees.length && !p.branches.leng
 
 /** Lines that say what reset removes and keeps, for the confirmation. */
 export function describe(repo: string, p: ResetPlan): string[] {
-  const rel = (s: string) => s.startsWith(repo + "/") ? s.slice(repo.length + 1) : s;
+  const rel = (s: string) => (s.startsWith(repo + "/") ? s.slice(repo.length + 1) : s);
   return [
     "orbit reset removes:",
     ...p.worktrees.map((w) => "  worktree " + rel(w)),
@@ -57,17 +76,23 @@ export function describe(repo: string, p: ResetPlan): string[] {
 /** Removes what the plan lists. Returns a line per step. Refuses while an Orbit runs in the repo. */
 export async function reset(repo: string, p: ResetPlan): Promise<string[]> {
   const other = runningOrbit(repo);
-  if (other !== undefined) throw new Error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`);
+  if (other !== undefined)
+    throw new Error(`Orbit is running in this repo (pid ${other}). Quit it, or run orbit stop, then reset.`);
   const out: string[] = [];
   for (const w of p.worktrees) {
     const r = await $`git worktree remove --force ${w}`.cwd(repo).quiet().nothrow();
-    out.push(r.exitCode === 0 ? `Removed worktree ${w}` : `Couldn't remove worktree ${w}: ${r.stderr.toString().trim()}`);
+    out.push(
+      r.exitCode === 0 ? `Removed worktree ${w}` : `Couldn't remove worktree ${w}: ${r.stderr.toString().trim()}`,
+    );
   }
   await $`git worktree prune`.cwd(repo).quiet().nothrow();
   for (const b of p.branches) {
     const r = await $`git branch -D ${b}`.cwd(repo).quiet().nothrow();
     out.push(r.exitCode === 0 ? `Deleted branch ${b}` : `Couldn't delete branch ${b}: ${r.stderr.toString().trim()}`);
   }
-  for (const f of p.files) { rmSync(join(repo, f), { recursive: true, force: true }); out.push("Deleted " + f); }
+  for (const f of p.files) {
+    rmSync(join(repo, f), { recursive: true, force: true });
+    out.push("Deleted " + f);
+  }
   return out;
 }

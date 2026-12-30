@@ -22,7 +22,14 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const temp = () => tempDir("orbit-eq-");
-const queued = (i: number, over: Partial<Task> = {}): Task => ({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`], ...over });
+const queued = (i: number, over: Partial<Task> = {}): Task => ({
+  id: `T${i}`,
+  title: `Add ${i}`,
+  stage: "build",
+  status: "queued",
+  owned: [`${i}.txt`],
+  ...over,
+});
 
 async function repoWith(...tasks: Task[]) {
   const repo = temp();
@@ -34,46 +41,113 @@ async function repoWith(...tasks: Task[]) {
 const some = (n: number) => Array.from({ length: n }, (_, i) => queued(i + 1));
 
 type Held = { o: StageSessionOptions; meta: SessionMeta; closed: boolean };
-type Options = { home?: string; workers?: number; max?: number; ceiling?: number; gap?: number; holds?: boolean; startOverlappingTasks?: boolean; budget?: { totalTokens?: number }; held?: Held[]; owner?: number; workflow?: Partial<Workflow> };
+type Options = {
+  home?: string;
+  workers?: number;
+  max?: number;
+  ceiling?: number;
+  gap?: number;
+  holds?: boolean;
+  startOverlappingTasks?: boolean;
+  budget?: { totalTokens?: number };
+  held?: Held[];
+  owner?: number;
+  workflow?: Partial<Workflow>;
+};
 /** An Orbit whose workers never end their turn. Its normal limit is 1, its ceiling 3 and there's no gap between starts, unless o says. holds: holdNewWorkWhenMachineBusy is on. */
 async function orbit(repo: string, m: FakeMachine, o: Options = {}) {
   const held = o.held ?? [];
-  const session = (h: Held) => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() { h.closed = true; }, setMeta(meta: SessionMeta) { h.meta = meta; } });
-  const start: StartAgent = async (s: StageSessionOptions) => { const h = { o: s, meta: s.meta!, closed: false }; held.push(h); return session(h); };
+  const session = (h: Held) => ({
+    prompt: () => new Promise<void>(() => {}),
+    async cancel() {},
+    close() {
+      h.closed = true;
+    },
+    setMeta(meta: SessionMeta) {
+      h.meta = meta;
+    },
+  });
+  const start: StartAgent = async (s: StageSessionOptions) => {
+    const h = { o: s, meta: s.meta!, closed: false };
+    held.push(h);
+    return session(h);
+  };
   const store = new TaskStore(repo);
   const home = o.home ?? temp();
-  const places = await Places.open({ home, repo, max: o.max, maxAcrossReposWhenQuiet: o.ceiling ?? 3, startGap: o.gap ?? 0, owner: o.owner });
+  const places = await Places.open({
+    home,
+    repo,
+    max: o.max,
+    maxAcrossReposWhenQuiet: o.ceiling ?? 3,
+    startGap: o.gap ?? 0,
+    owner: o.owner,
+  });
   const notices: string[] = [];
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, ...o.workflow }), store, start, { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, ...o.workflow }),
+    store,
+    start,
+    { task: () => {}, card: () => {}, feed: () => {}, notice: (n) => notices.push(n) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: o.workers ?? 1, startOverlappingTasks: o.startOverlappingTasks, budget: o.budget, places, quiet: m.machine, machine: o.holds ? m.machine : undefined }, offline);
+    {
+      workers: o.workers ?? 1,
+      startOverlappingTasks: o.startOverlappingTasks,
+      budget: o.budget,
+      places,
+      quiet: m.machine,
+      machine: o.holds ? m.machine : undefined,
+    },
+    offline,
+  );
   const server = serveMcp(engine, store);
-  onTestFinished(() => { engine.closeAll(); places.close(); server.stop(); setCheckSlots(1); });
+  onTestFinished(() => {
+    engine.closeAll();
+    places.close();
+    server.stop();
+    setCheckSlots(1);
+  });
   const working = async () => (await store.list()).filter((t) => t.status === "working").map((t) => t.id);
   const works = (...ids: string[]) => pollUntil(async () => (await working()).join() === ids.join(), 10_000);
   /** Nothing more starts, however long the machine reads as it does now. */
-  const staysAt = async (...ids: string[]) => { await m.pass(90_000); await Bun.sleep(100); await engine.pump(); expect(await working()).toEqual(ids); };
+  const staysAt = async (...ids: string[]) => {
+    await m.pass(90_000);
+    await Bun.sleep(100);
+    await engine.pump();
+    expect(await working()).toEqual(ids);
+  };
   /** Reads the machine until these are the ones working. */
-  const goesTo = (...ids: string[]) => pollUntil(async () => { await m.pass(3_000); return (await working()).join() === ids.join(); }, 10_000);
+  const goesTo = (...ids: string[]) =>
+    pollUntil(async () => {
+      await m.pass(3_000);
+      return (await working()).join() === ids.join();
+    }, 10_000);
   const note = async (id: string) => (await store.load(id))?.note;
-  const live = (): LiveSession[] => held.filter((h) => !h.closed).map((h) => ({ meta: h.meta, attach: () => ({ session: session(h), turn: new Promise<void>(() => {}) }) }));
-  const turning = (n: number) => pollUntil(() => held.filter((h) => !h.closed && !!store.state(h.meta.task!).seats?.[h.meta.label]?.turn).length === n);
+  const live = (): LiveSession[] =>
+    held
+      .filter((h) => !h.closed)
+      .map((h) => ({ meta: h.meta, attach: () => ({ session: session(h), turn: new Promise<void>(() => {}) }) }));
+  const turning = (n: number) =>
+    pollUntil(
+      () => held.filter((h) => !h.closed && !!store.state(h.meta.task!).seats?.[h.meta.label]?.turn).length === n,
+    );
   return { engine, store, home, places, held, notices, working, works, staysAt, goesTo, note, live, turning };
 }
 
-for (const max of [undefined, 1]) for (const holds of [false, true]) {
-  test(`once the machine goes quiet, tasks start by themselves up to the ceiling, with maxAcrossRepos ${max ?? "unset"} and holdNewWorkWhenMachineBusy ${holds ? "on" : "off"}`, async () => {
-    const m = fakeMachine({ cpu: 0.6 });
-    const h = await orbit(await repoWith(...some(5)), m, { max, workers: max ? 3 : 1, holds });
-    await h.engine.resume();
-    await h.staysAt("T1");
-    m.is.cpu = 0.1;
-    await h.goesTo("T1", "T2", "T3");
-    await h.staysAt("T1", "T2", "T3");
-    expect(await h.note("T4")).toBe("Waiting for a free worker. 3 are busy.");
-    expect(await h.note("T5")).toBe("Waiting for a free worker. 3 are busy.");
-  });
-}
+for (const max of [undefined, 1])
+  for (const holds of [false, true]) {
+    test(`once the machine goes quiet, tasks start by themselves up to the ceiling, with maxAcrossRepos ${max ?? "unset"} and holdNewWorkWhenMachineBusy ${holds ? "on" : "off"}`, async () => {
+      const m = fakeMachine({ cpu: 0.6 });
+      const h = await orbit(await repoWith(...some(5)), m, { max, workers: max ? 3 : 1, holds });
+      await h.engine.resume();
+      await h.staysAt("T1");
+      m.is.cpu = 0.1;
+      await h.goesTo("T1", "T2", "T3");
+      await h.staysAt("T1", "T2", "T3");
+      expect(await h.note("T4")).toBe("Waiting for a free worker. 3 are busy.");
+      expect(await h.note("T5")).toBe("Waiting for a free worker. 3 are busy.");
+    });
+  }
 
 test("when the machine gets busy the extras carry on, and nothing starts until the count is under the normal limit", async () => {
   const m = fakeMachine();
@@ -105,14 +179,30 @@ test("each extra is logged with the readings that allowed it, and a normal start
   await h.engine.resume();
   await h.goesTo("T1", "T2");
   stopLog();
-  const extra = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === "extra_start");
-  expect(extra).toMatchObject([{ src: "engine", task: "T2", cpu: expect.closeTo(0.1), memory: { kind: "level", value: 1, available: 70 } }]);
+  const extra = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.event === "extra_start");
+  expect(extra).toMatchObject([
+    { src: "engine", task: "T2", cpu: expect.closeTo(0.1), memory: { kind: "level", value: 1, available: 70 } },
+  ]);
 });
 
 test("an extra still waits for its after tasks and its paths, and goes in order", async () => {
   const m = fakeMachine();
   await m.goQuiet();
-  const h = await orbit(await repoWith(queued(1), queued(2, { after: ["T1"] }), queued(3, { owned: ["1.txt"] }), queued(4), queued(5, { priority: 1, owned: ["5.txt"] })), m, { ceiling: 9 });
+  const h = await orbit(
+    await repoWith(
+      queued(1),
+      queued(2, { after: ["T1"] }),
+      queued(3, { owned: ["1.txt"] }),
+      queued(4),
+      queued(5, { priority: 1, owned: ["5.txt"] }),
+    ),
+    m,
+    { ceiling: 9 },
+  );
   // T5 is first, then T1 as an extra.
   await h.engine.resume();
   await h.goesTo("T1", "T4", "T5");
@@ -122,7 +212,14 @@ test("an extra still waits for its after tasks and its paths, and goes in order"
 test("tasks put first that share paths go in order, as extras", async () => {
   const m = fakeMachine();
   await m.goQuiet();
-  const h = await orbit(await repoWith(queued(1, { priority: 3 }), queued(2, { priority: 2, owned: ["shared.txt"] }), queued(3, { priority: 1, owned: ["shared.txt"] })), m);
+  const h = await orbit(
+    await repoWith(
+      queued(1, { priority: 3 }),
+      queued(2, { priority: 2, owned: ["shared.txt"] }),
+      queued(3, { priority: 1, owned: ["shared.txt"] }),
+    ),
+    m,
+  );
   await h.engine.resume();
   await h.goesTo("T1", "T2");
   await h.staysAt("T1", "T2");
@@ -131,7 +228,9 @@ test("tasks put first that share paths go in order, as extras", async () => {
 test("with startOverlappingTasks, an extra that shares paths starts after those that don't", async () => {
   const m = fakeMachine();
   await m.goQuiet();
-  const h = await orbit(await repoWith(queued(1), queued(2, { owned: ["1.txt"] }), queued(3)), m, { startOverlappingTasks: true });
+  const h = await orbit(await repoWith(queued(1), queued(2, { owned: ["1.txt"] }), queued(3)), m, {
+    startOverlappingTasks: true,
+  });
   await h.engine.resume();
   await h.works("T1", "T3");
   await h.goesTo("T1", "T2", "T3");
@@ -153,7 +252,9 @@ test("an extra whose model has a usage limit on record waits for it, the next ta
   const m = fakeMachine();
   await m.goQuiet();
   const h = await orbit(await repoWith(...some(3)), m);
-  h.store.patchModels("T2", (t) => { t.picks = { build: { agent: "claude", model: "opus" } }; });
+  h.store.patchModels("T2", (t) => {
+    t.picks = { build: { agent: "claude", model: "opus" } };
+  });
   h.store.saveLimit({ agent: "claude", model: "opus" }, Date.now() + 3_000);
   await h.engine.resume();
   await h.works("T1", "T3");
@@ -165,7 +266,10 @@ test("an extra whose model has a usage limit on record waits for it, the next ta
 test("with a research stage, it's that stage's model whose usage limit holds an extra, until the report is written", async () => {
   const m = fakeMachine();
   await m.goQuiet();
-  const [research, build] = [{ agent: "claude" as const, model: "haiku", checks: [] }, { agent: "claude" as const, model: "opus" }];
+  const [research, build] = [
+    { agent: "claude" as const, model: "haiku", checks: [] },
+    { agent: "claude" as const, model: "opus" },
+  ];
   const at = async (limited: { agent: "claude"; model: string }, written: boolean) => {
     const h = await orbit(await repoWith(...some(1)), m, { workers: 0, workflow: { research, implement: build } });
     if (written) await h.store.write("T1", "research.md", "Found it.");
@@ -183,7 +287,10 @@ test("a worker due to fix review findings is held by its own model's usage limit
   const m = fakeMachine();
   await m.goQuiet();
   const at = async (model: string) => {
-    const h = await orbit(await repoWith(queued(1, { step: "review" })), m, { workers: 0, workflow: { implement: { agent: "claude", model: "opus" }, reviewers: [{ agent: "claude", model: "haiku" }] } });
+    const h = await orbit(await repoWith(queued(1, { step: "review" })), m, {
+      workers: 0,
+      workflow: { implement: { agent: "claude", model: "opus" }, reviewers: [{ agent: "claude", model: "haiku" }] },
+    });
     h.store.setNextJob("T1", { job: { fix: "Fix it.", then: "review" }, waited: true });
     h.store.saveLimit({ agent: "claude", model }, Date.now() + 3_600_000);
     await h.engine.resume();
@@ -196,7 +303,9 @@ test("a worker due to fix review findings is held by its own model's usage limit
 
 test("a failed reading stops extras, and the normal limit works as usual", async () => {
   const m = fakeMachine();
-  m.is.memory = async () => { throw new Error("gone"); };
+  m.is.memory = async () => {
+    throw new Error("gone");
+  };
   const h = await orbit(await repoWith(...some(3)), m);
   await h.engine.resume();
   await h.staysAt("T1");
@@ -228,7 +337,8 @@ test("no extra starts for a while after a start in any Orbit, and a reload doesn
   await other.staysAt("T1");
   await old.staysAt("T1");
   // Only the reloaded Orbit's own start is left to count.
-  other.engine.closeAll(); other.places.close();
+  other.engine.closeAll();
+  other.places.close();
   await old.turning(1);
   await old.engine.handOver();
   await old.engine.park();

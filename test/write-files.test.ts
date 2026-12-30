@@ -1,6 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { checkConfig, editableFolders, loadSettings } from "../src/config/workflow.ts";
 import { YES } from "../src/config/change.ts";
@@ -23,24 +36,47 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const put = (path: string, text = "") => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
+const put = (path: string, text = "") => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
 
 /** A temp repo, home and listed folder (~/demos), side by side. folders is what orchestrator.editableFolders holds. */
 function setup(folders: unknown = ["~/demos"]) {
   const root = realpathSync(tempDir("orbit-wf-"));
   dirs.push(root);
-  const repo = join(root, "repo"), home = join(root, "home"), demos = join(home, "demos"), out = join(root, "out");
+  const repo = join(root, "repo"),
+    home = join(root, "home"),
+    demos = join(home, "demos"),
+    out = join(root, "out");
   for (const d of [join(repo, ".orbit/state"), demos, out]) mkdirSync(d, { recursive: true });
-  const list = (v: unknown) => put(join(home, ".config/orbit/config.json"), JSON.stringify(v === null ? {} : { orchestrator: { editableFolders: v } }));
+  const list = (v: unknown) =>
+    put(
+      join(home, ".config/orbit/config.json"),
+      JSON.stringify(v === null ? {} : { orchestrator: { editableFolders: v } }),
+    );
   list(folders);
-  const propose = (...files: [string, string][]) => proposeFiles(repo, files.map(([path, content]) => ({ path, content })), home);
+  const propose = (...files: [string, string][]) =>
+    proposeFiles(
+      repo,
+      files.map(([path, content]) => ({ path, content })),
+      home,
+    );
   /** Proposes, and saves what waits as the tool does. */
-  const ask = (...files: [string, string][]) => { const p = propose(...files); savePendingFiles(repo, { files: p.files, question: "q1" }); return p; };
+  const ask = (...files: [string, string][]) => {
+    const p = propose(...files);
+    savePendingFiles(repo, { files: p.files, question: "q1" });
+    return p;
+  };
   const answer = (text = YES) => settleFiles(repo, "q1", text, home);
   return { root, repo, home, demos, out, list, propose, ask, answer };
 }
 const read = (path: string) => readFileSync(path, "utf8");
-const ignoresCase = (() => { const d = tempDir("orbit-case-"); dirs.push(d); return existsSync(d.toUpperCase()) || existsSync(join(dirname(d), d.split("/").at(-1)!.toUpperCase())); })();
+const ignoresCase = (() => {
+  const d = tempDir("orbit-case-");
+  dirs.push(d);
+  return existsSync(d.toUpperCase()) || existsSync(join(dirname(d), d.split("/").at(-1)!.toUpperCase()));
+})();
 
 test("the question lists every file with its real path and diff, and nothing is written until yes", () => {
   const { demos, repo, ask, answer } = setup();
@@ -108,7 +144,9 @@ test("a repo's editableFolders grants nothing beside other personal orchestrator
   put(join(home, ".config/orbit/config.json"), '{"orchestrator":{"effort":"low"}}');
   put(join(repo, ".orbit/config.json"), '{"orchestrator":{"editableFolders":["~/demos"],"compactAtTokens":5}}');
   expect(editableFolders(home)).toEqual([]);
-  expect(() => propose(["~/demos/a", "x"])).toThrow("No folder is listed in orchestrator.editableFolders in ~/.config/orbit/config.json");
+  expect(() => propose(["~/demos/a", "x"])).toThrow(
+    "No folder is listed in orchestrator.editableFolders in ~/.config/orbit/config.json",
+  );
   expect((await loadSettings(repo, home)).orchestrator).toMatchObject({ effort: "low", compactAtTokens: 5 });
 });
 
@@ -116,7 +154,8 @@ test("the old name writeFolders grants nothing and is reported once, in the pers
   const { repo, home, propose } = setup(null);
   const mine = (v: object) => put(join(home, ".config/orbit/config.json"), JSON.stringify(v));
   const skipped = async () => (await checkConfig(repo, home)).skipped.map((s) => s.message);
-  const line = "~/.config/orbit/config.json: writeFolders is now orchestrator.editableFolders, so it's skipped. Move its value there.";
+  const line =
+    "~/.config/orbit/config.json: writeFolders is now orchestrator.editableFolders, so it's skipped. Move its value there.";
   put(join(repo, ".orbit/config.json"), '{"writeFolders":["~/demos"]}');
   expect(await skipped()).toEqual([]);
   for (const old of [["~/demos", "~/more", "rel"], [], "~/demos"]) {
@@ -170,7 +209,9 @@ test("a new file under a linked parent folder goes where the link leads, when th
   symlinkSync(out, join(demos, "away"));
   ask(["~/demos/in/deep/a", "x"]);
   expect(answer()).toBe(`Orbit wrote ${demos}/real/deep/a.`);
-  expect(() => propose(["~/demos/away/deep/a", "x"])).toThrow(`(really ${out}/deep/a): it isn't inside a folder listed`);
+  expect(() => propose(["~/demos/away/deep/a", "x"])).toThrow(
+    `(really ${out}/deep/a): it isn't inside a folder listed`,
+  );
 });
 
 test("a link that leads out, .. and a folder with a longer name are refused", () => {
@@ -180,14 +221,23 @@ test("a link that leads out, .. and a folder with a longer name are refused", ()
   symlinkSync(join(out, "missing"), join(demos, "dangling"));
   symlinkSync("loop", join(demos, "loop"));
   mkdirSync(join(home, "demos-other"));
-  for (const path of ["~/demos/link", "~/demos/dangling", "~/demos/../x", `${demos}/a/../../x`, "~/demos-other/a", "~/demos/loop"]) expect(() => propose([path, "x"])).toThrow("Refused");
+  for (const path of [
+    "~/demos/link",
+    "~/demos/dangling",
+    "~/demos/../x",
+    `${demos}/a/../../x`,
+    "~/demos-other/a",
+    "~/demos/loop",
+  ])
+    expect(() => propose([path, "x"])).toThrow("Refused");
   expect(propose(["~/demos/a/../b", "x"]).files[0]!.real).toBe(join(demos, "b"));
 });
 
 test("anything in the current repo is refused, and the result says to use a task", () => {
   const { root, repo, demos, propose } = setup(["/"]);
   symlinkSync(repo, join(demos, "repo"));
-  for (const path of [join(repo, "src/a.ts"), join(demos, "repo/new.ts")]) expect(() => propose([path, "x"])).toThrow("Use a task");
+  for (const path of [join(repo, "src/a.ts"), join(demos, "repo/new.ts")])
+    expect(() => propose([path, "x"])).toThrow("Use a task");
   if (ignoresCase) expect(() => propose([join(root, "REPO/a.ts"), "x"])).toThrow("Use a task");
 });
 
@@ -203,7 +253,17 @@ test("Orbit's config and memory files are refused, through links and in any lett
   symlinkSync("loop", join(home, ".config/orbit/loop"));
   mkdirSync(join(demos, "other"));
   symlinkSync(join(demos, "orbit-files"), join(demos, "other/.orbit"));
-  const refused = ["~/.config/orbit/config.json", "~/.config/orbit/new/thing", "~/demos/orbit.json", "~/demos/memory-later.md", "~/demos/extra/a", "~/demos/p/.orbit/config.json", "~/demos/p/.ORBIT/x", "~/demos/.orbit", "~/demos/other/.orbit/config.json"];
+  const refused = [
+    "~/.config/orbit/config.json",
+    "~/.config/orbit/new/thing",
+    "~/demos/orbit.json",
+    "~/demos/memory-later.md",
+    "~/demos/extra/a",
+    "~/demos/p/.orbit/config.json",
+    "~/demos/p/.ORBIT/x",
+    "~/demos/.orbit",
+    "~/demos/other/.orbit/config.json",
+  ];
   if (ignoresCase) refused.push("~/demos/ORBIT.json", "~/.CONFIG/Orbit/CONFIG.json", "~/demos/Memory-Later.md");
   for (const path of refused) expect(() => propose([path, "{}"])).toThrow("Orbit's own config or memory");
   expect(propose(["~/demos/fine", "x"]).files).toHaveLength(1);
@@ -219,7 +279,14 @@ test(".git and anything in it are refused, by link and in any letter case", () =
   const { demos, propose } = setup();
   mkdirSync(join(demos, "gitdir"));
   symlinkSync("gitdir", join(demos, ".git"));
-  for (const path of ["~/demos/.git", "~/demos/p/.git/hooks/pre-commit", "~/demos/p/.GIT/config", "~/demos/.git/config", "~/demos/gitdir/config"]) expect(() => propose([path, "x"])).toThrow(".git folder");
+  for (const path of [
+    "~/demos/.git",
+    "~/demos/p/.git/hooks/pre-commit",
+    "~/demos/p/.GIT/config",
+    "~/demos/.git/config",
+    "~/demos/gitdir/config",
+  ])
+    expect(() => propose([path, "x"])).toThrow(".git folder");
   expect(propose(["~/demos/.gitignore", "x"]).files).toHaveLength(1);
 });
 
@@ -229,7 +296,9 @@ test("one refused file refuses the whole proposal, with each reason", () => {
   put(join(demos, "bytes"), "");
   writeFileSync(join(demos, "bytes"), new Uint8Array([0xff, 0xfe, 0x00]));
   mkdirSync(join(demos, "dir"));
-  expect(() => propose(["~/demos/good", "x"], ["~/elsewhere/a", "x"], ["~/demos/.git/a", "x"])).toThrow(/elsewhere[\s\S]*\.git folder/);
+  expect(() => propose(["~/demos/good", "x"], ["~/elsewhere/a", "x"], ["~/demos/.git/a", "x"])).toThrow(
+    /elsewhere[\s\S]*\.git folder/,
+  );
   expect(() => propose(["~/demos/same", "x"])).toThrow("already holds that content");
   expect(() => propose(["~/demos/bytes", "x"])).toThrow("isn't UTF-8 text");
   expect(() => propose(["~/demos/dir", "x"])).toThrow("it isn't a file");
@@ -242,7 +311,17 @@ test("one refused file refuses the whole proposal, with each reason", () => {
 
 test("files that isn't a list of path and content is refused", () => {
   const { repo, home } = setup();
-  for (const bad of [undefined, "x", [], {}, ["~/demos/a"], [null], [{ path: "~/demos/a" }], [{ path: 1, content: "x" }]]) expect(() => proposeFiles(repo, bad, home)).toThrow("Refused");
+  for (const bad of [
+    undefined,
+    "x",
+    [],
+    {},
+    ["~/demos/a"],
+    [null],
+    [{ path: "~/demos/a" }],
+    [{ path: 1, content: "x" }],
+  ])
+    expect(() => proposeFiles(repo, bad, home)).toThrow("Refused");
 });
 
 test("on yes a file that changed, was deleted or now exists stops every write", () => {
@@ -297,25 +376,40 @@ test("an edited script keeps its permissions", () => {
   expect(statSync(join(demos, "run.sh")).mode & 0o777).toBe(0o775);
 });
 
-test.skipIf(process.getuid?.() === 0)("a write that fails partway names what was written, what wasn't and the error", () => {
-  const { demos, ask, answer } = setup();
-  mkdirSync(join(demos, "locked"));
-  ask(["~/demos/a", "x"], ["~/demos/locked/b", "x"], ["~/demos/c", "x"]);
-  chmodSync(join(demos, "locked"), 0o555);
-  const said = answer()!;
-  chmodSync(join(demos, "locked"), 0o755);
-  expect(said).toStartWith(`Orbit wrote ${demos}/a, then couldn't write ${demos}/locked/b: `);
-  expect(said).toMatch(/EACCES|permission denied/);
-  expect(said).toEndWith(`Not written: ${demos}/locked/b, ${demos}/c.`);
-  expect(readdirSync(demos).sort()).toEqual(["a", "locked"]);
-  expect(readdirSync(join(demos, "locked"))).toEqual([]);
-});
+test.skipIf(process.getuid?.() === 0)(
+  "a write that fails partway names what was written, what wasn't and the error",
+  () => {
+    const { demos, ask, answer } = setup();
+    mkdirSync(join(demos, "locked"));
+    ask(["~/demos/a", "x"], ["~/demos/locked/b", "x"], ["~/demos/c", "x"]);
+    chmodSync(join(demos, "locked"), 0o555);
+    const said = answer()!;
+    chmodSync(join(demos, "locked"), 0o755);
+    expect(said).toStartWith(`Orbit wrote ${demos}/a, then couldn't write ${demos}/locked/b: `);
+    expect(said).toMatch(/EACCES|permission denied/);
+    expect(said).toEndWith(`Not written: ${demos}/locked/b, ${demos}/c.`);
+    expect(readdirSync(demos).sort()).toEqual(["a", "locked"]);
+    expect(readdirSync(join(demos, "locked"))).toEqual([]);
+  },
+);
 
 test("replacements change only the found text, in order and literally", () => {
   const { demos, repo, home, answer } = setup();
   const before = "\uFEFFkeep  \r\none\r\ntwo\r\n\tlast";
   put(join(demos, "init.lua"), before);
-  const p = proposeFiles(repo, [{ path: "~/demos/init.lua", replacements: [{ find: "one", replace: "$& $1 $$" }, { find: "$& $1 $$\r\ntwo", replace: "$& $1 $$\r\nTWO" }] }], home);
+  const p = proposeFiles(
+    repo,
+    [
+      {
+        path: "~/demos/init.lua",
+        replacements: [
+          { find: "one", replace: "$& $1 $$" },
+          { find: "$& $1 $$\r\ntwo", replace: "$& $1 $$\r\nTWO" },
+        ],
+      },
+    ],
+    home,
+  );
   expect(p.text).toContain("-one\r\n-two\r\n+$& $1 $$\r\n+TWO\r\n");
   expect(p.text).not.toContain("-keep");
   savePendingFiles(repo, { files: p.files, question: "q1" });
@@ -328,12 +422,25 @@ test("a replacement that can't apply refuses every file and says which and why",
   put(join(demos, "a"), "x\nx\ny\n");
   const call = (file: object) => () => proposeFiles(repo, [{ path: "~/demos/ok", content: "fine" }, file], home);
   const path = "~/demos/a";
-  expect(call({ path, replacements: [{ find: "z", replace: "" }] })).toThrow(`${demos}/a: replacement 1 of 1 failed: its find is missing`);
-  expect(call({ path, replacements: [{ find: "y", replace: "Y" }, { find: "x", replace: "" }] })).toThrow(`${demos}/a: replacement 2 of 2 failed: its find is repeated`);
-  expect(call({ path: "~/demos/none", replacements: [{ find: "x", replace: "" }] })).toThrow("doesn't exist, so there's nothing to replace in it. Send content");
+  expect(call({ path, replacements: [{ find: "z", replace: "" }] })).toThrow(
+    `${demos}/a: replacement 1 of 1 failed: its find is missing`,
+  );
+  expect(
+    call({
+      path,
+      replacements: [
+        { find: "y", replace: "Y" },
+        { find: "x", replace: "" },
+      ],
+    }),
+  ).toThrow(`${demos}/a: replacement 2 of 2 failed: its find is repeated`);
+  expect(call({ path: "~/demos/none", replacements: [{ find: "x", replace: "" }] })).toThrow(
+    "doesn't exist, so there's nothing to replace in it. Send content",
+  );
   expect(call({ path, content: "x", replacements: [{ find: "y", replace: "" }] })).toThrow("not both");
   expect(call({ path })).toThrow("one of the two");
-  for (const replacements of [[], "y", [{ find: "", replace: "a" }], [{ find: "y" }]]) expect(call({ path, replacements })).toThrow("replacements must be a list");
+  for (const replacements of [[], "y", [{ find: "", replace: "a" }], [{ find: "y" }]])
+    expect(call({ path, replacements })).toThrow("replacements must be a list");
   expect(read(join(demos, "a"))).toBe("x\nx\ny\n");
   expect(existsSync(join(demos, "ok"))).toBe(false);
 });
@@ -341,7 +448,13 @@ test("a replacement that can't apply refuses every file and says which and why",
 test("a refused path says nothing about what's in the file", () => {
   const { out, repo, home } = setup();
   put(join(out, "secret"), "token");
-  const why = (find: string) => { try { proposeFiles(repo, [{ path: join(out, "secret"), replacements: [{ find, replace: "" }] }], home); } catch (e) { return (e as Error).message; } };
+  const why = (find: string) => {
+    try {
+      proposeFiles(repo, [{ path: join(out, "secret"), replacements: [{ find, replace: "" }] }], home);
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
   expect(why("token")).toContain("isn't inside");
   expect(why("token")).toBe(why("absent"));
 });
@@ -349,7 +462,10 @@ test("a refused path says nothing about what's in the file", () => {
 test("a file that changed after a replacement's diff is left alone", () => {
   const { demos, repo, home, answer } = setup();
   put(join(demos, "a"), "one\n");
-  savePendingFiles(repo, { files: proposeFiles(repo, [{ path: "~/demos/a", replacements: [{ find: "one", replace: "two" }] }], home).files, question: "q1" });
+  savePendingFiles(repo, {
+    files: proposeFiles(repo, [{ path: "~/demos/a", replacements: [{ find: "one", replace: "two" }] }], home).files,
+    question: "q1",
+  });
   put(join(demos, "a"), "one\nmore\n");
   expect(answer()).toStartWith("Orbit wrote nothing");
   expect(read(join(demos, "a"))).toBe("one\nmore\n");
@@ -361,12 +477,33 @@ async function chat() {
   await $`git init -q -b main`.cwd(s.repo);
   const prompts: string[] = [];
   const open = async () => {
-    const r = await startRuntime({ cwd: s.repo, demo: false, home: s.home, agents: { orchestrator: async () => ({ images: true, async prompt(t: string) { prompts.push(t); }, async cancel() {}, close() {} }) } });
+    const r = await startRuntime({
+      cwd: s.repo,
+      demo: false,
+      home: s.home,
+      agents: {
+        orchestrator: async () => ({
+          images: true,
+          async prompt(t: string) {
+            prompts.push(t);
+          },
+          async cancel() {},
+          close() {},
+        }),
+      },
+    });
     running.push(r);
     await r.ready;
     return r;
   };
-  const call = async (r: Runtime, name: string, args: object) => (await createServer(r.engine, new TaskStore(s.repo), "all", undefined, s.home).respond({ id: 1, method: "tools/call", params: { name, arguments: args } }) as any).result;
+  const call = async (r: Runtime, name: string, args: object) =>
+    (
+      (await createServer(r.engine, new TaskStore(s.repo), "all", undefined, s.home).respond({
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      })) as any
+    ).result;
   const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
   return { ...s, prompts, open, call, notices };
 }
@@ -374,7 +511,10 @@ async function chat() {
 test("write_files asks one plan question, and a yes writes the files and tells the chat and the orchestrator", async () => {
   const c = await chat();
   const r = await c.open();
-  const files = [{ path: "~/demos/a.lua", content: "a\n" }, { path: "~/demos/b.lua", content: "b\n" }];
+  const files = [
+    { path: "~/demos/a.lua", content: "a\n" },
+    { path: "~/demos/b.lua", content: "b\n" },
+  ];
   const res = await c.call(r, "write_files", { files });
   expect(res.isError).toBeUndefined();
   expect(r.model.state.plan!.text).toEndWith("\na) Yes, write it\nb) No, leave it");
@@ -401,7 +541,12 @@ test("the chat says once at launch that writeFolders has a new name", async () =
 test("a refused write_files asks nothing", async () => {
   const c = await chat();
   const r = await c.open();
-  const res = await c.call(r, "write_files", { files: [{ path: "~/demos/a", content: "x" }, { path: "~/no", content: "x" }] });
+  const res = await c.call(r, "write_files", {
+    files: [
+      { path: "~/demos/a", content: "x" },
+      { path: "~/no", content: "x" },
+    ],
+  });
   expect(res.isError).toBe(true);
   expect(r.model.state.plan).toBeUndefined();
   expect(pendingFiles(c.repo)).toBeUndefined();
@@ -433,7 +578,8 @@ test("write_files takes replacements through the tool, and a failed one asks not
   const c = await chat();
   const r = await c.open();
   put(join(c.demos, "a"), "one\ntwo\n");
-  const change = (find: string) => c.call(r, "write_files", { files: [{ path: "~/demos/a", replacements: [{ find, replace: "TWO" }] }] });
+  const change = (find: string) =>
+    c.call(r, "write_files", { files: [{ path: "~/demos/a", replacements: [{ find, replace: "TWO" }] }] });
   const missing = await change("three");
   expect(missing.isError).toBe(true);
   expect(missing.content[0].text).toContain("is missing");

@@ -8,23 +8,37 @@ import { fakeMachine } from "./fixtures/machine.ts";
 function notices(m = fakeMachine()) {
   const said: string[] = [];
   const gone = new Set<string>();
-  const hold = new HoldNotice(m.machine, (text) => said.push(text), (id) => !gone.has(id));
+  const hold = new HoldNotice(
+    m.machine,
+    (text) => said.push(text),
+    (id) => !gone.has(id),
+  );
   return { m, said, gone, hold };
 }
 
 test("the line names what waits, what's short, what to do and the setting", () => {
   const end = "(holdNewWorkWhenMachineBusy)";
-  expect(holdText("memory", ["T1"], [])).toBe(`This machine is short of memory, so T1 is waiting to start. Free some up and it starts. ${end}`);
-  expect(holdText("CPU", [], ["T1"])).toBe(`This machine is short of CPU, so T1's check is waiting. Free some up and it starts. ${end}`);
-  expect(holdText("CPU", [], ["T1", "T2"])).toBe(`This machine is short of CPU, so the checks for T1 and T2 are waiting. Free some up and they start. ${end}`);
-  expect(holdText("memory", ["T1", "T2", "T3"], ["T4"])).toBe(`This machine is short of memory, so T1, T2 and T3 are waiting to start, and T4's check is waiting. Free some up and they start. ${end}`);
+  expect(holdText("memory", ["T1"], [])).toBe(
+    `This machine is short of memory, so T1 is waiting to start. Free some up and it starts. ${end}`,
+  );
+  expect(holdText("CPU", [], ["T1"])).toBe(
+    `This machine is short of CPU, so T1's check is waiting. Free some up and it starts. ${end}`,
+  );
+  expect(holdText("CPU", [], ["T1", "T2"])).toBe(
+    `This machine is short of CPU, so the checks for T1 and T2 are waiting. Free some up and they start. ${end}`,
+  );
+  expect(holdText("memory", ["T1", "T2", "T3"], ["T4"])).toBe(
+    `This machine is short of memory, so T1, T2 and T3 are waiting to start, and T4's check is waiting. Free some up and they start. ${end}`,
+  );
 });
 
 test("two spells that differ only by their task still read well once the chat joins them", () => {
   const model = createModel();
   model.notice(holdText("memory", ["T1"], []));
   model.notice(holdText("memory", ["T2"], []));
-  expect(model.state.items.map((i) => i.kind === "notice" && i.text)).toEqual(["T1, T2: This machine is short of memory, so it is waiting to start. Free some up and it starts. (holdNewWorkWhenMachineBusy)"]);
+  expect(model.state.items.map((i) => i.kind === "notice" && i.text)).toEqual([
+    "T1, T2: This machine is short of memory, so it is waiting to start. Free some up and it starts. (holdNewWorkWhenMachineBusy)",
+  ]);
 });
 
 test("a task held for a minute is said once, however long the spell and whatever is held later", async () => {

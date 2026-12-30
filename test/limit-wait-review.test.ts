@@ -7,21 +7,38 @@ import { type StageSessionOptions, type StartAgent } from "../src/tasks/engine.t
 import { limitedNote, runIsIdle } from "../src/tasks/moves.ts";
 import { reviewerKey } from "../src/tasks/store.ts";
 import { callTool } from "./fixtures/stage.ts";
-import { setUpLimits, until, AGY, OPUS, CODEX, resetsIn, NO_TIME, LONG, world, agents, tempRepo, engineOn, ran } from "./fixtures/limit-wait.ts";
+import {
+  setUpLimits,
+  until,
+  AGY,
+  OPUS,
+  CODEX,
+  resetsIn,
+  NO_TIME,
+  LONG,
+  world,
+  agents,
+  tempRepo,
+  engineOn,
+  ran,
+} from "./fixtures/limit-wait.ts";
 
 setUpLimits();
 
 const HANDED = "Review by antigravity: usage limit, handed to codex";
 
 test("while a limit stands, every task's review goes straight to the fallback, and the limit is in a plain file", async () => {
-  const w = world({ antigravity: LONG }), repo = await tempRepo();
+  const w = world({ antigravity: LONG }),
+    repo = await tempRepo();
   const h = engineOn(repo, w, { reviewers: [AGY], reviewFallback: CODEX });
   const before = Date.now();
-  await h.make(); await h.done();
+  await h.make();
+  await h.done();
   const saved = JSON.parse(readFileSync(join(repo, ".orbit/state/limits.json"), "utf8"));
   expect(Object.keys(saved)).toEqual(["antigravity"]);
   expect(Date.parse(saved.antigravity.until) - before).toBeWithin(3 * 3_600_000 - 1, 3 * 3_600_000 + 20_000);
-  await h.make("T2"); await h.done("T2");
+  await h.make("T2");
+  await h.done("T2");
   expect(ran(w)).toEqual(["antigravity", "codex", "codex"]);
   expect(h.thread.filter((l) => l.includes("usage limit"))).toEqual([`T1: ${HANDED}`, `T2: ${HANDED}`]);
   expect(await h.verdicts("T2")).toEqual(["antigravity approve"]);
@@ -31,8 +48,12 @@ test("while a limit stands, every task's review goes straight to the fallback, a
 test("another task's limit moves a reviewer's open session to the fallback at its next review", async () => {
   const w = world({}, ["changes"]);
   const h = engineOn(await tempRepo(), w, { reviewers: [AGY], reviewFallback: CODEX });
-  const start = h.engine.moves.next("T1", (t) => (t.rounds ?? 0) === 1).then(() => h.store.saveLimit(AGY, Date.now() + 3_600_000));
-  await h.make(); await start; await h.done();
+  const start = h.engine.moves
+    .next("T1", (t) => (t.rounds ?? 0) === 1)
+    .then(() => h.store.saveLimit(AGY, Date.now() + 3_600_000));
+  await h.make();
+  await start;
+  await h.done();
   expect(ran(w)).toEqual(["antigravity", "codex"]);
   expect(w.reviews[1]!.prompt).toStartWith("# Task T1");
 });
@@ -41,19 +62,25 @@ test("after the reset, a task that was on the fallback goes back to its reviewer
   const w = world({ antigravity: [LONG] }, ["changes"]);
   const h = engineOn(await tempRepo(), w, { reviewers: [AGY], reviewFallback: CODEX });
   // The reset passes while the worker fixes what the fallback found.
-  const reset = h.engine.moves.next("T1", (t) => (t.rounds ?? 0) === 1).then(() => h.store.saveLimit(AGY, Date.now() - 1));
-  await h.make(); await reset; await h.done();
+  const reset = h.engine.moves
+    .next("T1", (t) => (t.rounds ?? 0) === 1)
+    .then(() => h.store.saveLimit(AGY, Date.now() - 1));
+  await h.make();
+  await reset;
+  await h.done();
   expect(ran(w)).toEqual(["antigravity", "codex", "antigravity"]);
   expect(w.reviews[2]!.prompt).toStartWith("# Task T1");
   expect(new Set(w.reviews.map((r) => r.session)).size).toBe(3);
-  await h.make("T2"); await h.done("T2");
+  await h.make("T2");
+  await h.done("T2");
   expect(ran(w).at(-1)).toBe("antigravity");
 });
 
 test("a fallback for a limit with no time keeps the task's later reviews", async () => {
   const w = world({ antigravity: [NO_TIME] }, ["changes"]);
   const h = engineOn(await tempRepo(), w, { reviewers: [AGY], reviewFallback: CODEX });
-  await h.make(); await h.done();
+  await h.make();
+  await h.done();
   expect(ran(w)).toEqual(["antigravity", "codex", "codex"]);
   expect(h.store.limits()).toEqual({});
 });
@@ -67,23 +94,37 @@ test("with no fallback the task waits, holds no worker, wakes nobody, and runs i
   expect(note).toMatch(/^Antigravity is out of quota until (\w+ \d+ \w+ )?\d\d:\d\d$/);
   expect(waiting).toMatchObject({ stage: "review", status: "queued", step: "review", note });
   expect(h.thread).toContain(`T1: ${note}`);
-  expect(h.cards.at(-1)).toMatchObject({ taskId: "T1", actions: ["retry", "drop"], waits: true, summary: expect.stringContaining(note) });
+  expect(h.cards.at(-1)).toMatchObject({
+    taskId: "T1",
+    actions: ["retry", "drop"],
+    waits: true,
+    summary: expect.stringContaining(note),
+  });
   expect(JSON.stringify([h.cards, h.thread])).not.toContain("quota reached");
-  expect((await callTool({ mcp: [{ name: "orbit", url: h.url }] } as StageSessionOptions, "list_tasks", {})).text).toContain(`review, queued - ${note}`);
+  expect(
+    (await callTool({ mcp: [{ name: "orbit", url: h.url }] } as StageSessionOptions, "list_tasks", {})).text,
+  ).toContain(`review, queued - ${note}`);
   expect(runIsIdle(await h.store.list())).toBe(false);
   // The only worker is free for another task.
   await h.make("T2");
   await until(() => w.built.includes("T2"));
   const end = await h.done();
   expect(w.reviews.filter((r) => r.session && r.prompt.startsWith("# Task T1"))).toHaveLength(2);
-  expect(w.reviews.find((r) => r.prompt.startsWith("# Task T1") && r !== w.reviews[0])!.at).toBeGreaterThanOrEqual(waiting.limited!.until);
+  expect(w.reviews.find((r) => r.prompt.startsWith("# Task T1") && r !== w.reviews[0])!.at).toBeGreaterThanOrEqual(
+    waiting.limited!.until,
+  );
   expect(end).toMatchObject({ reviews: 1 });
   expect([end.rounds ?? 0, end.sentBack ?? 0, end.limited]).toEqual([0, 0, undefined]);
   expect(h.answered.filter((l) => l.startsWith("T1"))).toEqual(["T1: Orbit is trying the review again"]);
   expect(h.woke).toEqual([]);
 });
 
-for (const [first, agy, codex] of [["Antigravity", resetsIn(1), LONG], ["Codex", LONG, resetsIn(1)], ["Codex", NO_TIME, resetsIn(1)], ["Antigravity", resetsIn(1), NO_TIME]] as const) {
+for (const [first, agy, codex] of [
+  ["Antigravity", resetsIn(1), LONG],
+  ["Codex", LONG, resetsIn(1)],
+  ["Codex", NO_TIME, resetsIn(1)],
+  ["Antigravity", resetsIn(1), NO_TIME],
+] as const) {
   test(`with both limited (${agy} / ${codex}), the task waits for ${first}`, async () => {
     const w = world({ antigravity: [agy], codex: [codex] });
     const h = engineOn(await tempRepo(), w, { reviewers: [AGY], reviewFallback: CODEX });
@@ -98,7 +139,8 @@ for (const [first, agy, codex] of [["Antigravity", resetsIn(1), LONG], ["Codex",
 test("a fallback that's also a reviewer runs in its own session, and both verdicts are saved", async () => {
   const w = world({ antigravity: LONG });
   const h = engineOn(await tempRepo(), w, { reviewers: [AGY, OPUS], reviewFallback: OPUS });
-  await h.make(); await h.done();
+  await h.make();
+  await h.done();
   expect((await h.verdicts()).sort()).toEqual(["antigravity approve", "claude/opus approve"]);
   const opus = w.reviews.filter((r) => r.ran === "claude/opus");
   expect(opus.map((r) => r.seat).sort()).toEqual(["antigravity", "claude/opus"]);
@@ -144,16 +186,21 @@ test("tries are at least a minute apart, even when the message says now", async 
   expect(t.limited!.until - w.reviews[0]!.at).toBeGreaterThanOrEqual(60_000);
 });
 
-for (const fallback of [true, false]) test(`still limited, now with no time: the task ${fallback ? "goes to the fallback once that's free" : "blocks"}`, async () => {
-  const w = world({ antigravity: [resetsIn(1), NO_TIME], codex: [LONG] });
-  const h = engineOn(await tempRepo(), w, { reviewers: [AGY], ...(fallback ? { reviewFallback: CODEX } : {}) });
-  await h.make(); await h.waits();
-  if (fallback) {
-    h.store.saveLimit(CODEX, Date.now() - 1);
-    await h.done();
-    expect(ran(w)).toEqual(["antigravity", "codex", "antigravity", "codex"]);
-  } else expect((await h.engine.moves.next("T1", (t) => t.status === "blocked")).note).toBe(`Antigravity usage limit: ${NO_TIME}`);
-});
+for (const fallback of [true, false])
+  test(`still limited, now with no time: the task ${fallback ? "goes to the fallback once that's free" : "blocks"}`, async () => {
+    const w = world({ antigravity: [resetsIn(1), NO_TIME], codex: [LONG] });
+    const h = engineOn(await tempRepo(), w, { reviewers: [AGY], ...(fallback ? { reviewFallback: CODEX } : {}) });
+    await h.make();
+    await h.waits();
+    if (fallback) {
+      h.store.saveLimit(CODEX, Date.now() - 1);
+      await h.done();
+      expect(ran(w)).toEqual(["antigravity", "codex", "antigravity", "codex"]);
+    } else
+      expect((await h.engine.moves.next("T1", (t) => t.status === "blocked")).note).toBe(
+        `Antigravity usage limit: ${NO_TIME}`,
+      );
+  });
 
 test("a limit doesn't use up the reviewer's second try", async () => {
   const w = world({ antigravity: [resetsIn(1)] });
@@ -161,13 +208,27 @@ test("a limit doesn't use up the reviewer's second try", async () => {
   const base = agents(w);
   let failed = false;
   // The first try after the wait fails for a reason of its own.
-  (h.engine as unknown as { startAgent: StartAgent }).startAgent = async (o) => { const s = await base(o); return { ...s, async prompt(text: string) { if (o.role === "review" && w.reviews.length === 1 && !failed) { failed = true; throw new Error("boom"); } return s.prompt(text); } }; };
-  await h.make(); await h.done();
+  (h.engine as unknown as { startAgent: StartAgent }).startAgent = async (o) => {
+    const s = await base(o);
+    return {
+      ...s,
+      async prompt(text: string) {
+        if (o.role === "review" && w.reviews.length === 1 && !failed) {
+          failed = true;
+          throw new Error("boom");
+        }
+        return s.prompt(text);
+      },
+    };
+  };
+  await h.make();
+  await h.done();
   expect(failed).toBe(true);
 });
 
 test("a restart keeps the limit, the wait, its note and its card, and a time that passed meanwhile retries at once", async () => {
-  const repo = await tempRepo(), w = world({ antigravity: [LONG] });
+  const repo = await tempRepo(),
+    w = world({ antigravity: [LONG] });
   const old = engineOn(repo, w, { reviewers: [AGY] });
   await old.make();
   const { note } = await old.waits();
@@ -175,7 +236,9 @@ test("a restart keeps the limit, the wait, its note and its card, and a time tha
   old.engine.closeAll();
   const next = engineOn(repo, w, { reviewers: [AGY] });
   await next.engine.resume();
-  expect(next.cards).toMatchObject([{ taskId: "T1", waits: true, restored: true, actions: ["retry", "drop"], summary: expect.stringContaining(note!) }]);
+  expect(next.cards).toMatchObject([
+    { taskId: "T1", waits: true, restored: true, actions: ["retry", "drop"], summary: expect.stringContaining(note!) },
+  ]);
   expect(await next.store.load("T1")).toMatchObject({ status: "queued", note });
   expect(ran(w)).toHaveLength(1);
   next.engine.closeAll();
@@ -184,15 +247,19 @@ test("a restart keeps the limit, the wait, its note and its card, and a time tha
   await next.store.save({ ...task, limited: { ...task.limited!, until: Date.now() - 1 } });
   next.store.saveLimit(AGY, Date.now() - 1);
   const last = engineOn(repo, w, { reviewers: [AGY] });
-  await last.engine.resume(); await last.done();
+  await last.engine.resume();
+  await last.done();
   expect(ran(w)).toEqual(["antigravity", "antigravity"]);
 });
 
 test("a reload keeps the wait, and it retries by itself in the new Orbit only", async () => {
-  const repo = await tempRepo(), w = world({ antigravity: [resetsIn(2)] });
+  const repo = await tempRepo(),
+    w = world({ antigravity: [resetsIn(2)] });
   const old = engineOn(repo, w, { reviewers: [AGY] });
-  await old.make(); await old.waits();
-  await old.engine.handOver(); await old.engine.park();
+  await old.make();
+  await old.waits();
+  await old.engine.handOver();
+  await old.engine.park();
   const next = engineOn(repo, w, { reviewers: [AGY] });
   await next.engine.resume([]);
   expect(next.cards).toHaveLength(1);
@@ -220,10 +287,14 @@ test("changing the reviewer's model starts the review at once, unless the new on
   const w = world({ antigravity: LONG });
   const h = engineOn(await tempRepo(), w, { reviewers: [AGY] });
   h.store.saveLimit({ agent: "claude", model: "haiku" }, Date.now() + 3_600_000);
-  await h.make(); await h.waits();
+  await h.make();
+  await h.waits();
   const key = reviewerKey("review", "antigravity");
   await h.engine.changeModel("T1", key, { agent: "claude", model: "haiku" });
-  expect(await h.store.load("T1")).toMatchObject({ status: "queued", note: expect.stringContaining("Claude is out of quota until ") });
+  expect(await h.store.load("T1")).toMatchObject({
+    status: "queued",
+    note: expect.stringContaining("Claude is out of quota until "),
+  });
   expect(ran(w)).toEqual(["antigravity"]);
   await h.engine.changeModel("T1", key, { agent: "claude", model: "opus" });
   await h.done();
@@ -243,18 +314,25 @@ test("a dropped task isn't retried", async () => {
   expect(ran(w)).toHaveLength(1);
 });
 
-for (const passed of [true, false]) test(`under a halt nothing starts, and after it the task ${passed ? "starts at once, as its time has passed" : "waits on with its reason back"}`, async () => {
-  const w = world({ antigravity: [passed ? resetsIn(1) : LONG] }), repo = await tempRepo();
-  const h = engineOn(repo, w, { reviewers: [AGY] });
-  await h.make();
-  const { limited, note } = await h.waits();
-  halt(repo); h.engine.halt();
-  if (passed) await Bun.sleep(Math.max(0, limited!.until - Date.now()) + 300);
-  await h.engine.pump();
-  expect(await h.store.load("T1")).toMatchObject({ status: "queued", note: expect.stringContaining("orbit halt is on") });
-  expect(ran(w)).toHaveLength(1);
-  lift(repo); await h.engine.lifted();
-  if (passed) await h.done();
-  else expect(await h.store.load("T1")).toMatchObject({ status: "queued", note });
-  expect(ran(w)).toHaveLength(passed ? 2 : 1);
-});
+for (const passed of [true, false])
+  test(`under a halt nothing starts, and after it the task ${passed ? "starts at once, as its time has passed" : "waits on with its reason back"}`, async () => {
+    const w = world({ antigravity: [passed ? resetsIn(1) : LONG] }),
+      repo = await tempRepo();
+    const h = engineOn(repo, w, { reviewers: [AGY] });
+    await h.make();
+    const { limited, note } = await h.waits();
+    halt(repo);
+    h.engine.halt();
+    if (passed) await Bun.sleep(Math.max(0, limited!.until - Date.now()) + 300);
+    await h.engine.pump();
+    expect(await h.store.load("T1")).toMatchObject({
+      status: "queued",
+      note: expect.stringContaining("orbit halt is on"),
+    });
+    expect(ran(w)).toHaveLength(1);
+    lift(repo);
+    await h.engine.lifted();
+    if (passed) await h.done();
+    else expect(await h.store.load("T1")).toMatchObject({ status: "queued", note });
+    expect(ran(w)).toHaveLength(passed ? 2 : 1);
+  });

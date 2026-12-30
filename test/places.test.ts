@@ -12,29 +12,54 @@ const temp = () => tempDir("orbit-places-");
 const open = (home: string, repo: string, max: number, owner?: number) => Places.open({ home, repo, max, owner });
 
 function spawn(command: string, o: Options) {
-  const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/places.ts"), command, JSON.stringify(o)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const p = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/places.ts"), command, JSON.stringify(o)], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
   onTestFinished(() => p.kill("SIGKILL"));
   let out = "";
-  void (async () => { for await (const chunk of p.stdout) out += new TextDecoder().decode(chunk); })();
-  return { p, said: async (what: RegExp) => { await pollUntil(() => what.test(out), 20_000); return what.exec(out)!; } };
+  void (async () => {
+    for await (const chunk of p.stdout) out += new TextDecoder().decode(chunk);
+  })();
+  return {
+    p,
+    said: async (what: RegExp) => {
+      await pollUntil(() => what.test(out), 20_000);
+      return what.exec(out)!;
+    },
+  };
 }
 
 /** The newest state in the folder. */
 const newest = (home: string) => {
   const n = Math.max(...readdirSync(placesDir(home)).flatMap((f) => (f.endsWith(".json") ? [parseInt(f, 10)] : [])));
-  return { n, state: JSON.parse(readFileSync(join(placesDir(home), `${n}.json`), "utf8")) as { orbits: Record<string, any> } };
+  return {
+    n,
+    state: JSON.parse(readFileSync(join(placesDir(home), `${n}.json`), "utf8")) as { orbits: Record<string, any> },
+  };
 };
-const entry = (repo: string, pid: number, started: string) => ({ repo, owner: { pid, started }, runner: { pid, started }, rev: "x", tasks: { held: ["T1"], line: [{ id: "worker", ticket: 1, limit: 1 }] }, checks: { held: ["c1"], line: [{ id: "c2", ticket: 1, limit: 1 }] } });
+const entry = (repo: string, pid: number, started: string) => ({
+  repo,
+  owner: { pid, started },
+  runner: { pid, started },
+  rev: "x",
+  tasks: { held: ["T1"], line: [{ id: "worker", ticket: 1, limit: 1 }] },
+  checks: { held: ["c1"], line: [{ id: "c2", ticket: 1, limit: 1 }] },
+});
 
 test("separate processes never hold more places or check slots than the limit, and all of them get their turns", async () => {
   const [home, held] = [temp(), temp()];
   const go = join(held, "go");
-  const racers = Array.from({ length: 5 }, (_, i) => spawn("race", { home, repo: `/r${i}`, max: 2, times: 15, held, go }));
+  const racers = Array.from({ length: 5 }, (_, i) =>
+    spawn("race", { home, repo: `/r${i}`, max: 2, times: 15, held, go }),
+  );
   await Bun.sleep(300);
   writeFileSync(go, "");
   expect(await Promise.all(racers.map((r) => r.p.exited))).toEqual([0, 0, 0, 0, 0]);
   const seen = readFileSync(join(held, "seen"), "utf8").trim().split("\n");
-  const most = (kind: string) => Math.max(...seen.filter((l) => l.startsWith(kind)).map((l) => Number(l.split(" ")[1])));
+  const most = (kind: string) =>
+    Math.max(...seen.filter((l) => l.startsWith(kind)).map((l) => Number(l.split(" ")[1])));
   expect(seen).toHaveLength(5 * 15 * 2);
   expect(most("task")).toBe(2);
   expect(most("check")).toBe(1);
@@ -67,7 +92,10 @@ test("while only the reloadable part is gone, tasks keep their places, and its c
   // The fixture ends with its child, so it's stopped first.
   other.p.kill("SIGSTOP");
   process.kill(child, "SIGKILL");
-  await pollUntil(async () => { await b.refresh(); return b.takeCheck("c", 1); });
+  await pollUntil(async () => {
+    await b.refresh();
+    return b.takeCheck("c", 1);
+  });
   expect(b.take("T1")).toBe(false);
 });
 
@@ -76,7 +104,10 @@ test("a dead Orbit's places go back when its pid is another process's now, this 
   const sleeper = Bun.spawn(["sleep", "60"]);
   onTestFinished(() => sleeper.kill());
   mkdirSync(placesDir(home), { recursive: true });
-  const old = { a: entry("/a", sleeper.pid, "Mon Jan  1 00:00:00 2001"), b: entry("/b", process.pid, "Mon Jan  1 00:00:00 2001") };
+  const old = {
+    a: entry("/a", sleeper.pid, "Mon Jan  1 00:00:00 2001"),
+    b: entry("/b", process.pid, "Mon Jan  1 00:00:00 2001"),
+  };
   writeFileSync(join(placesDir(home), "7.json"), JSON.stringify({ orbits: old }));
   const c = await open(home, "/c", 1);
   await c.refresh();
@@ -134,7 +165,8 @@ test("places that free up together all go out, one to each Orbit in line", async
 
 test("an extra task's place is counted across Orbits, waits after any start, and that wait outlives a reload", async () => {
   const home = temp();
-  const quiet = (repo: string, startGap?: number, owner?: number, max?: number) => Places.open({ home, repo, max, maxAcrossReposWhenQuiet: 3, startGap, owner });
+  const quiet = (repo: string, startGap?: number, owner?: number, max?: number) =>
+    Places.open({ home, repo, max, maxAcrossReposWhenQuiet: 3, startGap, owner });
   const [a, b] = [await quiet("/a", undefined, process.ppid), await quiet("/b")];
   expect(a.takeExtra("T1")).toBe(true);
   // Neither of them may take another for 2 minutes.
@@ -153,11 +185,16 @@ test("an extra task's place is counted across Orbits, waits after any start, and
 
 test("a normal start and one that goes back to work make extras wait, and one that carries on doesn't", async () => {
   for (const [max, start, waits] of [
-    [undefined, (p: Places) => p.take("T1"), true], [5, (p: Places) => p.take("T1"), true],
-    [5, (p: Places) => p.put(["T1"], true), true], [5, (p: Places) => p.put(["T1"]), false],
+    [undefined, (p: Places) => p.take("T1"), true],
+    [5, (p: Places) => p.take("T1"), true],
+    [5, (p: Places) => p.put(["T1"], true), true],
+    [5, (p: Places) => p.put(["T1"]), false],
   ] as const) {
     const home = temp();
-    const [a, b] = [await Places.open({ home, repo: "/a", max, maxAcrossReposWhenQuiet: 9 }), await Places.open({ home, repo: "/b", max, maxAcrossReposWhenQuiet: 9 })];
+    const [a, b] = [
+      await Places.open({ home, repo: "/a", max, maxAcrossReposWhenQuiet: 9 }),
+      await Places.open({ home, repo: "/b", max, maxAcrossReposWhenQuiet: 9 }),
+    ];
     start(a);
     expect(b.takeExtra("T1")).toBe(!waits);
   }
@@ -167,7 +204,14 @@ test("without a ceiling nothing about starts is written, and no extra is given",
   const home = temp();
   const a = await open(home, "/a", 1);
   a.take("T1");
-  expect(Object.keys(Object.values(newest(home).state.orbits)[0]).sort()).toEqual(["checks", "owner", "repo", "rev", "runner", "tasks"]);
+  expect(Object.keys(Object.values(newest(home).state.orbits)[0]).sort()).toEqual([
+    "checks",
+    "owner",
+    "repo",
+    "rev",
+    "runner",
+    "tasks",
+  ]);
   expect(a.takeExtra("T2")).toBe(false);
 });
 
@@ -184,7 +228,8 @@ test("an extra doesn't take a normal place another Orbit is in line for, and kee
   expect(b.take("T1")).toBe(true);
   expect([b.take("T2"), c.take("T1")]).toEqual([false, false]);
   expect(b.takeExtra("T2")).toBe(true);
-  a.hold([]); b.give("T2");
+  a.hold([]);
+  b.give("T2");
   expect([c.take("T1"), b.take("T3")]).toEqual([false, true]);
 });
 
@@ -262,7 +307,9 @@ test("the checks of two Orbits take turns, and a check's time starts when it get
     expect((await runCheck(dir, "false")).ok).toBe(false);
     await expect(runCheck(join(dir, "gone"), "true")).rejects.toThrow();
     expect(b.takeCheck("free", 1)).toBe(true);
-  } finally { setCheckSlots(1); }
+  } finally {
+    setCheckSlots(1);
+  }
 });
 
 test("a reload's stop signal gives back a running check's shared slot and a waiting one's spot", async () => {
@@ -272,12 +319,20 @@ test("a reload's stop signal gives back a running check's shared slot and a wait
   try {
     const stop = new AbortController();
     const reason = new Error("reloading");
-    const both = Promise.allSettled([runCheck(dir, "touch on; sleep 30", undefined, undefined, stop.signal), runCheck(dir, "touch waited", undefined, undefined, stop.signal)]);
+    const both = Promise.allSettled([
+      runCheck(dir, "touch on; sleep 30", undefined, undefined, stop.signal),
+      runCheck(dir, "touch waited", undefined, undefined, stop.signal),
+    ]);
     await pollUntil(() => existsSync(join(dir, "on")));
     expect(b.takeCheck("c", 1)).toBe(false);
     stop.abort(reason);
-    expect(await both).toEqual([{ status: "rejected", reason }, { status: "rejected", reason }]);
+    expect(await both).toEqual([
+      { status: "rejected", reason },
+      { status: "rejected", reason },
+    ]);
     expect(b.takeCheck("c", 1)).toBe(true);
     expect(existsSync(join(dir, "waited"))).toBe(false);
-  } finally { setCheckSlots(1); }
+  } finally {
+    setCheckSlots(1);
+  }
 });

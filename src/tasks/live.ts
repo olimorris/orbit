@@ -12,7 +12,11 @@ export type StageSession = AgentSession & { setMeta?(meta: SessionMeta): unknown
  * read of the session underneath.
  */
 export function wrapSession<S extends AgentSession, M extends object>(session: S, more: M): S & M {
-  return Object.defineProperty({ ...session, ...more }, "options", { get: () => session.options, enumerable: true, configurable: true });
+  return Object.defineProperty({ ...session, ...more }, "options", {
+    get: () => session.options,
+    enumerable: true,
+    configurable: true,
+  });
 }
 
 /** What the engine gives StartAgent: the session's options, and the meta that lets a later engine take it over. */
@@ -98,7 +102,12 @@ export type SeatRecord = {
   /** The agent's own (ACP) ID for the seat's session. It survives a full restart, so the session can be resumed. Removed when the session closes for good. */
   sessionId?: string;
   /** Set on a restart: a turn was running when Orbit went down, so the resumed session is told to carry on. */
-  cutOff?: boolean; /** The lifecycle stage the session was started for. */ stage?: string; extra?: string[]; /** The commit a reviewer's last verdict judged. */ head?: string; turn?: TurnRecord };
+  cutOff?: boolean /** The lifecycle stage the session was started for. */;
+  stage?: string;
+  extra?: string[] /** The commit a reviewer's last verdict judged. */;
+  head?: string;
+  turn?: TurnRecord;
+};
 
 /** A task's step.json: what the engine otherwise holds only in memory. Read when taking live sessions over. A full restart reads only the seats' session IDs and a held review round, and clears the rest. */
 export type StepState = {
@@ -107,6 +116,13 @@ export type StepState = {
   /** The draft on the newest spec card. */
   draft?: string;
   /** The review round in progress: the commit it judges, and the verdicts in so far. */
-  review?: { head: string; done: Record<string, Verdict>; /** The round stopped with only a reviewer whose model the user is asked about left, so it goes on from here. */ held?: true };
+  review?: {
+    head: string;
+    done: Record<
+      string,
+      Verdict
+    > /** The round stopped with only a reviewer whose model the user is asked about left, so it goes on from here. */;
+    held?: true;
+  };
   seats?: Record<string, SeatRecord>;
 };

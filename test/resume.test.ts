@@ -15,13 +15,28 @@ import { initRepo } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
-const until = async (f: () => boolean, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
+const until = async (f: () => boolean, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
-const offline = async (): Promise<never> => { throw new Error("offline"); };
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
+const offline = async (): Promise<never> => {
+  throw new Error("offline");
+};
 const forge: Forge = { open: offline, view: offline, required: offline, merge: offline, close: offline };
 
-type Started = { o: SessionOptions; id: string; resumed: boolean; prompts: string[]; closed: boolean; end?: () => void };
+type Started = {
+  o: SessionOptions;
+  id: string;
+  resumed: boolean;
+  prompts: string[];
+  closed: boolean;
+  end?: () => void;
+};
 
 /** Agents that give each new session an ID, and resume one they know. refuse: why resume fails. */
 function agents(refuse?: string) {
@@ -38,9 +53,16 @@ function agents(refuse?: string) {
       sessionId: id,
       resumed,
       ...(o.resume && !resumed ? { resumeFailed: refuse ?? "no such session" } : {}),
-      prompt: (text) => { s.prompts.push(text); return new Promise<void>((resolve) => { s.end = resolve; }); },
+      prompt: (text) => {
+        s.prompts.push(text);
+        return new Promise<void>((resolve) => {
+          s.end = resolve;
+        });
+      },
       cancel: async () => {},
-      close: () => { s.closed = true; },
+      close: () => {
+        s.closed = true;
+      },
     };
     return session;
   };
@@ -51,16 +73,31 @@ function agents(refuse?: string) {
 async function tempRepo() {
   const dir = tempDir();
   await initRepo(dir);
-  await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(dir);
+  await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(
+    dir,
+  );
   return dir;
 }
 
 function engineOn(repo: string, start: StartAgent) {
   const lines: string[] = [];
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }), store, start,
-    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {}, thread: (_id: string, text: string) => lines.push(text) },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3 }, forge);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" } }),
+    store,
+    start,
+    {
+      task: () => {},
+      card: () => {},
+      feed: () => {},
+      notice: () => {},
+      thread: (_id: string, text: string) => lines.push(text),
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3 },
+    forge,
+  );
   servers.push(serveMcp(engine, store));
   return { engine, store, lines };
 }
@@ -71,7 +108,11 @@ async function toWorker(repo: string, a: ReturnType<typeof agents>) {
   await old.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   const specWatch = setInterval(() => {
     const spec = a.of("spec").find((s) => s.prompts.length && !s.closed && s.end);
-    if (spec) { const end = spec.end; spec.end = undefined; void callTool(spec.o, "submit_spec", { markdown: specMarkdown(ownedFrom(spec.prompts[0]!)) }).then(() => end!()); }
+    if (spec) {
+      const end = spec.end;
+      spec.end = undefined;
+      void callTool(spec.o, "submit_spec", { markdown: specMarkdown(ownedFrom(spec.prompts[0]!)) }).then(() => end!());
+    }
   }, 25);
   await until(() => a.of("implement").some((s) => s.prompts.length > 0));
   clearInterval(specWatch);
@@ -126,7 +167,9 @@ test("a resume that fails starts a fresh session and says so in the task's threa
   expect(fresh.o.resume).toBe(first.id);
   expect(fresh.resumed).toBe(false);
   expect(fresh.prompts[0]).not.toContain("Carry on from where you were");
-  expect(next.lines.filter((l) => l.includes("Couldn't resume"))).toEqual(["Couldn't resume the worker's session: session not found. Started a fresh one."]);
+  expect(next.lines.filter((l) => l.includes("Couldn't resume"))).toEqual([
+    "Couldn't resume the worker's session: session not found. Started a fresh one.",
+  ]);
   // The fresh session's own ID is the one saved now.
   expect(next.store.state("T1").seats?.worker?.sessionId).toBe(fresh.id);
 });
@@ -148,7 +191,20 @@ test("a reload takes live sessions over and resumes nothing", async () => {
   await old.engine.handOver();
   await old.engine.park();
   const next = engineOn(repo, (o) => a.start(o));
-  await next.engine.resume([{ meta: { task: "T1", role: "implement", label: "worker", grant: undefined as never }, attach: () => ({ session: { prompt: () => new Promise<void>(() => {}), cancel: async () => {}, close: () => { first.closed = true; } } }) }]);
+  await next.engine.resume([
+    {
+      meta: { task: "T1", role: "implement", label: "worker", grant: undefined as never },
+      attach: () => ({
+        session: {
+          prompt: () => new Promise<void>(() => {}),
+          cancel: async () => {},
+          close: () => {
+            first.closed = true;
+          },
+        },
+      }),
+    },
+  ]);
   expect(a.of("implement").filter((s) => s.o.resume)).toEqual([]);
 });
 
@@ -171,7 +227,9 @@ test("a session whose task wasn't mid-turn isn't told its turn was cut off, and 
   const old = await toWorker(repo, a);
   const first = a.of("implement")[0]!;
   // The task waits on you now, but its seat still has the cut-off mark from an earlier quit.
-  old.store.patchState("T1", (s) => { s.seats!.worker!.cutOff = true; });
+  old.store.patchState("T1", (s) => {
+    s.seats!.worker!.cutOff = true;
+  });
   old.engine.closeAll();
   const t = (await old.store.load("T1"))!;
   await old.store.save({ ...t, status: "needs-you", parked: undefined });
@@ -179,7 +237,11 @@ test("a session whose task wasn't mid-turn isn't told its turn was cut off, and 
   await next.engine.resume([]);
   expect(next.store.state("T1").seats?.worker?.sessionId).toBe(first.id);
   expect(next.store.state("T1").seats?.worker?.cutOff).toBeUndefined();
-  expect((next.engine as unknown as { resumable: Map<string, Map<string, { cutOff?: boolean }>> }).resumable.get("T1")?.get("worker")?.cutOff).toBeUndefined();
+  expect(
+    (next.engine as unknown as { resumable: Map<string, Map<string, { cutOff?: boolean }>> }).resumable
+      .get("T1")
+      ?.get("worker")?.cutOff,
+  ).toBeUndefined();
 });
 
 test("a done or dropped task's step.json holds no saved session IDs, even when Orbit quit first", async () => {

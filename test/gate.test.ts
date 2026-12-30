@@ -1,12 +1,32 @@
 import { expect, test } from "bun:test";
-import { heldText, tryText, mergeGate, parseMerge, parseNumstat, reasonText, defaultMerge, type GateInput, type Reason } from "../src/merge/gate.ts";
+import {
+  heldText,
+  tryText,
+  mergeGate,
+  parseMerge,
+  parseNumstat,
+  reasonText,
+  defaultMerge,
+  type GateInput,
+  type Reason,
+} from "../src/merge/gate.ts";
 import { tempDir } from "./temp.ts";
 
 const ok = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}): GateInput => ({
-  merge: { ...defaultMerge, maxRisk: "medium", ...merge }, risk: "low", reviewed: true, required: ["ci"], checks: [{ name: "ci", state: "pass" }],
-  changes: [{ file: "src/a.ts", lines: 10 }], merges: [], now: 1_000_000, ...over,
+  merge: { ...defaultMerge, maxRisk: "medium", ...merge },
+  risk: "low",
+  reviewed: true,
+  required: ["ci"],
+  checks: [{ name: "ci", state: "pass" }],
+  changes: [{ file: "src/a.ts", lines: 10 }],
+  merges: [],
+  now: 1_000_000,
+  ...over,
 });
-const why = (i: GateInput): Reason["why"][] => { const g = mergeGate(i); return g.verdict === "hold" ? g.reasons.map((r) => r.why) : []; };
+const why = (i: GateInput): Reason["why"][] => {
+  const g = mergeGate(i);
+  return g.verdict === "hold" ? g.reasons.map((r) => r.why) : [];
+};
 
 const held = (reasons: Reason[]) => heldText({ reasons, checks: [], verdicts: [], waivers: [] });
 
@@ -31,7 +51,10 @@ test("an overruled reviewer holds the PR for you whatever the risk", () => {
 });
 
 test("a PR no reviewer gave a verdict on is held, even when every other rule passes", () => {
-  expect(mergeGate(ok({ reviewed: false }, { maxRisk: "high" }))).toEqual({ verdict: "hold", reasons: [{ why: "no-review" }] });
+  expect(mergeGate(ok({ reviewed: false }, { maxRisk: "high" }))).toEqual({
+    verdict: "hold",
+    reasons: [{ why: "no-review" }],
+  });
   expect(why(ok({ reviewed: false }, { maxRisk: "none" }))).toEqual(["user-merges", "no-review"]);
   expect(why(ok({ reviewed: false }, { problem: "merge: is wrong" }))).toEqual(["bad-config", "no-review"]);
   expect(held([{ why: "no-review" }])).toStartWith("### Held because\n- no reviewer gave a verdict on it\n\n");
@@ -40,28 +63,60 @@ test("a PR no reviewer gave a verdict on is held, even when every other rule pas
 test("a hold past the reviewers is told in its own words, so only an overrule says overruled", () => {
   const cap = "the reviewers wanted changes on their last review (review.maxReviews is 1)";
   expect(reasonText({ why: "overruled", note: cap })).toBe(cap);
-  expect(held([{ why: "overruled", note: "claude overruled: wrong about tabs" }])).toStartWith("### Held because\n- claude overruled: wrong about tabs\n\n");
+  expect(held([{ why: "overruled", note: "claude overruled: wrong about tabs" }])).toStartWith(
+    "### Held because\n- claude overruled: wrong about tabs\n\n",
+  );
 });
 
 test("a protected path, too many lines and too many files each hold it", () => {
   const m = { protect: [".github/**", "**/package.json"], maxLines: 20, maxFiles: 2 };
   expect(why(ok({ changes: [{ file: ".github/workflows/ci.yml", lines: 1 }] }, m))).toEqual(["protect"]);
   expect(why(ok({ changes: [{ file: "web/package.json", lines: 1 }] }, m))).toEqual(["protect"]);
-  expect(why(ok({ changes: [{ file: "a", lines: 15 }, { file: "b", lines: 6 }] }, m))).toEqual(["max-lines"]);
-  expect(why(ok({ changes: [{ file: "a", lines: 1 }, { file: "b", lines: 1 }, { file: "c", lines: 1 }] }, m))).toEqual(["max-files"]);
+  expect(
+    why(
+      ok(
+        {
+          changes: [
+            { file: "a", lines: 15 },
+            { file: "b", lines: 6 },
+          ],
+        },
+        m,
+      ),
+    ),
+  ).toEqual(["max-lines"]);
+  expect(
+    why(
+      ok(
+        {
+          changes: [
+            { file: "a", lines: 1 },
+            { file: "b", lines: 1 },
+            { file: "c", lines: 1 },
+          ],
+        },
+        m,
+      ),
+    ),
+  ).toEqual(["max-files"]);
   expect(why(ok({ changes: [{ file: "logo.png" }] }, m))).toEqual(["lines-uncounted"]);
   expect(why(ok({ changes: undefined }, m))).toEqual(["changes-unreadable"]);
   expect(why(ok({ changes: undefined }))).toEqual(["changes-unreadable"]);
 });
 
 test("a protected folder holds every file under it", () => {
-  expect(why(ok({ changes: [{ file: "migrations/001.sql", lines: 3 }] }, { protect: ["migrations/"] }))).toEqual(["protect"]);
+  expect(why(ok({ changes: [{ file: "migrations/001.sql", lines: 3 }] }, { protect: ["migrations/"] }))).toEqual([
+    "protect",
+  ]);
 });
 
 test("a change under src/acp/ merges like any other unless merge.protect lists it", () => {
   const changes = [{ file: "src/acp/session.ts", lines: 1 }];
   expect(mergeGate(ok({ changes }))).toEqual({ verdict: "allow" });
-  expect(mergeGate(ok({ changes }, { protect: ["src/acp/**"] }))).toEqual({ verdict: "hold", reasons: [{ why: "protect", files: ["src/acp/session.ts"] }] });
+  expect(mergeGate(ok({ changes }, { protect: ["src/acp/**"] }))).toEqual({
+    verdict: "hold",
+    reasons: [{ why: "protect", files: ["src/acp/session.ts"] }],
+  });
 });
 
 test("required checks must have run and passed", () => {
@@ -73,13 +128,17 @@ test("required checks must have run and passed", () => {
 });
 
 test("merge.requiredChecks wins over what GitHub says", () => {
-  expect(mergeGate(ok({ required: [], checks: [{ name: "lint", state: "pass" }] }, { required: ["lint"] }))).toEqual({ verdict: "allow" });
+  expect(mergeGate(ok({ required: [], checks: [{ name: "lint", state: "pass" }] }, { required: ["lint"] }))).toEqual({
+    verdict: "allow",
+  });
 });
 
 test("a repo with no CI merges on the reviewers' word only when withoutChecks is set", () => {
   expect(why(ok({ required: [], checks: [] }))).toEqual(["no-required-checks"]);
   expect(why(ok({ required: [], checks: [] }, { withoutChecks: true }))).toEqual([]);
-  expect(why(ok({ required: [], checks: [{ name: "x", state: "pass" }] }, { withoutChecks: true }))).toEqual(["no-required-checks"]);
+  expect(why(ok({ required: [], checks: [{ name: "x", state: "pass" }] }, { withoutChecks: true }))).toEqual([
+    "no-required-checks",
+  ]);
 });
 
 test("the cooldown paces the merges, and any number of merges is fine", () => {
@@ -91,12 +150,24 @@ test("the cooldown paces the merges, and any number of merges is fine", () => {
 
 test("a halt holds everything, and every broken rule is named", () => {
   expect(why(ok({ halted: "since today" }))).toEqual(["halted"]);
-  const g = mergeGate(ok({ risk: "high", checks: [{ name: "ci", state: "fail" }], changes: [{ file: "a", lines: 99 }] }, { maxLines: 10 }));
+  const g = mergeGate(
+    ok(
+      { risk: "high", checks: [{ name: "ci", state: "fail" }], changes: [{ file: "a", lines: 99 }] },
+      { maxLines: 10 },
+    ),
+  );
   expect(g.verdict === "hold" && g.reasons.map((r) => r.why)).toEqual(["max-risk", "failed-checks", "max-lines"]);
 });
 
 test("a merge: block that doesn't read turns merging off", () => {
-  for (const raw of [{ maxRisk: "hihg" }, { maxRisk: "low", maxLines: 0 }, { cooldownMinutes: -1 }, { protect: "src" }, "yes", []]) {
+  for (const raw of [
+    { maxRisk: "hihg" },
+    { maxRisk: "low", maxLines: 0 },
+    { cooldownMinutes: -1 },
+    { protect: "src" },
+    "yes",
+    [],
+  ]) {
     const m = parseMerge(raw);
     expect(m.maxRisk).toBe("none");
     expect(m.problem).toBeTruthy();
@@ -107,8 +178,27 @@ test("a merge: block that doesn't read turns merging off", () => {
 test("parseMerge reads every setting and defaults to the user merging", () => {
   expect(parseMerge(undefined)).toEqual(defaultMerge);
   expect(defaultMerge.maxRisk).toBe("none");
-  expect(parseMerge({ maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldownMinutes: 10, requiredChecks: ["ci"], withoutChecks: true, checkRetries: 3 })).toEqual({
-    maxRisk: "low", protect: ["a/**"], maxLines: 200, maxFiles: 5, cooldown: 10, required: ["ci"], withoutChecks: true, withoutReview: false, checkRetries: 3,
+  expect(
+    parseMerge({
+      maxRisk: "low",
+      protect: ["a/**"],
+      maxLines: 200,
+      maxFiles: 5,
+      cooldownMinutes: 10,
+      requiredChecks: ["ci"],
+      withoutChecks: true,
+      checkRetries: 3,
+    }),
+  ).toEqual({
+    maxRisk: "low",
+    protect: ["a/**"],
+    maxLines: 200,
+    maxFiles: 5,
+    cooldown: 10,
+    required: ["ci"],
+    withoutChecks: true,
+    withoutReview: false,
+    checkRetries: 3,
   });
 });
 
@@ -123,21 +213,31 @@ test("parseMerge reads checkRetries: missing is 1, a whole number 0 or more is k
   expect(parseMerge({ maxRisk: "low", checkRetries: 0 })).toMatchObject({ checkRetries: 0, maxRisk: "low" });
   expect(parseMerge({ maxRisk: "low", checkRetries: 4 }).checkRetries).toBe(4);
   for (const bad of [-1, 1.5, "2", null, true]) {
-    expect(parseMerge({ maxRisk: "low", checkRetries: bad })).toMatchObject({ maxRisk: "none", problem: expect.stringContaining("merge.checkRetries") });
+    expect(parseMerge({ maxRisk: "low", checkRetries: bad })).toMatchObject({
+      maxRisk: "none",
+      problem: expect.stringContaining("merge.checkRetries"),
+    });
   }
 });
 
 test("the hold message names each rule in words", () => {
-  const g = mergeGate(ok({ risk: "high", changes: [{ file: ".github/x.yml", lines: 1 }] }, { protect: [".github/**"] }));
+  const g = mergeGate(
+    ok({ risk: "high", changes: [{ file: ".github/x.yml", lines: 1 }] }, { protect: [".github/**"] }),
+  );
   const text = held(g.verdict === "hold" ? g.reasons : []);
   expect(text).toContain('its risk is high (merge.maxRisk is "medium")');
   expect(text).toContain("protected path .github/x.yml (merge.protect)");
-  expect(held([{ why: "user-merges" }])).toStartWith('### Held because\n- merge.maxRisk is "none", so you merge every PR\n\n');
+  expect(held([{ why: "user-merges" }])).toStartWith(
+    '### Held because\n- merge.maxRisk is "none", so you merge every PR\n\n',
+  );
   expect(reasonText({ why: "cooldown", minutes: 5, waitMs: 61_000 })).toContain("2 more minutes");
 });
 
 test("numstat output becomes changes, with binary files uncounted", () => {
-  expect(parseNumstat("3\t1\tsrc/a.ts\0-\t-\tlogo.png\0")).toEqual([{ file: "src/a.ts", lines: 4 }, { file: "logo.png" }]);
+  expect(parseNumstat("3\t1\tsrc/a.ts\0-\t-\tlogo.png\0")).toEqual([
+    { file: "src/a.ts", lines: 4 },
+    { file: "logo.png" },
+  ]);
   expect(parseNumstat("")).toEqual([]);
   expect(parseNumstat("junk\0")).toBeUndefined();
 });
@@ -150,52 +250,125 @@ test("an unreadable ruleset is put down to permissions or the plan, with merge.r
 
 test("a held PR comes back with the checks the gate saw, for the dock", async () => {
   const { attemptMerge } = await import("../src/merge/deliver.ts");
-  const checks = [{ name: "ci", state: "fail" as const }, { name: "lint", state: "pass" as const }];
+  const checks = [
+    { name: "ci", state: "fail" as const },
+    { name: "lint", state: "pass" as const },
+  ];
   const forge = {
-    async open() { return "pr"; }, async view() { return { state: "OPEN", sha: "s", base: "main", checks }; },
-    async required() { return ["ci"]; }, async merge() { return undefined; }, async close() { return undefined; },
+    async open() {
+      return "pr";
+    },
+    async view() {
+      return { state: "OPEN", sha: "s", base: "main", checks };
+    },
+    async required() {
+      return ["ci"];
+    },
+    async merge() {
+      return undefined;
+    },
+    async close() {
+      return undefined;
+    },
   };
   const repo = tempDir("orbit-gate-");
-  const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", reviewed: true, changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
+  const r = await attemptMerge({
+    repo,
+    task: "T1",
+    pr: "pr",
+    merge: { ...defaultMerge, maxRisk: "medium" },
+    forge,
+    risk: "low",
+    reviewed: true,
+    changes: async () => [],
+    runStart: 0,
+    wait: { total: 0, every: 1 },
+  });
   expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
 });
 
 test("a held PR's message has the six sections, from the facts", () => {
   const verdicts = [
-    { reviewer: "claude", verdict: "changes" as const, risk: "high" as const, summary: "s", findings: ["Tabs break\nthe layout", "No test"] },
+    {
+      reviewer: "claude",
+      verdict: "changes" as const,
+      risk: "high" as const,
+      summary: "s",
+      findings: ["Tabs break\nthe layout", "No test"],
+    },
     { reviewer: "codex", verdict: "approve" as const, risk: "low" as const, summary: "s", findings: ["A nit"] },
   ];
   const facts = {
-    reasons: [{ why: "failed-checks" as const, checks: ["ci"] }, { why: "pending-checks" as const, checks: ["e2e"] }, { why: "protect" as const, files: ["a", "b", "c", "d"] }, { why: "halted" as const, since: "today" }],
-    checks: [{ name: "ci", state: "fail" as const }, { name: "e2e", state: "pending" as const }, { name: "lint", state: "pass" as const }],
-    verdicts, overruled: "claude overruled: wrong", waivers: [{ criterion: "2. Emoji", reason: "Nobody types them" }],
+    reasons: [
+      { why: "failed-checks" as const, checks: ["ci"] },
+      { why: "pending-checks" as const, checks: ["e2e"] },
+      { why: "protect" as const, files: ["a", "b", "c", "d"] },
+      { why: "halted" as const, since: "today" },
+    ],
+    checks: [
+      { name: "ci", state: "fail" as const },
+      { name: "e2e", state: "pending" as const },
+      { name: "lint", state: "pass" as const },
+    ],
+    verdicts,
+    overruled: "claude overruled: wrong",
+    waivers: [{ criterion: "2. Emoji", reason: "Nobody types them" }],
   };
-  expect(heldText(facts)).toBe([
-    "### Held because", ...facts.reasons.map((r) => "- " + reasonText(r)), "",
-    "### Not re-reviewed", "- claude: Tabs break", "  the layout", "- claude: No test", "",
-    "### Messages to the worker", "None.", "",
-    "### Commits since review", "None on record.", "",
-    "### Checks", "- ci: fail", "- e2e: pending", "- lint: pass", "",
-    "### Waivers", "- 2. Emoji", "  Reason: Nobody types them", "",
-    "### What to try",
-    "- Rerun ci on GitHub, or reply to have the task sent back.",
-    "- Wait for e2e to finish on GitHub, then merge it.",
-    "- Read a, b, c and d in the PR.",
-    "- Run `orbit halt --lift`, then merge it. Nothing merges while halted.",
-  ].join("\n"));
+  expect(heldText(facts)).toBe(
+    [
+      "### Held because",
+      ...facts.reasons.map((r) => "- " + reasonText(r)),
+      "",
+      "### Not re-reviewed",
+      "- claude: Tabs break",
+      "  the layout",
+      "- claude: No test",
+      "",
+      "### Messages to the worker",
+      "None.",
+      "",
+      "### Commits since review",
+      "None on record.",
+      "",
+      "### Checks",
+      "- ci: fail",
+      "- e2e: pending",
+      "- lint: pass",
+      "",
+      "### Waivers",
+      "- 2. Emoji",
+      "  Reason: Nobody types them",
+      "",
+      "### What to try",
+      "- Rerun ci on GitHub, or reply to have the task sent back.",
+      "- Wait for e2e to finish on GitHub, then merge it.",
+      "- Read a, b, c and d in the PR.",
+      "- Run `orbit halt --lift`, then merge it. Nothing merges while halted.",
+    ].join("\n"),
+  );
   // With nothing overruled, the last review's findings aren't waiting on a re-review.
   expect(heldText({ ...facts, overruled: undefined })).toContain("### Not re-reviewed\nNone.\n\n");
   // Overruled with no findings, no checks and no waivers: every section is still there.
   const bare = heldText({ reasons: [{ why: "user-merges" }], checks: [], verdicts: [], overruled: "x", waivers: [] });
-  expect(heldText({ ...facts, commits: ["1234abc fix: a", "5678def fix: b"] })).toContain("### Commits since review\n- 1234abc fix: a\n- 5678def fix: b\n\n### Checks");
-  expect(heldText({ ...facts, messages: ["Use tabs", "Keep it short"] })).toContain("### Messages to the worker\n- Use tabs\n- Keep it short\n\n### Commits since review");
+  expect(heldText({ ...facts, commits: ["1234abc fix: a", "5678def fix: b"] })).toContain(
+    "### Commits since review\n- 1234abc fix: a\n- 5678def fix: b\n\n### Checks",
+  );
+  expect(heldText({ ...facts, messages: ["Use tabs", "Keep it short"] })).toContain(
+    "### Messages to the worker\n- Use tabs\n- Keep it short\n\n### Commits since review",
+  );
   expect(heldText({ ...facts, commits: [] })).toContain("### Commits since review\nNone.\n\n");
-  expect(bare).toContain("### Not re-reviewed\nNone.\n\n### Messages to the worker\nNone.\n\n### Commits since review\nNone on record.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " + tryText({ why: "user-merges" }));
+  expect(bare).toContain(
+    "### Not re-reviewed\nNone.\n\n### Messages to the worker\nNone.\n\n### Commits since review\nNone on record.\n\n### Checks\nNone read by the gate.\n\n### Waivers\nNone.\n\n### What to try\n- " +
+      tryText({ why: "user-merges" }),
+  );
 });
 
 // Red-green proof
 
-const proved = (status: "pass" | "fail" | "exempt", head = "abc123", reason?: string) => ({ proof: { result: { status, head, ...(reason ? { reason } : {}) } }, head: "abc123" });
+const proved = (status: "pass" | "fail" | "exempt", head = "abc123", reason?: string) => ({
+  proof: { result: { status, head, ...(reason ? { reason } : {}) } },
+  head: "abc123",
+});
 
 test("with the proof off the gate doesn't ask for it", () => {
   expect(mergeGate(ok({ head: "abc123" }))).toEqual({ verdict: "allow" });
@@ -207,11 +380,18 @@ test("with the proof on, a passed or exempt proof of the PR's head allows it", (
 });
 
 test("with the proof on, a missing, failed or stale proof holds the PR", () => {
-  expect(mergeGate(ok({ proof: {}, head: "abc123" }))).toEqual({ verdict: "hold", reasons: [{ why: "proof", state: "missing" }] });
-  expect(mergeGate(ok(proved("fail", "abc123", "test/a.test.ts: it passes on the base commit")))).toEqual({
-    verdict: "hold", reasons: [{ why: "proof", state: "failed", note: "test/a.test.ts: it passes on the base commit" }],
+  expect(mergeGate(ok({ proof: {}, head: "abc123" }))).toEqual({
+    verdict: "hold",
+    reasons: [{ why: "proof", state: "missing" }],
   });
-  expect(mergeGate(ok(proved("pass", "older0000")))).toEqual({ verdict: "hold", reasons: [{ why: "proof", state: "stale", note: "older00" }] });
+  expect(mergeGate(ok(proved("fail", "abc123", "test/a.test.ts: it passes on the base commit")))).toEqual({
+    verdict: "hold",
+    reasons: [{ why: "proof", state: "failed", note: "test/a.test.ts: it passes on the base commit" }],
+  });
+  expect(mergeGate(ok(proved("pass", "older0000")))).toEqual({
+    verdict: "hold",
+    reasons: [{ why: "proof", state: "stale", note: "older00" }],
+  });
   // Without the PR's head, there's no telling what the proof covered.
   expect(why(ok({ proof: { result: { status: "pass", head: "abc123" } } }))).toEqual(["proof"]);
 });
@@ -220,22 +400,69 @@ test("the proof hold is told in words, with what to try", () => {
   const failed: Reason = { why: "proof", state: "failed", note: "a.test.ts: it fails on the branch" };
   expect(reasonText({ why: "proof", state: "missing" })).toContain("no red-green proof");
   expect(reasonText(failed)).toBe("its red-green proof failed: a.test.ts: it fails on the branch");
-  expect(reasonText({ why: "proof", state: "stale", note: "older00" })).toBe("its red-green proof covers older00, not the PR's head");
+  expect(reasonText({ why: "proof", state: "stale", note: "older00" })).toBe(
+    "its red-green proof covers older00, not the PR's head",
+  );
   expect(tryText(failed)).toContain("Read the PR's tests");
   expect(tryText({ why: "proof", state: "stale" })).toContain("retry the task");
   expect(held([failed])).toContain("- its red-green proof failed: a.test.ts: it fails on the branch");
 });
 
 test("a failing check that isn't required still holds the PR, naming it", () => {
-  const g = mergeGate(ok({ required: ["ci"], checks: [{ name: "ci", state: "pass" }, { name: "lint", state: "fail" }] }));
+  const g = mergeGate(
+    ok({
+      required: ["ci"],
+      checks: [
+        { name: "ci", state: "pass" },
+        { name: "lint", state: "fail" },
+      ],
+    }),
+  );
   expect(g).toEqual({ verdict: "hold", reasons: [{ why: "failed-checks", checks: ["lint"] }] });
 });
 
 test("maxLines and maxFiles are inclusive: at the limit passes, one over holds", () => {
   const m = { maxLines: 10, maxFiles: 2 };
-  expect(mergeGate(ok({ changes: [{ file: "a", lines: 6 }, { file: "b", lines: 4 }] }, m))).toEqual({ verdict: "allow" });
-  expect(why(ok({ changes: [{ file: "a", lines: 6 }, { file: "b", lines: 5 }] }, m))).toEqual(["max-lines"]);
-  expect(why(ok({ changes: [{ file: "a", lines: 1 }, { file: "b", lines: 1 }, { file: "c", lines: 1 }] }, m))).toEqual(["max-files"]);
+  expect(
+    mergeGate(
+      ok(
+        {
+          changes: [
+            { file: "a", lines: 6 },
+            { file: "b", lines: 4 },
+          ],
+        },
+        m,
+      ),
+    ),
+  ).toEqual({ verdict: "allow" });
+  expect(
+    why(
+      ok(
+        {
+          changes: [
+            { file: "a", lines: 6 },
+            { file: "b", lines: 5 },
+          ],
+        },
+        m,
+      ),
+    ),
+  ).toEqual(["max-lines"]);
+  expect(
+    why(
+      ok(
+        {
+          changes: [
+            { file: "a", lines: 1 },
+            { file: "b", lines: 1 },
+            { file: "c", lines: 1 },
+          ],
+        },
+        m,
+      ),
+    ),
+  ).toEqual(["max-files"]);
 });
 
 test("maxLines: none and maxFiles: none each remove only their own limit", () => {
@@ -252,7 +479,8 @@ test("maxLines: none and maxFiles: none each remove only their own limit", () =>
 
 test("a file whose lines can't be counted holds a PR only when there's a line limit", () => {
   const level = { ...defaultMerge, maxRisk: "low" as const, maxLines: 400, maxFiles: 15 };
-  const holds = (raw: object) => why(ok({ changes: [{ file: "logo.png" }, { file: "a", lines: 1 }] }, parseMerge(raw, level)));
+  const holds = (raw: object) =>
+    why(ok({ changes: [{ file: "logo.png" }, { file: "a", lines: 1 }] }, parseMerge(raw, level)));
   expect(holds({ maxLines: "none" })).toEqual([]);
   expect(holds({ maxLines: 1000 })).toEqual(["lines-uncounted"]);
   expect(holds({})).toEqual(["lines-uncounted"]);
@@ -262,7 +490,10 @@ test("a file whose lines can't be counted holds a PR only when there's a line li
 test("a size limit that's neither none nor a whole number above 0 turns merging off, and says none is allowed", () => {
   for (const key of ["maxLines", "maxFiles"]) {
     for (const bad of ["non", "None", "many", "", "400", null, 0, -1, 1.5, true, []]) {
-      expect(parseMerge({ maxRisk: "low", [key]: bad })).toMatchObject({ maxRisk: "none", problem: `merge.${key} must be a whole number above 0, or none for no limit` });
+      expect(parseMerge({ maxRisk: "low", [key]: bad })).toMatchObject({
+        maxRisk: "none",
+        problem: `merge.${key} must be a whole number above 0, or none for no limit`,
+      });
     }
   }
 });

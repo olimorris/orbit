@@ -1,5 +1,11 @@
 // The reloadable part's end of the supervisor's socket (ADR 0019).
-import { GuardError, type AgentEvent, type AgentSession, type OfferedOption, type SessionOptions } from "../acp/session.ts";
+import {
+  GuardError,
+  type AgentEvent,
+  type AgentSession,
+  type OfferedOption,
+  type SessionOptions,
+} from "../acp/session.ts";
 import { logError } from "../log.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import { PROTOCOL, receiver, sender, type ClientMessage, type SessionMeta, type SupervisorMessage } from "./wire.ts";
@@ -65,7 +71,9 @@ export async function connect(path: string): Promise<SupervisorClient> {
   const greeting = Promise.withResolvers<Welcome>();
   let out: ReturnType<typeof sender<ClientMessage>>;
 
-  const send = (message: ClientMessage) => { if (!gone) out.send(message); };
+  const send = (message: ClientMessage) => {
+    if (!gone) out.send(message);
+  };
 
   const request = (message: Unnumbered<ClientMessage>) =>
     new Promise<Ok>((resolve, reject) => {
@@ -74,7 +82,9 @@ export async function connect(path: string): Promise<SupervisorClient> {
       requests.set(req, { resolve, reject });
       send({ ...message, req } as ClientMessage);
     });
-  const done = async (message: Unnumbered<ClientMessage>) => { await request(message); };
+  const done = async (message: Unnumbered<ClientMessage>) => {
+    await request(message);
+  };
 
   const ack = (seq: number) => {
     if (seq <= acked) return;
@@ -107,7 +117,8 @@ export async function connect(path: string): Promise<SupervisorClient> {
     } catch (e) {
       logError("mcp", "supervisor_call_failed", e);
       const id = (call.message as { id?: unknown } | null)?.id;
-      if (id !== undefined) message = { jsonrpc: "2.0", id, error: { code: -32603, message: e instanceof Error ? e.message : String(e) } };
+      if (id !== undefined)
+        message = { jsonrpc: "2.0", id, error: { code: -32603, message: e instanceof Error ? e.message : String(e) } };
     }
     send({ kind: "mcp.reply", id: call.id, message });
   };
@@ -116,7 +127,10 @@ export async function connect(path: string): Promise<SupervisorClient> {
     switch (m.kind) {
       case "welcome": {
         const { kind: _, ...welcome } = m;
-        if (welcome.protocol !== PROTOCOL) return greeting.reject(new Error(`The supervisor speaks protocol ${welcome.protocol} and this is ${PROTOCOL}.`));
+        if (welcome.protocol !== PROTOCOL)
+          return greeting.reject(
+            new Error(`The supervisor speaks protocol ${welcome.protocol} and this is ${PROTOCOL}.`),
+          );
         for (const s of welcome.sessions) unattached.add(s.session);
         return greeting.resolve(welcome);
       }
@@ -180,7 +194,11 @@ export async function connect(path: string): Promise<SupervisorClient> {
     }
   };
 
-  const proxy = (id: string, images?: boolean, acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed" | "options"> = {}): ClientSession => {
+  const proxy = (
+    id: string,
+    images?: boolean,
+    acp: Pick<AgentSession, "sessionId" | "resumed" | "resumeFailed" | "options"> = {},
+  ): ClientSession => {
     const session: ClientSession = {
       id,
       images,
@@ -213,12 +231,21 @@ export async function connect(path: string): Promise<SupervisorClient> {
     async start({ onEvent, meta: given, ...options }: SessionOptions & { meta?: SessionMeta }) {
       const id = crypto.randomUUID();
       // Sent with the start, so a session never exists without the token its link needs.
-      const meta: SessionMeta = given ?? { task: options.task, role: (options.role ?? "orchestrator") as SessionMeta["role"], label: options.role ?? "orchestrator" };
+      const meta: SessionMeta = given ?? {
+        task: options.task,
+        role: (options.role ?? "orchestrator") as SessionMeta["role"],
+        label: options.role ?? "orchestrator",
+      };
       // Registered first: events can arrive before the ok.
       sessions.set(id, { onEvent });
       try {
         const ok = await request({ kind: "session.start", session: id, options, meta });
-        return proxy(id, ok.images, { options: ok.options, sessionId: ok.sessionId, resumed: ok.resumed, ...(ok.resumeFailed ? { resumeFailed: ok.resumeFailed } : {}) });
+        return proxy(id, ok.images, {
+          options: ok.options,
+          sessionId: ok.sessionId,
+          resumed: ok.resumed,
+          ...(ok.resumeFailed ? { resumeFailed: ok.resumeFailed } : {}),
+        });
       } catch (e) {
         sessions.delete(id);
         throw e;
@@ -247,7 +274,10 @@ export async function connect(path: string): Promise<SupervisorClient> {
     tookScreen: () => send({ kind: "screen.taken" }),
     leftScreen: () => send({ kind: "screen.left" }),
     // The supervisor exits, so the socket closing is an answer too.
-    stop: () => done({ kind: "stop" }).catch((e) => { if (e !== gone) throw e; }),
+    stop: () =>
+      done({ kind: "stop" }).catch((e) => {
+        if (e !== gone) throw e;
+      }),
     disconnect() {
       lost();
       socket.end();

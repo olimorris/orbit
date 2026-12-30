@@ -10,11 +10,29 @@ import { parseWaivers } from "./spec.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
 import { agentLabel } from "../acp/agents.ts";
-import { addTokens, type GateEvidence, type Limited, type SandboxAsk, type StageTokens, type Task, type TaskStore, type Tokens } from "./store.ts";
+import {
+  addTokens,
+  type GateEvidence,
+  type Limited,
+  type SandboxAsk,
+  type StageTokens,
+  type Task,
+  type TaskStore,
+  type Tokens,
+} from "./store.ts";
 
 /** What a decision on a card does: approve or drop a spec or a stage, retry or drop a block, turn the sandbox off or keep it, open or stop a PR, merge or leave a held PR. A question has no decision: you reply to it. A warning is only dismissed. */
 export type CardKind = "spec" | "stage" | "blocked" | "review" | "merge" | "question" | "warning" | "sandbox";
-const KINDS: readonly string[] = ["spec", "stage", "blocked", "review", "merge", "question", "warning", "sandbox"] satisfies CardKind[];
+const KINDS: readonly string[] = [
+  "spec",
+  "stage",
+  "blocked",
+  "review",
+  "merge",
+  "question",
+  "warning",
+  "sandbox",
+] satisfies CardKind[];
 
 let sequence = 0;
 /** A new card's ID: "<task>-<kind>-<unique>". Every card gets its own. A revised spec reusing the first card's ID once broke approval. */
@@ -43,7 +61,8 @@ export type Approval = { stage: string; result: string; note?: string };
 export const MAX_ROUNDS = 2;
 
 /** The orchestrator's moves on a task, named as its tools are. */
-export type Move = "send_back" | "add_owned_paths" | "overrule" | "ask_user" | "waive" | "prioritise" | "drop_task" | "recreate_task";
+export type Move =
+  "send_back" | "add_owned_paths" | "overrule" | "ask_user" | "waive" | "prioritise" | "drop_task" | "recreate_task";
 
 /**
  * The one place that says which moves a task allows now. The engine refuses a move this leaves out, and the
@@ -85,7 +104,10 @@ export const DECIDES = `This one comes to you first, and you decide it for the u
 /** Why a task waits for a usage limit, in your local time. A time on another day names the day. */
 export function limitedNote({ agent, until }: Limited, now = Date.now()): string {
   const at = new Date(until);
-  const day = at.toDateString() === new Date(now).toDateString() ? "" : at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + " ";
+  const day =
+    at.toDateString() === new Date(now).toDateString()
+      ? ""
+      : at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + " ";
   return `${agentLabel(agent)} is out of quota until ${day}${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
@@ -98,14 +120,25 @@ export const slotless = (task: Task) => task.stage === "spec" || task.stage === 
  */
 export function runIsIdle(all: Task[]): boolean {
   const byId = new Map(all.map((t) => [t.id, t]));
-  const open = (id: string) => { const t = byId.get(id); return t && t.status !== "done" && t.status !== "dropped" ? [t] : []; };
+  const open = (id: string) => {
+    const t = byId.get(id);
+    return t && t.status !== "done" && t.status !== "dropped" ? [t] : [];
+  };
   const busy = (t: Task, behind: string[] = []): boolean => {
     // Tasks that wait on each other never start.
     if (behind.includes(t.id)) return false;
     // It can't start until the user answers.
     if (t.status === "queued" && t.waitsForPick) return false;
-    const waitsFor = t.status === "queued" ? (slotless(t) ? [] : t.after ?? []) : t.status === "working" && t.heldBy ? [t.heldBy] : [];
-    if (t.status === "queued" || t.status === "working") return waitsFor.flatMap(open).every((d) => busy(d, [...behind, t.id]));
+    const waitsFor =
+      t.status === "queued"
+        ? slotless(t)
+          ? []
+          : (t.after ?? [])
+        : t.status === "working" && t.heldBy
+          ? [t.heldBy]
+          : [];
+    if (t.status === "queued" || t.status === "working")
+      return waitsFor.flatMap(open).every((d) => busy(d, [...behind, t.id]));
     return t.status === "blocked" && !!t.halted;
   };
   return !all.some((t) => busy(t));
@@ -114,7 +147,8 @@ export function runIsIdle(all: Task[]): boolean {
 /** How a task ended or stopped, for the idle wake-up. */
 function ending(task: Task): string {
   const name = `${task.id} (${task.title})`;
-  if (task.status === "needs-you") return task.stage === "merge" ? `${name} has its PR held for the user` : `${name} is waiting on the user`;
+  if (task.status === "needs-you")
+    return task.stage === "merge" ? `${name} has its PR held for the user` : `${name} is waiting on the user`;
   return `${name} ${task.status === "dropped" ? "was dropped" : task.status === "blocked" ? "is blocked" : "is done"}`;
 }
 
@@ -200,7 +234,10 @@ export class Moves {
       } catch (e) {
         // The task's next change saves them, such as the block that follows.
         if (counted) this.counted.set(task.id, addTokens(this.counted.get(task.id), counted));
-        if (patch) { this.unsaved.set(task, patch); Object.assign(task, patch); }
+        if (patch) {
+          this.unsaved.set(task, patch);
+          Object.assign(task, patch);
+        }
         throw e;
       }
       if (!now || !ruled) return false;
@@ -227,7 +264,12 @@ export class Moves {
     // A task that works again has nothing announced.
     if (fields.status === "working") this.announced.delete(now.id);
     await this.d.store.event(now.id, { type: "task", stage: now.stage, status: now.status, note: now.note });
-    log("engine", "state", { stage: now.stage, status: now.status, note: now.note, ...(fields.pr ? { pr: fields.pr } : {}) }, now.id);
+    log(
+      "engine",
+      "state",
+      { stage: now.stage, status: now.status, note: now.note, ...(fields.pr ? { pr: fields.pr } : {}) },
+      now.id,
+    );
     if ("sandboxAsk" in fields && !fields.sandboxAsk && this.sandboxAsker === now.id) this.sandboxAsker = undefined;
     if (moved && (now.status === "done" || now.status === "dropped")) await this.syncRoadmap(now);
     this.d.on.task({ ...now });
@@ -271,7 +313,14 @@ export class Moves {
   /** Runs one change to a task at a time, so what's said of each comes in the order they were saved. */
   private inTurn<T>(id: string, run: () => Promise<T>): Promise<T> {
     const turn = (this.turns.get(id) ?? Promise.resolve()).then(run);
-    const over = turn.then(() => {}, () => {}).then(() => { if (this.turns.get(id) === over) this.turns.delete(id); });
+    const over = turn
+      .then(
+        () => {},
+        () => {},
+      )
+      .then(() => {
+        if (this.turns.get(id) === over) this.turns.delete(id);
+      });
     this.turns.set(id, over);
     return turn;
   }
@@ -300,7 +349,11 @@ export class Moves {
    * before the news goes out, with no await between, so a prompt that says the run is idle carries the news too.
    */
   private ended(task: Task) {
-    this.d.store.addIdleWake({ id: task.id, what: ending(task), ...(task.stage === "merge" && task.status === "needs-you" ? { held: true } : {}) });
+    this.d.store.addIdleWake({
+      id: task.id,
+      what: ending(task),
+      ...(task.stage === "merge" && task.status === "needs-you" ? { held: true } : {}),
+    });
   }
 
   /** News of a stopped task that wakes the orchestrator. */
@@ -315,16 +368,24 @@ export class Moves {
    * holds: as in change(). A refused block tells nobody.
    * Returns whether it was told.
    */
-  async block(task: Task, note: string, o: { wake?: boolean; quiet?: boolean; final?: boolean; holds?: Holds } = {}): Promise<boolean> {
+  async block(
+    task: Task,
+    note: string,
+    o: { wake?: boolean; quiet?: boolean; final?: boolean; holds?: Holds } = {},
+  ): Promise<boolean> {
     const again = task.note === note && task.status === "blocked";
     const unchanged = this.announced.get(task.id) === note;
     this.announced.set(task.id, note);
     log("engine", unchanged ? "blocked_unchanged" : "blocked", { stage: task.stage, note }, task.id);
     // Refused, such as for a task dropped since, so nothing stopped and nobody is told.
-    if (!(await this.change(task, { status: "blocked", note, sandboxAsk: undefined }, o.holds)) || unchanged || o.quiet) return false;
+    if (!(await this.change(task, { status: "blocked", note, sandboxAsk: undefined }, o.holds)) || unchanged || o.quiet)
+      return false;
     const post = () => {
       this.blockedCard(task, again);
-      this.d.on.notice(`${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`, "bad");
+      this.d.on.notice(
+        `${task.id} is ${again ? "still blocked" : "blocked"} at ${task.stage}. It's waiting in its thread.`,
+        "bad",
+      );
     };
     this.stopped(task, post, `${task.id} is blocked at ${task.stage}: ${note}`, o.wake ?? true, o.final);
     return true;
@@ -348,7 +409,8 @@ export class Moves {
    * gets no card. holds: as in change().
    */
   async waitForPick(task: Task, note: string, holds?: Holds) {
-    if (await this.change(task, { status: "queued", waitsForPick: true, note }, holds)) log("engine", "waiting_for_pick", { stage: task.stage, note }, task.id);
+    if (await this.change(task, { status: "queued", waitsForPick: true, note }, holds))
+      log("engine", "waiting_for_pick", { stage: task.stage, note }, task.id);
   }
 
   /**
@@ -401,20 +463,34 @@ export class Moves {
    * answer. False when it can't ask, because another task is asking or you've said no: the caller stops the task as usual.
    * quiet and holds: as in block().
    */
-  async askSandbox(task: Task, stop: { stage: Stage; status: "blocked" | "needs-you"; note: string; ask: SandboxAsk }, o: { quiet?: boolean; holds?: Holds } = {}): Promise<boolean> {
+  async askSandbox(
+    task: Task,
+    stop: { stage: Stage; status: "blocked" | "needs-you"; note: string; ask: SandboxAsk },
+    o: { quiet?: boolean; holds?: Holds } = {},
+  ): Promise<boolean> {
     // No await before it's claimed, so two tasks that stop at once can't both ask.
     if ((this.sandboxAsker !== undefined && this.sandboxAsker !== task.id) || this.d.store.sandboxKept()) return false;
     this.sandboxAsker = task.id;
     const { ask, ...fields } = stop;
-    const saved = await this.change(task, { ...fields, sandboxAsk: ask }, o.holds).catch((e) => { this.sandboxAsker = undefined; throw e; });
-    if (!saved) { this.sandboxAsker = undefined; return false; }
+    const saved = await this.change(task, { ...fields, sandboxAsk: ask }, o.holds).catch((e) => {
+      this.sandboxAsker = undefined;
+      throw e;
+    });
+    if (!saved) {
+      this.sandboxAsker = undefined;
+      return false;
+    }
     log("engine", "sandbox_asked", { stage: stop.stage, note: stop.note, text: ask.text }, task.id);
     if (stop.status === "blocked") this.announced.set(task.id, stop.note);
     if (o.quiet) return true;
     this.sandboxCard(task, ask);
     this.d.on.notice(`${task.id} asks whether to turn the sandbox off. It's waiting in its thread.`, "bad");
     this.ended(task);
-    this.d.on.update?.(`${task.id} stopped at ${stop.stage}: ${stop.note}\n\nOrbit asked the user whether to turn the sandbox off for this repo's workers. Only they can answer, so leave the task until they do.\n\n${ask.text}`, false, task.id);
+    this.d.on.update?.(
+      `${task.id} stopped at ${stop.stage}: ${stop.note}\n\nOrbit asked the user whether to turn the sandbox off for this repo's workers. Only they can answer, so leave the task until they do.\n\n${ask.text}`,
+      false,
+      task.id,
+    );
     return true;
   }
 
@@ -430,17 +506,29 @@ export class Moves {
   /** You said no: no task in this repo asks again, and this one shows the message it would have had. */
   async keepSandbox(task: Task) {
     this.d.store.saveSandboxKept(task.id);
-    const ask = task.sandboxAsk!, note = task.note ?? "";
+    const ask = task.sandboxAsk!,
+      note = task.note ?? "";
     if (!(await this.change(task, { sandboxAsk: undefined }))) return;
     const blocked = task.status === "blocked";
     if (blocked) this.blockedCard(task, false);
     else this.reviewCard(task, task.stage, note, ask.summary ?? note);
-    this.wake(task, `The user kept the sandbox on. ${blocked ? `${task.id} is blocked at ${task.stage}: ${note}` : `${task.id} needs the user: ${note}.\n\n${(ask.summary ?? "").slice(0, 3000)}`}`);
+    this.wake(
+      task,
+      `The user kept the sandbox on. ${blocked ? `${task.id} is blocked at ${task.stage}: ${note}` : `${task.id} needs the user: ${note}.\n\n${(ask.summary ?? "").slice(0, 3000)}`}`,
+    );
   }
 
   /** A stage passed and its advance is approve: the task waits for you with its result. */
   async awaitApproval(task: Task, approval: Approval) {
-    if (!(await this.change(task, { stage: "build", step: approval.stage, status: "needs-you", note: `Approve the ${approval.stage} stage` }))) return;
+    if (
+      !(await this.change(task, {
+        stage: "build",
+        step: approval.stage,
+        status: "needs-you",
+        note: `Approve the ${approval.stage} stage`,
+      }))
+    )
+      return;
     this.stageCard(task, approval);
     this.wake(task, `${task.id} needs the user: approve its ${approval.stage} stage.`);
   }
@@ -455,7 +543,11 @@ export class Moves {
   /** The message for a held PR, from what the gate saw and the task's saved files, so a restart rebuilds the same one. */
   async heldMessage(task: Task, gate: GateEvidence | undefined = task.gate): Promise<string> {
     return heldText({
-      reasons: gate?.reasons ?? [], checks: gate?.checks ?? [], overruled: task.overruled, commits: gate?.commits, messages: this.d.store.workerMessages(task.id).map((m) => m.text),
+      reasons: gate?.reasons ?? [],
+      checks: gate?.checks ?? [],
+      overruled: task.overruled,
+      commits: gate?.commits,
+      messages: this.d.store.workerMessages(task.id).map((m) => m.text),
       verdicts: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]"),
       waivers: parseWaivers((await this.d.store.read(task.id, "spec.md")) ?? ""),
       ...(gate?.bot ? { bot: parseBotRecord(await this.d.store.read(task.id, BOT_FILE)) } : {}),
@@ -531,9 +623,15 @@ export class Moves {
     return new Promise((resolve) => {
       const w: Waiter = { id: taskId, test, resolve };
       this.waiters.add(w);
-      void this.d.store.load(taskId).then((t) => {
-        if (t && this.waiters.has(w) && test(t)) { this.waiters.delete(w); resolve(t); }
-      }, () => {});
+      void this.d.store.load(taskId).then(
+        (t) => {
+          if (t && this.waiters.has(w) && test(t)) {
+            this.waiters.delete(w);
+            resolve(t);
+          }
+        },
+        () => {},
+      );
     });
   }
 
@@ -575,42 +673,125 @@ export class Moves {
 
   /** It has no actions: you answer it with a written reply. */
   private questionCard(task: Task, id: string, text: string, restored = false) {
-    this.d.on.card({ id, taskId: task.id, stage: task.stage, from: "Orchestrator", title: `${task.id} ${task.title} - question`, summary: text, ...(restored ? { restored } : {}) });
+    this.d.on.card({
+      id,
+      taskId: task.id,
+      stage: task.stage,
+      from: "Orchestrator",
+      title: `${task.id} ${task.title} - question`,
+      summary: text,
+      ...(restored ? { restored } : {}),
+    });
   }
 
   private warningCard(task: Task, text: string, restored = false) {
-    this.card("warning", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - your edits are in a git stash`, summary: text, actions: ["dismiss"] }, restored);
+    this.card(
+      "warning",
+      task,
+      {
+        stage: "merge",
+        from: "Orbit",
+        title: `${task.id} ${task.title} - your edits are in a git stash`,
+        summary: text,
+        actions: ["dismiss"],
+      },
+      restored,
+    );
   }
 
   private sandboxCard(task: Task, ask: SandboxAsk, restored = false) {
-    this.card("sandbox", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - turn the sandbox off for this repo's workers?`, summary: ask.text, actions: ["yes", "no"] }, restored);
+    this.card(
+      "sandbox",
+      task,
+      {
+        stage: task.stage,
+        from: "Orbit",
+        title: `${task.id} ${task.title} - turn the sandbox off for this repo's workers?`,
+        summary: ask.text,
+        actions: ["yes", "no"],
+      },
+      restored,
+    );
   }
 
   private stageCard(task: Task, approval: Approval, restored = false) {
-    this.card("stage", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - approve the ${approval.stage} stage`, summary: approval.result, actions: ["approve", "reject"] }, restored);
+    this.card(
+      "stage",
+      task,
+      {
+        stage: task.stage,
+        from: "Orbit",
+        title: `${task.id} ${task.title} - approve the ${approval.stage} stage`,
+        summary: approval.result,
+        actions: ["approve", "reject"],
+      },
+      restored,
+    );
   }
 
   private blockedCard(task: Task, again: boolean, restored = false) {
-    this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
-      summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.", actions: ["retry", "drop"] }, restored);
+    this.card(
+      "blocked",
+      task,
+      {
+        stage: task.stage,
+        from: "Orbit",
+        title: `${task.id} ${task.title} - ${again ? "still blocked" : "blocked"}`,
+        summary: (task.note ?? "") + "\n\nFix it, then retry. Or drop the task.",
+        actions: ["retry", "drop"],
+      },
+      restored,
+    );
   }
 
   /** It sends no signal while other work runs: Orbit retries by itself. */
   private quotaCard(task: Task, note: string, restored = false) {
-    this.card("blocked", task, { stage: task.stage, from: "Orbit", title: `${task.id} ${task.title} - out of quota`,
-      summary: `${note}.\n\nOrbit then tries the ${task.stage} again by itself. Retry to try it now. Or drop the task.`, actions: ["retry", "drop"], waits: true }, restored);
+    this.card(
+      "blocked",
+      task,
+      {
+        stage: task.stage,
+        from: "Orbit",
+        title: `${task.id} ${task.title} - out of quota`,
+        summary: `${note}.\n\nOrbit then tries the ${task.stage} again by itself. Retry to try it now. Or drop the task.`,
+        actions: ["retry", "drop"],
+        waits: true,
+      },
+      restored,
+    );
   }
 
   private reviewCard(task: Task, stage: Stage, title: string, summary: string, restored = false) {
-    this.card("review", task, { stage, from: stage === "review" ? "Reviewers" : "Orbit", title: `${task.id} ${task.title} - ${title.toLowerCase()}`, summary,
-      // At build it's the checks that stopped it.
-      actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"] }, restored);
+    this.card(
+      "review",
+      task,
+      {
+        stage,
+        from: stage === "review" ? "Reviewers" : "Orbit",
+        title: `${task.id} ${task.title} - ${title.toLowerCase()}`,
+        summary,
+        // At build it's the checks that stopped it.
+        actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"],
+      },
+      restored,
+    );
   }
 
   private heldCard(task: Task, text: string, restored = false) {
     // At hands-off it waits in Needs you, with no signal while other work runs.
-    this.card("merge", task, { stage: "merge", from: "Orbit", title: `${task.id} ${task.title} - PR held for you`,
-      summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`, actions: ["merge", "leave it"], ...(this.level() === "hands-off" ? { waits: true } : {}) }, restored);
+    this.card(
+      "merge",
+      task,
+      {
+        stage: "merge",
+        from: "Orbit",
+        title: `${task.id} ${task.title} - PR held for you`,
+        summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`,
+        actions: ["merge", "leave it"],
+        ...(this.level() === "hands-off" ? { waits: true } : {}),
+      },
+      restored,
+    );
   }
 
   /** Orbit, not the orchestrator, marks a finished task in the roadmap. A failure is logged and never stops the task. */

@@ -32,7 +32,15 @@ test("sweep removes worktrees of tasks that finished earlier, and keeps their br
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: [] }));
   await $`git worktree add -b orbit/t9 .orbit/state/worktrees/T9`.cwd(repo).quiet();
-  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree: join(repo, ".orbit/state/worktrees/T9"), branch: "orbit/t9" });
+  await h.store.save({
+    id: "T9",
+    title: "old",
+    stage: "merge",
+    status: "done",
+    owned: [],
+    worktree: join(repo, ".orbit/state/worktrees/T9"),
+    branch: "orbit/t9",
+  });
   await h.engine.sweep();
   // The worktree's own path, since the temp repo's random name can hold "T9" too.
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T9");
@@ -45,20 +53,42 @@ test("a finished task's dirty worktree is kept and logged, with no notice", asyn
   const worktree = join(repo, ".orbit/state/worktrees/T9");
   await $`git worktree add -b orbit/t9 .orbit/state/worktrees/T9`.cwd(repo).quiet();
   await Bun.write(join(worktree, "left.txt"), "x");
-  await h.store.save({ id: "T9", title: "old", stage: "merge", status: "done", owned: [], worktree, branch: "orbit/t9" });
+  await h.store.save({
+    id: "T9",
+    title: "old",
+    stage: "merge",
+    status: "done",
+    owned: [],
+    worktree,
+    branch: "orbit/t9",
+  });
   const file = join(repo, "log.jsonl");
   initLog(repo, {}, file);
-  try { await h.engine.sweep(); } finally { stopLog(); }
+  try {
+    await h.engine.sweep();
+  } finally {
+    stopLog();
+  }
   expect(existsSync(worktree)).toBe(true);
   expect(h.notices).toEqual([]);
-  const kept = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.event === "worktree_kept");
+  const kept = (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .find((l) => l.event === "worktree_kept");
   expect(kept).toMatchObject({ src: "engine", task: "T9", worktree });
 });
 
 type MergeHooks = { merged(t: Task, base: string, sha: string): Promise<void>; done(t: Task): Promise<void> };
 const mergeHooks = (h: ReturnType<typeof harness>) => (h.engine as unknown as { mergeWork(): MergeHooks }).mergeWork();
 
-async function finishedTask(repo: string, h: ReturnType<typeof harness>, n: number, status: Task["status"], dirty = false) {
+async function finishedTask(
+  repo: string,
+  h: ReturnType<typeof harness>,
+  n: number,
+  status: Task["status"],
+  dirty = false,
+) {
   const worktree = join(repo, `.orbit/state/worktrees/T${n}`);
   await $`git worktree add -b orbit/t${n} ${worktree}`.cwd(repo).quiet();
   if (dirty) await Bun.write(join(worktree, "left.txt"), "x");
@@ -99,24 +129,38 @@ test("a merged task whose branch can't be deleted logs branch_kept, sends no not
   const task = await finishedTask(repo, h, 9, "done", true);
   const file = join(repo, "log.jsonl");
   initLog(repo, {}, file);
-  try { await mergeHooks(h).merged(task, "main", "abc"); } finally { stopLog(); }
+  try {
+    await mergeHooks(h).merged(task, "main", "abc");
+  } finally {
+    stopLog();
+  }
   expect(await branches(repo)).toContain("orbit/t9");
   expect(h.notices.filter((n) => n.includes("branch"))).toEqual([]);
   expect((await h.store.load("T9"))?.status).toBe("done");
-  const kept = (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.event === "branch_kept");
+  const kept = (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .find((l) => l.event === "branch_kept");
   expect(kept).toMatchObject({ src: "engine", task: "T9", branch: "orbit/t9" });
 });
 
 /** A bare origin that has orbit/t9 and orbit/shots, and a tracking ref here for each, plus one for a branch already gone. */
 async function withOrigin(repo: string) {
   const remote = tempDir("orbit-origin-");
-  await $`git branch -f orbit/shots HEAD && git clone -q --bare ${repo} ${remote} && git remote add origin ${remote} && git branch -D orbit/shots`.cwd(repo).quiet();
-  for (const b of ["orbit/t9", "orbit/shots", "orbit/stale"]) await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(repo).quiet();
+  await $`git branch -f orbit/shots HEAD && git clone -q --bare ${repo} ${remote} && git remote add origin ${remote} && git branch -D orbit/shots`
+    .cwd(repo)
+    .quiet();
+  for (const b of ["orbit/t9", "orbit/shots", "orbit/stale"])
+    await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(repo).quiet();
   return { remote, drop: () => $`git update-ref -d refs/heads/orbit/t9`.cwd(remote).quiet() };
 }
-const tracking = async (repo: string) => (await $`git for-each-ref --format=%\(refname:lstrip=2\) refs/remotes`.cwd(repo).text()).trim().split("\n");
+const tracking = async (repo: string) =>
+  (await $`git for-each-ref --format=%\(refname:lstrip=2\) refs/remotes`.cwd(repo).text()).trim().split("\n");
 const hasTracking = (repo: string) => existsSync(join(repo, ".git/refs/remotes/origin/orbit/t9"));
-const goneWaits = (h: ReturnType<typeof harness>, waits: number[]) => { (h.engine as unknown as { limits: { goneWaits: number[] } }).limits.goneWaits = waits; };
+const goneWaits = (h: ReturnType<typeof harness>, waits: number[]) => {
+  (h.engine as unknown as { limits: { goneWaits: number[] } }).limits.goneWaits = waits;
+};
 /** Merges T9 with the log on, and returns the line that says why its origin/ entry was kept. */
 async function mergedKeeping(repo: string, h: ReturnType<typeof harness>, task: Task) {
   const file = join(repo, "log.jsonl");
@@ -124,8 +168,14 @@ async function mergedKeeping(repo: string, h: ReturnType<typeof harness>, task: 
   try {
     await mergeHooks(h).merged(task, "main", "abc");
     await until(() => existsSync(file) && readFileSync(file, "utf8").includes('"tracking_ref_kept"'));
-  } finally { stopLog(); }
-  return (await Bun.file(file).text()).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.event === "tracking_ref_kept");
+  } finally {
+    stopLog();
+  }
+  return (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .find((l) => l.event === "tracking_ref_kept");
 }
 
 test("a merged task's origin/ entry goes once its branch is gone from origin, and no other one does", async () => {
@@ -159,7 +209,10 @@ test("a branch still on origin at the first check is checked again, and its orig
 });
 
 test("a merged task's origin/ entry stays while its branch is on origin, or origin can't be reached", async () => {
-  for (const [why, reachable] of [["still on origin", true], ["couldn't ask origin", false]] as const) {
+  for (const [why, reachable] of [
+    ["still on origin", true],
+    ["couldn't ask origin", false],
+  ] as const) {
     const repo = await tempRepo();
     const h = harness(repo, fakeAgents({ write: [] }));
     const task = await finishedTask(repo, h, 9, "done");
@@ -223,8 +276,14 @@ async function taskWithPr(state: string, closeError?: string) {
   const thread: string[] = [];
   const forge: Forge = {
     ...offline,
-    view: async () => { calls.push("view"); return { state, checks: [] }; },
-    close: async (_cwd, pr, branch) => { calls.push(`close ${pr} ${branch}`); return closeError; },
+    view: async () => {
+      calls.push("view");
+      return { state, checks: [] };
+    },
+    close: async (_cwd, pr, branch) => {
+      calls.push(`close ${pr} ${branch}`);
+      return closeError;
+    },
   };
   const h = harness(repo, fakeAgents({ write: ["src/a.ts"], verdict: "changes" }), 3, undefined, {}, forge, thread);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
@@ -266,13 +325,25 @@ test("a failed close still drops the task, and says so in its thread", async () 
   const h = await taskWithPr("OPEN", "couldn't close the PR: no network");
   await h.engine.dropTask("T1", "Not needed");
   expect((await h.store.load("T1"))?.status).toBe("dropped");
-  expect(h.thread.filter((l) => l.includes("Dropped, but"))).toEqual(["T1: Dropped, but Orbit couldn't close the PR: no network"]);
+  expect(h.thread.filter((l) => l.includes("Dropped, but"))).toEqual([
+    "T1: Dropped, but Orbit couldn't close the PR: no network",
+  ]);
   expect(existsSync(h.worktree)).toBe(false);
 });
 
 test("dropping a task with no PR makes no forge call", async () => {
   const calls: string[] = [];
-  const forge: Forge = { ...offline, view: async () => { calls.push("view"); return undefined; }, close: async () => { calls.push("close"); return undefined; } };
+  const forge: Forge = {
+    ...offline,
+    view: async () => {
+      calls.push("view");
+      return undefined;
+    },
+    close: async () => {
+      calls.push("close");
+      return undefined;
+    },
+  };
   const h = harness(await tempRepo(), fakeAgents({ write: [] }), 3, undefined, {}, forge);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.specCard("T1");
@@ -286,12 +357,21 @@ async function startingT1() {
   const inner = fakeAgents({ write: ownFile });
   /** The task each session worked in, by its folder. */
   const sessions: string[] = [];
-  const h = harness(repo, async (o) => { sessions.push(basename(o.cwd)); return inner(o); }, 1);
+  const h = harness(
+    repo,
+    async (o) => {
+      sessions.push(basename(o.cwd));
+      return inner(o);
+    },
+    1,
+  );
   for (const id of ["T1", "T2"]) {
     await h.store.save({ id, title: `Add ${id}`, stage: "build", status: "queued", owned: [`src/${id}.ts`] });
     await h.store.write(id, "spec.md", specMarkdown([`src/${id}.ts`], "x"));
   }
-  const read = Promise.withResolvers<void>(), go = Promise.withResolvers<void>(), built = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>(),
+    go = Promise.withResolvers<void>(),
+    built = Promise.withResolvers<void>();
   const list = h.store.list.bind(h.store);
   h.store.list = async () => {
     h.store.list = list;
@@ -301,7 +381,10 @@ async function startingT1() {
     return all;
   };
   const build = h.engine.build.bind(h.engine);
-  h.engine.build = async (task, ...rest) => { await build(task, ...rest); if (task.id === "T1") built.resolve(); };
+  h.engine.build = async (task, ...rest) => {
+    await build(task, ...rest);
+    if (task.id === "T1") built.resolve();
+  };
   void h.engine.pump();
   await read.promise;
   return { ...h, repo, sessions, go, built };
@@ -344,8 +427,12 @@ test("a failed fetch is said in the chat: once when the task starts, and once wh
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => h.notices.some((n) => n.includes("draft PR opened")));
   const started = h.notices.filter((n) => n.includes("started from your local"));
-  expect(started).toEqual([expect.stringContaining("T1 started from your local main, because fetching origin/main failed.")]);
-  expect(h.notices.filter((n) => n.includes("rebased onto"))).toEqual([expect.stringContaining("T1's branch wasn't rebased onto origin/main")]);
+  expect(started).toEqual([
+    expect.stringContaining("T1 started from your local main, because fetching origin/main failed."),
+  ]);
+  expect(h.notices.filter((n) => n.includes("rebased onto"))).toEqual([
+    expect.stringContaining("T1's branch wasn't rebased onto origin/main"),
+  ]);
 });
 
 test("a task in a repo with no remote starts from local HEAD without a notice", async () => {
@@ -358,10 +445,21 @@ test("a task in a repo with no remote starts from local HEAD without a notice", 
 test("each reason local main wasn't updated after a merge is said once, and up to date is silent", async () => {
   const h = harness(await tempRepo(), fakeAgents({ write: [] }));
   const task: Task = { id: "T1", title: "a", stage: "merge", status: "done", owned: [] };
-  const merged = () => (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(task, "main", "abc");
+  const merged = () =>
+    (h.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(
+      task,
+      "main",
+      "abc",
+    );
   const spy = spyOn(sync, "syncBase");
   try {
-    const reasons: [sync.SkipReason, string][] = [["fetch failed", "fetching origin/main failed"], ["other branch", "you're on another branch"], ["diverged", "commits origin doesn't"], ["merge failed", "couldn't apply the update"], ["no remote", "no origin remote"]];
+    const reasons: [sync.SkipReason, string][] = [
+      ["fetch failed", "fetching origin/main failed"],
+      ["other branch", "you're on another branch"],
+      ["diverged", "commits origin doesn't"],
+      ["merge failed", "couldn't apply the update"],
+      ["no remote", "no origin remote"],
+    ];
     for (const [skipped, says] of reasons) {
       h.notices.length = 0;
       spy.mockResolvedValue({ moved: false, skipped });
@@ -374,7 +472,9 @@ test("each reason local main wasn't updated after a merge is said once, and up t
     spy.mockResolvedValue({ moved: false });
     await merged();
     expect(h.notices).toEqual([]);
-  } finally { spy.mockRestore(); }
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test("a dropped task whose worktree is kept says where it is, once", async () => {

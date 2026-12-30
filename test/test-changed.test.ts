@@ -7,7 +7,9 @@ import { initRepo } from "./repo.ts";
 
 const script = join(import.meta.dir, "../scripts/test-changed.ts");
 const made: string[] = [];
-afterAll(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
 
 /** A test file that prints which one it is, so the output shows what ran. */
 const passes = (name: string) => `import { test } from "bun:test";\ntest("t", () => console.log("RAN ${name}"));\n`;
@@ -38,19 +40,29 @@ async function changed(cwd: string) {
 
 test("runs each test file the branch adds or changes, and no others", async () => {
   const dir = await repo({
-    ".gitignore": "ignored/\n", "src/a.ts": "",
-    "test/committed.test.ts": fails, "test/edited.test.ts": fails, "test/same.test.ts": fails, "test/deleted.test.ts": fails, "test/later.test.ts": fails,
+    ".gitignore": "ignored/\n",
+    "src/a.ts": "",
+    "test/committed.test.ts": fails,
+    "test/edited.test.ts": fails,
+    "test/same.test.ts": fails,
+    "test/deleted.test.ts": fails,
+    "test/later.test.ts": fails,
   });
   put(dir, { "test/committed.test.ts": passes("committed"), "test/view.test.tsx": passes("view") });
   await $`git add . && git commit -qm work`.cwd(dir).quiet();
   // Main moves on after the branch left it.
-  await $`git checkout -q main && echo "// more" >> test/later.test.ts && git commit -qam later && git checkout -q work`.cwd(dir).quiet();
+  await $`git checkout -q main && echo "// more" >> test/later.test.ts && git commit -qam later && git checkout -q work`
+    .cwd(dir)
+    .quiet();
   rmSync(join(dir, "test/deleted.test.ts"));
   put(dir, {
-    "test/edited.test.ts": passes("edited"), "test/new one.test.ts": passes("untracked"),
+    "test/edited.test.ts": passes("edited"),
+    "test/new one.test.ts": passes("untracked"),
     // Its path is part of test/same.test.ts, so it only runs alone when it's given as a path.
     "same.test.ts": passes("top"),
-    "src/a.ts": "// edited", "test/helper.ts": "throw 1", "ignored/x.test.ts": fails,
+    "src/a.ts": "// edited",
+    "test/helper.ts": "throw 1",
+    "ignored/x.test.ts": fails,
   });
   const r = await changed(join(dir, "test"));
   expect(r.ran).toEqual(["committed", "edited", "top", "untracked", "view"]);
@@ -87,7 +99,10 @@ test("fails and says why when it can't tell where the branch left main", async (
   await $`git branch -qD main`.cwd(noMain).quiet();
   const unrelated = await repo({ "test/a.test.ts": fails });
   await $`git checkout -q --orphan alone && git commit -qm alone --allow-empty`.cwd(unrelated).quiet();
-  for (const [dir, why] of [[noMain, "no origin/main or main branch"], [unrelated, "shares no commit"]] as const) {
+  for (const [dir, why] of [
+    [noMain, "no origin/main or main branch"],
+    [unrelated, "shares no commit"],
+  ] as const) {
     const r = await changed(dir);
     expect(r.out).toContain(why);
     expect(r.ran).toEqual([]);

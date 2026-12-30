@@ -15,9 +15,17 @@ import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
-const until = async (f: () => boolean, ms = 20_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
-const offline = async (): Promise<never> => { throw new Error("offline"); };
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
+const until = async (f: () => boolean, ms = 20_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
+const offline = async (): Promise<never> => {
+  throw new Error("offline");
+};
 const forge: Forge = { open: offline, view: offline, required: offline, merge: offline, close: offline };
 
 async function tempRepo() {
@@ -26,12 +34,36 @@ async function tempRepo() {
   return dir;
 }
 
-type Runs = Partial<{ model: string; effort: string; instructions: string; checks: string[]; advance: "auto" | "approve" }>;
-const runs = (name: string, o: Runs) => ({ name, agent: "claude" as const, checks: [] as string[], advance: "auto" as const, ...o });
+type Runs = Partial<{
+  model: string;
+  effort: string;
+  instructions: string;
+  checks: string[];
+  advance: "auto" | "approve";
+}>;
+const runs = (name: string, o: Runs) => ({
+  name,
+  agent: "claude" as const,
+  checks: [] as string[],
+  advance: "auto" as const,
+  ...o,
+});
 const report = (name: string, o: Runs = {}): Stage => ({ kind: "report", ...runs(name, o) });
 const build = (name: string, o: Runs = {}): Stage => ({ kind: "build", ...runs(name, o) });
-const review: Stage = { kind: "review", name: "review", reviewers: [{ agent: "claude", model: "judge" }], maxReviews: 3, checks: [], advance: "auto" };
-const list = (...middle: Stage[]): Stage[] => [{ kind: "spec", ...runs("spec", {}) }, ...middle, review, ...defaultWorkflow.lifecycle.slice(-1)];
+const review: Stage = {
+  kind: "review",
+  name: "review",
+  reviewers: [{ agent: "claude", model: "judge" }],
+  maxReviews: 3,
+  checks: [],
+  advance: "auto",
+};
+const list = (...middle: Stage[]): Stage[] => [
+  { kind: "spec", ...runs("spec", {}) },
+  ...middle,
+  review,
+  ...defaultWorkflow.lifecycle.slice(-1),
+];
 
 /** One prompt a stage agent got. who: the session's label. */
 type Prompt = { who: string; model?: string; instructions: string; access?: string; text: string };
@@ -58,11 +90,21 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}, loaded: 
       async prompt(text: string) {
         const p = { who, model: o.model, instructions: o.instructions ?? "", access: o.access, text };
         const listed = await rpc(o.mcp!.find((s) => s.name === "orbit")!.url!, "tools/list");
-        tools.push(`${who}: ${listed.result.tools.map((t: { name: string }) => t.name).filter((n: string) => n.startsWith("submit_")).join()}`);
+        tools.push(
+          `${who}: ${listed.result.tools
+            .map((t: { name: string }) => t.name)
+            .filter((n: string) => n.startsWith("submit_"))
+            .join()}`,
+        );
         if (who === "spec agent") await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
         else {
           prompts.push(p);
-          if (o.role === "review") await callTool(o, "submit_verdict", verdictArgs(script.verdict?.(), loaded.risk ? { risk: loaded.risk(who) } : {}));
+          if (o.role === "review")
+            await callTool(
+              o,
+              "submit_verdict",
+              verdictArgs(script.verdict?.(), loaded.risk ? { risk: loaded.risk(who) } : {}),
+            );
           else if (o.role === "implement") {
             if (script.work) await script.work(p, o.cwd);
             else await Bun.write(join(o.cwd, `${o.model}.txt`), "x\n");
@@ -73,31 +115,68 @@ function harness(repo: string, lifecycle: Stage[], script: Script = {}, loaded: 
         o.onEvent({ kind: "done", stopReason: "end_turn" });
       },
       async cancel() {},
-      close() { closed.push(`${who} ${o.model ?? ""}`.trim()); },
+      close() {
+        closed.push(`${who} ${o.model ?? ""}`.trim());
+      },
     };
   };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, loaded.workflow ?? { ...defaultWorkflow, lifecycle }, store, agents,
+  const engine = new Engine(
+    repo,
+    loaded.workflow ?? { ...defaultWorkflow, lifecycle },
+    store,
+    agents,
     { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), feed: () => {}, notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, loaded.forge ?? forge);
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3, checkWait: { total: 0, every: 1 } },
+    loaded.forge ?? forge,
+  );
   servers.push(serveMcp(engine, store));
   const create = () => engine.createTask({ title: "Add a", brief: "Make a", owned: ["*.txt"] });
   const said = () => prompts.map((p) => (p.who === "worker" ? `worker ${p.model}` : p.who));
   const reviewed = () => until(() => prompts.some((p) => p.who === "claude/judge"));
   const stageCards = () => cards.filter((c) => c.id.startsWith("T1-stage-"));
-  const stageCard = async (n = 1) => { await until(() => stageCards().length >= n); return stageCards().at(-1)!; };
+  const stageCard = async (n = 1) => {
+    await until(() => stageCards().length >= n);
+    return stageCards().at(-1)!;
+  };
   const status = (s: Task["status"]) => until(() => tasks.get("T1")?.status === s);
   const retry = () => engine.decide(cards.findLast((c) => c.id.startsWith("T1-blocked-"))!.id, "approve");
   const saved = async () => (await store.load("T1"))!;
-  const committed = async () => (await $`git ls-tree -r --name-only ${(await saved()).branch!}`.cwd(repo).text()).split("\n");
-  return { engine, store, tools, prompts, cards, closed, tasks, create, said, reviewed, stageCard, status, retry, saved, committed };
+  const committed = async () =>
+    (await $`git ls-tree -r --name-only ${(await saved()).branch!}`.cwd(repo).text()).split("\n");
+  return {
+    engine,
+    store,
+    tools,
+    prompts,
+    cards,
+    closed,
+    tasks,
+    create,
+    said,
+    reviewed,
+    stageCard,
+    status,
+    retry,
+    saved,
+    committed,
+  };
 }
 
 /** A worker that only passes a stage's `test -f fixed.txt` once it's told the checks failed. */
-const fixesWhenTold = (p: Prompt, cwd: string) => Bun.write(join(cwd, p.text.includes("checks failed") ? "fixed.txt" : "first.txt"), "x\n");
+const fixesWhenTold = (p: Prompt, cwd: string) =>
+  Bun.write(join(cwd, p.text.includes("checks failed") ? "fixed.txt" : "first.txt"), "x\n");
 
 test("a report stage with its own name runs read-only, and its result goes to every later stage", async () => {
-  const h = harness(await tempRepo(), list(report("threat-model", { model: "opus", instructions: "List what it exposes." }), build("build", { model: "sonnet" }), report("audit")));
+  const h = harness(
+    await tempRepo(),
+    list(
+      report("threat-model", { model: "opus", instructions: "List what it exposes." }),
+      build("build", { model: "sonnet" }),
+      report("audit"),
+    ),
+  );
   await h.create();
   await h.reviewed();
   const [threat, worker, audit, review] = h.prompts;
@@ -112,10 +191,14 @@ test("a report stage with its own name runs read-only, and its result goes to ev
 
 test("two build stages each run their own worker, with their own settings, and commit", async () => {
   let changes = 1;
-  const h = harness(await tempRepo(), list(
-    build("api", { model: "sonnet", instructions: "Only the API.", checks: ["test -f sonnet.txt"] }),
-    build("ui", { model: "haiku", effort: "high", instructions: "Only the UI.", checks: ["test -f haiku.txt"] }),
-  ), { verdict: () => (changes-- > 0 ? "changes" : "approve") });
+  const h = harness(
+    await tempRepo(),
+    list(
+      build("api", { model: "sonnet", instructions: "Only the API.", checks: ["test -f sonnet.txt"] }),
+      build("ui", { model: "haiku", effort: "high", instructions: "Only the UI.", checks: ["test -f haiku.txt"] }),
+    ),
+    { verdict: () => (changes-- > 0 ? "changes" : "approve") },
+  );
   await h.create();
   await until(() => h.prompts.filter((p) => p.who === "claude/judge").length === 2);
   // The review's fix went to the nearest build stage's worker.
@@ -133,7 +216,11 @@ test("advance: approve on a report stage waits for you, across a restart, and ap
   const stages = list(report("scope", { advance: "approve" }), build("build", { model: "sonnet" }));
   const h = harness(repo, stages);
   await h.create();
-  expect(await h.stageCard()).toMatchObject({ title: "T1 Add a - approve the scope stage", summary: "NOTES FROM scope", actions: ["approve", "reject"] });
+  expect(await h.stageCard()).toMatchObject({
+    title: "T1 Add a - approve the scope stage",
+    summary: "NOTES FROM scope",
+    actions: ["approve", "reject"],
+  });
   expect(await h.saved()).toMatchObject({ stage: "build", step: "scope", status: "needs-you" });
   expect(h.said()).toEqual(["scope agent"]);
   h.engine.closeAll();
@@ -148,7 +235,10 @@ test("advance: approve on a report stage waits for you, across a restart, and ap
 });
 
 test("advance: approve on a build stage waits once it's committed, and approve starts the next stage", async () => {
-  const h = harness(await tempRepo(), list(build("api", { model: "sonnet", advance: "approve" }), build("ui", { model: "haiku" })));
+  const h = harness(
+    await tempRepo(),
+    list(build("api", { model: "sonnet", advance: "approve" }), build("ui", { model: "haiku" })),
+  );
   await h.create();
   const card = await h.stageCard();
   expect(card.summary).toBe("Built by sonnet.");
@@ -198,7 +288,9 @@ test("a report stage before any build fixes its failed checks in its own session
 });
 
 test("a build stage's own checks hold its commit until its worker fixes them", async () => {
-  const h = harness(await tempRepo(), list(build("api", { model: "sonnet", checks: ["test -f fixed.txt"] })), { work: fixesWhenTold });
+  const h = harness(await tempRepo(), list(build("api", { model: "sonnet", checks: ["test -f fixed.txt"] })), {
+    work: fixesWhenTold,
+  });
   await h.create();
   await h.reviewed();
   expect(h.said()).toEqual(["worker sonnet", "worker sonnet", "claude/judge"]);
@@ -208,11 +300,23 @@ test("a build stage's own checks hold its commit until its worker fixes them", a
 });
 
 test("a report after a build sends its failed checks back to that build, then runs again", async () => {
-  const h = harness(await tempRepo(), list(build("api", { model: "sonnet" }), report("notes"), report("audit", { checks: ["test -f fixed.txt"] })), { work: fixesWhenTold });
+  const h = harness(
+    await tempRepo(),
+    list(build("api", { model: "sonnet" }), report("notes"), report("audit", { checks: ["test -f fixed.txt"] })),
+    { work: fixesWhenTold },
+  );
   await h.create();
   await h.reviewed();
   // The report between them is about code that changed, so it runs again too.
-  expect(h.said()).toEqual(["worker sonnet", "notes agent", "audit agent", "worker sonnet", "notes agent", "audit agent", "claude/judge"]);
+  expect(h.said()).toEqual([
+    "worker sonnet",
+    "notes agent",
+    "audit agent",
+    "worker sonnet",
+    "notes agent",
+    "audit agent",
+    "claude/judge",
+  ]);
   expect(h.prompts[3]!.text).toContain("checks failed at the audit stage");
   expect((await h.saved()).rounds).toBe(1);
   expect(await h.committed()).toContain("fixed.txt");
@@ -222,10 +326,14 @@ test("in a repo with a pull request template, a report's failed checks ask the b
   const repo = await tempRepo();
   await Bun.write(join(repo, "pull_request_template.md"), "## What\n");
   await $`git add . && git ${"commit"} -qm template`.cwd(repo).quiet();
-  const h = harness(repo, list(build("api", { model: "sonnet" }), report("audit", { checks: ["test -f fixed.txt"] })), { work: fixesWhenTold });
+  const h = harness(repo, list(build("api", { model: "sonnet" }), report("audit", { checks: ["test -f fixed.txt"] })), {
+    work: fixesWhenTold,
+  });
   await h.create();
   await h.reviewed();
-  expect(h.prompts.find((p) => p.text.includes("checks failed at the audit stage"))!.text).toContain("Send an updated prDescription with submit_build");
+  expect(h.prompts.find((p) => p.text.includes("checks failed at the audit stage"))!.text).toContain(
+    "Send an updated prDescription with submit_build",
+  );
 });
 
 test("a report's checks that never pass after a build use up the task's rounds, and a retry restarts that report", async () => {
@@ -245,9 +353,13 @@ test("a report's checks that never pass after a build use up the task's rounds, 
 
 test("a retry restarts the stage it stopped in, and no earlier one", async () => {
   let stuck = true;
-  const h = harness(await tempRepo(), list(report("scope"), build("api", { model: "sonnet" }), build("ui", { model: "haiku" }), report("audit")), {
-    stuck: (p) => p.who === "audit agent" && stuck,
-  });
+  const h = harness(
+    await tempRepo(),
+    list(report("scope"), build("api", { model: "sonnet" }), build("ui", { model: "haiku" }), report("audit")),
+    {
+      stuck: (p) => p.who === "audit agent" && stuck,
+    },
+  );
   await h.create();
   await h.status("blocked");
   stuck = false;
@@ -261,7 +373,9 @@ test("a restart carries on at the stage the task was on", async () => {
   const repo = await tempRepo();
   const stages = list(report("scope"), build("api", { model: "sonnet" }), build("ui", { model: "haiku" }));
   const gate = Promise.withResolvers<void>();
-  const h = harness(repo, stages, { work: (p, cwd) => (p.model === "haiku" ? gate.promise : Bun.write(join(cwd, "sonnet.txt"), "x\n")) });
+  const h = harness(repo, stages, {
+    work: (p, cwd) => (p.model === "haiku" ? gate.promise : Bun.write(join(cwd, "sonnet.txt"), "x\n")),
+  });
   await h.create();
   await until(() => h.said().includes("worker haiku"));
   h.engine.closeAll();
@@ -307,28 +421,45 @@ test("a written lifecycle: runs one task from spec to the merge gate", async () 
   let openedAfter: number | undefined;
   let merges = 0;
   let reviews = 0;
-  const h: ReturnType<typeof harness> = harness(repo, workflow.lifecycle, {
-    // The second review stage wants changes the first time round.
-    verdict: () => (++reviews === 2 ? "changes" : "approve"),
-  }, {
-    workflow,
-    // The first review stage gives the higher risk.
-    risk: (who) => (who.startsWith("security:") ? "medium" : "low"),
-    forge: {
-      ...forge,
-      open: async () => { openedAfter = h.prompts.length; return "https://example.test/pr/1"; },
-      view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }] }),
-      merge: async () => { merges++; return undefined; },
+  const h: ReturnType<typeof harness> = harness(
+    repo,
+    workflow.lifecycle,
+    {
+      // The second review stage wants changes the first time round.
+      verdict: () => (++reviews === 2 ? "changes" : "approve"),
     },
-  });
+    {
+      workflow,
+      // The first review stage gives the higher risk.
+      risk: (who) => (who.startsWith("security:") ? "medium" : "low"),
+      forge: {
+        ...forge,
+        open: async () => {
+          openedAfter = h.prompts.length;
+          return "https://example.test/pr/1";
+        },
+        view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }] }),
+        merge: async () => {
+          merges++;
+          return undefined;
+        },
+      },
+    },
+  );
   await h.create();
   await h.status("needs-you");
 
-  const security = "security:claude/guard", judge = "review:claude/judge";
+  const security = "security:claude/guard",
+    judge = "review:claude/judge";
   expect(h.tools).toEqual([
-    "spec agent: submit_spec", "threat-model agent: submit_report", "worker: submit_build",
-    `${security}: submit_verdict`, `${judge}: submit_verdict`, "worker: submit_build",
-    `${security}: submit_verdict`, `${judge}: submit_verdict`,
+    "spec agent: submit_spec",
+    "threat-model agent: submit_report",
+    "worker: submit_build",
+    `${security}: submit_verdict`,
+    `${judge}: submit_verdict`,
+    "worker: submit_build",
+    `${security}: submit_verdict`,
+    `${judge}: submit_verdict`,
   ]);
   expect(h.prompts[1]!.text).toContain("## Threat-model\nNOTES FROM threat-model");
   expect(h.prompts[4]!.text).toContain("The reviewers asked for changes.");
@@ -344,7 +475,9 @@ test("a written lifecycle: runs one task from spec to the merge gate", async () 
 test("lifecycles: loads each name's when and stages, and the default one fills the workflow", async () => {
   const repo = await tempRepo();
   const home = tempDir("orbit-home-");
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), `defaultLifecycle: bugfix
+  await Bun.write(
+    join(repo, ".orbit/workflow.yaml"),
+    `defaultLifecycle: bugfix
 lifecycles:
   feature:
     when: New behaviour.
@@ -360,7 +493,8 @@ lifecycles:
       - { kind: build, model: sonnet }
       - { kind: review, reviewers: [{ agent: codex }] }
       - { kind: merge, maxRisk: low }
-`);
+`,
+  );
   const w = await loadWorkflow(repo, home);
   expect(w.defaultLifecycle).toBe("bugfix");
   expect(Object.entries(w.lifecycles!).map(([name, l]) => [name, l.when, l.stages.map((s) => s.name)])).toEqual([
@@ -413,16 +547,24 @@ test("two lifecycles run end to end: a task with no name gets the default, and e
   const workflow = await loadWorkflow(repo, home);
 
   let merges = 0;
-  const h = harness(repo, workflow.lifecycle, {}, {
-    workflow,
-    risk: () => "low",
-    forge: {
-      ...forge,
-      open: async () => "https://example.test/pr/1",
-      view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }] }),
-      merge: async () => { merges++; return undefined; },
+  const h = harness(
+    repo,
+    workflow.lifecycle,
+    {},
+    {
+      workflow,
+      risk: () => "low",
+      forge: {
+        ...forge,
+        open: async () => "https://example.test/pr/1",
+        view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: "pass" }] }),
+        merge: async () => {
+          merges++;
+          return undefined;
+        },
+      },
     },
-  });
+  );
   const load = async (id: string) => (await h.store.load(id))!;
 
   // No lifecycle: the default's stages, with its design report. maxRisk none holds the PR for the user.

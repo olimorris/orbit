@@ -21,7 +21,10 @@ async function withRenderErrors(view: () => JSX.Element) {
   handleRenderErrors(t.renderer);
   const lines = async () => {
     flushLog();
-    const all = (await Bun.file(join(dir, ".orbit/state/log.jsonl")).text()).trim().split("\n").map((l) => JSON.parse(l));
+    const all = (await Bun.file(join(dir, ".orbit/state/log.jsonl")).text())
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
     return all.filter((l) => l.src === "tui" && l.event === "error");
   };
   return { ...t, lines };
@@ -35,7 +38,13 @@ test("a frame that fails once is logged and drawn again with no key press, and O
   const t = await withRenderErrors(() => (
     <box flexDirection="column">
       <text>{grow() ? "after" : "before"}</text>
-      <box flexShrink={0} height={grow() ? height() + 1 : 1} onSizeChange={() => { if (grow() && left-- > 0) setHeight((h) => (h % 2) + 1); }} />
+      <box
+        flexShrink={0}
+        height={grow() ? height() + 1 : 1}
+        onSizeChange={() => {
+          if (grow() && left-- > 0) setHeight((h) => (h % 2) + 1);
+        }}
+      />
     </box>
   ));
   let failed = 0;
@@ -46,9 +55,19 @@ test("a frame that fails once is logged and drawn again with no key press, and O
   // Nothing here asks for a frame: the renderer's own schedule and the handler do it all.
   const until = Date.now() + 5000;
   // The screen can't be read while the renderer is writing a frame (OutputBusy), so read it again.
-  const read = () => { try { return t.captureCharFrame(); } catch (e) { if (String(e).includes("OutputBusy")) return ""; throw e; } };
+  const read = () => {
+    try {
+      return t.captureCharFrame();
+    } catch (e) {
+      if (String(e).includes("OutputBusy")) return "";
+      throw e;
+    }
+  };
   let frame = read();
-  while (!frame.includes("after") && Date.now() < until) { await Bun.sleep(20); frame = read(); }
+  while (!frame.includes("after") && Date.now() < until) {
+    await Bun.sleep(20);
+    frame = read();
+  }
   expect(failed).toBeGreaterThan(0);
   expect(frame).toContain("after");
   expect(t.renderer.console.visible).toBe(false);
@@ -61,7 +80,16 @@ test("a frame that fails once is logged and drawn again with no key press, and O
 
 test("a frame that fails every time is tried again ever more slowly", async () => {
   let failed = 0;
-  const t = await withRenderErrors(() => <box width={4} height={1} renderBefore={() => { failed++; throw new Error("can't draw"); }} />);
+  const t = await withRenderErrors(() => (
+    <box
+      width={4}
+      height={1}
+      renderBefore={() => {
+        failed++;
+        throw new Error("can't draw");
+      }}
+    />
+  ));
   failed = 0;
   t.renderer.requestRender();
   await Bun.sleep(1000);

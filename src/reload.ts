@@ -32,10 +32,14 @@ export function claimRepo(repo: string) {
   try {
     mkdirSync(join(repo, ".orbit/state"), { recursive: true });
     writeFileSync(file, String(process.pid));
-  } catch { return () => {}; }
+  } catch {
+    return () => {};
+  }
   const release = () => {
     process.off("exit", release);
-    try { if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file); } catch {}
+    try {
+      if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file);
+    } catch {}
   };
   process.on("exit", release);
   return release;
@@ -45,7 +49,10 @@ export function claimRepo(repo: string) {
 export const MAX_SOCKET = 100;
 
 /** Where a running orbit serve in this repo says how to reach it. */
-export const serveFiles = (repo: string) => ({ socket: join(repo, ".orbit/state/orbit.sock"), info: join(repo, ".orbit/state/serve.json") });
+export const serveFiles = (repo: string) => ({
+  socket: join(repo, ".orbit/state/orbit.sock"),
+  info: join(repo, ".orbit/state/serve.json"),
+});
 
 /** The ID of a running orbit serve in this repo, if its process is alive. */
 export function runningServe(repo: string): number | undefined {

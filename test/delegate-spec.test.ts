@@ -12,12 +12,22 @@ import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
-const until = async (f: () => boolean, ms = 15_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(20); expect(f()).toBe(true); };
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
+const until = async (f: () => boolean, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(20);
+  expect(f()).toBe(true);
+};
 
 type Advance = "approve" | "auto" | "delegate";
 const flow = (advance: Advance, protect: string[] = []): Workflow =>
-  withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance }, merge: { ...defaultWorkflow.merge, protect } });
+  withStages({
+    ...defaultWorkflow,
+    spec: { ...defaultWorkflow.spec, advance },
+    merge: { ...defaultWorkflow.merge, protect },
+  });
 
 async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protect: string[] = []) {
   const repo = tempDir();
@@ -48,28 +58,68 @@ async function setup(advance: Advance = "delegate", owned = ["src/a.ts"], protec
       else await new Promise(() => {});
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   const listener = {
-    task: () => {}, thread: (id: string, text: string) => thread.push(`${id}: ${text}`), card: (c: Card) => cards.push(c), feed: () => {}, notice: (n: string) => notices.push(n),
+    task: () => {},
+    thread: (id: string, text: string) => thread.push(`${id}: ${text}`),
+    card: (c: Card) => cards.push(c),
+    feed: () => {},
+    notice: (n: string) => notices.push(n),
     report: (_id: string, e: { kind: string }) => reports.push(e.kind),
-    answered: (_id: string, t: string, by?: string, chat?: string | false) => { answers.push(by ? t : "the orchestrator " + t); answerChats.push(chat); },
-    update: (u: string, wake?: boolean, _id?: string, hold?: string) => { if (wake) { woke.push(u); holds.push(hold!); } },
+    answered: (_id: string, t: string, by?: string, chat?: string | false) => {
+      answers.push(by ? t : "the orchestrator " + t);
+      answerChats.push(chat);
+    },
+    update: (u: string, wake?: boolean, _id?: string, hold?: string) => {
+      if (wake) {
+        woke.push(u);
+        holds.push(hold!);
+      }
+    },
   };
-  const make = (w: Workflow) => new Engine(repo, w, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  const make = (w: Workflow) =>
+    new Engine(repo, w, store, agents, listener, { worker: "", reviewer: "", spec: "You are a spec agent" });
   const engine = make(flow(advance, protect));
   servers.push(serveMcp(engine, store));
   const server = createServer(engine, store);
   let id = 0;
-  const call = async (name: string, args: object) => (await server.respond({ id: ++id, method: "tools/call", params: { name, arguments: args } })) as any;
+  const call = async (name: string, args: object) =>
+    (await server.respond({ id: ++id, method: "tools/call", params: { name, arguments: args } })) as any;
   const text = (r: any): string => r.error?.message ?? r.result.content[0].text;
   const refused = (r: any) => !!r.error || !!r.result?.isError;
-  const create = async () => { await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] }); };
-  return { repo, store, engine, make, thread, woke, holds, cards, notices, reports, answers, answerChats, prompts, call, text, refused, create };
+  const create = async () => {
+    await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  };
+  return {
+    repo,
+    store,
+    engine,
+    make,
+    thread,
+    woke,
+    holds,
+    cards,
+    notices,
+    reports,
+    answers,
+    answerChats,
+    prompts,
+    call,
+    text,
+    refused,
+    create,
+  };
 }
 type H = Awaited<ReturnType<typeof setup>>;
 const stateOf = async (h: H) => (await h.store.load("T1"))!;
-const held = async (h: H) => { const h2 = h; await h2.create(); await until(() => h2.woke.length === 1); return h2; };
+const held = async (h: H) => {
+  const h2 = h;
+  await h2.create();
+  await until(() => h2.woke.length === 1);
+  return h2;
+};
 
 test("a delegated draft wakes the orchestrator with the draft and owned paths, and the task isn't needs-you", async () => {
   const h = await held(await setup());
@@ -177,12 +227,20 @@ for (const tool of ["approve_spec", "revise_spec"]) {
 
   test(`${tool} isn't stopped by the orchestrator's own thread lines`, async () => {
     const h = await held(await setup());
-    await h.store.write("T1", "thread.jsonl", JSON.stringify({ kind: "say", at: 1, from: "orchestrator", text: "hi" }) + "\n");
+    await h.store.write(
+      "T1",
+      "thread.jsonl",
+      JSON.stringify({ kind: "say", at: 1, from: "orchestrator", text: "hi" }) + "\n",
+    );
     expect(h.refused(await h.call(tool, args))).toBe(false);
   });
 }
 
-for (const [owned, ok] of [[[".github/"], false], [[".github/workflows/ci.yml"], false], [["src/"], true]] as const) {
+for (const [owned, ok] of [
+  [[".github/"], false],
+  [[".github/workflows/ci.yml"], false],
+  [["src/"], true],
+] as const) {
   test(`approve_spec with owned ${owned[0]} and protect .github/** is ${ok ? "allowed" : "refused"}`, async () => {
     const h = await held(await setup("delegate", [...owned], [".github/**"]));
     const r = await h.call("approve_spec", { id: "T1", reason: "r" });
@@ -297,15 +355,20 @@ test("approve_spec writes a Decided for you thread line and event, and one short
   const h = await held(await setup());
   const bad = await h.call("approve_spec", { id: "T9", reason: "r" });
   expect(h.refused(bad)).toBe(true);
-  expect(((await h.store.read("T1", "events.jsonl")) ?? "")).not.toContain('"decided"');
+  expect((await h.store.read("T1", "events.jsonl")) ?? "").not.toContain('"decided"');
   const store = h.store;
   const r = await h.call("approve_spec", { id: "T1", reason: "routine job" });
   expect(h.refused(r)).toBe(false);
-  expect(h.notices.filter((n) => n.includes("orchestrator"))).toEqual(["The orchestrator approved T1's spec. A worker is starting."]);
+  expect(h.notices.filter((n) => n.includes("orchestrator"))).toEqual([
+    "The orchestrator approved T1's spec. A worker is starting.",
+  ]);
   expect(h.notices.join("\n")).not.toMatch(/Decided for you|routine job/);
   // The notice is all the chat gets: the card it settled adds no line of its own.
   expect(h.answerChats).toEqual([false]);
-  const events = ((await store.read("T1", "events.jsonl")) ?? "").split("\n").filter((l) => l.includes('"type":"decided"')).map((l) => JSON.parse(l));
+  const events = ((await store.read("T1", "events.jsonl")) ?? "")
+    .split("\n")
+    .filter((l) => l.includes('"type":"decided"'))
+    .map((l) => JSON.parse(l));
   expect(events).toMatchObject([{ move: "approve_spec", decision: "Approved the spec", reason: "routine job" }]);
   const at = h.thread.findIndex((l) => l.startsWith("T1: Decided for you"));
   expect(at).toBeGreaterThan(-1);
@@ -316,7 +379,9 @@ test("approve_spec writes a Decided for you thread line and event, and one short
 test("revise_spec writes a Decided for you line naming the note and the reason", async () => {
   const h = await held(await setup());
   await h.call("revise_spec", { id: "T1", note: "Drop the extra flag", reason: "scope" });
-  expect(h.notices.filter((n) => n.includes("orchestrator") || n.includes("Decided"))).toEqual(["The orchestrator sent T1's spec back."]);
+  expect(h.notices.filter((n) => n.includes("orchestrator") || n.includes("Decided"))).toEqual([
+    "The orchestrator sent T1's spec back.",
+  ]);
   const line = h.thread.find((l) => l.startsWith("T1: Decided for you"))!;
   expect(line).toContain("Drop the extra flag");
   expect(line).toContain("scope");
@@ -328,7 +393,10 @@ test("a spec with a review requested goes to the user, never to the orchestrator
   await h.engine.moves.next("T1", (t) => t.status === "needs-you");
   await until(() => h.cards.length === 1);
   expect(h.woke).toEqual([]);
-  for (const [tool, extra] of [["approve_spec", {}], ["revise_spec", { note: "n" }]] as const) {
+  for (const [tool, extra] of [
+    ["approve_spec", {}],
+    ["revise_spec", { note: "n" }],
+  ] as const) {
     const r = await h.call(tool, { id: "T1", reason: "r", ...extra });
     expect(h.refused(r)).toBe(true);
     expect(h.text(r)).toMatch(/user asked to review T1's spec/);

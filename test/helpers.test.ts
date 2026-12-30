@@ -18,7 +18,9 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const running: Runtime[] = [];
-afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+afterEach(() => {
+  for (const r of running.splice(0)) r.stop();
+});
 
 async function until(check: () => unknown, ms = 10_000) {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (check()) return;
@@ -33,14 +35,28 @@ function fakes() {
   const start = async (options: SessionOptions) => {
     const turns: PromiseWithResolvers<void>[] = [];
     const fake: Fake = {
-      options, prompts: [], closed: false,
-      end: (error) => { const t = turns.shift()!; if (error) t.reject(new Error(error)); else t.resolve(); },
+      options,
+      prompts: [],
+      closed: false,
+      end: (error) => {
+        const t = turns.shift()!;
+        if (error) t.reject(new Error(error));
+        else t.resolve();
+      },
     };
     sessions.push(fake);
     return {
-      prompt: (text: string) => { fake.prompts.push(text); const t = Promise.withResolvers<void>(); turns.push(t); return t.promise; },
+      prompt: (text: string) => {
+        fake.prompts.push(text);
+        const t = Promise.withResolvers<void>();
+        turns.push(t);
+        return t.promise;
+      },
       async cancel() {},
-      close() { fake.closed = true; for (const t of turns.splice(0)) t.reject(new Error("closed")); },
+      close() {
+        fake.closed = true;
+        for (const t of turns.splice(0)) t.reject(new Error("closed"));
+      },
     };
   };
   return { sessions, start };
@@ -48,24 +64,47 @@ function fakes() {
 
 async function repo(config: object = {}) {
   const dir = tempDir("orbit-help-");
-  await $`git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init`.cwd(dir);
+  await $`git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init`.cwd(
+    dir,
+  );
   mkdirSync(join(dir, ".orbit"));
   writeFileSync(join(dir, ".orbit/config.json"), JSON.stringify(config));
   return dir;
 }
 
 async function orbit(dir: string, start?: (o: SessionOptions) => Promise<any>) {
-  const chat = fakes(), help = fakes();
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: chat.start, start: start ?? help.start } });
+  const chat = fakes(),
+    help = fakes();
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    agents: { orchestrator: chat.start, start: start ?? help.start },
+  });
   running.push(r);
   await r.ready;
   const orchestrator = chat.sessions[0]!;
-  const ask = (args: object = {}) => callTool(orchestrator.options, "start_helper", { title: "Architecture review", brief: "Look at src/", ...args });
+  const ask = (args: object = {}) =>
+    callTool(orchestrator.options, "start_helper", { title: "Architecture review", brief: "Look at src/", ...args });
   /** The helper's session, once its first prompt has been sent. */
-  const helper = async (n = 0) => { await until(() => help.sessions[n]?.prompts.length); return help.sessions[n]!; };
-  return { dir, r, orchestrator, ask, helper, sessions: help.sessions, lines: () => r.model.state.helpers.map((h) => h.title) };
+  const helper = async (n = 0) => {
+    await until(() => help.sessions[n]?.prompts.length);
+    return help.sessions[n]!;
+  };
+  return {
+    dir,
+    r,
+    orchestrator,
+    ask,
+    helper,
+    sessions: help.sessions,
+    lines: () => r.model.state.helpers.map((h) => h.title),
+  };
 }
-const stop = (r: Runtime, how?: Parameters<Runtime["stop"]>[0]) => { running.splice(running.indexOf(r), 1); r.stop(how); };
+const stop = (r: Runtime, how?: Parameters<Runtime["stop"]>[0]) => {
+  running.splice(running.indexOf(r), 1);
+  r.stop(how);
+};
 
 const folder = (dir: string) => join(dir, ".orbit/state/helpers");
 const files = (dir: string, type: string) => readdirSync(folder(dir)).filter((f) => f.endsWith(type));
@@ -98,23 +137,50 @@ test("a helper isn't a task: no task, worktree, branch or roadmap line", async (
 });
 
 test("a helper reads the repo under the orchestrator's guard, with only its own tools", async () => {
-  const o = await orbit(await repo({
-    helper: { agent: "claude", model: "opus", effort: "high" },
-    mcpServers: [{ name: "all", url: "http://x/all" }, { name: "mine", url: "http://x/mine", roles: ["helper"] }, { name: "theirs", url: "http://x/theirs", roles: ["worker"] }],
-  }));
+  const o = await orbit(
+    await repo({
+      helper: { agent: "claude", model: "opus", effort: "high" },
+      mcpServers: [
+        { name: "all", url: "http://x/all" },
+        { name: "mine", url: "http://x/mine", roles: ["helper"] },
+        { name: "theirs", url: "http://x/theirs", roles: ["worker"] },
+      ],
+    }),
+  );
   await o.ask();
   const { options, prompts } = await o.helper();
-  expect(options).toMatchObject({ cwd: o.dir, role: "helper", agent: "claude", model: "opus", effort: "high", access: "read-only", owned: [], guardRole: "orchestrator", headless: true, skills: [] });
+  expect(options).toMatchObject({
+    cwd: o.dir,
+    role: "helper",
+    agent: "claude",
+    model: "opus",
+    effort: "high",
+    access: "read-only",
+    owned: [],
+    guardRole: "orchestrator",
+    headless: true,
+    skills: [],
+  });
   expect(options.mcp!.map((s) => s.name)).toEqual(["orbit", "all", "mine"]);
   expect(prompts[0]).toBe("# Architecture review\n\nLook at src/");
   const url = options.mcp![0]!.url!;
-  expect((await rpc(url, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual(["submit_findings", "report_blocked", "knowledge_search", "knowledge_read", "knowledge_add"]);
-  for (const name of ["start_helper", "create_task", "submit_build"]) expect((await callTool(options, name, {})).isError).toBe(true);
+  expect((await rpc(url, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual([
+    "submit_findings",
+    "report_blocked",
+    "knowledge_search",
+    "knowledge_read",
+    "knowledge_add",
+  ]);
+  for (const name of ["start_helper", "create_task", "submit_build"])
+    expect((await callTool(options, name, {})).isError).toBe(true);
   expect(o.sessions).toHaveLength(1);
 });
 
 test("an agent whose guard doesn't cover a helper starts nothing, and says why", async () => {
-  for (const [agent, why] of [["antigravity", "can only review"], ["gemini", "can't be kept in bounds"]] as const) {
+  for (const [agent, why] of [
+    ["antigravity", "can only review"],
+    ["gemini", "can't be kept in bounds"],
+  ] as const) {
     const o = await orbit(await repo({ helper: { agent } }));
     const answer = await o.ask();
     expect(answer.isError).toBe(true);
@@ -142,9 +208,17 @@ test("findings go to a file, and the orchestrator is woken with the title, the s
   h.end();
   await until(() => o.orchestrator.prompts.length);
   const [name] = files(o.dir, ".md");
-  expect(readFileSync(join(folder(o.dir), name!), "utf8")).toBe("# Architecture review\n\nSECRET-DETAIL: src/a.ts:1 and src/b.ts:2\n");
+  expect(readFileSync(join(folder(o.dir), name!), "utf8")).toBe(
+    "# Architecture review\n\nSECRET-DETAIL: src/a.ts:1 and src/b.ts:2\n",
+  );
   const prompt = o.orchestrator.prompts[0]!;
-  for (const part of ["Architecture review", "Two modules overlap.", `.orbit/state/helpers/${name}`, "bring them what it found"]) expect(prompt).toContain(part);
+  for (const part of [
+    "Architecture review",
+    "Two modules overlap.",
+    `.orbit/state/helpers/${name}`,
+    "bring them what it found",
+  ])
+    expect(prompt).toContain(part);
   expect(prompt).not.toMatch(/SECRET-DETAIL|HELPER-TEXT|HELPER-TOOL|already in front of/);
   expect(JSON.stringify(o.r.model.state.items)).not.toMatch(/HELPER|SECRET/);
   expect(h.closed).toBe(true);
@@ -164,8 +238,10 @@ test("a helper's step is its latest tool call, and only its own line shows it", 
   const o = await orbit(await repo());
   await o.ask();
   await o.ask({ title: "Test audit" });
-  const a = await o.helper(0), b = await o.helper(1);
-  const tool = (h: Fake, id: string, title: string, status?: string) => h.options.onEvent({ kind: "tool", id, title, status } as AgentEvent);
+  const a = await o.helper(0),
+    b = await o.helper(1);
+  const tool = (h: Fake, id: string, title: string, status?: string) =>
+    h.options.onEvent({ kind: "tool", id, title, status } as AgentEvent);
   const steps = () => o.r.model.state.helpers.map((h) => h.step);
   expect(steps()).toEqual([undefined, undefined]);
   expect(o.r.model.state.helpers.every((h) => !("step" in h))).toBe(true);
@@ -203,15 +279,25 @@ test("a helper's step is its latest tool call, and only its own line shows it", 
 test("a helper that fails wakes the orchestrator with the title and the reason", async () => {
   const failures: [string, (o: Awaited<ReturnType<typeof orbit>>) => Promise<unknown>][] = [
     ["its turn ended in an error: boom", async (o) => (await o.helper()).end("boom")],
-    ["No access to the logs", async (o) => { const h = await o.helper(); await callTool(h.options, "report_blocked", { reason: "No access to the logs" }); h.end(); }],
-    ["without calling submit_findings, even after a reminder", async (o) => {
-      const h = await o.helper();
-      h.end();
-      await until(() => h.prompts.length === 2);
-      expect(h.prompts[1]).toContain("You ended without calling submit_findings");
-      expect(o.orchestrator.prompts).toEqual([]);
-      h.end();
-    }],
+    [
+      "No access to the logs",
+      async (o) => {
+        const h = await o.helper();
+        await callTool(h.options, "report_blocked", { reason: "No access to the logs" });
+        h.end();
+      },
+    ],
+    [
+      "without calling submit_findings, even after a reminder",
+      async (o) => {
+        const h = await o.helper();
+        h.end();
+        await until(() => h.prompts.length === 2);
+        expect(h.prompts[1]).toContain("You ended without calling submit_findings");
+        expect(o.orchestrator.prompts).toEqual([]);
+        h.end();
+      },
+    ],
   ];
   for (const [reason, fail] of failures) {
     const o = await orbit(await repo());
@@ -223,7 +309,9 @@ test("a helper that fails wakes the orchestrator with the title and the reason",
     expect(o.orchestrator.prompts[0]).not.toContain("already in front of");
     expect(o.lines()).toEqual([]);
   }
-  const o = await orbit(await repo(), async () => { throw new Error("no login"); });
+  const o = await orbit(await repo(), async () => {
+    throw new Error("no login");
+  });
   expect((await o.ask()).isError).toBe(false);
   await until(() => o.orchestrator.prompts.length);
   expect(o.orchestrator.prompts[0]).toContain("its session couldn't start: no login");
@@ -246,7 +334,11 @@ test("skills follow create_task's rules, and an agent that can't limit them is o
   mkdirSync(join(dir, ".claude/skills/audit"), { recursive: true });
   writeFileSync(join(dir, ".claude/skills/audit/SKILL.md"), "---\nname: audit\n---\n");
   const o = await orbit(dir);
-  for (const [name, why] of [["team:audit", "plugin"], ["no-such-skill", "it isn't in"], ["two words", "it has a space"]] as const) {
+  for (const [name, why] of [
+    ["team:audit", "plugin"],
+    ["no-such-skill", "it isn't in"],
+    ["two words", "it has a space"],
+  ] as const) {
     const answer = await o.ask({ skills: [name] });
     expect(answer.isError).toBe(true);
     expect(answer.text).toContain(why);
@@ -297,7 +389,9 @@ test("orbit halt stops every helper without waking the orchestrator, and none st
   expect(o.orchestrator.prompts).toEqual([]);
   void o.r.say("Hello");
   await until(() => o.orchestrator.prompts.length);
-  expect(o.orchestrator.prompts[0]).toContain('The helper "Architecture review" stopped before it finished: the user ran orbit halt.');
+  expect(o.orchestrator.prompts[0]).toContain(
+    'The helper "Architecture review" stopped before it finished: the user ran orbit halt.',
+  );
   expect(o.orchestrator.prompts[0]).toContain('The helper "Test audit" stopped');
   expect(o.orchestrator.prompts[0]).toEndWith("Hello");
   rmSync(haltFile(o.dir));
@@ -307,7 +401,10 @@ test("orbit halt stops every helper without waking the orchestrator, and none st
 test("a helper still starting when Orbit is halted never gets its prompt", async () => {
   const f = fakes();
   const gate = Promise.withResolvers<void>();
-  const o = await orbit(await repo(), async (options) => { await gate.promise; return f.start(options); });
+  const o = await orbit(await repo(), async (options) => {
+    await gate.promise;
+    return f.start(options);
+  });
   await o.ask();
   halt(o.dir);
   await until(() => !o.lines().length);
@@ -326,7 +423,9 @@ test("a helper running when Orbit quit is failed by the next start, once, and ne
   const next = await orbit(dir);
   expect(next.lines()).toEqual([]);
   await until(() => next.orchestrator.prompts.length);
-  expect(next.orchestrator.prompts[0]).toContain(`The helper "Architecture review" didn't finish: Orbit closed while it was running.`);
+  expect(next.orchestrator.prompts[0]).toContain(
+    `The helper "Architecture review" didn't finish: Orbit closed while it was running.`,
+  );
   expect(records(dir)).toMatchObject([{ outcome: { how: "failed" }, told: true }]);
   next.orchestrator.end();
   await next.r.idle();
@@ -346,7 +445,9 @@ test("a restart waits for the helper's turn, and its result reaches the next Orb
   expect(asked.waitingFor).toBe(1);
   expect((await o.ask({ title: "Second" })).text).toContain("reloading or restarting");
   let ready = false;
-  void asked.done.then(() => { ready = true; });
+  void asked.done.then(() => {
+    ready = true;
+  });
   await Bun.sleep(100);
   expect(ready).toBe(false);
   await callTool(h.options, "submit_findings", done());
@@ -376,10 +477,21 @@ test("a helper owed its reminder during a restart gets it once the restart is ca
 
 /** The helpers of one Orbit, with no runtime, so a test can hand over at an exact moment. */
 function alone(dir: string, start: HelperDeps["start"]) {
-  const news: HelperNews[] = [], opened: string[] = [], reload = new Reload();
+  const news: HelperNews[] = [],
+    opened: string[] = [],
+    reload = new Reload();
   const helpers = new Helpers({
-    repo: dir, store: new TaskStore(dir), reload, links: { base: "http://x", onOpen: (path) => opened.push(path) }, start,
-    agent: { agent: "claude" }, prompt: "", usage: async () => ({ tokens: 0 }), unmetered: async () => {}, news: (n) => news.push(n), changed: () => {},
+    repo: dir,
+    store: new TaskStore(dir),
+    reload,
+    links: { base: "http://x", onOpen: (path) => opened.push(path) },
+    start,
+    agent: { agent: "claude" },
+    prompt: "",
+    usage: async () => ({ tokens: 0 }),
+    unmetered: async () => {},
+    news: (n) => news.push(n),
+    changed: () => {},
   });
   return { helpers, news, reload, find: () => helpers.find(opened[0]!.slice("/stage/".length))! };
 }
@@ -388,7 +500,8 @@ const outlived = (meta: any, session: any) => ({ meta, attach: () => ({ session,
 
 test("a turn that ends in the handover itself isn't lost: a hand-in is delivered, and none gets the reminder", async () => {
   for (const handsIn of [true, false]) {
-    const dir = await repo(), f = fakes();
+    const dir = await repo(),
+      f = fakes();
     let session: any;
     const old = alone(dir, async (o) => (session = await f.start(o)));
     await old.helpers.start({ title: "Audit", brief: "Look" });
@@ -412,12 +525,19 @@ test("a turn that ends in the handover itself isn't lost: a hand-in is delivered
 });
 
 test("a helper whose session was starting at a reload gets its brief from the next Orbit, once", async () => {
-  const dir = await repo(), f = fakes(), gate = Promise.withResolvers<void>();
+  const dir = await repo(),
+    f = fakes(),
+    gate = Promise.withResolvers<void>();
   let session: any;
-  const old = alone(dir, async (o) => { await gate.promise; return (session = await f.start(o)); });
+  const old = alone(dir, async (o) => {
+    await gate.promise;
+    return (session = await f.start(o));
+  });
   await old.helpers.start({ title: "Audit", brief: "Look" });
   let over = false;
-  const handed = old.reload.handOver().then(() => { over = true; });
+  const handed = old.reload.handOver().then(() => {
+    over = true;
+  });
   await Bun.sleep(20);
   // The reload waits for it, so the next Orbit finds it whole.
   expect(over).toBe(false);
@@ -431,13 +551,19 @@ test("a helper whose session was starting at a reload gets its brief from the ne
 });
 
 test("a session with no record on the go is closed, and an outcome already in the saved updates isn't told twice", async () => {
-  const dir = await repo(), f = fakes();
+  const dir = await repo(),
+    f = fakes();
   const session = await f.start({} as SessionOptions);
-  const old = alone(dir, async () => { throw new Error("no login"); });
+  const old = alone(dir, async () => {
+    throw new Error("no login");
+  });
   await old.helpers.start({ title: "Audit", brief: "Look" });
   await until(() => old.news.length);
   const next = alone(dir, f.start);
-  next.helpers.resume([outlived({ role: "helper", label: "Audit", helper: { id: "gone", token: "t" } }, session)], new Set([old.news[0]!.helper]));
+  next.helpers.resume(
+    [outlived({ role: "helper", label: "Audit", helper: { id: "gone", token: "t" } }, session)],
+    new Set([old.news[0]!.helper]),
+  );
   expect(f.sessions[0]!.closed).toBe(true);
   expect(next.news).toEqual([]);
 });
@@ -450,7 +576,10 @@ test("the log has each helper's start and end, with its title and how it ended",
   h.end();
   await until(() => !o.lines().length);
   stop(o.r);
-  const log = readFileSync(join(o.dir, ".orbit/state/log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const log = readFileSync(join(o.dir, ".orbit/state/log.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
   const events = log.filter((l) => /^helper_(started|ended)$/.test(l.event));
   expect(events.map((l) => l.event)).toEqual(["helper_started", "helper_ended"]);
   expect(JSON.stringify(events[0])).toContain("Architecture review");
@@ -521,7 +650,8 @@ test("the orchestrator gets no news of a helper it stopped, and the next start n
 });
 
 test("a stopped helper whose session outlives a reload is closed, not carried on or told", async () => {
-  const dir = await repo(), f = fakes();
+  const dir = await repo(),
+    f = fakes();
   const old = alone(dir, f.start);
   const id = idIn(await old.helpers.start({ title: "Audit", brief: "Look" }));
   await until(() => f.sessions[0]?.prompts.length);
@@ -538,8 +668,12 @@ test("a stopped helper whose session outlives a reload is closed, not carried on
 });
 
 test("a helper stopped while its session is starting never gets its prompt", async () => {
-  const f = fakes(), gate = Promise.withResolvers<void>();
-  const o = await orbit(await repo(), async (options) => { await gate.promise; return f.start(options); });
+  const f = fakes(),
+    gate = Promise.withResolvers<void>();
+  const o = await orbit(await repo(), async (options) => {
+    await gate.promise;
+    return f.start(options);
+  });
   const id = idIn((await o.ask()).text);
   expect((await callTool(o.orchestrator.options, "stop_helper", { id })).isError).toBe(false);
   expect(o.lines()).toEqual([]);
@@ -568,9 +702,20 @@ test("stop_helper with an ID that isn't running stops nothing, and lists what is
 test("the prompt's helper bullet and the tool's descriptions stay short", async () => {
   const words = (s: string) => s.trim().split(/\s+/).length;
   const o = await orbit(await repo());
-  const tool = (await rpc(o.orchestrator.options.mcp![0]!.url!, "tools/list")).result.tools.find((t: { name: string }) => t.name === "start_helper");
-  expect(words([tool.description, ...Object.values<{ description: string }>(tool.inputSchema.properties).map((p) => p.description)].join(" "))).toBeLessThanOrEqual(120);
-  const bullets = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8").split("\n").filter((l) => l.startsWith("- Work that changes no code"));
+  const tool = (await rpc(o.orchestrator.options.mcp![0]!.url!, "tools/list")).result.tools.find(
+    (t: { name: string }) => t.name === "start_helper",
+  );
+  expect(
+    words(
+      [
+        tool.description,
+        ...Object.values<{ description: string }>(tool.inputSchema.properties).map((p) => p.description),
+      ].join(" "),
+    ),
+  ).toBeLessThanOrEqual(120);
+  const bullets = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8")
+    .split("\n")
+    .filter((l) => l.startsWith("- Work that changes no code"));
   expect(bullets).toHaveLength(1);
   expect(words(bullets[0]!.slice(2))).toBeLessThanOrEqual(100);
 });

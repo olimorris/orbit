@@ -26,11 +26,27 @@ export function Picker(props: { picker: PickerState; width: number; height: numb
   // Every line is padded to the panel's width, so nothing behind it shows through.
   const fill = (s: string) => clip(" " + s, inner()).padEnd(inner());
   return (
-    <box id={overlayId("model")} position="absolute" top={pickerTop(props.height)} left={Math.max(0, Math.floor((props.width - width()) / 2))} width={width()}
-      border borderColor={colour.faint} backgroundColor={colour.background} flexDirection="column" zIndex={10}>
-      <text fg={stageColour.plan} bg={colour.background} attributes={TextAttributes.BOLD} wrapMode="none">{fill(heading(props.picker))}</text>
-      <text fg={colour.dim} bg={colour.background} wrapMode="none">{fill(subtitle(props.picker))}</text>
-      <text bg={colour.background} wrapMode="none">{blank()}</text>
+    <box
+      id={overlayId("model")}
+      position="absolute"
+      top={pickerTop(props.height)}
+      left={Math.max(0, Math.floor((props.width - width()) / 2))}
+      width={width()}
+      border
+      borderColor={colour.faint}
+      backgroundColor={colour.background}
+      flexDirection="column"
+      zIndex={10}
+    >
+      <text fg={stageColour.plan} bg={colour.background} attributes={TextAttributes.BOLD} wrapMode="none">
+        {fill(heading(props.picker))}
+      </text>
+      <text fg={colour.dim} bg={colour.background} wrapMode="none">
+        {fill(subtitle(props.picker))}
+      </text>
+      <text bg={colour.background} wrapMode="none">
+        {blank()}
+      </text>
       <For each={shown()}>
         {(l) => (
           <text fg={colour.text} bg={l.at ? (colour.band ?? colour.faint) : colour.background} wrapMode="none">
@@ -48,7 +64,9 @@ export function Picker(props: { picker: PickerState; width: number; height: numb
       <Show when={effort()}>
         {(e) => (
           <>
-            <text bg={colour.background} wrapMode="none">{blank()}</text>
+            <text bg={colour.background} wrapMode="none">
+              {blank()}
+            </text>
             <text fg={colour.dim} bg={colour.background} wrapMode="none">
               {" "}
               <span style={{ fg: stageColour.plan }}>{e().glyph}</span>
@@ -57,8 +75,12 @@ export function Picker(props: { picker: PickerState; width: number; height: numb
           </>
         )}
       </Show>
-      <text bg={colour.background} wrapMode="none">{blank()}</text>
-      <text fg={colour.dim} bg={colour.background} wrapMode="none">{fill(footer(props.picker))}</text>
+      <text bg={colour.background} wrapMode="none">
+        {blank()}
+      </text>
+      <text fg={colour.dim} bg={colour.background} wrapMode="none">
+        {fill(footer(props.picker))}
+      </text>
     </box>
   );
 }

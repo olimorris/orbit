@@ -2,7 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { serveSupervisorMcp, type McpCall } from "../src/supervisor/mcp.ts";
 
 const servers: { stop(): void }[] = [];
-afterEach(() => { for (const s of servers.splice(0)) s.stop(); });
+afterEach(() => {
+  for (const s of servers.splice(0)) s.stop();
+});
 
 function setup(holdMs?: number) {
   const mcp = serveSupervisorMcp({ holdMs });
@@ -35,7 +37,11 @@ async function hold(post: ReturnType<typeof setup>["post"], ids: number[]) {
 }
 
 const result = (id: number) => ({ jsonrpc: "2.0", id, result: { n: id } });
-const failed = (id: number, text: string) => ({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } });
+const failed = (id: number, text: string) => ({
+  jsonrpc: "2.0",
+  id,
+  result: { content: [{ type: "text", text }], isError: true },
+});
 
 test("an unopened or closed path gets 404, with or without a client", async () => {
   const { mcp, post, client } = setup();
@@ -79,7 +85,12 @@ test("a call goes to a ready client as mcp.call, and its reply answers the reque
   mcp.ready();
   const response = post(1);
   await until(() => calls.length === 1);
-  expect(calls[0]).toEqual({ kind: "mcp.call", id: expect.any(String), path: "/mcp", message: { jsonrpc: "2.0", id: 1, method: "tools/call" } });
+  expect(calls[0]).toEqual({
+    kind: "mcp.call",
+    id: expect.any(String),
+    path: "/mcp",
+    message: { jsonrpc: "2.0", id: 1, method: "tools/call" },
+  });
   mcp.reply(calls[0]!.id, result(1));
   expect(await (await response).json()).toEqual(result(1));
 
@@ -126,7 +137,7 @@ test("a held call times out, as a tool result for tools/call and an error for an
   const { mcp, post, client } = setup(50);
   const call = await post(1);
   expect(await call.json()).toEqual(failed(1, "Orbit is reloading. Nothing happened. Call this again."));
-  const list = await (await post(2, "tools/list")).json() as { result?: unknown; error?: { code: number } };
+  const list = (await (await post(2, "tools/list")).json()) as { result?: unknown; error?: { code: number } };
   expect(list.result).toBeUndefined();
   expect(list.error?.code).toBe(-32000);
   const calls = client();
@@ -146,7 +157,9 @@ test("detaching fails delivered calls at once, never redelivers them, and keeps 
   // A reload still lets the old client answer what it has, so these wait for the detach.
   mcp.reloading();
   mcp.detach();
-  expect(await (await call).json()).toEqual(failed(1, "Orbit restarted during this call. It may or may not have happened. Check before you call it again."));
+  expect(await (await call).json()).toEqual(
+    failed(1, "Orbit restarted during this call. It may or may not have happened. Check before you call it again."),
+  );
   expect(await (await list).json()).toMatchObject({ id: 2, error: { code: -32000 } });
 
   const next = client();

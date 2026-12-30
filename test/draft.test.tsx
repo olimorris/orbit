@@ -11,9 +11,20 @@ import { ConfigReload, Reload } from "../src/tasks/reload.ts";
 import { tempDir } from "./temp.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
-const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
-const settle = async (t: { renderOnce(): Promise<void> }) => { for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 5)); await t.renderOnce(); } };
+const testRender: typeof render = async (...args) => {
+  const t = await render(...args);
+  open.push(t);
+  return t;
+};
+afterEach(() => {
+  for (const t of open.splice(0)) t.renderer.destroy();
+});
+const settle = async (t: { renderOnce(): Promise<void> }) => {
+  for (let i = 0; i < 4; i++) {
+    await new Promise((r) => setTimeout(r, 5));
+    await t.renderOnce();
+  }
+};
 
 /** The app wired as run.tsx wires it, with fakes for the reload. */
 async function mount(repo: string, auto = true) {
@@ -24,13 +35,26 @@ async function mount(repo: string, auto = true) {
   const events: string[] = [];
   const gate = reloadGate({
     ...clock.opts,
-    hasText: () => !!read(), notice: (t) => model.notice(t),
-    start: () => { events.push("reload"); saveDraft(repo, read()); },
+    hasText: () => !!read(),
+    notice: (t) => model.notice(t),
+    start: () => {
+      events.push("reload");
+      saveDraft(repo, read());
+    },
   });
-  const t = await testRender(() => (
-    <App model={model} draft={takeDraft(repo)} onDraftReader={(r) => (read = r)} onDraftChange={() => gate.changed()}
-      onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })} />
-  ), { width: 160, height: 24, exitOnCtrlC: false });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        draft={takeDraft(repo)}
+        onDraftReader={(r) => (read = r)}
+        onDraftChange={() => gate.changed()}
+        onQuit={() => {}}
+        onSubmit={(text, images) => sent.push({ text, images })}
+      />
+    ),
+    { width: 160, height: 24, exitOnCtrlC: false },
+  );
   await t.renderOnce();
   return { model, sent, events, gate, clock, read: () => read(), ...t };
 }
@@ -45,14 +69,19 @@ function fakeClock() {
       for (;;) {
         const next = [...timers.entries()].filter(([, v]) => v.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
         if (!next) break;
-        timers.delete(next[0]); t = next[1].at; next[1].fn();
+        timers.delete(next[0]);
+        t = next[1].at;
+        next[1].fn();
       }
       t = end;
     },
     pending: () => timers.size,
     opts: {
       now: () => t,
-      setTimer: (fn: () => void, ms: number) => { timers.set(++id, { at: t + ms, fn }); return id; },
+      setTimer: (fn: () => void, ms: number) => {
+        timers.set(++id, { at: t + ms, fn });
+        return id;
+      },
       clearTimer: (h: unknown) => void timers.delete(h as number),
     },
   };
@@ -108,7 +137,12 @@ test("a keystroke that leaves the input empty still pushes the reload back", () 
   let text = "";
   const clock = fakeClock();
   const events: string[] = [];
-  const gate = reloadGate({ ...clock.opts, hasText: () => !!text, notice: () => {}, start: () => events.push("reload") });
+  const gate = reloadGate({
+    ...clock.opts,
+    hasText: () => !!text,
+    notice: () => {},
+    start: () => events.push("reload"),
+  });
   gate.changed();
   gate.request();
   clock.advance(RELOAD_QUIET_MS - 1);
@@ -123,7 +157,12 @@ test("a request with an empty input waits out the rest of the quiet spell since 
   const clock = fakeClock();
   const events: string[] = [];
   const notes: string[] = [];
-  const gate = reloadGate({ ...clock.opts, hasText: () => false, notice: (x) => notes.push(x), start: () => events.push("reload") });
+  const gate = reloadGate({
+    ...clock.opts,
+    hasText: () => false,
+    notice: (x) => notes.push(x),
+    start: () => events.push("reload"),
+  });
   gate.changed();
   clock.advance(4000);
   gate.request();
@@ -146,7 +185,12 @@ test("an automatic reload with an untouched empty input starts at once", async (
 test("the input empty for at least the quiet spell starts at once", () => {
   const clock = fakeClock();
   const events: string[] = [];
-  const gate = reloadGate({ ...clock.opts, hasText: () => false, notice: () => {}, start: () => events.push("reload") });
+  const gate = reloadGate({
+    ...clock.opts,
+    hasText: () => false,
+    notice: () => {},
+    start: () => events.push("reload"),
+  });
   gate.changed();
   clock.advance(RELOAD_QUIET_MS);
   gate.request();
@@ -157,7 +201,13 @@ test("a reload that comes due while an editor is open waits for it to close, the
   const clock = fakeClock();
   const events: string[] = [];
   let held = false;
-  const gate = reloadGate({ ...clock.opts, hasText: () => false, held: () => held, notice: () => {}, start: () => events.push("reload") });
+  const gate = reloadGate({
+    ...clock.opts,
+    hasText: () => false,
+    held: () => held,
+    notice: () => {},
+    start: () => events.push("reload"),
+  });
   gate.changed();
   gate.request();
   held = true;
@@ -176,9 +226,17 @@ test("a /restart whose wait ends while an editor is open exits once it closes", 
   const closed = Promise.withResolvers<void>();
   const calls: string[] = [];
   const pending = restarter({
-    demo: false, notice: () => {}, isReloading: () => false,
+    demo: false,
+    notice: () => {},
+    isReloading: () => false,
     rt: { restart: () => ({ waitingFor: 0, done: Promise.resolve(true) }), cancelRestart: () => false },
-    editorClosed: () => closed.promise, saveDraft: () => { calls.push("save"); }, quit: async () => { calls.push("quit"); },
+    editorClosed: () => closed.promise,
+    saveDraft: () => {
+      calls.push("save");
+    },
+    quit: async () => {
+      calls.push("quit");
+    },
   })(false);
   await Bun.sleep(5);
   expect(calls).toEqual([]);
@@ -217,12 +275,19 @@ test("the draft comes back with its text and cursor, and an empty input leaves n
 
 test("a restored draft sends its images and long pastes", async () => {
   const repo = dir();
-  saveDraft(repo, { text: "see [Image 1] and [Pasted Text #1]", cursor: 5, images: [{ data: "ZGF0YQ", mimeType: "image/png" }], longPastes: ["l1\nl2\nl3"] });
+  saveDraft(repo, {
+    text: "see [Image 1] and [Pasted Text #1]",
+    cursor: 5,
+    images: [{ data: "ZGF0YQ", mimeType: "image/png" }],
+    longPastes: ["l1\nl2\nl3"],
+  });
   const t = await mount(repo);
   expect(t.read()?.cursor).toBe(5);
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.sent).toEqual([{ text: "see [Image 1] and l1\nl2\nl3", images: [{ data: "ZGF0YQ", mimeType: "image/png" }] }]);
+  expect(t.sent).toEqual([
+    { text: "see [Image 1] and l1\nl2\nl3", images: [{ data: "ZGF0YQ", mimeType: "image/png" }] },
+  ]);
 });
 
 test("a draft with expanded pasted text comes back and sends as it reads", async () => {
@@ -258,9 +323,15 @@ test("a restored draft keeps its session numbers, and an old draft file still lo
   // Today's format has no numbers: the images are 1, 2.
   const old = dir();
   mkdirSync(join(old, ".orbit/state"), { recursive: true });
-  writeFileSync(join(old, ".orbit/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
+  writeFileSync(
+    join(old, ".orbit/state/draft.json"),
+    JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }),
+  );
   expect(takeDraft(old)).toMatchObject({ imageNumbers: [1, 2] });
-  writeFileSync(join(old, ".orbit/state/draft.json"), JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }));
+  writeFileSync(
+    join(old, ".orbit/state/draft.json"),
+    JSON.stringify({ text: "[Image 2]", cursor: 0, images: [a, b], longPastes: [] }),
+  );
   const t2 = await mount(old);
   t2.mockInput.pressEnter();
   await settle(t2);
@@ -274,10 +345,18 @@ test("a committed /restart saves the draft typed while it waited, then exits wit
   const calls: string[] = [];
   const exits: number[] = [];
   const restart = restarter({
-    demo: false, notice: () => {}, isReloading: () => false,
+    demo: false,
+    notice: () => {},
+    isReloading: () => false,
     rt: { restart: () => ({ waitingFor: 1, done: done.promise }), cancelRestart: () => false },
-    saveDraft: () => { calls.push("save"); saveDraft(repo, typed); },
-    quit: async (code) => { calls.push("quit"); exits.push(code); },
+    saveDraft: () => {
+      calls.push("save");
+      saveDraft(repo, typed);
+    },
+    quit: async (code) => {
+      calls.push("quit");
+      exits.push(code);
+    },
   });
   const pending = restart(false);
   // Typed while the restart waited.
@@ -294,10 +373,16 @@ test("a cancelled /restart wait neither saves the draft nor exits", async () => 
   const repo = tempDir("orbit-restart-");
   const exits: number[] = [];
   const restart = restarter({
-    demo: false, notice: () => {}, isReloading: () => false,
+    demo: false,
+    notice: () => {},
+    isReloading: () => false,
     rt: { restart: () => ({ waitingFor: 0, done: Promise.resolve(false) }), cancelRestart: () => true },
-    saveDraft: () => { throw new Error("saved"); },
-    quit: async (code) => { exits.push(code); },
+    saveDraft: () => {
+      throw new Error("saved");
+    },
+    quit: async (code) => {
+      exits.push(code);
+    },
   });
   await restart(false);
   expect(exits).toEqual([]);
@@ -312,12 +397,35 @@ test("a config change's reload waits for an empty, quiet input and a closed edit
   let editing = false;
   let reloads = 0;
   const lines: string[] = [];
-  const gate = reloadGate({ ...clock.opts, hasText: () => !!read(), held: () => editing, notice: (t) => lines.push(t), start: () => {} });
-  own.attach({ start: () => { reloads++; }, userWait: gate.wait });
-  const changed = () => { gate.changed(); own.userChanged(); };
-  const t = await testRender(() => (
-    <App model={model} onDraftReader={(r) => (read = r)} onDraftChange={changed} onQuit={() => {}} onSubmit={() => own.request("it")} />
-  ), { width: 160, height: 24, exitOnCtrlC: false });
+  const gate = reloadGate({
+    ...clock.opts,
+    hasText: () => !!read(),
+    held: () => editing,
+    notice: (t) => lines.push(t),
+    start: () => {},
+  });
+  own.attach({
+    start: () => {
+      reloads++;
+    },
+    userWait: gate.wait,
+  });
+  const changed = () => {
+    gate.changed();
+    own.userChanged();
+  };
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onDraftReader={(r) => (read = r)}
+        onDraftChange={changed}
+        onQuit={() => {}}
+        onSubmit={() => own.request("it")}
+      />
+    ),
+    { width: 160, height: 24, exitOnCtrlC: false },
+  );
   await t.renderOnce();
   // A typed yes: the text it was isn't something the reload waits for, so checks are held from the start.
   await t.mockInput.typeText("yes");

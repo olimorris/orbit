@@ -12,12 +12,20 @@ async function call(name: string, args: Record<string, unknown>) {
   const link = new OrchestratorLink();
   link.base = "http://unused";
   const router = createRouter({ stages: {} } as any, new TaskStore(repo), link);
-  return (await router.handle(new URL(link.open().url).pathname, { id: 1, method: "tools/call", params: { name, arguments: args } })).body as any;
+  return (
+    await router.handle(new URL(link.open().url).pathname, {
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    })
+  ).body as any;
 }
 const text = (r: any) => r.result.content[0].text as string;
 
 test("docs_search finds a guide from a repo with no docs", async () => {
-  const line = (await guide("configuration.md")).split("\n").find((l) => l.length > 40 && !l.startsWith("#") && !l.startsWith("|") && !l.startsWith("`"))!;
+  const line = (await guide("configuration.md"))
+    .split("\n")
+    .find((l) => l.length > 40 && !l.startsWith("#") && !l.startsWith("|") && !l.startsWith("`"))!;
   const phrase = line.split(/\s+/).slice(0, 3).join(" ");
   const out = text(await call("docs_search", { query: phrase }));
   expect(out).toContain("docs/guide/configuration.md: ");
@@ -43,7 +51,9 @@ test("docs come from Orbit's install, not the working directory", async () => {
     expect(await listDocs()).toContain("README.md");
     expect(await readDoc("README.md")).toContain("Orbit");
     expect((await searchDocs("merge")).length).toBeGreaterThan(0);
-  } finally { process.chdir(prev); }
+  } finally {
+    process.chdir(prev);
+  }
 });
 
 test("the docs root is decoded, so an install path with a space still works", async () => {
@@ -52,7 +62,8 @@ test("the docs root is decoded, so an install path with a space still works", as
 });
 
 /** Every doc with its text in lower case, as the search reads it. */
-const lowerDocs = async () => Promise.all((await listDocs()).map(async (name) => ({ name, text: (await readDoc(name))!.toLowerCase() })));
+const lowerDocs = async () =>
+  Promise.all((await listDocs()).map(async (name) => ({ name, text: (await readDoc(name))!.toLowerCase() })));
 const names = async (query: string) => (await searchDocs(query)).map((h) => h.name).sort();
 
 test("a word in every doc finds every doc", async () => {
@@ -62,7 +73,10 @@ test("a word in every doc finds every doc", async () => {
 test("a doc with every word beats the docs with only some of them", async () => {
   const words = ["review", "fallback", "usage", "limit"];
   const docs = await lowerDocs();
-  const full = docs.filter((d) => words.every((w) => d.text.includes(w))).map((d) => d.name).sort();
+  const full = docs
+    .filter((d) => words.every((w) => d.text.includes(w)))
+    .map((d) => d.name)
+    .sort();
   const some = docs.filter((d) => words.some((w) => d.text.includes(w)));
   expect(full).toContain("docs/guide/agents.md");
   expect(some.length).toBeGreaterThan(full.length);
@@ -89,7 +103,12 @@ test("words that are only in different docs find the docs with the most of them"
   // Words found by reading the guides, so a rewrite of one doesn't break the test.
   const docs = (await lowerDocs()).filter((d) => d.name.startsWith("docs/guide/"));
   const all = await lowerDocs();
-  const own = docs.map((d) => ({ name: d.name, words: [...new Set(d.text.match(/[a-z]{6,}/g))].filter((w) => all.every((o) => o.name === d.name || !o.text.includes(w))) }));
+  const own = docs.map((d) => ({
+    name: d.name,
+    words: [...new Set(d.text.match(/[a-z]{6,}/g))].filter((w) =>
+      all.every((o) => o.name === d.name || !o.text.includes(w)),
+    ),
+  }));
   const [a, b] = own.filter((d) => d.words.length > 1);
   expect(await names(`${a!.words[0]} ${b!.words[0]}`)).toEqual([a!.name, b!.name].sort());
   expect(await names(`${b!.words[0]} ${a!.words[0]} ${a!.words[1]}`)).toEqual([a!.name]);

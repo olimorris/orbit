@@ -29,7 +29,9 @@ type Options = {
   settings: Settings["orchestrator"];
   store: Pick<TaskStore, "load" | "idleWake" | "dropIdleWake" | "planQuestion" | "addOrchestratorTokens">;
   /** Keeps the session across a reload (ADR 0019). Without one it stops with Orbit. */
-  supervisor?: Pick<SupervisorClient, "attach" | "setMeta"> & { welcome: Pick<SupervisorClient["welcome"], "sessions"> };
+  supervisor?: Pick<SupervisorClient, "attach" | "setMeta"> & {
+    welcome: Pick<SupervisorClient["welcome"], "sessions">;
+  };
   /** Starts the orchestrator's agent. */
   start: StartAgent;
   /** The session's instructions, less the sandbox and the memory. */
@@ -70,7 +72,8 @@ export type Refusal = {
  * - stays: it stays, with image numbers carrying on.
  * - past: it's kept for /resume, then replaced by the past chat with this agent session ID, which is resumed.
  */
-export type NextSession = { chat: "new"; notice?: string } | { chat: "stays"; notice: string } | { chat: "past"; acp: string };
+export type NextSession =
+  { chat: "new"; notice?: string } | { chat: "stays"; notice: string } | { chat: "past"; acp: string };
 
 /** Leave to change the conversation, given while nothing was running. A turn can start once anything is awaited, unless it's held. */
 export type Change = { start(next: NextSession): void; hold(): Hold };
@@ -93,8 +96,10 @@ type Sent = { said: Promise<string>; failed?: string; onHeld: OnHeld[] };
 
 const COMPACT = "/compact";
 /** Sent to a session that was resumed on a new link in the middle of a turn. */
-const CARRY_ON = "Orbit updated itself and restarted your session during your last turn. Carry on from where you were. A tool call you had running may or may not have happened, so check before you make it again.";
-const CHANGED = "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
+const CARRY_ON =
+  "Orbit updated itself and restarted your session during your last turn. Carry on from where you were. A tool call you had running may or may not have happened, so check before you make it again.";
+const CHANGED =
+  "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.";
 
 /**
  * The orchestrator conversation: its agent session, its turns and the news waiting for it, its memory and compaction, and
@@ -176,16 +181,27 @@ export class Conversation {
   constructor(private o: Options) {
     this.spare = o.supervisor?.welcome.sessions.filter((s) => s.meta.role === "orchestrator") ?? [];
     this.held = this.spare.pop();
-    this.saved = new SavedConversation({ repo: o.repo, model: o.model, settings: o.settings as AgentRef, supervised: !!o.supervisor, held: this.held, flush: o.chunks.flush });
+    this.saved = new SavedConversation({
+      repo: o.repo,
+      model: o.model,
+      settings: o.settings as AgentRef,
+      supervised: !!o.supervisor,
+      held: this.held,
+      flush: o.chunks.flush,
+    });
   }
 
   // Starting up
 
   /** Puts back what /model picked, after a reload. Returns whether there was a pick. */
-  restorePick(): boolean { return this.saved.restorePick(); }
+  restorePick(): boolean {
+    return this.saved.restorePick();
+  }
 
   /** Puts the saved chat on screen, when it was with the session this start carries on. */
-  restoreChat() { this.resume = this.saved.restoreChat(); }
+  restoreChat() {
+    this.resume = this.saved.restoreChat();
+  }
 
   /** Queues what the last runtime left: its turn still in hand, then the turns and news that hadn't gone. */
   restoreTurns() {
@@ -198,7 +214,15 @@ export class Conversation {
       this.inTurn = true;
       this.setBusy(true);
       this.pending++;
-      this.queue = this.rejoined.promise.then(() => { try { this.compacting = false; return this.endTurn(); } finally { this.pending--; this.checkIdle(); } });
+      this.queue = this.rejoined.promise.then(() => {
+        try {
+          this.compacting = false;
+          return this.endTurn();
+        } finally {
+          this.pending--;
+          this.checkIdle();
+        }
+      });
     }
     // A wake-up with no news sends nothing, so on its own it mustn't show busy: nothing would clear it.
     if (left.turns.some((q) => q.text) || (left.turns.length && left.news.some((n) => !n.quiet))) this.setBusy(true);
@@ -214,24 +238,34 @@ export class Conversation {
   }
 
   /** The helpers whose outcome the last runtime left to tell. */
-  get helpersToTell(): Set<string> { return new Set(this.saved.left.news.flatMap((n) => n.helper ?? [])); }
+  get helpersToTell(): Set<string> {
+    return new Set(this.saved.left.news.flatMap((n) => n.helper ?? []));
+  }
 
   // The session
 
   /** Resolves when the session has started, or failed to, and no change to it is under way. */
-  get ready(): Promise<void> { return this.settled(); }
+  get ready(): Promise<void> {
+    return this.settled();
+  }
   /** The session can be replaced while this waits, so it waits for the last one. */
   private async settled() {
     let last: Promise<void>;
-    do await (last = this.starting); while (last !== this.starting);
+    do await (last = this.starting);
+    while (last !== this.starting);
   }
   /** The live session. Undefined while there's none. */
-  get session(): AgentSession | undefined { return this.live; }
+  get session(): AgentSession | undefined {
+    return this.live;
+  }
 
   /** Whether these images can't go to the orchestrator, which the chat is then told. False while it's starting: the turn asks again. */
   refusesImages(images?: Image[]): boolean {
     if (!images?.length || !this.live || this.live.images) return false;
-    this.note(`The orchestrator (${this.o.agentName()}) can't take images, so your message wasn't sent. Send it again without them.`, "bad");
+    this.note(
+      `The orchestrator (${this.o.agentName()}) can't take images, so your message wasn't sent. Send it again without them.`,
+      "bad",
+    );
     return true;
   }
 
@@ -239,12 +273,19 @@ export class Conversation {
 
   /** Whether a command may start or change the conversation now. If not, the chat is told and this is undefined. */
   change({ demo, reloading, busy }: Refusal): Change | undefined {
-    const why = this.o.demo && demo ? demo
-      // The next runtime's session wouldn't have the change.
-      : this.reloading ? `Orbit is reloading. ${reloading} once it's back.`
-      : !this.o.demo && (this.changing || !this.isIdle()) ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
-      : undefined;
-    if (why) { this.note(why, "bad"); return undefined; }
+    const why =
+      this.o.demo && demo
+        ? demo
+        : // The next runtime's session wouldn't have the change.
+          this.reloading
+          ? `Orbit is reloading. ${reloading} once it's back.`
+          : !this.o.demo && (this.changing || !this.isIdle())
+            ? `The orchestrator is busy, so ${busy}. Try again when it's idle.`
+            : undefined;
+    if (why) {
+      this.note(why, "bad");
+      return undefined;
+    }
     return { start: (next) => this.replaceSession(next), hold: () => this.hold() };
   }
 
@@ -255,7 +296,10 @@ export class Conversation {
     this.changing = true;
     return {
       start: (next) => this.replaceSession(next, from),
-      release: () => { this.changing = false; gate.resolve(); },
+      release: () => {
+        this.changing = false;
+        gate.resolve();
+      },
     };
   }
 
@@ -292,7 +336,9 @@ export class Conversation {
   }
 
   /** The past chats /resume offers. */
-  pastChats() { return this.saved.past(); }
+  pastChats() {
+    return this.saved.past();
+  }
 
   /** Whether a message can't be taken, since nothing would send it: the chat is then told. again: what to do once Orbit is back. */
   refusesMessage(again: "Send it" | "Answer"): boolean {
@@ -316,18 +362,37 @@ export class Conversation {
    * above the input, later ones join it, and it goes in the chat when its turn starts. command: it's one of the agent's
    * slash commands. plan: the plan question it leaves open.
    */
-  say(text: string, { images, command, plan, onHeld }: { images?: Image[]; command?: boolean; plan?: string; onHeld?: OnHeld } = {}): Promise<string> {
+  say(
+    text: string,
+    { images, command, plan, onHeld }: { images?: Image[]; command?: boolean; plan?: string; onHeld?: OnHeld } = {},
+  ): Promise<string> {
     const { model, chunks } = this.o;
     const held = !this.isIdle() || !!this.restart;
-    if (!held) { chunks.flush(); model.say(text); }
+    if (!held) {
+      chunks.flush();
+      model.say(text);
+    }
     this.busyWithYours();
     const typed = held ? { typed: text } : {};
     // An agent command goes exactly as typed, or the agent wouldn't read it as one. Shell output waits too.
-    if (command) { this.closeQueued(); return this.turn({ text, images, command, ...(held ? typed : { yours: true }) }, onHeld); }
+    if (command) {
+      this.closeQueued();
+      return this.turn({ text, images, command, ...(held ? typed : { yours: true }) }, onHeld);
+    }
     const shell = model.takeShell();
     // It joins the last queued message, unless something else was sent from the chat after that.
     const joins = held ? this.waiting.findLast((q) => q.typed !== undefined && !q.command && !q.closed) : undefined;
-    if (!joins) return this.turn({ text: messagePrompt(text, shell, plan), images, ...typed, ...(held && shell ? { shell } : {}), ...(held && plan ? { plan } : {}) }, onHeld);
+    if (!joins)
+      return this.turn(
+        {
+          text: messagePrompt(text, shell, plan),
+          images,
+          ...typed,
+          ...(held && shell ? { shell } : {}),
+          ...(held && plan ? { plan } : {}),
+        },
+        onHeld,
+      );
     joins.typed += "\n\n" + text;
     if (shell) joins.shell = joins.shell ? joins.shell + "\n\n" + shell : shell;
     // As it is now: one closed since the first message has no note.
@@ -336,7 +401,10 @@ export class Conversation {
     if (images?.length) joins.images = [...(joins.images ?? []), ...images];
     const entry = this.sent.get(joins)!;
     entry.failed ??= this.startError;
-    if (onHeld) { if (this.restart) onHeld(); else entry.onHeld.push(onHeld); }
+    if (onHeld) {
+      if (this.restart) onHeld();
+      else entry.onHeld.push(onHeld);
+    }
     this.save();
     this.showQueued();
     log("engine", "queued_message_joined", { chars: text.length });
@@ -347,14 +415,28 @@ export class Conversation {
    * A plan answer or /setup. prompt: what the orchestrator gets for it. typed: what you sent, when the chat doesn't show
    * it because a restart waits. It's then a queued message that no later one joins.
    */
-  answer(prompt: string, { images, plan, typed, onHeld }: { images?: Image[]; plan?: string; typed?: string; onHeld?: OnHeld } = {}): Promise<string> {
+  answer(
+    prompt: string,
+    { images, plan, typed, onHeld }: { images?: Image[]; plan?: string; typed?: string; onHeld?: OnHeld } = {},
+  ): Promise<string> {
     this.busyWithYours();
     this.closeQueued();
-    return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell(), plan), images, ...(typed === undefined ? {} : { typed, closed: true }) }, onHeld);
+    return this.turn(
+      {
+        text: messagePrompt(prompt, this.o.model.takeShell(), plan),
+        images,
+        ...(typed === undefined ? {} : { typed, closed: true }),
+      },
+      onHeld,
+    );
   }
 
   /** A reply in a task's thread, which the orchestrator answers there. */
-  reply(taskId: string, prompt: string, { images, onHeld }: { images?: Image[]; onHeld?: OnHeld } = {}): Promise<string> {
+  reply(
+    taskId: string,
+    prompt: string,
+    { images, onHeld }: { images?: Image[]; onHeld?: OnHeld } = {},
+  ): Promise<string> {
     this.busyWithYours();
     return this.turn({ text: messagePrompt(prompt, this.o.model.takeShell()), thread: taskId, images }, onHeld);
   }
@@ -362,8 +444,14 @@ export class Conversation {
   /** The user closed the plan question with no answer. It starts no turn: the orchestrator hears in its next one. */
   dismissed(question: string) {
     // A message that's still queued was sent with the question open.
-    for (const q of this.waiting) { q.text = q.text?.replace(stillOpen(question), ""); q.plan = undefined; }
-    this.updates.push({ quiet: true, text: `The user dismissed your plan question without answering it. That's neither a yes nor a no, and nothing waiting on it was written. Don't ask it again unless they bring it up. The question:\n${question}` });
+    for (const q of this.waiting) {
+      q.text = q.text?.replace(stillOpen(question), "");
+      q.plan = undefined;
+    }
+    this.updates.push({
+      quiet: true,
+      text: `The user dismissed your plan question without answering it. That's neither a yes nor a no, and nothing waiting on it was written. Don't ask it again unless they bring it up. The question:\n${question}`,
+    });
     this.save();
   }
 
@@ -372,37 +460,50 @@ export class Conversation {
   /** A task or a helper has news. Without wake it goes with the next turn. */
   news(news: News, wake: boolean) {
     this.updates.push(news);
-    if (wake) void this.turn(); else this.save();
+    if (wake) void this.turn();
+    else this.save();
   }
 
   /** The run may be idle. The turn asks as it's sent, and one that finds nothing sends nothing. */
-  runMayBeIdle() { void this.turn(); }
+  runMayBeIdle() {
+    void this.turn();
+  }
 
   // Whether it's idle
 
   /** True when the orchestrator has nothing running, queued or streaming. */
-  isIdle(): boolean { return this.pending === 0 && !this.inTurn && !this.o.model.state.busy; }
+  isIdle(): boolean {
+    return this.pending === 0 && !this.inTurn && !this.o.model.state.busy;
+  }
   /** Resolves once isIdle() is true. */
   idle(): Promise<void> {
     if (this.isIdle()) return Promise.resolve();
     return new Promise((r) => this.idlers.push(r));
   }
   /** Whether a turn is in hand. */
-  get answering(): boolean { return this.inTurn; }
+  get answering(): boolean {
+    return this.inTurn;
+  }
 
   // How Orbit ends
 
   /** Whether a reload has begun. */
-  get isReloading(): boolean { return this.reloading; }
+  get isReloading(): boolean {
+    return this.reloading;
+  }
   /** A reload has begun. No new turn starts, so the next runtime sends what's queued. False when one had already. */
   reloadBegins(): boolean {
     if (this.reloading) return false;
     return (this.reloading = true);
   }
   /** Orbit is ready to reload. */
-  handingOver() { this.saved.handingOver(); }
+  handingOver() {
+    this.saved.handingOver();
+  }
   /** The restart that waits or has committed. */
-  get restarting(): Readonly<Restart> | undefined { return this.restart; }
+  get restarting(): Readonly<Restart> | undefined {
+    return this.restart;
+  }
   /** A restart waits for running turns. No new turn starts until it's cancelled. Says what's in its way when Orbit is ending already. */
   restartBegins(): Readonly<Restart> | "restarting" | "reloading" {
     if (this.restart) return "restarting";
@@ -421,7 +522,10 @@ export class Conversation {
   /** Cancels the restart, so the turn it held goes. False when none waits, which the chat is then told. */
   cancelRestart(): boolean {
     const held = this.restart;
-    if (!held || held.committed) { this.note(held ? "Orbit is already restarting." : "No restart is waiting, so there's nothing to cancel."); return false; }
+    if (!held || held.committed) {
+      this.note(held ? "Orbit is already restarting." : "No restart is waiting, so there's nothing to cancel.");
+      return false;
+    }
     this.restart = undefined;
     held.cancelled = true;
     held.cancel.resolve();
@@ -442,22 +546,43 @@ export class Conversation {
     return ending;
   }
 
-  private note(text: string, tone?: Parameters<Model["notice"]>[1]) { this.o.chunks.flush(); this.o.model.notice(text, tone); }
+  private note(text: string, tone?: Parameters<Model["notice"]>[1]) {
+    this.o.chunks.flush();
+    this.o.model.notice(text, tone);
+  }
   /** Something from you is on its way. A turn that a restart holds shows no spinner, since nothing is thinking. */
-  private busyWithYours() { if (!this.restart) this.setBusy(true); }
-  private setBusy(b: boolean) { this.o.model.setBusy(b); this.checkIdle(); }
-  private checkIdle() { if (this.isIdle()) for (const r of this.idlers.splice(0)) r(); }
-  private queueNow(): Saved { return { turns: this.waiting, news: [...this.taken, ...this.updates], running: this.running }; }
-  private save() { this.saved.queued(this.queueNow()); }
+  private busyWithYours() {
+    if (!this.restart) this.setBusy(true);
+  }
+  private setBusy(b: boolean) {
+    this.o.model.setBusy(b);
+    this.checkIdle();
+  }
+  private checkIdle() {
+    if (this.isIdle()) for (const r of this.idlers.splice(0)) r();
+  }
+  private queueNow(): Saved {
+    return { turns: this.waiting, news: [...this.taken, ...this.updates], running: this.running };
+  }
+  private save() {
+    this.saved.queued(this.queueNow());
+  }
   /** Shows the queued messages above the input, as they stand. */
-  private showQueued() { this.o.model.setQueued(this.waiting.flatMap((q) => q.typed ?? [])); }
+  private showQueued() {
+    this.o.model.setQueued(this.waiting.flatMap((q) => q.typed ?? []));
+  }
   /** Something else is being sent from the chat: later messages queue behind it, so turns keep the order you sent them. */
-  private closeQueued() { for (const q of this.waiting) if (q.typed !== undefined) q.closed = true; }
+  private closeQueued() {
+    for (const q of this.waiting) if (q.typed !== undefined) q.closed = true;
+  }
 
   /** Warns when a turn failed on the orchestrator's usage limit. Any other failure is already reported. */
   private warnLimit(error: unknown) {
     const limit = limitOf(error);
-    if (limit) { this.o.chunks.flush(); this.o.model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`); }
+    if (limit) {
+      this.o.chunks.flush();
+      this.o.model.warn(`The orchestrator's usage limit is reached, so it can't answer until it resets. ${limit}`);
+    }
   }
 
   /** Queues a turn behind the others. With command, its text is one of the agent's slash commands: it goes alone, and news waits for the next turn. */
@@ -467,7 +592,11 @@ export class Conversation {
     this.save();
     if (queued.typed !== undefined) this.showQueued();
     // Read as you send, so a message sent while the orchestrator is still starting gets only the start's own notice.
-    const entry: Sent = { said: this.queue, failed: queued.text ? this.startError : undefined, onHeld: onHeld ? [onHeld] : [] };
+    const entry: Sent = {
+      said: this.queue,
+      failed: queued.text ? this.startError : undefined,
+      onHeld: onHeld ? [onHeld] : [],
+    };
     this.sent.set(queued, entry);
     if (this.restart) for (const held of entry.onHeld.splice(0)) held();
     return (entry.said = this.queue = this.queue.then(() => this.run(queued, entry)));
@@ -497,12 +626,21 @@ export class Conversation {
     const { thread, command = false } = queued;
     // Counted as a turn while it may run, so a drain waits for it. A restart waits for running turns only, so one it holds isn't counted.
     let end = () => {};
-    const held = async () => { end(); while (this.restart) await this.restart.cancel.promise; end = inFlight.begin("turn"); };
+    const held = async () => {
+      end();
+      while (this.restart) await this.restart.cancel.promise;
+      end = inFlight.begin("turn");
+    };
     try {
       if (this.reloading) return "";
-      if (!queued.text && this.updates.every((u) => u.quiet) && !store.idleWake().length) { this.leave(queued); this.save(); return ""; }
+      if (!queued.text && this.updates.every((u) => u.quiet) && !store.idleWake().length) {
+        this.leave(queued);
+        this.save();
+        return "";
+      }
       // Before the session is waited for, so a turn sent while a restart waits doesn't hold it up.
-      if (this.restart) await held(); else end = inFlight.begin("turn");
+      if (this.restart) await held();
+      else end = inFlight.begin("turn");
       const news = command ? [] : this.updates.splice(0);
       this.taken = news;
       await this.settled();
@@ -514,17 +652,32 @@ export class Conversation {
         this.save();
         // The news is gone with the turn and nobody read it, so a spec it held goes to the user.
         void this.handBack(news, false);
-        if (entry.failed) this.note(`Couldn't start the orchestrator, so it didn't get your message: ${entry.failed}. Fix that, then /reload or restart Orbit.`, "bad");
+        if (entry.failed)
+          this.note(
+            `Couldn't start the orchestrator, so it didn't get your message: ${entry.failed}. Fix that, then /reload or restart Orbit.`,
+            "bad",
+          );
         this.setBusy(false);
         return "";
       }
       // Fails closed: an orchestrator that can't take images doesn't get the message, and its turn doesn't start.
-      if (queued.images?.length && !this.live.images) { this.leave(queued); this.save(); this.refusesImages(queued.images); this.setBusy(false); return ""; }
+      if (queued.images?.length && !this.live.images) {
+        this.leave(queued);
+        this.save();
+        this.refusesImages(queued.images);
+        this.setBusy(false);
+        return "";
+      }
       let idle: IdleWake[] = [];
       let lines: string[] = [];
       for (;;) {
         // Judged as late as it can be, so work that has started since the wake-up was queued counts.
-        idle = command ? [] : await engine.idleNow().catch((e) => { logError("engine", "judge_idle", e); return []; });
+        idle = command
+          ? []
+          : await engine.idleNow().catch((e) => {
+              logError("engine", "judge_idle", e);
+              return [];
+            });
         // The news of what just stopped goes with it, so its own wake-up finds none left.
         if (idle.length) news.push(...this.updates.splice(0));
         // Read now, so each line says what its task allows when the orchestrator reads it. Before leave(), so a reload meanwhile keeps the turn and its news.
@@ -536,7 +689,12 @@ export class Conversation {
       if (this.handedOn()) return "";
       // From here to the prompt nothing waits, so a reload finds the turn either queued or running.
       // An idle wake-up another prompt has given already, or work has started since.
-      if (!queued.text && !idle.length && news.every((u) => u.quiet)) { this.updates.unshift(...news); this.leave(queued); this.save(); return ""; }
+      if (!queued.text && !idle.length && news.every((u) => u.quiet)) {
+        this.updates.unshift(...news);
+        this.leave(queued);
+        this.save();
+        return "";
+      }
       if (idle.length) {
         lines.push(idleText(idle, !!store.planQuestion()));
         store.dropIdleWake(idle);
@@ -564,15 +722,31 @@ export class Conversation {
       // A failed prompt is already in the debug log. The turn just ends.
       let ended = false;
       const sandbox = command || !this.sandboxOwed ? "" : `[Orbit sandbox]\n${this.sandboxOwed}\n\n`;
-      await this.live.prompt(remind + sandbox + header + (queued.text ?? where + wakeUp(news.filter((u) => !u.quiet), idle)), queued.images, { command })
-        .then(() => {
-          ended = true;
-          // Only now: a prompt that failed may not have given it.
-          if (memory !== undefined) this.memoryGiven = memory;
-          if (sandbox) this.sandboxOwed = "";
-          // A slash command may run no model, so it has no tokens to report.
-          return this.metered || command ? undefined : engine.unmetered(this.o.settings.agent, "run");
-        }, (e) => this.warnLimit(e));
+      await this.live
+        .prompt(
+          remind +
+            sandbox +
+            header +
+            (queued.text ??
+              where +
+                wakeUp(
+                  news.filter((u) => !u.quiet),
+                  idle,
+                )),
+          queued.images,
+          { command },
+        )
+        .then(
+          () => {
+            ended = true;
+            // Only now: a prompt that failed may not have given it.
+            if (memory !== undefined) this.memoryGiven = memory;
+            if (sandbox) this.sandboxOwed = "";
+            // A slash command may run no model, so it has no tokens to report.
+            return this.metered || command ? undefined : engine.unmetered(this.o.settings.agent, "run");
+          },
+          (e) => this.warnLimit(e),
+        );
       // Stopped for a reload: the turn carries on in the supervisor, and the next runtime ends it.
       if (this.o.supervisor && this.stopped && this.reloading) return "";
       // A compaction may drop the memory from the session's context.
@@ -584,7 +758,11 @@ export class Conversation {
       if (compact && ended) this.note(`Compacted the orchestrator's context (${Math.round(before / 1000)}k tokens).`);
       if (!command) this.maybeCompact();
       return said;
-    } finally { this.pending--; end(); this.checkIdle(); }
+    } finally {
+      this.pending--;
+      end();
+      this.checkIdle();
+    }
   }
 
   /** Ends the turn in hand, and returns what the orchestrator said in it. */
@@ -593,7 +771,10 @@ export class Conversation {
     this.running = undefined;
     const said = this.said;
     this.o.chunks.flush();
-    if (this.routed) { this.o.model.threadEnd(this.routed); log("tui", "thread_answer", { chars: said.length }, this.routed); }
+    if (this.routed) {
+      this.o.model.threadEnd(this.routed);
+      log("tui", "thread_answer", { chars: said.length }, this.routed);
+    }
     this.routed = undefined;
     this.setBusy(false);
     this.save();
@@ -615,9 +796,16 @@ export class Conversation {
   private handBack(news: News[], read: boolean) {
     const { engine } = this.o;
     return Promise.all([
-      engine.specTurnEnded(news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : [])), read).catch((e) => logError("engine", "spec_turn_ended", e)),
+      engine
+        .specTurnEnded(
+          news.flatMap((u) => (u.task && u.hold ? [{ id: u.task, hold: u.hold }] : [])),
+          read,
+        )
+        .catch((e) => logError("engine", "spec_turn_ended", e)),
       // A stopped task it was handed, and left where it was, gets its card.
-      engine.stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : []))).catch((e) => logError("engine", "stopped_turn_ended", e)),
+      engine
+        .stoppedTurnEnded(news.flatMap((u) => (u.task && u.stopped ? [{ id: u.task, stopped: u.stopped }] : [])))
+        .catch((e) => logError("engine", "stopped_turn_ended", e)),
     ]);
   }
 
@@ -626,7 +814,10 @@ export class Conversation {
     const { compactAtTokens: limit, agent } = this.o.settings;
     if (!limit || !this.live || this.o.demo || this.lastUsed <= limit || this.stopped || this.reloading) return;
     if (!this.canCompact) {
-      if (this.saved.firstNoCompact()) this.note(`${agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAtTokens to 0 to turn this off.`);
+      if (this.saved.firstNoCompact())
+        this.note(
+          `${agent} offers no compact command, so the orchestrator's context isn't compacted. Set orchestrator.compactAtTokens to 0 to turn this off.`,
+        );
       return;
     }
     log("tui", "orchestrator_compact", { used: this.lastUsed, compactAtTokens: limit });
@@ -644,13 +835,17 @@ export class Conversation {
       this.said += e.text;
       // A replay lands as it did, and the chunks before it first. Only live chunks are joined.
       if (e.seen) chunks.flush();
-      const put = (key: string, apply: (text: string) => void) => (e.seen ? apply(e.text) : chunks.add(key, e.text, apply));
+      const put = (key: string, apply: (text: string) => void) =>
+        e.seen ? apply(e.text) : chunks.add(key, e.text, apply);
       if (thread) put("thread:" + thread, (text) => model.threadStream(thread, text));
       else if (!shown) put("chat", (text) => model.stream(text));
     } else if (e.kind === "tool") {
       chunks.flush();
       if (thread) {
-        if (!this.toolsSeen.has(e.id)) { this.toolsSeen.add(e.id); model.threadBreak(thread); }
+        if (!this.toolsSeen.has(e.id)) {
+          this.toolsSeen.add(e.id);
+          model.threadBreak(thread);
+        }
         model.feed(thread, { kind: "tool", id: e.id, title: e.title, status: e.status });
       } else if (!shown) model.tool(e.id, e.title, e.status);
     } else if (e.kind === "tokens") {
@@ -659,7 +854,11 @@ export class Conversation {
       if (demo || e.seen) return;
       const tokens = { input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite: e.cacheWrite ?? 0 };
       if (!this.compacting && !thread) model.replyTokens(counted(tokens));
-      try { store.addOrchestratorTokens(tokens); } catch (err) { logError("engine", "orchestrator_tokens", err); }
+      try {
+        store.addOrchestratorTokens(tokens);
+      } catch (err) {
+        logError("engine", "orchestrator_tokens", err);
+      }
     } else if (e.kind === "usage") {
       if (demo) return;
       // The rule's tokens are what's in the context window now, not the run's total, which store keeps for budgets and orbit summary.
@@ -672,19 +871,33 @@ export class Conversation {
       chunks.flush();
       this.setBusy(false);
       // Fails closed: no size, no context part on the rule, and the chat says why.
-      if (!demo && !e.seen && !this.sized && !this.toldUnsized) { this.toldUnsized = true; this.note(`${this.o.settings.agent} doesn't report its context size, so Orbit can't show how full it is.`); }
+      if (!demo && !e.seen && !this.sized && !this.toldUnsized) {
+        this.toldUnsized = true;
+        this.note(`${this.o.settings.agent} doesn't report its context size, so Orbit can't show how full it is.`);
+      }
     } else if (e.kind === "commands") {
       this.canCompact = e.commands.some((c) => c.name === "compact");
       model.setCommands(e.commands.filter((c) => c.name !== "mcp")); // /mcp is Orbit's
     } else if (e.kind === "refused") {
       // A session that starts after a restart is refused the same things again, under a chat that has said so.
-      const news = shown ? [] : untold(e.news ?? [], model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : [])));
+      const news = shown
+        ? []
+        : untold(
+            e.news ?? [],
+            model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : [])),
+          );
       if (news.length) {
         this.note(refusedInChat(news), "bad");
         // A new chat says a thing again, and the news of it from the last one may still be waiting.
-        const fresh = untold(news, this.updates.map((u) => u.text));
+        const fresh = untold(
+          news,
+          this.updates.map((u) => u.text),
+        );
         // Quiet: a program tries things it doesn't need, so a refusal alone isn't worth a turn.
-        if (fresh.length) { this.updates.push({ quiet: true, text: refusedForOrchestrator(fresh) }); this.save(); }
+        if (fresh.length) {
+          this.updates.push({ quiet: true, text: refusedForOrchestrator(fresh) });
+          this.save();
+        }
       }
     } else if (e.kind === "notice") {
       if (!shown) this.note(e.text, "bad");
@@ -719,20 +932,31 @@ export class Conversation {
       ...this.o.access(link?.url),
       onEvent: this.onEvent,
     };
-    return this.o.sandbox().then(async (state) => {
-      if (this.stopped) return;
-      const sandbox = sandboxInstructions(state);
-      // Read as each session starts, so a preference saved since Orbit launched is in it.
-      const memory = readMemory(repo, home);
-      const s = await this.o.start({ ...options, instructions: [instructions, sandbox, memoryInstructions(memory)].filter(Boolean).join("\n\n") });
-      if (this.stopped) return s.close();
-      this.live = s;
-      // A resumed session holds whatever it was given before, so it gets both again.
-      this.memoryGiven = s.resumed ? undefined : memory;
-      this.sandboxOwed = s.resumed ? sandbox : "";
-      this.o.sessionChanged();
-      await this.saved.started(s as Partial<ClientSession>, resume, this.o.fingerprint());
-    }).catch((e) => { if (!this.live) this.o.link?.close(); logError("acp", "start_orchestrator", e); this.startError = String(e); this.note("Couldn't start the orchestrator: " + String(e), "bad"); });
+    return this.o
+      .sandbox()
+      .then(async (state) => {
+        if (this.stopped) return;
+        const sandbox = sandboxInstructions(state);
+        // Read as each session starts, so a preference saved since Orbit launched is in it.
+        const memory = readMemory(repo, home);
+        const s = await this.o.start({
+          ...options,
+          instructions: [instructions, sandbox, memoryInstructions(memory)].filter(Boolean).join("\n\n"),
+        });
+        if (this.stopped) return s.close();
+        this.live = s;
+        // A resumed session holds whatever it was given before, so it gets both again.
+        this.memoryGiven = s.resumed ? undefined : memory;
+        this.sandboxOwed = s.resumed ? sandbox : "";
+        this.o.sessionChanged();
+        await this.saved.started(s as Partial<ClientSession>, resume, this.o.fingerprint());
+      })
+      .catch((e) => {
+        if (!this.live) this.o.link?.close();
+        logError("acp", "start_orchestrator", e);
+        this.startError = String(e);
+        this.note("Couldn't start the orchestrator: " + String(e), "bad");
+      });
   }
 
   /** Takes over the session the supervisor kept, so it keeps its context. */
@@ -745,7 +969,13 @@ export class Conversation {
     if (commands) this.onEvent({ kind: "commands", commands });
     this.saved.rejoins(sessionId);
     // What the supervisor kept arrives through onEvent, some of it before attach returns.
-    this.live = supervisor.attach(session, this.onEvent, (ended, error) => { if (ended === turn) { running = false; this.warnLimit(error); this.rejoined.resolve(); } });
+    this.live = supervisor.attach(session, this.onEvent, (ended, error) => {
+      if (ended === turn) {
+        running = false;
+        this.warnLimit(error);
+        this.rejoined.resolve();
+      }
+    });
     this.o.sessionChanged();
     log("engine", "orchestrator_rejoined", { session, turn });
     try {
@@ -775,9 +1005,14 @@ export class Conversation {
     this.live?.close();
     this.live = undefined;
     // Queued before the cut turn ends, so the orchestrator never looks idle between them. A cut compact is just run again when it's next due.
-    if (running && !this.running?.compact) void this.turn({ text: CARRY_ON, ...(this.running?.thread ? { thread: this.running.thread } : {}) });
+    if (running && !this.running?.compact)
+      void this.turn({ text: CARRY_ON, ...(this.running?.thread ? { thread: this.running.thread } : {}) });
     this.rejoined.resolve();
-    if (!sessionId) this.note("Orbit updated how the orchestrator reaches its tools. Its session couldn't be resumed, so it started a fresh one.", "bad");
+    if (!sessionId)
+      this.note(
+        "Orbit updated how the orchestrator reaches its tools. Its session couldn't be resumed, so it started a fresh one.",
+        "bad",
+      );
     await this.startSession(sessionId);
   }
 }

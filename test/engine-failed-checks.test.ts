@@ -8,7 +8,18 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { setUpEngine, until, offline, serve, tempRepo, fakeAgents, harness, stepHarness, runsFile, repoWithOrigin } from "./fixtures/engine.ts";
+import {
+  setUpEngine,
+  until,
+  offline,
+  serve,
+  tempRepo,
+  fakeAgents,
+  harness,
+  stepHarness,
+  runsFile,
+  repoWithOrigin,
+} from "./fixtures/engine.ts";
 import { tempDir } from "./temp.ts";
 
 setUpEngine();
@@ -16,7 +27,8 @@ setUpEngine();
 test("a failing check is saved with its command and error lines, and a passing run clears it", async () => {
   const repo = await tempRepo();
   // Always fails: the task comes to you with the evidence on its record.
-  const cmd = "test -f a.txt || exit 0; echo 'error: first problem' >&2; echo noise; echo 'FAIL second problem'; exit 1";
+  const cmd =
+    "test -f a.txt || exit 0; echo 'error: first problem' >&2; echo noise; echo 'FAIL second problem'; exit 1";
   const failing = stepHarness(repo, { done: { ...defaultWorkflow.done, checks: [cmd] } }, []);
   const t = await failing.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => failing.tasks.get(t.id)?.status === "needs-you");
@@ -26,7 +38,16 @@ test("a failing check is saved with its command and error lines, and a passing r
   // Fails once, then passes: the failure is gone when the check passes.
   const repo2 = await tempRepo();
   // Each worker turn adds a line to a.txt, so the first round fails and the second passes.
-  const once = stepHarness(repo2, { done: { ...defaultWorkflow.done, checks: ["test ! -f a.txt || test $(wc -l < a.txt) -ge 2 || { echo 'error: once' >&2; exit 1; }"] } }, []);
+  const once = stepHarness(
+    repo2,
+    {
+      done: {
+        ...defaultWorkflow.done,
+        checks: ["test ! -f a.txt || test $(wc -l < a.txt) -ge 2 || { echo 'error: once' >&2; exit 1; }"],
+      },
+    },
+    [],
+  );
   const u = await once.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   // It passes after the fix round, so the task moves on. This repo has no remote, so it finishes on its branch.
   await until(() => once.tasks.get(u.id)?.status === "done");
@@ -36,16 +57,36 @@ test("a failing check is saved with its command and error lines, and a passing r
 });
 
 /** A task whose PR the gate holds on a failed check `ci`. `fails` says whether ci still fails, given the reruns so far. */
-async function failedCheckRun(o: { retries: number; fails: (reruns: number) => boolean; rerun?: boolean; failures?: boolean }) {
+async function failedCheckRun(o: {
+  retries: number;
+  fails: (reruns: number) => boolean;
+  rerun?: boolean;
+  failures?: boolean;
+}) {
   const repo = await repoWithOrigin();
   const calls = { reruns: 0, merges: 0 };
   const forge: Forge = {
     open: async () => "https://example.test/pr/1",
-    view: async () => ({ state: "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.fails(calls.reruns) ? "fail" : "pass" }] }),
+    view: async () => ({
+      state: "OPEN",
+      sha: "abc123",
+      base: "main",
+      checks: [{ name: "ci", state: o.fails(calls.reruns) ? "fail" : "pass" }],
+    }),
     required: async () => ["ci"],
-    merge: async () => { calls.merges++; return undefined; },
+    merge: async () => {
+      calls.merges++;
+      return undefined;
+    },
     close: async () => undefined,
-    ...(o.rerun === false ? {} : { rerun: async () => { calls.reruns++; return undefined; } }),
+    ...(o.rerun === false
+      ? {}
+      : {
+          rerun: async () => {
+            calls.reruns++;
+            return undefined;
+          },
+        }),
     ...(o.failures === false ? {} : { failures: async () => "FAILING OUTPUT: expected 1, got 2" }),
   };
   const cards: Card[] = [];
@@ -53,10 +94,28 @@ async function failedCheckRun(o: { retries: number; fails: (reruns: number) => b
   const prompts: string[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: o.retries } }), store,
-    fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
-    { task: (t) => tasks.set(t.id, t), card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: () => {}, thread: (_id, t) => thread.push(t) },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: o.retries } }),
+    store,
+    fakeAgents({
+      write: (p) => {
+        prompts.push(p);
+        return ["src/a.ts"];
+      },
+    }),
+    {
+      task: (t) => tasks.set(t.id, t),
+      card: (c) => cards.push(c),
+      brief: () => {},
+      feed: () => {},
+      notice: () => {},
+      thread: (_id, t) => thread.push(t),
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3, checkWait: { total: 0, every: 1 } },
+    forge,
+  );
   serve(engine, store);
   await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => cards.some((c) => c.id.includes("-spec-")));
@@ -111,14 +170,37 @@ async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   const repo = await repoWithOrigin();
   const s = { opened: 0, merged: [] as string[], reruns: 0, fixPr: "", ci: new Map<string, "fail" | "pass">(), main };
   const forge: Forge = {
-    open: async (_c, _b, title) => { const pr = `https://example.test/pr/${++s.opened}`; s.ci.set(pr, s.opened === 1 ? "fail" : "pass"); if (/broken/i.test(title)) s.fixPr = pr; return pr; },
-    view: async (_c, pr) => ({ state: s.merged.includes(pr) ? "MERGED" : "OPEN", sha: "sha-" + pr.split("/").pop(), base: "main", checks: [{ name: "ci", state: s.ci.get(pr) ?? "pass" }] }),
+    open: async (_c, _b, title) => {
+      const pr = `https://example.test/pr/${++s.opened}`;
+      s.ci.set(pr, s.opened === 1 ? "fail" : "pass");
+      if (/broken/i.test(title)) s.fixPr = pr;
+      return pr;
+    },
+    view: async (_c, pr) => ({
+      state: s.merged.includes(pr) ? "MERGED" : "OPEN",
+      sha: "sha-" + pr.split("/").pop(),
+      base: "main",
+      checks: [{ name: "ci", state: s.ci.get(pr) ?? "pass" }],
+    }),
     required: async () => ["ci"],
-    merge: async (_c, pr) => { s.merged.push(pr); if (pr === s.fixPr) { s.ci.set("https://example.test/pr/1", "pass"); s.main = "pass"; } return undefined; },
+    merge: async (_c, pr) => {
+      s.merged.push(pr);
+      if (pr === s.fixPr) {
+        s.ci.set("https://example.test/pr/1", "pass");
+        s.main = "pass";
+      }
+      return undefined;
+    },
     close: async () => undefined,
-    rerun: async () => { s.reruns++; return undefined; },
+    rerun: async () => {
+      s.reruns++;
+      return undefined;
+    },
     failures: async () => "FAILING OUTPUT",
-    branchChecks: async () => s.main === "unreadable" ? undefined : { sha: "mainsha", checks: s.main === "missing" ? [] : [{ name: "ci", state: s.main }] },
+    branchChecks: async () =>
+      s.main === "unreadable"
+        ? undefined
+        : { sha: "mainsha", checks: s.main === "missing" ? [] : [{ name: "ci", state: s.main }] },
   };
   const cards: Card[] = [];
   const thread: [string, string][] = [];
@@ -128,10 +210,31 @@ async function brokenMainRun(main: "fail" | "pass" | "unreadable" | "missing") {
   /** Each task's owned paths as it was created, before its spec agent could fill them in. */
   const createdOwned = new Map<string, string[]>();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1 } }), store,
-    fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; } }),
-    { task: (t) => { if (!createdOwned.has(t.id)) createdOwned.set(t.id, [...t.owned]); tasks.set(t.id, t); }, card: (c) => cards.push(c), brief: () => {}, feed: () => {}, notice: (t) => notices.push(t), thread: (id, t) => thread.push([id, t]) },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: 3, checkWait: { total: 0, every: 1 } }, forge);
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, merge: { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1 } }),
+    store,
+    fakeAgents({
+      write: (p) => {
+        prompts.push(p);
+        return ["src/a.ts"];
+      },
+    }),
+    {
+      task: (t) => {
+        if (!createdOwned.has(t.id)) createdOwned.set(t.id, [...t.owned]);
+        tasks.set(t.id, t);
+      },
+      card: (c) => cards.push(c),
+      brief: () => {},
+      feed: () => {},
+      notice: (t) => notices.push(t),
+      thread: (id, t) => thread.push([id, t]),
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: 3, checkWait: { total: 0, every: 1 } },
+    forge,
+  );
   serve(engine, store);
   const approve = async (id: string) => {
     await until(() => cards.some((c) => c.id.startsWith(id + "-spec-")));
@@ -193,16 +296,38 @@ async function checked(check: string, o: { retries?: number; setup?: string[] } 
   const repo = await tempRepo();
   const prompts: string[] = [];
   const thread: string[] = [];
-  const h = harness(repo, fakeAgents({ write: (p) => { prompts.push(p); return [p.includes(": Add b") ? "lib/a.ts" : "src/a.ts"]; } }), 3, undefined, { advance: "auto" }, offline, thread,
-    { done: { ...defaultWorkflow.done, checks: [check], checkRetries: o.retries ?? 1 }, hooks: { worktreeSetup: o.setup } });
+  const h = harness(
+    repo,
+    fakeAgents({
+      write: (p) => {
+        prompts.push(p);
+        return [p.includes(": Add b") ? "lib/a.ts" : "src/a.ts"];
+      },
+    }),
+    3,
+    undefined,
+    { advance: "auto" },
+    offline,
+    thread,
+    {
+      done: { ...defaultWorkflow.done, checks: [check], checkRetries: o.retries ?? 1 },
+      hooks: { worktreeSetup: o.setup },
+    },
+  );
   const lines = (id: string) => thread.filter((l) => l.startsWith(`${id}: \``));
   const checkUpdates = (id: string) => h.updates.filter((u) => u.startsWith(`${id}: \``));
   /** Whether anything is left of the task's checkout of its base: the folder, or git's record of it. */
-  const baseLeft = (id: string) => existsSync(join(repo, ".orbit/state/worktrees", `${id}-base`)) || existsSync(join(repo, ".git/worktrees", `${id}-base`));
+  const baseLeft = (id: string) =>
+    existsSync(join(repo, ".orbit/state/worktrees", `${id}-base`)) ||
+    existsSync(join(repo, ".git/worktrees", `${id}-base`));
   const create = () => h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   return { ...h, repo, prompts, thread, lines, checkUpdates, baseLeft, create };
 }
-const ranIn = async (file: string) => (await Bun.file(file).text()).trim().split("\n").map((d) => d.split("/").at(-1));
+const ranIn = async (file: string) =>
+  (await Bun.file(file).text())
+    .trim()
+    .split("\n")
+    .map((d) => d.split("/").at(-1));
 
 test("a check that passes on a rerun goes to review with no fix round", async () => {
   const runs = await runsFile();
@@ -291,10 +416,18 @@ async function stoppedOnChecks() {
   const agents = fakeAgents({ write: ["src/a.ts"] });
   const counting: StartAgent = async (o) => {
     const s = await agents(o);
-    return { ...s, prompt: async (text: string) => { if (o.instructions?.includes("You are a worker")) prompts.push(text); return s.prompt(text); } };
+    return {
+      ...s,
+      prompt: async (text: string) => {
+        if (o.instructions?.includes("You are a worker")) prompts.push(text);
+        return s.prompt(text);
+      },
+    };
   };
   const check = `test ! -f src/a.ts || test -f ${gate} || { cat ${gate}.why 2>/dev/null; echo gate shut; false; }`;
-  const h = harness(repo, counting, 3, undefined, {}, offline, [], { done: { ...defaultWorkflow.done, checks: [check] } });
+  const h = harness(repo, counting, 3, undefined, {}, offline, [], {
+    done: { ...defaultWorkflow.done, checks: [check] },
+  });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await until(() => h.cards.length === 2);
@@ -339,8 +472,26 @@ test("a failed red-green proof gives the worker a fix round with the reason, and
   const prompts: string[] = [];
   const thread: string[] = [];
   // The test is src/a.ts. It passes only where src/b.ts exists, so the first turn's branch fails it and the base always does.
-  const proof = { command: "test -f src/b.ts || { echo '(fail) needs b'; exit 1; } #{file}", testFiles: ["src/a.ts"], exemptCommitTypes: [] };
-  const h = harness(repo, fakeAgents({ write: (p) => { prompts.push(p); return prompts.length === 1 ? ["src/a.ts"] : ["src/a.ts", "src/b.ts"]; } }), 3, undefined, { advance: "auto" }, offline, thread, { proof });
+  const proof = {
+    command: "test -f src/b.ts || { echo '(fail) needs b'; exit 1; } #{file}",
+    testFiles: ["src/a.ts"],
+    exemptCommitTypes: [],
+  };
+  const h = harness(
+    repo,
+    fakeAgents({
+      write: (p) => {
+        prompts.push(p);
+        return prompts.length === 1 ? ["src/a.ts"] : ["src/a.ts", "src/b.ts"];
+      },
+    }),
+    3,
+    undefined,
+    { advance: "auto" },
+    offline,
+    thread,
+    { proof },
+  );
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(prompts).toHaveLength(2);
@@ -372,11 +523,18 @@ test("with no proof: block no proof runs and none is saved", async () => {
 test("with done.checkRetries 0 a failing build check is not rerun in the task's worktree", async () => {
   const repo = await tempRepo();
   const log = join(tempDir("orbit-runs-"), "runs");
-  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], { done: { ...defaultWorkflow.done, checks: [`pwd >> ${log}; false`], checkRetries: 0 } });
+  const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, undefined, {}, offline, [], {
+    done: { ...defaultWorkflow.done, checks: [`pwd >> ${log}; false`], checkRetries: 0 },
+  });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   // The one run in the worktree, then the one on the base commit. A rerun would be a second line in the worktree.
   await until(() => existsSync(log) && readFileSync(log, "utf8").trim().split("\n").length >= 2);
   const worktree = realpathSync((await h.store.load("T1"))!.worktree!);
-  expect(readFileSync(log, "utf8").trim().split("\n").filter((l) => l === worktree)).toHaveLength(1);
+  expect(
+    readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((l) => l === worktree),
+  ).toHaveLength(1);
 });

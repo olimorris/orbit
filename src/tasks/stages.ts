@@ -19,9 +19,20 @@ export type StageRole = "spec" | "research" | "design" | "implement" | "review";
 /** The stage kinds with an agent that hands in. merge has none. */
 export type HandInKind = Exclude<StageKind, "merge">;
 /** The tool that finishes each kind of stage (ADR 0022). */
-export const KIND_TOOL = { spec: "submit_spec", report: "submit_report", build: "submit_build", review: "submit_verdict" } as const satisfies Record<HandInKind, string>;
+export const KIND_TOOL = {
+  spec: "submit_spec",
+  report: "submit_report",
+  build: "submit_build",
+  review: "submit_verdict",
+} as const satisfies Record<HandInKind, string>;
 export type SubmitTool = (typeof KIND_TOOL)[HandInKind];
-const ROLE_KIND: Record<StageRole, HandInKind> = { spec: "spec", research: "report", design: "report", implement: "build", review: "review" };
+const ROLE_KIND: Record<StageRole, HandInKind> = {
+  spec: "spec",
+  research: "report",
+  design: "report",
+  implement: "build",
+  review: "review",
+};
 export const BLOCKED_TOOL = "report_blocked";
 export const PROGRESS_TOOL = "report_progress";
 /** Runs the done checks for a worker. Not a hand-in. */
@@ -29,93 +40,164 @@ export const CHECKS_TOOL = "run_checks";
 type StageTool = SubmitTool | typeof BLOCKED_TOOL | typeof PROGRESS_TOOL | typeof CHECKS_TOOL;
 
 /** The stage a role works in. A thread event's stage comes from here, never from the agent. */
-const ROLE_STAGE: Record<StageRole, Stage> = { spec: "spec", research: "build", design: "build", implement: "build", review: "review" };
+const ROLE_STAGE: Record<StageRole, Stage> = {
+  spec: "spec",
+  research: "build",
+  design: "build",
+  implement: "build",
+  review: "review",
+};
 
 /** A thread event a stage session causes: what it handed in, or a line of progress. */
 export type StageEvent = Extract<NewThreadEvent, { kind: "result" | "progress" }>;
 
 /** What a session handed over: the validated arguments of its submit tool, or why it can't go on. */
-export type Handoff = { kind: "submitted"; tool: SubmitTool; value: Record<string, any> } | { kind: "blocked"; reason: string; /** A worker says the sandbox is what stopped it. */ stoppedBySandbox?: true };
+export type Handoff =
+  | { kind: "submitted"; tool: SubmitTool; value: Record<string, any> }
+  | { kind: "blocked"; reason: string /** A worker says the sandbox is what stopped it. */; stoppedBySandbox?: true };
 
 /** items: an array's item schema, strings unless given. An array of objects isn't checked here: its tool says what it takes. */
-type Prop = { type: "string" | "array" | "boolean"; description: string; enum?: string[]; items?: Record<string, unknown> };
+type Prop = {
+  type: "string" | "array" | "boolean";
+  description: string;
+  enum?: string[];
+  items?: Record<string, unknown>;
+};
 export type StageToolDef = { description: string; properties: Record<string, Prop>; required: string[] };
 
 export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
   submit_spec: {
-    description: "Hand in the task's spec. Call it once the spec is written, and again with the whole revised spec when the user replies. Orbit checks it has every heading from the spec template and at least one backticked owned path, and tells you what's missing.",
-    properties: { markdown: { type: "string", description: "The whole spec in markdown, following the spec template's headings. No code fence around it." } },
+    description:
+      "Hand in the task's spec. Call it once the spec is written, and again with the whole revised spec when the user replies. Orbit checks it has every heading from the spec template and at least one backticked owned path, and tells you what's missing.",
+    properties: {
+      markdown: {
+        type: "string",
+        description: "The whole spec in markdown, following the spec template's headings. No code fence around it.",
+      },
+    },
     required: ["markdown"],
   },
   submit_report: {
     description: "Hand in your report. Call it once, when you've finished.",
-    properties: { report: { type: "string", description: "The whole report in markdown, covering what your instructions ask for." } },
+    properties: {
+      report: { type: "string", description: "The whole report in markdown, covering what your instructions ask for." },
+    },
     required: ["report"],
   },
   submit_build: {
-    description: "Say you've finished building. Call it when the work is in the worktree. Orbit runs its checks and commits for you. Send a walkthrough too, so the user can understand the change without reading the whole diff, and send it again on any later call after changing files.",
+    description:
+      "Say you've finished building. Call it when the work is in the worktree. Orbit runs its checks and commits for you. Send a walkthrough too, so the user can understand the change without reading the whole diff, and send it again on any later call after changing files.",
     properties: {
       summary: { type: "string", description: "What you changed, and anything you couldn't do." },
-      screenshots: { type: "array", description: "Absolute paths of the PNG screenshots you took with `bun run shot`, for a change to what the TUI shows. Orbit copies them, and any .json file next to each, into the task's state folder." },
+      screenshots: {
+        type: "array",
+        description:
+          "Absolute paths of the PNG screenshots you took with `bun run shot`, for a change to what the TUI shows. Orbit copies them, and any .json file next to each, into the task's state folder.",
+      },
       walkthrough: {
         type: "array",
-        description: "About 3 to 5 steps that walk the user through the task's whole change, not only the latest round, in the order to read them.",
+        description:
+          "About 3 to 5 steps that walk the user through the task's whole change, not only the latest round, in the order to read them.",
         items: {
           type: "object",
           properties: {
             title: { type: "string", description: "What this step does, in a few words" },
             why: { type: "string", description: "What changed and why, in plain words" },
-            refs: { type: "array", items: { type: "string" }, description: "Only the key changed lines, such as 'src/a.ts:10-24' or 'src/a.ts:10', numbered as in the file you hand in. A deleted file is its path alone." },
+            refs: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "Only the key changed lines, such as 'src/a.ts:10-24' or 'src/a.ts:10', numbered as in the file you hand in. A deleted file is its path alone.",
+            },
           },
           required: ["title", "why", "refs"],
         },
       },
-      prDescription: { type: "string", description: "The repo's pull request template, filled in for your change: the whole text, with its headings kept in order. Send it only when your prompt names a template. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked. Send it again on a later call if your changes made it out of date." },
+      prDescription: {
+        type: "string",
+        description:
+          "The repo's pull request template, filled in for your change: the whole text, with its headings kept in order. Send it only when your prompt names a template. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked. Send it again on a later call if your changes made it out of date.",
+      },
     },
     required: ["summary"],
   },
   submit_verdict: {
     description: "Hand in your review. Call it once, when you've judged the change.",
     properties: {
-      verdict: { type: "string", enum: ["approve", "changes"], description: "approve when the change meets the spec, changes when it needs work" },
+      verdict: {
+        type: "string",
+        enum: ["approve", "changes"],
+        description: "approve when the change meets the spec, changes when it needs work",
+      },
       risk: { type: "string", enum: ["low", "medium", "high"], description: "How risky merging it is" },
       summary: { type: "string", description: "One sentence" },
-      findings: { type: "array", description: "Each finding, one sentence, with file:line. Needed when the verdict is changes." },
+      findings: {
+        type: "array",
+        description: "Each finding, one sentence, with file:line. Needed when the verdict is changes.",
+      },
     },
     required: ["verdict", "risk", "summary", "findings"],
   },
   report_blocked: {
-    description: "Say you can't go on, such as when you need a file you don't own or the spec contradicts itself. The task stops and the user sees your reason. Don't use it to ask a question you can answer yourself.",
+    description:
+      "Say you can't go on, such as when you need a file you don't own or the spec contradicts itself. The task stops and the user sees your reason. Don't use it to ask a question you can answer yourself.",
     properties: {
       reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" },
-      stoppedBySandbox: { type: "boolean", description: "For a worker. true only when the task can't be done inside Orbit's sandbox, such as one that needs Docker or a real browser. Orbit can then ask the user to turn it off for this repo's workers. Leave it out for anything else, even if the sandbox refused something along the way" },
+      stoppedBySandbox: {
+        type: "boolean",
+        description:
+          "For a worker. true only when the task can't be done inside Orbit's sandbox, such as one that needs Docker or a real browser. Orbit can then ask the user to turn it off for this repo's workers. Leave it out for anything else, even if the sandbox refused something along the way",
+      },
     },
     required: ["reason"],
   },
   report_progress: {
-    description: "Post a one-line update to the task's thread while you work, such as what you're doing now. It isn't a hand-in and doesn't end your turn, so carry on after it.",
+    description:
+      "Post a one-line update to the task's thread while you work, such as what you're doing now. It isn't a hand-in and doesn't end your turn, so carry on after it.",
     properties: { text: { type: "string", description: "One short line, like: Running the tests" } },
     required: ["text"],
   },
   run_checks: {
-    description: "Run Orbit's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. It holds until the checks finish, so call it once per change. If it says they're still running, call it again straight away: it waits on the same run. It isn't a hand-in, so carry on after it.",
+    description:
+      "Run Orbit's checks on your worktree and get each command's result. Use it instead of running the checks or the whole test suite yourself, even when the repo's own instructions say to. Running one test file while you work is fine. It holds until the checks finish, so call it once per change. If it says they're still running, call it again straight away: it waits on the same run. It isn't a hand-in, so carry on after it.",
     properties: {},
     required: [],
   },
 };
 
-const text = (name: string) => z.string({ error: `${name} must be a string` }).trim().min(1, `${name} can't be empty`);
+const text = (name: string) =>
+  z
+    .string({ error: `${name} must be a string` })
+    .trim()
+    .min(1, `${name} can't be empty`);
 const schemas = {
   submit_spec: z.strictObject({ markdown: text("markdown") }),
   submit_report: z.strictObject({ report: text("report") }),
-  submit_build: z.strictObject({ summary: text("summary"), screenshots: z.array(z.string({ error: "screenshots must be an array of strings" }), { error: "screenshots must be an array of strings" }).optional(), /* A bad one never refuses the hand-in: takeWalkthrough ignores it. */ walkthrough: z.unknown().optional(), /* Nor does this one: takePrDescription ignores it. */ prDescription: z.unknown().optional() }),
-  submit_verdict: z.strictObject({
-    verdict: z.enum(["approve", "changes"], { error: 'verdict must be "approve" or "changes"' }),
-    risk: z.enum(["low", "medium", "high"], { error: 'risk must be "low", "medium" or "high"' }),
+  submit_build: z.strictObject({
     summary: text("summary"),
-    findings: z.array(text("a finding"), { error: "findings must be an array of strings" }),
-  }).refine((v) => v.verdict === "approve" || v.findings.length > 0, { path: ["findings"], message: 'a verdict of "changes" needs at least one finding saying what to change' }),
-  report_blocked: z.strictObject({ reason: text("reason"), stoppedBySandbox: z.boolean({ error: "stoppedBySandbox must be true or false" }).optional() }),
+    screenshots: z
+      .array(z.string({ error: "screenshots must be an array of strings" }), {
+        error: "screenshots must be an array of strings",
+      })
+      .optional(),
+    /* A bad one never refuses the hand-in: takeWalkthrough ignores it. */ walkthrough: z.unknown().optional(),
+    /* Nor does this one: takePrDescription ignores it. */ prDescription: z.unknown().optional(),
+  }),
+  submit_verdict: z
+    .strictObject({
+      verdict: z.enum(["approve", "changes"], { error: 'verdict must be "approve" or "changes"' }),
+      risk: z.enum(["low", "medium", "high"], { error: 'risk must be "low", "medium" or "high"' }),
+      summary: text("summary"),
+      findings: z.array(text("a finding"), { error: "findings must be an array of strings" }),
+    })
+    .refine((v) => v.verdict === "approve" || v.findings.length > 0, {
+      path: ["findings"],
+      message: 'a verdict of "changes" needs at least one finding saying what to change',
+    }),
+  report_blocked: z.strictObject({
+    reason: text("reason"),
+    stoppedBySandbox: z.boolean({ error: "stoppedBySandbox must be true or false" }).optional(),
+  }),
   report_progress: z.strictObject({ text: text("text").transform((t) => t.replace(/\s+/g, " ")) }),
   run_checks: z.strictObject({}),
 };
@@ -124,24 +206,55 @@ const schemas = {
 export type GrantContext = { template?: string };
 
 /** Checks a tool call's arguments. The error says what to fix, for the agent to read. */
-export function validate(tool: StageTool, args: unknown, context: GrantContext = {}): { ok: true; value: Record<string, any> } | { ok: false; error: string } {
+export function validate(
+  tool: StageTool,
+  args: unknown,
+  context: GrantContext = {},
+): { ok: true; value: Record<string, any> } | { ok: false; error: string } {
   const parsed = schemas[tool].safeParse(args);
-  if (!parsed.success) return { ok: false, error: `${tool} was refused:\n` + parsed.error.issues.map((i) => `- ${i.path.length ? i.path.join(".") + ": " : ""}${i.message}`).join("\n") + "\nFix it and call \`" + tool + "\` again." };
+  if (!parsed.success)
+    return {
+      ok: false,
+      error:
+        `${tool} was refused:\n` +
+        parsed.error.issues.map((i) => `- ${i.path.length ? i.path.join(".") + ": " : ""}${i.message}`).join("\n") +
+        "\nFix it and call \`" +
+        tool +
+        "\` again.",
+    };
   const value = parsed.data as Record<string, any>;
   if (tool === "submit_spec") {
     const problems = checkSpec(value.markdown, context.template ?? "");
-    if (problems.length) return { ok: false, error: "submit_spec was refused. The spec isn't complete:\n" + problems.map((p) => "- " + p).join("\n") + "\nFix it and call `submit_spec` again with the whole spec." };
+    if (problems.length)
+      return {
+        ok: false,
+        error:
+          "submit_spec was refused. The spec isn't complete:\n" +
+          problems.map((p) => "- " + p).join("\n") +
+          "\nFix it and call `submit_spec` again with the whole spec.",
+      };
   }
   if (tool === "submit_build" && value.screenshots?.length) {
     const bad = checkShots(value.screenshots);
-    if (bad) return { ok: false, error: `submit_build was refused. ${bad}.\nGive the absolute path of each PNG you took, then call \`submit_build\` again.` };
+    if (bad)
+      return {
+        ok: false,
+        error: `submit_build was refused. ${bad}.\nGive the absolute path of each PNG you took, then call \`submit_build\` again.`,
+      };
   }
   return { ok: true, value };
 }
 
 /** How big each argument is, for the log. The text itself is saved in the task's files. */
 const sizes = (args: unknown) =>
-  typeof args === "object" && args !== null ? Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === "string" ? v.length : Array.isArray(v) ? `${v.length} items` : typeof v])) : {};
+  typeof args === "object" && args !== null
+    ? Object.fromEntries(
+        Object.entries(args).map(([k, v]) => [
+          k,
+          typeof v === "string" ? v.length : Array.isArray(v) ? `${v.length} items` : typeof v,
+        ]),
+      )
+    : {};
 
 /** One stage agent session's way to hand in its work. */
 export class Grant {
@@ -149,26 +262,54 @@ export class Grant {
   readonly tool: SubmitTool;
   private got?: Handoff;
 
-  constructor(readonly token: string, readonly task: string, readonly role: StageRole, /** Names the session in the log, such as the reviewer. */ readonly session: string, readonly context: GrantContext, private stages: Stages, private waiting = false) {
+  constructor(
+    readonly token: string,
+    readonly task: string,
+    readonly role: StageRole,
+    /** Names the session in the log, such as the reviewer. */ readonly session: string,
+    readonly context: GrantContext,
+    private stages: Stages,
+    private waiting = false,
+  ) {
     this.tool = KIND_TOOL[ROLE_KIND[role]];
   }
 
   /** The tools this session can call, besides the knowledge tools. */
-  get tools(): string[] { return [this.tool, BLOCKED_TOOL, PROGRESS_TOOL, ...(this.role === "implement" ? [CHECKS_TOOL] : [])]; }
+  get tools(): string[] {
+    return [this.tool, BLOCKED_TOOL, PROGRESS_TOOL, ...(this.role === "implement" ? [CHECKS_TOOL] : [])];
+  }
 
   /** Who a thread event is from: this session's stage and role, and a reviewer's name. */
-  get from() { return { stage: ROLE_STAGE[this.role], role: this.role, ...(this.role === "review" ? { reviewer: this.session } : {}) }; }
+  get from() {
+    return {
+      stage: ROLE_STAGE[this.role],
+      role: this.role,
+      ...(this.role === "review" ? { reviewer: this.session } : {}),
+    };
+  }
 
   /** What a hand-in puts in the task's thread. The spec stage puts nothing: its drafts arrive as messages. */
   result(value: Record<string, any>): StageEvent | undefined {
     if (this.role === "spec") return undefined;
     const at = { kind: "result" as const, ...this.from };
-    if (this.role !== "review") return { ...at, text: String(value.report ?? value.summary), ...(value.shots?.length ? { shots: value.shots } : {}) };
+    if (this.role !== "review")
+      return {
+        ...at,
+        text: String(value.report ?? value.summary),
+        ...(value.shots?.length ? { shots: value.shots } : {}),
+      };
     const findings = (value.findings as string[]).map((f) => "- " + f.replace(/\s+/g, " ")).join("\n");
-    return { ...at, verdict: value.verdict, risk: value.risk, text: [value.summary, findings].filter(Boolean).join("\n\n") };
+    return {
+      ...at,
+      verdict: value.verdict,
+      risk: value.risk,
+      text: [value.summary, findings].filter(Boolean).join("\n\n"),
+    };
   }
 
-  get url(): string { return this.stages.urlFor(this.token); }
+  get url(): string {
+    return this.stages.urlFor(this.token);
+  }
 
   /** This grant as plain JSON, in its session's meta. Stages.restore rebuilds it after a reload. A hand-in it already holds isn't in it. */
   meta(): SessionMeta {
@@ -177,10 +318,16 @@ export class Grant {
   }
 
   /** Orbit is about to prompt: the next submission counts, and an earlier one doesn't. */
-  expect() { this.got = undefined; this.waiting = true; }
+  expect() {
+    this.got = undefined;
+    this.waiting = true;
+  }
 
   /** A turn sent before a reload is still being waited for. got is what it had handed in by then. */
-  rejoin(got?: Handoff) { this.got ??= got; this.waiting = true; }
+  rejoin(got?: Handoff) {
+    this.got ??= got;
+    this.waiting = true;
+  }
 
   /** The turn ended. Returns what the session handed in during it, and stops taking submissions. */
   take(): Handoff | undefined {
@@ -219,7 +366,11 @@ export class Grant {
     }
     if (tool === BLOCKED_TOOL) {
       const { reason, stoppedBySandbox } = checked.value;
-      this.got = { kind: "blocked", reason, ...(stoppedBySandbox && this.role === "implement" ? { stoppedBySandbox } : {}) };
+      this.got = {
+        kind: "blocked",
+        reason,
+        ...(stoppedBySandbox && this.role === "implement" ? { stoppedBySandbox } : {}),
+      };
       log("mcp", "stage_blocked", { ...at, ...this.got }, this.task);
       this.stages.onHandoff?.(this, this.got);
       return { ok: true, text: "Noted. The task stops here and the user sees your reason. End your turn." };
@@ -231,7 +382,9 @@ export class Grant {
   }
 
   /** The session is over. Its link stops working. */
-  close() { this.stages.revoke(this.token); }
+  close() {
+    this.stages.revoke(this.token);
+  }
 }
 
 /** Every open stage session's Grant, by token. The MCP server finds the caller's here. */
@@ -252,8 +405,11 @@ export class Stages {
 
   /** Opens a session's grant. Its URL carries a token nobody can guess. */
   open(task: string, role: StageRole, session: string, context: GrantContext = {}): Grant {
-    if (!this.base) throw new Error("Orbit's MCP server isn't running, so stage agents have nowhere to hand in their work.");
-    const token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+    if (!this.base)
+      throw new Error("Orbit's MCP server isn't running, so stage agents have nowhere to hand in their work.");
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
     const grant = this.add(new Grant(token, task, role, session, context, this));
     log("mcp", "stage_open", { role, session, tool: grant.tool }, task);
     return grant;
@@ -262,7 +418,8 @@ export class Stages {
   /** Rebuilds a grant from its session's meta, with the same token, so its URL still works. Undefined when the meta has none. */
   restore({ grant: saved, label }: SessionMeta): Grant | undefined {
     if (!saved) return undefined;
-    if (!this.base) throw new Error("Orbit's MCP server isn't running, so stage agents have nowhere to hand in their work.");
+    if (!this.base)
+      throw new Error("Orbit's MCP server isn't running, so stage agents have nowhere to hand in their work.");
     const { token, task, role, context, waiting } = saved;
     const grant = this.add(new Grant(token, task, role, label, context, this, waiting));
     log("mcp", "stage_restore", { role, session: label, waiting }, task);
@@ -275,11 +432,19 @@ export class Stages {
     return grant;
   }
 
-  private pathFor(token: string): string { return `/stage/${token}`; }
+  private pathFor(token: string): string {
+    return `/stage/${token}`;
+  }
 
-  find(token: string): Grant | undefined { return this.grants.get(token); }
+  find(token: string): Grant | undefined {
+    return this.grants.get(token);
+  }
 
-  urlFor(token: string): string { return this.base + this.pathFor(token); }
+  urlFor(token: string): string {
+    return this.base + this.pathFor(token);
+  }
 
-  revoke(token: string) { if (this.grants.delete(token)) this.onRevoke?.(this.pathFor(token)); }
+  revoke(token: string) {
+    if (this.grants.delete(token)) this.onRevoke?.(this.pathFor(token));
+  }
 }

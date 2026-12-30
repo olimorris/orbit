@@ -23,21 +23,51 @@ import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
-const until = async (f: () => boolean | Promise<boolean>, ms = 25_000) => { const end = Date.now() + ms; while (!(await f()) && Date.now() < end) await Bun.sleep(25); expect(await f()).toBe(true); };
+const until = async (f: () => boolean | Promise<boolean>, ms = 25_000) => {
+  const end = Date.now() + ms;
+  while (!(await f()) && Date.now() < end) await Bun.sleep(25);
+  expect(await f()).toBe(true);
+};
 
 const servers: { stop(): void }[] = [];
 const engines: Engine[] = [];
-afterAll(() => { for (const e of engines) e.closeAll(); for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const e of engines) e.closeAll();
+  for (const s of servers) s.stop();
+});
 
 const spec = (over: object) => ({ ...defaultWorkflow.lifecycle[0]!, ...over }) as Stage;
-const feature: Stage[] = [spec({ instructions: "FEATURE RULES", advance: "approve" }), ...defaultWorkflow.lifecycle.slice(1)];
-const bugfix: Stage[] = [spec({ instructions: "BUGFIX RULES", model: "haiku", advance: "auto", checks: ["grep -q BUGFIX .orbit/state/tasks/T1/spec.md"] }), ...defaultWorkflow.lifecycle.slice(1).filter((s) => s.kind !== "review")];
-const chore: Stage[] = [spec({ instructions: "CHORE RULES", advance: "approve" }), ...defaultWorkflow.lifecycle.slice(1)];
-const lifecycles = { feature: { when: "New behaviour.", stages: feature }, bugfix: { when: "A fix for something broken.", stages: bugfix }, chore: { when: "Upkeep.", stages: chore } };
+const feature: Stage[] = [
+  spec({ instructions: "FEATURE RULES", advance: "approve" }),
+  ...defaultWorkflow.lifecycle.slice(1),
+];
+const bugfix: Stage[] = [
+  spec({
+    instructions: "BUGFIX RULES",
+    model: "haiku",
+    advance: "auto",
+    checks: ["grep -q BUGFIX .orbit/state/tasks/T1/spec.md"],
+  }),
+  ...defaultWorkflow.lifecycle.slice(1).filter((s) => s.kind !== "review"),
+];
+const chore: Stage[] = [
+  spec({ instructions: "CHORE RULES", advance: "approve" }),
+  ...defaultWorkflow.lifecycle.slice(1),
+];
+const lifecycles = {
+  feature: { when: "New behaviour.", stages: feature },
+  bugfix: { when: "A fix for something broken.", stages: bugfix },
+  chore: { when: "Upkeep.", stages: chore },
+};
 const named: Workflow = { ...defaultWorkflow, lifecycle: feature, defaultLifecycle: "feature", lifecycles };
 const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 
-type Session = { options: SessionOptions; prompts: string[]; closed: boolean; /** Its turn has run to its end, late hand-in and done event included. */ ended?: boolean };
+type Session = {
+  options: SessionOptions;
+  prompts: string[];
+  closed: boolean /** Its turn has run to its end, late hand-in and done event included. */;
+  ended?: boolean;
+};
 /** Spec agents hand in a draft that names their rules. hold: rules whose agent keeps its turn open. Workers never finish. */
 function agents(hold: string[] = []) {
   const sessions: Session[] = [];
@@ -51,19 +81,29 @@ function agents(hold: string[] = []) {
         s.prompts.push(text);
         if (!rules) return new Promise<void>(() => {});
         if (hold.includes(rules)) await new Promise<void>((r) => release.push(r));
-        await callTool(options, "submit_spec", { markdown: specMarkdown(["a.txt"], `${rules} DRAFT ${s.prompts.length}`) }).catch(() => {});
+        await callTool(options, "submit_spec", {
+          markdown: specMarkdown(["a.txt"], `${rules} DRAFT ${s.prompts.length}`),
+        }).catch(() => {});
         options.onEvent({ kind: "done", stopReason: "end_turn" });
         s.ended = true;
       },
       async cancel() {},
-      close() { s.closed = true; },
+      close() {
+        s.closed = true;
+      },
     };
   };
   const specs = () => sessions.filter((s) => s.options.instructions?.includes("RULES"));
   return { start, sessions, specs, release };
 }
 
-async function setup(o: { workflow?: Workflow; hold?: string[]; /** Runs before each agent's session opens. */ starting?: () => Promise<void> } = {}) {
+async function setup(
+  o: {
+    workflow?: Workflow;
+    hold?: string[] /** Runs before each agent's session opens. */;
+    starting?: () => Promise<void>;
+  } = {},
+) {
   const repo = tempDir();
   await initRepo(repo);
   const store = new TaskStore(repo);
@@ -71,18 +111,33 @@ async function setup(o: { workflow?: Workflow; hold?: string[]; /** Runs before 
   const cards: Card[] = [];
   const notices: string[] = [];
   const fake = agents(o.hold);
-  const engine = new Engine(repo, o.workflow ?? named, store, async (options) => { await o.starting?.(); return fake.start(options); }, {
-    task: (t) => model.upsertTask(t),
-    card: (c) => { cards.push(c); model.message(c); },
-    feed: () => {},
-    thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
-    report: (id, event) => model.addThread(id, event),
-    answered: (id, text) => model.handled(id, text),
-    notice: (text) => notices.push(text),
-  }, { worker: "w", reviewer: "r", spec: "s" }, { workers: 3 });
+  const engine = new Engine(
+    repo,
+    o.workflow ?? named,
+    store,
+    async (options) => {
+      await o.starting?.();
+      return fake.start(options);
+    },
+    {
+      task: (t) => model.upsertTask(t),
+      card: (c) => {
+        cards.push(c);
+        model.message(c);
+      },
+      feed: () => {},
+      thread: (id, text, stage) => model.addThread(id, { kind: "move", stage, text }),
+      report: (id, event) => model.addThread(id, event),
+      answered: (id, text) => model.handled(id, text),
+      notice: (text) => notices.push(text),
+    },
+    { worker: "w", reviewer: "r", spec: "s" },
+    { workers: 3 },
+  );
   engines.push(engine);
   servers.push(serveMcp(engine, store));
-  const make = (lifecycle?: string) => engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });
+  const make = (lifecycle?: string) =>
+    engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"], lifecycle });
   const load = async () => (await store.load("T1"))!;
   const lines = () => (model.state.threads.T1 ?? []).flatMap((e) => (e.kind === "move" ? [e.text] : []));
   return { repo, store, engine, model, cards, notices, make, load, lines, ...fake };
@@ -94,7 +149,10 @@ test("a switch withdraws the card and runs the new spec stage from the draft, th
   await until(() => h.cards.length === 1);
 
   const r = await h.engine.switchLifecycle("T1", "bugfix");
-  expect(r).toMatchObject({ changed: true, message: "Switched T1 to bugfix. The spec agent is drafting its spec again." });
+  expect(r).toMatchObject({
+    changed: true,
+    message: "Switched T1 to bugfix. The spec agent is drafting its spec again.",
+  });
   expect(h.model.state.messages[0]!.answer).toEqual({ kind: "handled", text: "Withdrawn: the lifecycle changed" });
   expect(h.lines()).toContain("Switched to bugfix");
   // The old card can't be approved.
@@ -123,7 +181,9 @@ test("a switch to a spec that waits posts a new card, which is approved", async 
   expect(h.cards[1]!.summary).toContain("CHORE DRAFT");
   await h.engine.decide(h.cards[1]!.id, "approve");
   expect(await h.load()).toMatchObject({ stage: "build", lifecycleName: "chore" });
-  await expect(h.engine.switchLifecycle("T1", "feature")).rejects.toThrow("T1 has passed its spec, so its lifecycle is fixed. A different lifecycle means a new task.");
+  await expect(h.engine.switchLifecycle("T1", "feature")).rejects.toThrow(
+    "T1 has passed its spec, so its lifecycle is fixed. A different lifecycle means a new task.",
+  );
   expect((await h.load()).lifecycleName).toBe("chore");
 });
 
@@ -154,7 +214,9 @@ test("a switch away and back mid-draft leaves the first draft stood down, though
   await h.engine.switchLifecycle("T1", "feature");
   await until(() => h.release.length === 3);
   const [first, second, third] = h.specs();
-  const before = await h.load(), step = h.store.state("T1"), lines = h.lines();
+  const before = await h.load(),
+    step = h.store.state("T1"),
+    lines = h.lines();
   const events = async () => (await h.store.read("T1", "events.jsonl"))!;
   const had = await events();
   // The first two drafts end late. Both are for a task that's at spec, and the first is for the lifecycle it runs.
@@ -177,24 +239,41 @@ test("a switch away and back mid-draft leaves the first draft stood down, though
 });
 
 for (const [how, move] of [
-  ["a switch away and back", async (h) => { await h.engine.switchLifecycle("T1", "chore"); await h.engine.switchLifecycle("T1", "feature"); }],
-  ["a drop", async (h) => { await h.engine.dropTask("T1", "not needed"); }],
-  ["the task leaving spec", async (h) => { await h.engine.moves.change(await h.load(), { stage: "build", status: "blocked", note: "elsewhere" }); }],
-] as [string, (h: Awaited<ReturnType<typeof setup>>) => Promise<void>][]) test(`a spec agent still starting at ${how} is closed with no prompt`, async () => {
-  const opening: (() => void)[] = [];
-  const h = await setup({ starting: () => new Promise((r) => opening.push(r)) });
-  await h.make();
-  await until(() => opening.length === 1);
-  await move(h);
-  const before = await h.load();
-  opening[0]!();
-  await until(() => h.specs().length === 1 && h.specs()[0]!.closed);
-  await Bun.sleep(100);
-  expect(h.specs()[0]!.prompts).toEqual([]);
-  expect(await h.load()).toEqual(before);
-  expect(h.store.state("T1").seats?.["spec agent"]).toBeUndefined();
-  expect(h.cards).toEqual([]);
-});
+  [
+    "a switch away and back",
+    async (h) => {
+      await h.engine.switchLifecycle("T1", "chore");
+      await h.engine.switchLifecycle("T1", "feature");
+    },
+  ],
+  [
+    "a drop",
+    async (h) => {
+      await h.engine.dropTask("T1", "not needed");
+    },
+  ],
+  [
+    "the task leaving spec",
+    async (h) => {
+      await h.engine.moves.change(await h.load(), { stage: "build", status: "blocked", note: "elsewhere" });
+    },
+  ],
+] as [string, (h: Awaited<ReturnType<typeof setup>>) => Promise<void>][])
+  test(`a spec agent still starting at ${how} is closed with no prompt`, async () => {
+    const opening: (() => void)[] = [];
+    const h = await setup({ starting: () => new Promise((r) => opening.push(r)) });
+    await h.make();
+    await until(() => opening.length === 1);
+    await move(h);
+    const before = await h.load();
+    opening[0]!();
+    await until(() => h.specs().length === 1 && h.specs()[0]!.closed);
+    await Bun.sleep(100);
+    expect(h.specs()[0]!.prompts).toEqual([]);
+    expect(await h.load()).toEqual(before);
+    expect(h.store.state("T1").seats?.["spec agent"]).toBeUndefined();
+    expect(h.cards).toEqual([]);
+  });
 
 test("a reply the spec agent hadn't finished with goes to the new spec stage", async () => {
   const h = await setup({ hold: ["FEATURE"] });
@@ -230,15 +309,26 @@ test("a refused switch says why and changes nothing", async () => {
   await h.make();
   await until(() => h.cards.length === 1);
   const before = await h.load();
-  const same = async () => { expect(await h.load()).toEqual(before); expect(h.specs()).toHaveLength(1); expect(h.lines().filter((l) => l.startsWith("Switched"))).toEqual([]); expect(h.model.waiting()).toHaveLength(1); };
+  const same = async () => {
+    expect(await h.load()).toEqual(before);
+    expect(h.specs()).toHaveLength(1);
+    expect(h.lines().filter((l) => l.startsWith("Switched"))).toEqual([]);
+    expect(h.model.waiting()).toHaveLength(1);
+  };
 
-  for (const name of ["nope", "constructor", ""]) await expect(h.engine.switchLifecycle("T1", name)).rejects.toThrow("The lifecycles are: feature, bugfix, chore.");
+  for (const name of ["nope", "constructor", ""])
+    await expect(h.engine.switchLifecycle("T1", name)).rejects.toThrow("The lifecycles are: feature, bugfix, chore.");
   await expect(h.engine.switchLifecycle("T9", "chore")).rejects.toThrow("There's no task T9.");
-  expect(await h.engine.switchLifecycle("T1", "feature")).toMatchObject({ changed: false, message: "T1 already runs feature, so nothing changed." });
+  expect(await h.engine.switchLifecycle("T1", "feature")).toMatchObject({
+    changed: false,
+    message: "T1 already runs feature, so nothing changed.",
+  });
   await same();
 
   await h.engine.decide(h.cards[0]!.id, "reject");
-  await expect(h.engine.switchLifecycle("T1", "chore")).rejects.toThrow("T1 is dropped, so its lifecycle is fixed. A different lifecycle means a new task.");
+  await expect(h.engine.switchLifecycle("T1", "chore")).rejects.toThrow(
+    "T1 is dropped, so its lifecycle is fixed. A different lifecycle means a new task.",
+  );
   await h.store.save({ ...(await h.load()), status: "done", stage: "merge" });
   await expect(h.engine.switchLifecycle("T1", "chore")).rejects.toThrow("T1 is done");
   expect((await h.load()).lifecycleName).toBe("feature");
@@ -256,19 +346,31 @@ test("orbit lifecycle switches over the socket, prints what it did, and is in --
   const repo = tempDir();
   await initRepo(repo);
   const fake = agents(["FEATURE", "BUGFIX", "CHORE"]);
-  const s = await serve(repo, { agents: { start: fake.start, orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });
+  const s = await serve(repo, {
+    agents: { start: fake.start, orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) },
+  });
   try {
     const none = await remote(repo, "lifecycle", ["T1", "chore"]);
     expect(none).toEqual({ code: 1, out: "This repo has no named lifecycles, so there's nothing to switch." });
     // The repo starts with no lifecycles:, so the running engine's workflow gets them here.
-    Object.assign((s.runtime.engine as unknown as { workflow: Workflow }).workflow, { lifecycle: feature, lifecycles, defaultLifecycle: "feature" });
+    Object.assign((s.runtime.engine as unknown as { workflow: Workflow }).workflow, {
+      lifecycle: feature,
+      lifecycles,
+      defaultLifecycle: "feature",
+    });
     await s.runtime.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
 
-    expect(await remote(repo, "lifecycle", ["T1", "chore"])).toEqual({ code: 0, out: "Switched T1 to chore. The spec agent is drafting its spec again." });
+    expect(await remote(repo, "lifecycle", ["T1", "chore"])).toEqual({
+      code: 0,
+      out: "Switched T1 to chore. The spec agent is drafting its spec again.",
+    });
     const json = await remote(repo, "lifecycle", ["T1", "bugfix", "--json"]);
     expect(JSON.parse(json.out)).toMatchObject({ task: "T1", lifecycle: "bugfix", changed: true });
     expect((await remote(repo, "lifecycle", ["T1", "bugfix"])).out).toBe("T1 already runs bugfix, so nothing changed.");
-    expect(await remote(repo, "lifecycle", ["T1", "nope"])).toEqual({ code: 1, out: 'There\'s no lifecycle "nope". The lifecycles are: feature, bugfix, chore.' });
+    expect(await remote(repo, "lifecycle", ["T1", "nope"])).toEqual({
+      code: 1,
+      out: 'There\'s no lifecycle "nope". The lifecycles are: feature, bugfix, chore.',
+    });
     expect(await remote(repo, "lifecycle", ["T1"])).toEqual({ code: 1, out: "Usage: orbit lifecycle <task> <name>" });
   } finally {
     await s.stop();
@@ -281,22 +383,48 @@ test("orbit lifecycle switches over the socket, prints what it did, and is in --
 // The TUI.
 
 const open: { renderer: { destroy(): void } }[] = [];
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+afterEach(() => {
+  for (const t of open.splice(0)) t.renderer.destroy();
+});
 
 const choices = Object.entries(lifecycles).map(([name, l]) => ({ name, when: l.when }));
 function thread(task: Partial<Task> = {}, o: { lifecycles?: boolean; ask?: boolean } = {}): Model {
   const model = createModel();
   if (o.lifecycles !== false) model.setLifecycles(choices);
-  model.setTasks([{ id: "T1", title: "Add a", stage: "spec", status: "needs-you", owned: [], lifecycleName: "feature", ...task }]);
-  if (o.ask !== false) model.message({ id: "T1-spec-a", taskId: "T1", stage: "spec", from: "Spec agent", title: "T1 Add a - approve the spec", summary: "SPEC", actions: ["approve", "reject"] });
+  model.setTasks([
+    { id: "T1", title: "Add a", stage: "spec", status: "needs-you", owned: [], lifecycleName: "feature", ...task },
+  ]);
+  if (o.ask !== false)
+    model.message({
+      id: "T1-spec-a",
+      taskId: "T1",
+      stage: "spec",
+      from: "Spec agent",
+      title: "T1 Add a - approve the spec",
+      summary: "SPEC",
+      actions: ["approve", "reject"],
+    });
   model.openThread("T1");
   return model;
 }
 async function render(model: Model, props: Partial<AppProps> = {}, width = 130) {
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} {...props} />, { width, height: 40, kittyKeyboard: true });
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} {...props} />, {
+    width,
+    height: 40,
+    kittyKeyboard: true,
+  });
   open.push(t);
-  const frame = async () => { await Bun.sleep(20); await t.renderOnce(); await t.renderOnce(); return t.captureCharFrame(); };
-  const press = async (key: string) => { if (key === "escape") t.mockInput.pressEscape(); else t.mockInput.pressKey(key); return frame(); };
+  const frame = async () => {
+    await Bun.sleep(20);
+    await t.renderOnce();
+    await t.renderOnce();
+    return t.captureCharFrame();
+  };
+  const press = async (key: string) => {
+    if (key === "escape") t.mockInput.pressEscape();
+    else t.mockInput.pressKey(key);
+    return frame();
+  };
   return { frame, press };
 }
 
@@ -331,7 +459,13 @@ test("s picks another lifecycle by name, and esc changes nothing", async () => {
 });
 
 test("past spec the name stays on the ladder at every stage, and s does nothing", async () => {
-  for (const [stage, status] of [["build", "working"], ["review", "working"], ["merge", "needs-you"], ["merge", "done"], ["spec", "dropped"]] as const) {
+  for (const [stage, status] of [
+    ["build", "working"],
+    ["review", "working"],
+    ["merge", "needs-you"],
+    ["merge", "done"],
+    ["spec", "dropped"],
+  ] as const) {
     const t = await render(thread({ stage, status }, { ask: false }));
     await t.frame();
     const f = await t.press("s");
@@ -360,7 +494,15 @@ test("a switch's line shows in a quiet thread with the new spec's ask open", asy
   const model = thread({}, { ask: false });
   model.addThread("T1", { kind: "move", stage: "spec", text: "Switched to chore" });
   model.addThread("T1", { kind: "result", stage: "spec", role: "spec", text: specMarkdown(["a.txt"], "NEW") });
-  model.message({ id: "T1-spec-b", taskId: "T1", stage: "spec", from: "Spec agent", title: "T1 Add a - approve the revised spec", summary: "NEW", actions: ["approve", "reject"] });
+  model.message({
+    id: "T1-spec-b",
+    taskId: "T1",
+    stage: "spec",
+    from: "Spec agent",
+    title: "T1 Add a - approve the revised spec",
+    summary: "NEW",
+    actions: ["approve", "reject"],
+  });
   const t = await render(model);
   expect(await t.frame()).toContain("· Switched to chore");
 });
@@ -368,17 +510,24 @@ test("a switch's line shows in a quiet thread with the new spec's ask open", asy
 test("the lifecycle name is at the ladder's right end, before the agent", () => {
   const task: Task = { id: "T1", title: "Add a", stage: "build", status: "working", owned: [] };
   const full = "✓ spec ── ▸ build ── ○ review ── ○ merge";
-  const line = (agent?: string) => ladder(task, agent, 100, "medium").map((r) => r.text).join("");
+  const line = (agent?: string) =>
+    ladder(task, agent, 100, "medium")
+      .map((r) => r.text)
+      .join("");
   expect(line()).toBe(full + " ".repeat(100 - full.length - "medium".length) + "medium");
   const both = "medium · claude (opus-5.6)";
   expect(line("claude (opus-5.6)")).toBe(full + " ".repeat(100 - full.length - both.length) + both);
-  for (const agent of [undefined, "claude (opus-5.6)"]) expect(ladder(task, agent, 100, "medium").at(-1)!.fg).toBe(colour.dim);
+  for (const agent of [undefined, "claude (opus-5.6)"])
+    expect(ladder(task, agent, 100, "medium").at(-1)!.fg).toBe(colour.dim);
 });
 
 test("a short ladder line drops the agent, then the lifecycle name, then shrinks the stages", () => {
   const task: Task = { id: "T1", title: "Add a", stage: "build", status: "working", owned: [] };
   const full = "✓ spec ── ▸ build ── ○ review ── ○ merge";
-  const line = (width: number, agent?: string) => ladder(task, agent, width, "dependencies").map((r) => r.text).join("");
+  const line = (width: number, agent?: string) =>
+    ladder(task, agent, width, "dependencies")
+      .map((r) => r.text)
+      .join("");
   const at = (room: number, agent?: string) => line(full.length + 2 + room, agent);
   // The agent is cut, then dropped.
   expect(at(25, "claude (opus)")).toBe(full + "  dependencies · claude (o…");

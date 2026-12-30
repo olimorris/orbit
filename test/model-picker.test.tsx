@@ -6,12 +6,30 @@ import { createModel, SLASH_COMMANDS } from "../src/tui/model.ts";
 import type { PickerState, Pick } from "../src/tui/picker.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
-const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
-afterEach(() => { for (const t of open.splice(0)) t.renderer.destroy(); });
+const testRender: typeof render = async (...args) => {
+  const t = await render(...args);
+  open.push(t);
+  return t;
+};
+afterEach(() => {
+  for (const t of open.splice(0)) t.renderer.destroy();
+});
 
-const efforts = [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }];
-const many = (n: number) => Array.from({ length: n }, (_, i) => ({ value: `m${i + 1}`, name: `m${i + 1}`, desc: `Model number ${i + 1}` }));
-const state = (view: "agents" | "models" = "models", models = [{ value: "opus", name: "opus", desc: "Most capable" }, { value: "sonnet", name: "sonnet", desc: "Fast and capable" }], running = "opus"): PickerState => ({
+const efforts = [
+  { value: "low", name: "Low" },
+  { value: "medium", name: "Medium" },
+  { value: "high", name: "High" },
+];
+const many = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ value: `m${i + 1}`, name: `m${i + 1}`, desc: `Model number ${i + 1}` }));
+const state = (
+  view: "agents" | "models" = "models",
+  models = [
+    { value: "opus", name: "opus", desc: "Most capable" },
+    { value: "sonnet", name: "sonnet", desc: "Fast and capable" },
+  ],
+  running = "opus",
+): PickerState => ({
   view,
   agent: "claude",
   running: { agent: "claude", model: running, effort: "medium" },
@@ -19,7 +37,14 @@ const state = (view: "agents" | "models" = "models", models = [{ value: "opus", 
   groups: [
     { agent: "claude", label: "Claude", state: "ready", effort: "medium", efforts, models },
     { agent: "codex", label: "Codex", state: "checking", models: [], efforts: [] },
-    { agent: "gemini", label: "Gemini", state: "unavailable", reason: "Gemini can't be kept in bounds, so it can't run the orchestrator.", models: [], efforts: [] },
+    {
+      agent: "gemini",
+      label: "Gemini",
+      state: "unavailable",
+      reason: "Gemini can't be kept in bounds, so it can't run the orchestrator.",
+      models: [],
+      efforts: [],
+    },
   ],
 });
 
@@ -27,11 +52,18 @@ async function setup(picker = state(), size = { width: 100, height: 30 }) {
   useMode("dark");
   const model = createModel();
   const picks: Pick[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onPick={(p) => picks.push(p)} />, size);
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onPick={(p) => picks.push(p)} />,
+    size,
+  );
   model.openModelPicker(picker);
   await Bun.sleep(10);
   await t.renderOnce();
-  const frame = async () => { await Bun.sleep(60); await t.renderOnce(); return t.captureCharFrame(); };
+  const frame = async () => {
+    await Bun.sleep(60);
+    await t.renderOnce();
+    return t.captureCharFrame();
+  };
   return { model, picks, frame, ...t };
 }
 
@@ -156,7 +188,10 @@ test("the running model shows even when it isn't a main one", async () => {
   expect(f).not.toMatch(/m6\b/);
 });
 
-for (const size of [{ width: 80, height: 24 }, { width: 130, height: 36 }]) {
+for (const size of [
+  { width: 80, height: 24 },
+  { width: 130, height: 36 },
+]) {
   for (const view of ["models", "agents"] as const) {
     test(`at ${size.width}x${size.height} the ${view} view stays on screen, keeps the cursor in view, and nothing shows through`, async () => {
       // 40 models, all unfolded; and for the agents view, 40 agents.
@@ -164,7 +199,13 @@ for (const size of [{ width: 80, height: 24 }, { width: 130, height: 36 }]) {
       picker.more = true;
       if (view === "agents") {
         picker.view = "agents";
-        picker.groups = Array.from({ length: 40 }, (_, i) => ({ agent: `a${i + 1}`, label: `Agent ${i + 1}`, state: "ready" as const, efforts: [], models: many(2) }));
+        picker.groups = Array.from({ length: 40 }, (_, i) => ({
+          agent: `a${i + 1}`,
+          label: `Agent ${i + 1}`,
+          state: "ready" as const,
+          efforts: [],
+          models: many(2),
+        }));
         picker.agent = "a1";
       }
       const t = await setup(picker, size);
@@ -189,7 +230,13 @@ for (const size of [{ width: 80, height: 24 }, { width: 130, height: 36 }]) {
         for (const l of lines.slice(top, bottom + 2)) expect(l.slice(left + 1, right).includes("TEXT")).toBe(false);
       };
       check(1);
-      for (let i = 2; i <= 40; i++) { t.mockInput.pressArrow("down"); if (i % 7 === 0 || i === 40) { await t.frame(); check(i); } }
+      for (let i = 2; i <= 40; i++) {
+        t.mockInput.pressArrow("down");
+        if (i % 7 === 0 || i === 40) {
+          await t.frame();
+          check(i);
+        }
+      }
       await t.frame();
       check(40);
       for (let i = 39; i >= 1; i--) t.mockInput.pressArrow("up");
@@ -211,7 +258,10 @@ test("typing while the picker is open doesn't reach the input", async () => {
 
 test("/model is Orbit's own: it's in the menu once, and an agent's /model is dropped", () => {
   const model = createModel();
-  model.setCommands([{ name: "model", desc: "the agent's own" }, { name: "compact", desc: "squash" }]);
+  model.setCommands([
+    { name: "model", desc: "the agent's own" },
+    { name: "compact", desc: "squash" },
+  ]);
   expect(model.state.commands.map((c) => c.name)).toEqual(["compact"]);
   expect(SLASH_COMMANDS.some((c) => c.name === "model")).toBe(true);
   const shown = slashMatches("/model", model.state.commands);
@@ -221,14 +271,20 @@ test("/model is Orbit's own: it's in the menu once, and an agent's /model is dro
   // /agents is Orbit's own too.
   model.setCommands([{ name: "agents", desc: "the agent's own" }]);
   expect(model.state.commands).toEqual([]);
-  expect(slashMatches("/agents", model.state.commands)).toMatchObject([{ name: "agents", desc: "pick the orchestrator's agent" }]);
+  expect(slashMatches("/agents", model.state.commands)).toMatchObject([
+    { name: "agents", desc: "pick the orchestrator's agent" },
+  ]);
 });
 
 test("typing /model opens the command, not a message to the agent", async () => {
   const model = createModel();
   model.setCommands([{ name: "model", desc: "the agent's own" }]);
-  const sent: string[] = [], commands: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onCommand={(n) => commands.push(n)} onQuit={() => {}} />, { width: 100, height: 30 });
+  const sent: string[] = [],
+    commands: string[] = [];
+  const t = await testRender(
+    () => <App model={model} onSubmit={(x) => sent.push(x)} onCommand={(n) => commands.push(n)} onQuit={() => {}} />,
+    { width: 100, height: 30 },
+  );
   await t.renderOnce();
   await t.mockInput.typeText("/model");
   t.mockInput.pressEnter();
@@ -240,10 +296,51 @@ test("typing /model opens the command, not a message to the agent", async () => 
 /** A task's picker: a worker on claude/opus, and a reviewer on codex, whose next session is a pick. */
 const taskState = (): PickerState => {
   const base = state();
-  return { ...base, view: "seats", groups: base.groups.map((g) => (g.agent === "codex" ? { ...g, state: "ready" as const, models: [{ value: "gpt-5", name: "GPT-5" }] } : g)).concat({ agent: "antigravity", label: "Antigravity", state: "ready", models: [{ value: "pro", name: "Pro" }], efforts: [] }), task: { id: "T4", at: 0, seats: [
-    { key: "build", name: "Worker", who: "the worker", running: { agent: "claude", model: "opus", effort: "medium" }, own: { antigravity: { agent: "antigravity", label: "Antigravity", state: "unavailable", reason: "Antigravity can only review", models: [], efforts: [] } } },
-    { key: "review claude/opus", name: "Reviewer claude/opus", who: "reviewer claude/opus", running: { agent: "codex", model: "gpt-5" }, next: { agent: "claude", model: "sonnet", effort: "high" }, own: {} },
-  ] } };
+  return {
+    ...base,
+    view: "seats",
+    groups: base.groups
+      .map((g) =>
+        g.agent === "codex" ? { ...g, state: "ready" as const, models: [{ value: "gpt-5", name: "GPT-5" }] } : g,
+      )
+      .concat({
+        agent: "antigravity",
+        label: "Antigravity",
+        state: "ready",
+        models: [{ value: "pro", name: "Pro" }],
+        efforts: [],
+      }),
+    task: {
+      id: "T4",
+      at: 0,
+      seats: [
+        {
+          key: "build",
+          name: "Worker",
+          who: "the worker",
+          running: { agent: "claude", model: "opus", effort: "medium" },
+          own: {
+            antigravity: {
+              agent: "antigravity",
+              label: "Antigravity",
+              state: "unavailable",
+              reason: "Antigravity can only review",
+              models: [],
+              efforts: [],
+            },
+          },
+        },
+        {
+          key: "review claude/opus",
+          name: "Reviewer claude/opus",
+          who: "reviewer claude/opus",
+          running: { agent: "codex", model: "gpt-5" },
+          next: { agent: "claude", model: "sonnet", effort: "high" },
+          own: {},
+        },
+      ],
+    },
+  };
 };
 
 test("a task's picker lists its workers and reviewers with what each runs, and leads to models and agents that name the one chosen", async () => {
@@ -304,13 +401,22 @@ test("esc closes a task's picker from any view with no pick, and tab sets the ef
 test("choosing another worker or reviewer keeps nothing of the one before: not its model, its effort or the effort you tabbed", async () => {
   const s = taskState();
   // The same agent, with no model or effort of its own.
-  s.task!.seats.push({ key: "review claude", name: "Reviewer claude", who: "reviewer claude", running: { agent: "claude" }, own: {} });
+  s.task!.seats.push({
+    key: "review claude",
+    name: "Reviewer claude",
+    who: "reviewer claude",
+    running: { agent: "claude" },
+    own: {},
+  });
   const t = await setup(s);
   const p = () => JSON.parse(JSON.stringify(t.model.state.modelPicker!)) as PickerState;
   t.mockInput.pressEnter();
   t.mockInput.pressTab();
   await t.frame();
-  expect(p()).toMatchObject({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: { claude: "high" } });
+  expect(p()).toMatchObject({
+    running: { agent: "claude", model: "opus", effort: "medium" },
+    efforts: { claude: "high" },
+  });
   t.mockInput.pressArrow("left");
   t.mockInput.pressArrow("left");
   t.mockInput.pressKey("3");
@@ -326,8 +432,15 @@ test("choosing another worker or reviewer keeps nothing of the one before: not i
   t.mockInput.pressKey("1");
   t.mockInput.pressEnter();
   await t.frame();
-  expect(p()).toMatchObject({ running: { agent: "claude", model: "opus", effort: "medium" }, efforts: { claude: "medium" } });
-  expect(p().task!.seats.map((x) => x.running)).toEqual(taskState().task!.seats.map((x) => x.running).concat({ agent: "claude" }));
+  expect(p()).toMatchObject({
+    running: { agent: "claude", model: "opus", effort: "medium" },
+    efforts: { claude: "medium" },
+  });
+  expect(p().task!.seats.map((x) => x.running)).toEqual(
+    taskState()
+      .task!.seats.map((x) => x.running)
+      .concat({ agent: "claude" }),
+  );
 });
 
 test("a worker's models view says its agent is checking, or why it can't list any", async () => {
@@ -346,8 +459,15 @@ test("/model in a thread asks for that task's picker, and m does nothing and isn
   const model = createModel();
   const asked: string[] = [];
   model.setTasks([{ id: "T1", title: "Add a", stage: "build", status: "working", owned: [] }]);
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} onChangeModel={(id) => asked.push(id)} />, { width: 100, height: 30 });
-  const frame = async () => { await Bun.sleep(60); await t.renderOnce(); return t.captureCharFrame(); };
+  const t = await testRender(
+    () => <App model={model} onSubmit={() => {}} onQuit={() => {}} onChangeModel={(id) => asked.push(id)} />,
+    { width: 100, height: 30 },
+  );
+  const frame = async () => {
+    await Bun.sleep(60);
+    await t.renderOnce();
+    return t.captureCharFrame();
+  };
   await frame();
   model.openThread("T1");
   await frame();

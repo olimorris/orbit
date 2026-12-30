@@ -3,25 +3,51 @@ import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Engine, MAX_ROUNDS, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
+import {
+  Engine,
+  MAX_ROUNDS,
+  type LiveSession,
+  type StageSessionOptions,
+  type StartAgent,
+} from "../src/tasks/engine.ts";
 import { TaskStore, spent, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { Stage as LifecycleStage } from "../src/config/lifecycle.ts";
 import * as sync from "../src/merge/sync.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
-import { setUpEngine, until, offline, counted, serve, tempRepo, type Fake, fakeAgents, harness, ownFile } from "./fixtures/engine.ts";
+import {
+  setUpEngine,
+  until,
+  offline,
+  counted,
+  serve,
+  tempRepo,
+  type Fake,
+  fakeAgents,
+  harness,
+  ownFile,
+} from "./fixtures/engine.ts";
 
 setUpEngine();
 
 /** Like fakeAgents, but the spec agent submits the given spec. */
-const specSays = (spec: string, opts: Fake): StartAgent => async (o) => {
-  const real = await fakeAgents(opts)(o);
-  return { ...real, async prompt(text: string) {
-    if (o.instructions?.includes("You are a spec agent")) { await callTool(o, "submit_spec", { markdown: spec }); o.onEvent({ kind: "done", stopReason: "end_turn" }); return; }
-    return real.prompt(text);
-  } };
-};
+const specSays =
+  (spec: string, opts: Fake): StartAgent =>
+  async (o) => {
+    const real = await fakeAgents(opts)(o);
+    return {
+      ...real,
+      async prompt(text: string) {
+        if (o.instructions?.includes("You are a spec agent")) {
+          await callTool(o, "submit_spec", { markdown: spec });
+          o.onEvent({ kind: "done", stopReason: "end_turn" });
+          return;
+        }
+        return real.prompt(text);
+      },
+    };
+  };
 
 test("a new task's brief is the first thing in its thread", async () => {
   const h = harness(await tempRepo(), fakeAgents({ write: [] }));
@@ -33,19 +59,29 @@ test("a new task's brief is the first thing in its thread", async () => {
 for (const advance of ["approve", "auto"] as const) {
   test(`with advance: ${advance}, a spec draft that passed its checks goes in the thread with its owned paths and checks`, async () => {
     const repo = await tempRepo();
-    const h = harness(repo, specSays(specMarkdown(["src/a.ts", "test/"]), { write: ["src/a.ts"] }), 3, undefined, { advance });
+    const h = harness(repo, specSays(specMarkdown(["src/a.ts", "test/"]), { write: ["src/a.ts"] }), 3, undefined, {
+      advance,
+    });
     await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
     await until(() => h.reports.some((r) => r.event.kind === "result" && r.event.role === "spec"));
     const specs = h.reports.filter((r) => r.event.kind === "result" && r.event.role === "spec");
     expect(specs.length).toBe(1);
     expect(specs[0]!.taskId).toBe("T1");
-    expect(specs[0]!.event).toMatchObject({ kind: "result", stage: "spec", role: "spec", owned: ["src/a.ts", "test"], checks: defaultWorkflow.done.checks });
+    expect(specs[0]!.event).toMatchObject({
+      kind: "result",
+      stage: "spec",
+      role: "spec",
+      owned: ["src/a.ts", "test"],
+      checks: defaultWorkflow.done.checks,
+    });
     expect((specs[0]!.event as { text: string }).text).toContain("## Owned paths");
   });
 }
 
 test("with advance: delegate, a spec waits for you as with approve", async () => {
-  const h = harness(await tempRepo(), specSays(specMarkdown(["src/a.ts"]), { write: ["src/a.ts"] }), 3, undefined, { advance: "delegate" });
+  const h = harness(await tempRepo(), specSays(specMarkdown(["src/a.ts"]), { write: ["src/a.ts"] }), 3, undefined, {
+    advance: "delegate",
+  });
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => h.cards.length > 0);
   expect((await h.store.load("T1"))?.stage).toBe("spec");
@@ -53,7 +89,10 @@ test("with advance: delegate, a spec waits for you as with approve", async () =>
 
 test("a spec draft that fails its checks never reaches the thread", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, specSays(specMarkdown(["src/a.ts"]), { write: [] }), 3, undefined, { advance: "approve", checks: ["false"] });
+  const h = harness(repo, specSays(specMarkdown(["src/a.ts"]), { write: [] }), 3, undefined, {
+    advance: "approve",
+    checks: ["false"],
+  });
   const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.reach(t.id, "blocked");
   expect(h.reports.filter((r) => r.event.kind === "result")).toEqual([]);
@@ -68,7 +107,7 @@ test("the approved spec's owned paths replace the brief's, and show in the messa
   expect(h.tasks.get("T1")?.owned).toEqual(["src/a.ts", "test"]);
   expect((await h.store.load("T1"))?.owned).toEqual(["src/a.ts", "test"]);
   expect(h.cards.at(-1)?.summary).toContain("src/a.ts, test");
-  expect(h.notices.some((n) => n.includes("no \"Owned paths\""))).toBe(false);
+  expect(h.notices.some((n) => n.includes('no "Owned paths"'))).toBe(false);
 });
 
 test("a spec with no owned paths is refused with the reason, and the agent's retry becomes the draft", async () => {
@@ -80,7 +119,8 @@ test("a spec with no owned paths is refused with the reason, and the agent's ret
       answers.push((await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "Second try") })).text);
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   const h = harness(repo, agents);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
@@ -117,18 +157,25 @@ for (const ends of ["hands in", "fails"]) {
     const repo = await tempRepo();
     const held = Promise.withResolvers<void>();
     let drafts = 0;
-    const h = harness(repo, async (o) => ({
-      async prompt() {
-        const revision = ++drafts > 1;
-        if (revision) {
-          await held.promise;
-          if (ends === "fails") throw new Error("The revision broke.");
-        }
-        await callTool(o, "submit_spec", { markdown: specMarkdown([revision ? "src/late.ts" : "src/a.ts"], revision ? "LATE REVISION" : "FIRST DRAFT") });
-        o.onEvent({ kind: "done", stopReason: "end_turn" });
-      },
-      async cancel() {}, close() {},
-    }), 0);
+    const h = harness(
+      repo,
+      async (o) => ({
+        async prompt() {
+          const revision = ++drafts > 1;
+          if (revision) {
+            await held.promise;
+            if (ends === "fails") throw new Error("The revision broke.");
+          }
+          await callTool(o, "submit_spec", {
+            markdown: specMarkdown([revision ? "src/late.ts" : "src/a.ts"], revision ? "LATE REVISION" : "FIRST DRAFT"),
+          });
+          o.onEvent({ kind: "done", stopReason: "end_turn" });
+        },
+        async cancel() {},
+        close() {},
+      }),
+      0,
+    );
     await h.engine.createTask({ title: "a", brief: "b", owned: ["src/a.ts"] });
     const first = await h.specCard("T1");
     await h.reach("T1", "needs-you");
@@ -149,13 +196,22 @@ test("a draft approved while the revision's checks run keeps its own spec.md", a
   let drafts = 0;
   // The check passes at once for the first draft, and holds the revision until the test lets it go.
   const check = `grep -q FIRST .orbit/state/tasks/T1/spec.md || { touch ${checking}; while [ ! -f ${go} ]; do sleep 0.05; done; }`;
-  const h = harness(repo, async (o) => ({
-    async prompt() {
-      await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], ++drafts > 1 ? "LATE REVISION" : "FIRST DRAFT") });
-      o.onEvent({ kind: "done", stopReason: "end_turn" });
-    },
-    async cancel() {}, close() {},
-  }), 0, undefined, { checks: [check] });
+  const h = harness(
+    repo,
+    async (o) => ({
+      async prompt() {
+        await callTool(o, "submit_spec", {
+          markdown: specMarkdown(["src/a.ts"], ++drafts > 1 ? "LATE REVISION" : "FIRST DRAFT"),
+        });
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    }),
+    0,
+    undefined,
+    { checks: [check] },
+  );
   await h.engine.createTask({ title: "a", brief: "b", owned: ["src/a.ts"] });
   const first = await h.specCard("T1");
   await h.reach("T1", "needs-you");
@@ -173,14 +229,18 @@ test("a draft approved while the revision's checks run keeps its own spec.md", a
 function specPrompts(inner: StartAgent, into: string[]): StartAgent {
   return async (o) => {
     const s = await inner(o);
-    return o.instructions?.includes("You are a spec agent") ? { ...s, prompt: (text: string) => (into.push(text), s.prompt(text)) } : s;
+    return o.instructions?.includes("You are a spec agent")
+      ? { ...s, prompt: (text: string) => (into.push(text), s.prompt(text)) }
+      : s;
   };
 }
 
 test("a failing spec check gives the spec agent MAX_ROUNDS fix prompts, then blocks the task, and retry gives it fresh rounds", async () => {
   const repo = await tempRepo();
   const prompts: string[] = [];
-  const h = harness(repo, specPrompts(fakeAgents({ write: ownFile }), prompts), 3, undefined, { checks: ["echo SPEC-CHECK-OUTPUT; false"] });
+  const h = harness(repo, specPrompts(fakeAgents({ write: ownFile }), prompts), 3, undefined, {
+    checks: ["echo SPEC-CHECK-OUTPUT; false"],
+  });
   await h.engine.createTask({ title: "a", brief: "b", owned: ["src/T1.ts"] });
   await h.reach("T1", "blocked");
   expect(h.tasks.get("T1")?.stage).toBe("spec");
@@ -195,7 +255,9 @@ test("a failing spec check gives the spec agent MAX_ROUNDS fix prompts, then blo
   expect(h.tasks.get("T1")?.stage).toBe("spec");
   // Fresh rounds: the retry drafts MAX_ROUNDS + 1 more times, not once.
   expect(prompts).toHaveLength(2 * (MAX_ROUNDS + 1));
-  expect(prompts.slice(MAX_ROUNDS + 1).filter((p) => p.includes("checks on your spec failed"))).toHaveLength(MAX_ROUNDS);
+  expect(prompts.slice(MAX_ROUNDS + 1).filter((p) => p.includes("checks on your spec failed"))).toHaveLength(
+    MAX_ROUNDS,
+  );
 });
 
 test("every card gets its own ID", async () => {
@@ -213,12 +275,26 @@ test("the spec agent gets the brief and the template, its model and instructions
   const repo = await tempRepo();
   const seen: { model?: string; instructions?: string; text: string; owned?: unknown }[] = [];
   const agents: StartAgent = async (o) => ({
-    async prompt(text: string) { seen.push({ model: o.model, instructions: o.instructions, text, owned: o.owned }); await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"]) }); o.onEvent({ kind: "done", stopReason: "end_turn" }); },
-    async cancel() {}, close() {},
+    async prompt(text: string) {
+      seen.push({ model: o.model, instructions: o.instructions, text, owned: o.owned });
+      await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"]) });
+      o.onEvent({ kind: "done", stopReason: "end_turn" });
+    },
+    async cancel() {},
+    close() {},
   });
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { agent: "claude", model: "haiku", advance: "approve", instructions: "Be brief.", checks: [] } }), store, agents,
-    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "", spec: "You are a spec agent" });
+  const engine = new Engine(
+    repo,
+    withStages({
+      ...defaultWorkflow,
+      spec: { agent: "claude", model: "haiku", advance: "approve", instructions: "Be brief.", checks: [] },
+    }),
+    store,
+    agents,
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "", reviewer: "", spec: "You are a spec agent" },
+  );
   serve(engine, store);
   await engine.createTask({ title: "Add a", brief: "Because b", owned: ["src/a.ts"] });
   await until(() => seen.length > 0);
@@ -239,7 +315,8 @@ test("HEAD moving in your checkout during a spec turn fails the step without bla
       await callTool(o, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   const h = harness(repo, agents);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -254,8 +331,18 @@ test("Orbit's own update of your base branch doesn't fail a spec turn that a rel
   const repo = await tempRepo();
   const turn = Promise.withResolvers<void>();
   let o: StageSessionOptions | undefined;
-  const session = { prompt: () => turn.promise, async cancel() {}, close() {}, setMeta(meta: LiveSession["meta"]) { o!.meta = meta; } };
-  const old = harness(repo, async (options: StageSessionOptions) => { o = options; return session; });
+  const session = {
+    prompt: () => turn.promise,
+    async cancel() {},
+    close() {},
+    setMeta(meta: LiveSession["meta"]) {
+      o!.meta = meta;
+    },
+  };
+  const old = harness(repo, async (options: StageSessionOptions) => {
+    o = options;
+    return session;
+  });
   await old.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => !!old.store.state("T1").seats?.["spec agent"]?.turn);
 
@@ -265,8 +352,14 @@ test("Orbit's own update of your base branch doesn't fail a spec turn that a rel
     return { moved: true, files: [], renames: [] };
   });
   try {
-    await (old.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge({ id: "T9", title: "b", stage: "merge", status: "done", owned: [] }, "main", "abc");
-  } finally { spy.mockRestore(); }
+    await (old.engine as unknown as { postMerge(t: Task, base: string, sha: string): Promise<boolean> }).postMerge(
+      { id: "T9", title: "b", stage: "merge", status: "done", owned: [] },
+      "main",
+      "abc",
+    );
+  } finally {
+    spy.mockRestore();
+  }
   const head = (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
   expect(await Bun.file(join(repo, ".orbit/state/synced.json")).json()).toEqual([head]);
 
@@ -290,7 +383,8 @@ test("an unreadable record of Orbit's own moves still fails a spec turn whose HE
       await callTool(o, "submit_spec", { markdown: specMarkdown(["a.txt"]) });
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   const h = harness(repo, agents);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -304,8 +398,14 @@ test("a spec prompt that fails while Orbit quits makes no draft and leaves the t
   const hold = new Promise<void>((r) => (release = r));
   let started = 0;
   const agents: StartAgent = async (o) => ({
-    async prompt() { started++; o.onEvent({ kind: "text", text: "partial" }); await hold; throw new Error("ACP connection closed"); },
-    async cancel() {}, close() {},
+    async prompt() {
+      started++;
+      o.onEvent({ kind: "text", text: "partial" });
+      await hold;
+      throw new Error("ACP connection closed");
+    },
+    async cancel() {},
+    close() {},
   });
   const ended = { n: 0 };
   const h = harness(repo, counted(agents, ended));
@@ -325,7 +425,13 @@ test("a spec prompt that fails while Orbit quits makes no draft and leaves the t
 
 test("a spec prompt that errors without a shutdown blocks the task, with no draft", async () => {
   const repo = await tempRepo();
-  const agents: StartAgent = async () => ({ async prompt() { throw new Error("boom"); }, async cancel() {}, close() {} });
+  const agents: StartAgent = async () => ({
+    async prompt() {
+      throw new Error("boom");
+    },
+    async cancel() {},
+    close() {},
+  });
   const h = harness(repo, agents);
   const t = await h.engine.createTask({ title: "Add a", brief: "b", owned: ["src/a.ts"] });
   await until(() => h.cards.some((c) => c.taskId === t.id));
@@ -344,7 +450,8 @@ function heldSpecs() {
       await callTool(o, "submit_spec", { markdown: specMarkdown(["src/a.ts"], "SPEC DRAFT") });
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   return { agents, waiting };
 }
@@ -391,7 +498,13 @@ test("a save from an older copy of the task keeps the review request", async () 
 
 test("a small task whose brief is its spec waits for the user when a review is requested", async () => {
   const h = harness(await tempRepo(), fakeAgents({ write: [] }), 3, undefined, { advance: "auto" });
-  await h.engine.createTask({ title: "a", brief: specMarkdown(["src/a.ts"], "FROM BRIEF"), owned: ["src"], small: true, reviewSpec: true });
+  await h.engine.createTask({
+    title: "a",
+    brief: specMarkdown(["src/a.ts"], "FROM BRIEF"),
+    owned: ["src"],
+    small: true,
+    reviewSpec: true,
+  });
   await h.specCard("T1");
   expect(h.cards[0]!.summary).toContain("FROM BRIEF");
   expect(await h.store.load("T1")).toMatchObject({ stage: "spec", status: "needs-you" });
@@ -401,7 +514,10 @@ test("a review request still applies after a restart and a lifecycle switch, and
   const repo = await tempRepo();
   const spec = { ...defaultWorkflow.lifecycle[0]!, advance: "auto" } as LifecycleStage;
   const stages = [spec, ...defaultWorkflow.lifecycle.slice(1)];
-  const workflow: Partial<Workflow> = { defaultLifecycle: "one", lifecycles: { one: { when: "a", stages }, two: { when: "b", stages } } };
+  const workflow: Partial<Workflow> = {
+    defaultLifecycle: "one",
+    lifecycles: { one: { when: "a", stages }, two: { when: "b", stages } },
+  };
   const fake = heldSpecs();
   const h = harness(repo, fake.agents, 3, undefined, { advance: "auto" }, offline, [], workflow);
   await h.engine.createTask({ title: "a", brief: "x", owned: ["src"], reviewSpec: true });
@@ -414,7 +530,12 @@ test("a review request still applies after a restart and a lifecycle switch, and
   const before = await next.specCard("T1");
   await next.engine.switchLifecycle("T1", "two");
   await until(() => next.cards.some((c) => c.id.startsWith("T1-spec-") && c.id !== before));
-  expect(await next.store.load("T1")).toMatchObject({ stage: "spec", status: "needs-you", lifecycleName: "two", reviewSpec: true });
+  expect(await next.store.load("T1")).toMatchObject({
+    stage: "spec",
+    status: "needs-you",
+    lifecycleName: "two",
+    reviewSpec: true,
+  });
   const { copy } = await next.engine.recreateTask("T1", "fresh");
   await next.specCard(copy.id);
   expect(await next.store.load(copy.id)).toMatchObject({ stage: "spec", status: "needs-you", reviewSpec: true });

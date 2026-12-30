@@ -42,7 +42,11 @@ function doneRange(lines: string[]): [number, number] | undefined {
   const start = lines.findIndex((l) => DONE.test(l));
   if (start < 0) return undefined;
   let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) if (HEADING.test(lines[i]!)) { end = i; break; }
+  for (let i = start + 1; i < lines.length; i++)
+    if (HEADING.test(lines[i]!)) {
+      end = i;
+      break;
+    }
   return [start, end];
 }
 
@@ -56,11 +60,22 @@ export function syncRoadmap(markdown: string, tasks: FinishedTask[]): string {
     const out: string[] = [];
     const done = doneRange(lines);
     for (let i = 0; i < lines.length; ) {
-      if (!isTaskItem(lines[i]!, t.id)) { out.push(lines[i]!); i++; continue; }
+      if (!isTaskItem(lines[i]!, t.id)) {
+        out.push(lines[i]!);
+        i++;
+        continue;
+      }
       const len = itemLength(lines, i);
       const inDone = !!done && i > done[0] && i < done[1];
-      if (inDone && !replaced) { out.push(line); replaced = true; }
-      else if (out.length && out[out.length - 1]!.trim() === "" && (i + len >= lines.length || lines[i + len]!.trim() === "")) out.pop();
+      if (inDone && !replaced) {
+        out.push(line);
+        replaced = true;
+      } else if (
+        out.length &&
+        out[out.length - 1]!.trim() === "" &&
+        (i + len >= lines.length || lines[i + len]!.trim() === "")
+      )
+        out.pop();
       i += len;
     }
     lines = out;
@@ -93,7 +108,11 @@ export function taskLine(id: string, title: string, summary?: string): string {
  * Adds a line after the last item of `## <section>`, and changes no other line. A missing section is made before
  * `## Done`, or at the end. No section, or Done, means `## Tasks`. No markdown means there's no file yet.
  */
-export function addTaskLine(markdown: string | undefined, line: string, section?: string): { markdown: string; section: string } {
+export function addTaskLine(
+  markdown: string | undefined,
+  line: string,
+  section?: string,
+): { markdown: string; section: string } {
   const asked = oneLine(section ?? "").replace(/^#+\s*/, "");
   const name = asked && !DONE.test(`## ${asked}`) ? asked : "Tasks";
   const lines = (markdown?.trim() ? markdown : "# Roadmap\n").split("\n");
@@ -172,7 +191,12 @@ function putBack(lines: string[], old: string[], at: number, item: string[]) {
  * everything after the bold title, and `retitled` puts the copy's title in it. `before` is the roadmap as it was while the item was still in the plan, since
  * dropping a task moves it to `## Done`. Undefined when neither has the item in the plan, or its section is gone.
  */
-export function replaceTaskItem(markdown: string, id: string, copy: { id: string; title: string; retitled?: boolean; summary?: string }, before = markdown): { markdown: string; section?: string } | undefined {
+export function replaceTaskItem(
+  markdown: string,
+  id: string,
+  copy: { id: string; title: string; retitled?: boolean; summary?: string },
+  before = markdown,
+): { markdown: string; section?: string } | undefined {
   const lines = markdown.split("\n");
   const here = planItem(lines, id);
   const old = here < 0 ? before.split("\n") : [...lines];
@@ -184,7 +208,8 @@ export function replaceTaskItem(markdown: string, id: string, copy: { id: string
   let item = [swapped, ...old.slice(at + 1, at + length)];
   const bold = swapped.match(/^- \*\*.*?\*\*/)?.[0];
   const head = bold && copy.retitled ? taskLine(copy.id, copy.title) : bold;
-  if (copy.summary?.trim()) item = [head ? `${head} ${sentence(copy.summary)}` : taskLine(copy.id, copy.title, copy.summary)];
+  if (copy.summary?.trim())
+    item = [head ? `${head} ${sentence(copy.summary)}` : taskLine(copy.id, copy.title, copy.summary)];
   else if (copy.retitled) item[0] = bold ? head + swapped.slice(bold.length) : taskLine(copy.id, copy.title);
   if (here >= 0) lines.splice(here, length, ...item);
   else if (!putBack(lines, old, at, item)) return undefined;

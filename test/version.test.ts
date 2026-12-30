@@ -25,7 +25,9 @@ test("an npm install inside another git repo prints no commit", async () => {
   await cp(join(root, "src"), join(installed, "src"), { recursive: true });
   await cp(join(root, "package.json"), join(installed, "package.json"));
   // Their repo needs a HEAD, or there'd be no commit to print by mistake. Plumbing, so it needs no identity config.
-  await $`git init -q && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit-tree -m theirs $(git write-tree) | xargs git update-ref HEAD`.cwd(repo);
+  await $`git init -q && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit-tree -m theirs $(git write-tree) | xargs git update-ref HEAD`.cwd(
+    repo,
+  );
   const r = await $`bun ${join(installed, "src/cli.ts")} --version`.cwd(repo).quiet();
   expect(r.stdout.toString()).toBe(`orbit ${version}\n`);
 });

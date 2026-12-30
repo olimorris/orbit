@@ -6,23 +6,40 @@ import { join } from "node:path";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { handleRenderErrors } from "../src/tui/run.tsx";
 
-beforeEach(() => { jest.useFakeTimers(); });
-afterEach(() => { jest.useRealTimers(); });
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 /** handleRenderErrors on a fake renderer: fail sends it an error, logged reads the messages logged and draws counts the redraws. */
 function handler() {
   const dir = mkdtempSync(join(tmpdir(), "orbit-render-"));
   initLog(dir, {});
-  onTestFinished(() => { stopLog(); rmSync(dir, { recursive: true, force: true }); });
+  onTestFinished(() => {
+    stopLog();
+    rmSync(dir, { recursive: true, force: true });
+  });
   const on = new Map<string, (e?: unknown) => void>();
   let draws = 0;
-  handleRenderErrors({ on: (name: string, fn: (e?: unknown) => void) => on.set(name, fn), requestRender: () => { draws++; } } as unknown as Pick<CliRenderer, "on" | "requestRender">);
+  handleRenderErrors({
+    on: (name: string, fn: (e?: unknown) => void) => on.set(name, fn),
+    requestRender: () => {
+      draws++;
+    },
+  } as unknown as Pick<CliRenderer, "on" | "requestRender">);
   return {
     fail: (message: string) => on.get(CliRenderEvents.RENDER_ERROR)!({ error: new Error(message) }),
     draws: () => draws,
     logged: () => {
       flushLog();
-      return readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === "error").map((l) => l.message);
+      return readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+        .filter((l) => l.event === "error")
+        .map((l) => l.message);
     },
   };
 }

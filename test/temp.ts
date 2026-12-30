@@ -8,7 +8,7 @@ import * as git from "../src/tasks/git.ts";
 import { tempBase } from "./temp-base.ts";
 
 /** The temp folder this run was started with. A --parallel worker runs many files in one environment, so it's kept there. */
-const systemTmp = process.env.ORBIT_TEST_TMPDIR ??= tmpdir();
+const systemTmp = (process.env.ORBIT_TEST_TMPDIR ??= tmpdir());
 /** Where each test file's own folder goes. */
 export const testTmp = tempBase(systemTmp);
 
@@ -32,13 +32,24 @@ export function tempDir(name = "orbit-"): string {
   return dir;
 }
 
-const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+const real = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
 
 /** A new folder with a 3-letter name. A Mac's temp folder is long, and mkdtemp's name would push sockets in test repos past their limit. */
 function shortDir(): string {
   for (;;) {
     const dir = join(testTmp, Math.random().toString(36).slice(2, 5));
-    try { mkdirSync(dir, { mode: 0o700 }); return dir; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      return dir;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
   }
 }
 
@@ -49,17 +60,27 @@ function shortDir(): string {
 export function startTemp(): void {
   root = process.env.TMPDIR = shortDir();
   const shared = new Set([real(systemTmp), real(testTmp), real("/tmp")]);
-  const note = (dir: string) => { repos.add(dir); if (shared.has(real(dirname(dir)))) outside.add(dir); return dir; };
-  const { mkdtempSync: sync } = fs, { mkdtemp } = fsp;
-  spyOn(fs, "mkdtempSync").mockImplementation(((...a: Parameters<typeof sync>) => note(sync(...a) as string)) as typeof sync);
-  spyOn(fsp, "mkdtemp").mockImplementation((async (...a: Parameters<typeof mkdtemp>) => note(await mkdtemp(...a) as string)) as typeof mkdtemp);
-  // Bun.spawn with no env passes on the one this process started with, which has the old TMPDIR.
-  const { spawn, spawnSync } = Bun, env = { ...process.env };
-  const inFolder = (run: (...a: any[]) => unknown) => (...a: any[]) => {
-    const at = Array.isArray(a[0]) ? 1 : 0;
-    if (!a[at]?.env) a[at] = { ...a[at], env };
-    return run(...a);
+  const note = (dir: string) => {
+    repos.add(dir);
+    if (shared.has(real(dirname(dir)))) outside.add(dir);
+    return dir;
   };
+  const { mkdtempSync: sync } = fs,
+    { mkdtemp } = fsp;
+  spyOn(fs, "mkdtempSync").mockImplementation(((...a: Parameters<typeof sync>) =>
+    note(sync(...a) as string)) as typeof sync);
+  spyOn(fsp, "mkdtemp").mockImplementation((async (...a: Parameters<typeof mkdtemp>) =>
+    note((await mkdtemp(...a)) as string)) as typeof mkdtemp);
+  // Bun.spawn with no env passes on the one this process started with, which has the old TMPDIR.
+  const { spawn, spawnSync } = Bun,
+    env = { ...process.env };
+  const inFolder =
+    (run: (...a: any[]) => unknown) =>
+    (...a: any[]) => {
+      const at = Array.isArray(a[0]) ? 1 : 0;
+      if (!a[at]?.env) a[at] = { ...a[at], env };
+      return run(...a);
+    };
   Object.assign(Bun, { spawn: inFolder(spawn), spawnSync: inFolder(spawnSync) });
   // A test that leaves a task unfinished leaves the task's folder, as Orbit should. So these are deleted, not reported.
   const { makeTaskTmp, taskTmp } = git;
@@ -70,7 +91,11 @@ export function startTemp(): void {
     return dir;
   });
   const { removeTaskTmp } = git;
-  spyOn(git, "removeTaskTmp").mockImplementation((repo, id) => { const going = removeTaskTmp(repo, id); deleting.push(going); return going; });
+  spyOn(git, "removeTaskTmp").mockImplementation((repo, id) => {
+    const going = removeTaskTmp(repo, id);
+    deleting.push(going);
+    return going;
+  });
 }
 
 /** From the preload, after a file's tests: deletes what they left, and fails naming each folder no helper was going to delete. */
@@ -78,12 +103,19 @@ export async function endTemp(): Promise<void> {
   await Promise.allSettled(deleting);
   // An Orbit started as its own process makes its tasks' folders where the spy can't see. Their names come from the repo's
   // path, so each is found by its exact name. Listing /tmp could find another run's.
-  for (const repo of repos) for (let n = 1; n <= 20; n++) for (const path of [repo, real(repo)]) {
-    const dir = git.taskTmp(path, `T${n}`);
-    if (existsSync(dir)) made.add(dir);
-  }
-  const undeleted = () => [...readdirSync(root!, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(root!, e.name)), ...outside]
-    .filter((dir) => !made.has(dir) && existsSync(dir));
+  for (const repo of repos)
+    for (let n = 1; n <= 20; n++)
+      for (const path of [repo, real(repo)]) {
+        const dir = git.taskTmp(path, `T${n}`);
+        if (existsSync(dir)) made.add(dir);
+      }
+  const undeleted = () =>
+    [
+      ...readdirSync(root!, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => join(root!, e.name)),
+      ...outside,
+    ].filter((dir) => !made.has(dir) && existsSync(dir));
   // Orbit deletes an agent's own folder once the agent has exited, which can be some seconds after its test on a slow machine.
   for (let tries = 0; undeleted().length && tries < 400; tries++) await Bun.sleep(25);
   const left = undeleted();
@@ -95,5 +127,8 @@ export async function endTemp(): Promise<void> {
     there = [...made, ...left, root!].filter((dir) => existsSync(dir));
   }
   left.push(...there.filter((dir) => !left.includes(dir)));
-  if (left.length) throw new Error(`The tests left ${left.length === 1 ? "a temp folder" : `${left.length} temp folders`} behind. Make each with tempDir from test/temp.ts:\n${left.join("\n")}`);
+  if (left.length)
+    throw new Error(
+      `The tests left ${left.length === 1 ? "a temp folder" : `${left.length} temp folders`} behind. Make each with tempDir from test/temp.ts:\n${left.join("\n")}`,
+    );
 }

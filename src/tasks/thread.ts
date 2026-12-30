@@ -70,15 +70,32 @@ export type ThreadEvent =
    * What a stage agent handed in, as markdown. A review also names its reviewer, verdict and risk. A spec draft also
    * names its owned paths and the checks the build must pass.
    */
-  | { kind: "result"; at: number; stage: Stage; role: StageRole; reviewer?: string; verdict?: string; risk?: string; text: string; owned?: string[]; checks?: string[]; /** A build's screenshots, in the task's state folder. */ shots?: { name: string; size?: string; path: string }[] }
+  | {
+      kind: "result";
+      at: number;
+      stage: Stage;
+      role: StageRole;
+      reviewer?: string;
+      verdict?: string;
+      risk?: string;
+      text: string;
+      owned?: string[];
+      checks?: string[] /** A build's screenshots, in the task's state folder. */;
+      shots?: { name: string; size?: string; path: string }[];
+    }
   /** One line a stage agent posted while it worked. */
   | { kind: "progress"; at: number; stage: Stage; role: StageRole; reviewer?: string; text: string };
 
 /** A thread event as callers give it: the time is filled in when left out. */
-export type NewThreadEvent = ThreadEvent extends infer E ? (E extends { at: number } ? Omit<E, "at"> & { at?: number } : never) : never;
+export type NewThreadEvent = ThreadEvent extends infer E
+  ? E extends { at: number }
+    ? Omit<E, "at"> & { at?: number }
+    : never
+  : never;
 
 /** The brief's skills line, like "Skills: pdf (worker), code-review (reviewer)". */
-export const skillsGiven = (skills: TaskSkill[]) => "Skills: " + skills.map((s) => `${s.name} (${s.roles.join(", ")})`).join(", ");
+export const skillsGiven = (skills: TaskSkill[]) =>
+  "Skills: " + skills.map((s) => `${s.name} (${s.roles.join(", ")})`).join(", ");
 
 /** The line above a result, like "Build summary" or "Review from codex · changes · medium risk". */
 export function resultLabel(e: Extract<ThreadEvent, { kind: "result" }>): string {
@@ -94,7 +111,11 @@ export function statusParts(task: Task, events: ThreadEvent[]): { happened: stri
   // Some moves stay in a stage (Done, an escalation), so a stage repeated in a row counts once.
   const stages = events.flatMap((e) => (e.kind === "move" ? [e.stage] : [])).filter((s, i, all) => s !== all[i - 1]);
   const times = (n: number | undefined, noun: string) => (n ? `${n} ${noun}${n === 1 ? "" : "s"}` : "");
-  const counts = [times(task.rounds, "fix round"), times(task.reviews, "review"), task.sentBack ? `sent back ${task.sentBack}×` : ""];
+  const counts = [
+    times(task.rounds, "fix round"),
+    times(task.reviews, "review"),
+    task.sentBack ? `sent back ${task.sentBack}×` : "",
+  ];
   const happened = stages.length ? [stages.join(" → "), ...counts].filter(Boolean).join(", ") : "";
   // A note can run over several lines, and the status is always one.
   return { happened, stands: standing(task).replace(/\s+/g, " ") };
@@ -109,11 +130,17 @@ export function taskStatus(task: Task, events: ThreadEvent[]): string {
 function standing(task: Task): string {
   const note = task.note?.trim();
   switch (task.status) {
-    case "queued": return task.after?.length ? "queued after " + task.after.join(", ") : "queued";
-    case "working": return "working in " + task.stage + (task.step && task.step !== task.stage ? ` (${task.step})` : "");
-    case "needs-you": return "waiting on you";
-    case "blocked": return note ? "blocked: " + note : "blocked";
-    case "done": return task.pr ? "done PR " + task.pr : "done";
-    case "dropped": return note ? "dropped: " + note : "dropped";
+    case "queued":
+      return task.after?.length ? "queued after " + task.after.join(", ") : "queued";
+    case "working":
+      return "working in " + task.stage + (task.step && task.step !== task.stage ? ` (${task.step})` : "");
+    case "needs-you":
+      return "waiting on you";
+    case "blocked":
+      return note ? "blocked: " + note : "blocked";
+    case "done":
+      return task.pr ? "done PR " + task.pr : "done";
+    case "dropped":
+      return note ? "dropped: " + note : "dropped";
   }
 }

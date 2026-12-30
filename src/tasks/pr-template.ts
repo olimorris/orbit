@@ -12,7 +12,11 @@ export const WRITTEN = "pr-body.md";
 
 /** Whether two PR bodies differ only in line endings and trailing space, which GitHub can change. */
 export function sameBody(a: string, b: string): boolean {
-  const plain = (s: string) => s.replace(/\r\n?/g, "\n").replace(/(?<![ \t])[ \t]+$/gm, "").trimEnd();
+  const plain = (s: string) =>
+    s
+      .replace(/\r\n?/g, "\n")
+      .replace(/(?<![ \t])[ \t]+$/gm, "")
+      .trimEnd();
   return plain(a) === plain(b);
 }
 
@@ -25,11 +29,19 @@ const NAMES = ["pull_request_template.md", "pull_request_template.txt"];
 export function findTemplate(worktree: string): string | undefined {
   for (const folder of FOLDERS) {
     let files: string[];
-    try { files = readdirSync(join(worktree, folder)).sort(); } catch { continue; }
+    try {
+      files = readdirSync(join(worktree, folder)).sort();
+    } catch {
+      continue;
+    }
     for (const name of NAMES) {
       for (const file of files.filter((f) => f.toLowerCase() === name)) {
         const path = join(folder, file);
-        try { if (statSync(join(worktree, path)).isFile()) return path; } catch { /* a broken link */ }
+        try {
+          if (statSync(join(worktree, path)).isFile()) return path;
+        } catch {
+          /* a broken link */
+        }
       }
     }
   }
@@ -63,15 +75,18 @@ export async function takePrDescription(store: TaskStore, task: Task, value: Rec
 }
 
 /** A code block to its closing fence or the end, an HTML comment, or inline code, which is matched so a `<!--` in it starts no comment. */
-const HIDDEN = /^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|$(?![\s\S]))|$(?![\s\S]))|<!--[\s\S]*?-->|`[^`\n]+`/gm;
+const HIDDEN =
+  /^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|$(?![\s\S]))|$(?![\s\S]))|<!--[\s\S]*?-->|`[^`\n]+`/gm;
 
 /** The text with its code blocks and HTML comments blanked out. Every other character keeps its place. */
-const visible = (markdown: string) => markdown.replace(HIDDEN, (m) => (/^`[^`]/.test(m) ? m : m.replace(/[^\r\n]/g, " ")));
+const visible = (markdown: string) =>
+  markdown.replace(HIDDEN, (m) => (/^`[^`]/.test(m) ? m : m.replace(/[^\r\n]/g, " ")));
 
 /** A markdown text's headings in order, with where each one's line starts. `markdown` has "\n" line ends. */
 function sections(markdown: string): { level: number; title: string; at: number }[] {
   const out: { level: number; title: string; at: number }[] = [];
-  const add = (level: number, title: string, at: number) => out.push({ level, title: title.trim().replace(/\s+/g, " "), at });
+  const add = (level: number, title: string, at: number) =>
+    out.push({ level, title: title.trim().replace(/\s+/g, " "), at });
   const lines = visible(markdown).split("\n");
   let at = 0;
   let before = 0;
@@ -82,7 +97,8 @@ function sections(markdown: string): { level: number; title: string; at: number 
     const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(line);
     const above = lines[i - 1] ?? "";
     if (atx) add(atx[1]!.length, (atx[2] ?? "").replace(/(?<![ \t])[ \t]+#+[ \t]*$/, ""), at);
-    else if (under && /^ {0,3}[^\s#>|*+=-]/.test(above) && !/^ {0,3}\d+[.)][ \t]/.test(above)) add(under[1]![0] === "=" ? 1 : 2, above, before);
+    else if (under && /^ {0,3}[^\s#>|*+=-]/.test(above) && !/^ {0,3}\d+[.)][ \t]/.test(above))
+      add(under[1]![0] === "=" ? 1 : 2, above, before);
     before = at;
     at += line.length + 1;
   });
@@ -149,13 +165,15 @@ const REPO_LINK = /\bgithub\.com\/olimorris\/orbit(?:\.git)?\/?(?![\w/-]|\.\w)/i
  * Code that `visible` leaves in: a fence inside a list or quote, inline code, an indented block after a blank line (but
  * not under a list item), and HTML's own.
  */
-const CODE = /(?<!`)(`{3,})(?!`)[\s\S]*?(?<!`)\1(?!`)|(?<!`)(`{1,2})(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)|(?<=^(?![ \t]| {0,3}(?:[-*+]|\d+[.)])[ \t]).*\n(?:[ \t]*\n)+)(?:(?: {4}|\t).*(?:\n|$(?![\s\S]))|[ \t]*\n)+|<(code|pre)\b[\s\S]*?<\/\3>/gim;
+const CODE =
+  /(?<!`)(`{3,})(?!`)[\s\S]*?(?<!`)\1(?!`)|(?<!`)(`{1,2})(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)|(?<=^(?![ \t]| {0,3}(?:[-*+]|\d+[.)])[ \t]).*\n(?:[ \t]*\n)+)(?:(?: {4}|\t).*(?:\n|$(?![\s\S]))|[ \t]*\n)+|<(code|pre)\b[\s\S]*?<\/\3>/gim;
 
 /**
  * A link or image with its text and URL, an HTML link or tag, a link's definition, or a bare URL. In a link's text, a
  * nested `[...]` always takes the `(...)` after it. If it could also leave it, matching could take exponential time.
  */
-const LINK = /!?\[(?:[^[\]]|\[[^[\]]*\](?:\([^()]*\)|(?!\([^()]*\))))*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])|<a\b[\s\S]*?<\/a>|<[a-z/][^>]*>|^ {0,3}\[[^\]]+\]:.*$|\b(?:https?:\/\/|www\.)[^\s<>]+/gim;
+const LINK =
+  /!?\[(?:[^[\]]|\[[^[\]]*\](?:\([^()]*\)|(?!\([^()]*\))))*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])|<a\b[\s\S]*?<\/a>|<[a-z/][^>]*>|^ {0,3}\[[^\]]+\]:.*$|\b(?:https?:\/\/|www\.)[^\s<>]+/gim;
 
 /** The word on its own: `Orbit's` and `_Orbit_` count, but `Orbital`, `my-Orbit`, `@Orbit` and `Orbit.ts` don't. */
 const MENTION = /(?<![\p{L}\p{N}][_-]*|@)Orbit(?![_-]*[\p{L}\p{N}]|\.\p{L})/u;
@@ -175,7 +193,8 @@ export function linkOrbit(body: string): string {
   const text = shown.slice(own.at, end).replace(CODE, blank);
   // `[Orbit]` alone is a link only when the body defines it.
   const defined = /^ {0,3}\[Orbit\]:/im.test(shown);
-  if (REPO_LINK.test(text) || /(?<!!)\[[*_]*Orbit[*_]*\][([]/.test(text) || (defined && /\[Orbit\](?!:)/.test(text))) return body;
+  if (REPO_LINK.test(text) || /(?<!!)\[[*_]*Orbit[*_]*\][([]/.test(text) || (defined && /\[Orbit\](?!:)/.test(text)))
+    return body;
   const found = MENTION.exec(text.replace(LINK, blank));
   if (!found) return body;
   const at = own.at + found.index;

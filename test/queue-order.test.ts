@@ -15,7 +15,11 @@ setUpQueue();
 
 test("opening a PR past failed checks commits the worker's changes first", async () => {
   const repo = await repoWith();
-  const h = harness(repo, {}, { workflow: { done: { checks: ["! test -f T1.txt"], criteria: [], docsToKeepCurrent: [] } } });
+  const h = harness(
+    repo,
+    {},
+    { workflow: { done: { checks: ["! test -f T1.txt"], criteria: [], docsToKeepCurrent: [] } } },
+  );
   const t = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.cards.some((c) => c.id.includes("-review-")));
   const saved = (await h.store.load(t.id))!;
@@ -40,7 +44,9 @@ async function parentAndChild(parentMerged: boolean) {
   const t1 = (await h.store.load("T1"))!;
   if (parentMerged) {
     // GitHub squash-merges it: main gets T1's work as a new commit, and the branch goes.
-    await $`git merge -q --squash ${t1.branch} && git commit -qm "feat: parent" && git push -q origin main`.cwd(repo).quiet();
+    await $`git merge -q --squash ${t1.branch} && git commit -qm "feat: parent" && git push -q origin main`
+      .cwd(repo)
+      .quiet();
     f.merged.add(t1.pr!);
   }
   await h.engine.createTask({ title: "Child", brief: "b", owned: ["T2.txt"], after: ["T1"] });
@@ -70,7 +76,15 @@ test("a task built on a parent whose PR is still open stacks on the parent's bra
 test("a task waiting on CI at merge gives its paths to the next task", async () => {
   const repo = await repoWith(true);
   const f = fakeForge({ pending: true });
-  const h = harness(repo, {}, { forge: f.forge, workflow: { merge: { ...defaultMerge, maxRisk: "low" } }, checkWait: { total: 60_000, every: 25 } });
+  const h = harness(
+    repo,
+    {},
+    {
+      forge: f.forge,
+      workflow: { merge: { ...defaultMerge, maxRisk: "low" } },
+      checkWait: { total: 60_000, every: 25 },
+    },
+  );
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
   await until(() => h.tasks.get("T1")?.stage === "merge");
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "x"] });
@@ -80,7 +94,15 @@ test("a task waiting on CI at merge gives its paths to the next task", async () 
 
 test("a blocked task never holds the queue", async () => {
   const repo = await repoWith();
-  const h = harness(repo, { work: async ({ task }) => { if (task === "T1") throw new Error("worker crashed"); } }, { workers: 1 });
+  const h = harness(
+    repo,
+    {
+      work: async ({ task }) => {
+        if (task === "T1") throw new Error("worker crashed");
+      },
+    },
+    { workers: 1 },
+  );
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt", "x"] });
   await until(() => h.status("T1") === "blocked");
   await h.engine.createTask({ title: "b", brief: "b", owned: ["T2.txt", "x"] });
@@ -122,7 +144,10 @@ test("a priority set while the queue is being read isn't lost", async () => {
   let reading = false;
   h.store.list = async () => {
     const all = await list();
-    if (all.some((t) => t.id === "T2" && t.status === "queued" && !t.note)) { reading = true; await read.p; }
+    if (all.some((t) => t.id === "T2" && t.status === "queued" && !t.note)) {
+      reading = true;
+      await read.p;
+    }
     return all;
   };
   await h.engine.createTask({ title: "t2", brief: "b", owned: ["T2.txt"] });
@@ -140,14 +165,19 @@ test("a priority set while the queue is being read isn't lost", async () => {
 
 test("a task prioritised while the queue is under way is saved at once, and one the queue starts meanwhile stays working", async () => {
   const repo = await repoWith();
-  const t1 = gate(), read = gate(), chosen = gate();
+  const t1 = gate(),
+    read = gate(),
+    chosen = gate();
   const h = harness(repo, { hold: { T1: t1.p } }, { workers: 2 });
   // The queue has read T1, and hasn't started it yet.
   const list = h.store.list.bind(h.store);
   let reading = false;
   h.store.list = async () => {
     const all = await list();
-    if (!reading && all.some((t) => t.id === "T1" && t.status === "queued")) { reading = true; await read.p; }
+    if (!reading && all.some((t) => t.id === "T1" && t.status === "queued")) {
+      reading = true;
+      await read.p;
+    }
     return all;
   };
   await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
@@ -158,7 +188,13 @@ test("a task prioritised while the queue is under way is saved at once, and one 
   // This one read T1 while it was queued, and saves once it's working.
   const event = h.store.event.bind(h.store);
   let choosing = false;
-  h.store.event = async (id, e) => { if (id === "T1" && e.type === "choice") { choosing = true; await chosen.p; } await event(id, e); };
+  h.store.event = async (id, e) => {
+    if (id === "T1" && e.type === "choice") {
+      choosing = true;
+      await chosen.p;
+    }
+    await event(id, e);
+  };
   const done = h.engine.prioritise("T1");
   await until(() => choosing);
   read.open();
@@ -172,14 +208,22 @@ test("a task prioritised while the queue is under way is saved at once, and one 
 
 test("the queue's note doesn't land on a task that left the queue after it was read", async () => {
   const repo = await repoWith();
-  const t1 = gate(), read = gate();
+  const t1 = gate(),
+    read = gate();
   const h = harness(repo, { hold: { T1: t1.p } }, { workers: 1 });
   await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
   await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
   await h.store.save({ id: "T2", title: "t2", stage: "build", status: "queued", owned: ["T2.txt"] });
   const list = h.store.list.bind(h.store);
   let reading = false;
-  h.store.list = async () => { const all = await list(); if (!reading) { reading = true; await read.p; } return all; };
+  h.store.list = async () => {
+    const all = await list();
+    if (!reading) {
+      reading = true;
+      await read.p;
+    }
+    return all;
+  };
   const pumped = h.engine.pump();
   await until(() => reading);
   await h.engine.moves.block((await h.store.load("T2"))!, "No disk");
@@ -213,10 +257,19 @@ test("a task prioritised while its spec is drafted starts before other ready tas
   const t1 = gate();
   const spec = gate();
   let drafting = false;
-  const h = harness(repo, {
-    hold: { T1: t1.p },
-    drafting: (task) => { if (task === "T3") { drafting = true; return spec.p; } },
-  }, { workers: 1 });
+  const h = harness(
+    repo,
+    {
+      hold: { T1: t1.p },
+      drafting: (task) => {
+        if (task === "T3") {
+          drafting = true;
+          return spec.p;
+        }
+      },
+    },
+    { workers: 1 },
+  );
   await h.engine.createTask({ title: "t1", brief: "b", owned: ["T1.txt"] });
   await until(() => h.tasks.get("T1")?.stage === "build" && h.status("T1") === "working");
   await h.engine.createTask({ title: "t2", brief: "b", owned: ["T2.txt"] });
@@ -249,7 +302,8 @@ test("prioritise refuses a task that's finished or unknown", async () => {
 
 const workersOf = (h: ReturnType<typeof harness>) => h.seen.filter((s) => s.role === "worker").map((s) => s.task);
 const building = (h: ReturnType<typeof harness>, id: string) => until(() => workersOf(h).includes(id));
-const queuedUp = (h: ReturnType<typeof harness>, ...ids: string[]) => until(() => ids.every((id) => h.status(id) === "queued" && !!h.tasks.get(id)?.note));
+const queuedUp = (h: ReturnType<typeof harness>, ...ids: string[]) =>
+  until(() => ids.every((id) => h.status(id) === "queued" && !!h.tasks.get(id)?.note));
 
 test("with startOverlappingTasks, a free worker takes a task that shares paths with a running one, and nobody is asked", async () => {
   const repo = await repoWith();
@@ -282,7 +336,10 @@ test("with startOverlappingTasks, a task that shares no paths takes the one free
   await building(h, "T4");
   expect(workersOf(h)).not.toContain("T3");
   await until(() => h.status("T2") === "done");
-  expect((await h.store.load("T3"))!).toMatchObject({ status: "queued", note: "Waiting for a free worker. 2 are busy." });
+  expect((await h.store.load("T3"))!).toMatchObject({
+    status: "queued",
+    note: "Waiting for a free worker. 2 are busy.",
+  });
   // T1 still holds x when T4's worker comes free.
   t4.open();
   await building(h, "T3");
@@ -347,20 +404,38 @@ test("two tasks that change the same file at once: the later one's worker resolv
   // What the checks had seen when each PR opened.
   const atOpen: string[] = [];
   const open = f.forge.open.bind(f.forge);
-  f.forge.open = async (...args) => { atOpen.push(await Bun.file(ran).text()); return open(...args); };
-  const h = harness(repo, {
-    hold: { T1: t1.p, T2: t2.p },
-    work: async ({ task, prompt, cwd }) => {
-      await Bun.write(join(cwd, "README.md"), prompt.includes("Orbit is rebasing") ? "one\ntwo\n" : task === "T1" ? "one\n" : "two\n");
+  f.forge.open = async (...args) => {
+    atOpen.push(await Bun.file(ran).text());
+    return open(...args);
+  };
+  const h = harness(
+    repo,
+    {
+      hold: { T1: t1.p, T2: t2.p },
+      work: async ({ task, prompt, cwd }) => {
+        await Bun.write(
+          join(cwd, "README.md"),
+          prompt.includes("Orbit is rebasing") ? "one\ntwo\n" : task === "T1" ? "one\n" : "two\n",
+        );
+      },
     },
-  }, { startOverlappingTasks: true, forge: f.forge, workflow: { done: { checks: [`(tr '\\n' ' ' < README.md; echo) >> ${ran}`], criteria: [], docsToKeepCurrent: [] } } });
+    {
+      startOverlappingTasks: true,
+      forge: f.forge,
+      workflow: {
+        done: { checks: [`(tr '\\n' ' ' < README.md; echo) >> ${ran}`], criteria: [], docsToKeepCurrent: [] },
+      },
+    },
+  );
   await h.engine.createTask({ title: "One", brief: "a", owned: ["README.md"] });
   await h.engine.createTask({ title: "Two", brief: "b", owned: ["README.md"] });
   // Both workers are held mid-turn, so both being there means they build at once.
   await until(() => ["T1", "T2"].every((id) => workersOf(h).includes(id)));
   t1.open();
   await until(() => h.cards.some((c) => c.id.startsWith("T1-merge-")));
-  await $`git merge -q --squash ${(await h.store.load("T1"))!.branch} && git commit -qm "feat: one" && git push -q origin main`.cwd(repo).quiet();
+  await $`git merge -q --squash ${(await h.store.load("T1"))!.branch} && git commit -qm "feat: one" && git push -q origin main`
+    .cwd(repo)
+    .quiet();
   t2.open();
   await until(() => h.cards.some((c) => c.id.startsWith("T2-")));
   const saved = (await h.store.load("T2"))!;
@@ -370,7 +445,12 @@ test("two tasks that change the same file at once: the later one's worker resolv
   expect(await $`git show ${saved.branch}:README.md`.cwd(repo).text()).toBe("one\ntwo\n");
   expect(f.opened.map((o) => o.branch)).toEqual([(await h.store.load("T1"))!.branch!, saved.branch!]);
   // T2's checks ran on its own work, then on the resolved file, before its PR opened.
-  expect(atOpen[1]!.trim().split("\n").map((l) => l.trim())).toEqual(["one", "two", "one two"]);
+  expect(
+    atOpen[1]!
+      .trim()
+      .split("\n")
+      .map((l) => l.trim()),
+  ).toEqual(["one", "two", "one two"]);
 });
 
 // Review rounds.
@@ -380,7 +460,9 @@ test("a re-review resumes each reviewer's session and sends only what changed", 
   let round = 0;
   const h = harness(repo, {
     verdict: (_t, n) => (n === 0 ? "changes" : "approve"),
-    work: async ({ cwd }) => { await Bun.write(join(cwd, "T1.txt"), `round ${round++}\n`); },
+    work: async ({ cwd }) => {
+      await Bun.write(join(cwd, "T1.txt"), `round ${round++}\n`);
+    },
   });
   await h.engine.createTask({ title: "a", brief: "a", owned: ["T1.txt"] });
   await until(() => h.status("T1") === "done");
@@ -413,17 +495,53 @@ test("the review cap holds across send-backs, so a task can't loop", async () =>
 
 test("thought tokens aren't counted twice when output already includes them", () => {
   // Codex and Claude: totalTokens is input + output + cache, so thinking is inside output.
-  expect(tokensOf({ totalTokens: 1100, inputTokens: 100, outputTokens: 500, cachedReadTokens: 400, cachedWriteTokens: 100, thoughtTokens: 300 })).toEqual({ input: 100, output: 500, cacheRead: 400, cacheWrite: 100 });
+  expect(
+    tokensOf({
+      totalTokens: 1100,
+      inputTokens: 100,
+      outputTokens: 500,
+      cachedReadTokens: 400,
+      cachedWriteTokens: 100,
+      thoughtTokens: 300,
+    }),
+  ).toEqual({ input: 100, output: 500, cacheRead: 400, cacheWrite: 100 });
   // An agent whose total counts thinking on top of output.
-  expect(tokensOf({ totalTokens: 1400, inputTokens: 100, outputTokens: 500, cachedReadTokens: 400, cachedWriteTokens: 100, thoughtTokens: 300 })).toEqual({ input: 100, output: 800, cacheRead: 400, cacheWrite: 100 });
+  expect(
+    tokensOf({
+      totalTokens: 1400,
+      inputTokens: 100,
+      outputTokens: 500,
+      cachedReadTokens: 400,
+      cachedWriteTokens: 100,
+      thoughtTokens: 300,
+    }),
+  ).toEqual({ input: 100, output: 800, cacheRead: 400, cacheWrite: 100 });
 });
 
 test("a refused command declines rather than cancelling the turn", () => {
-  const options = [{ kind: "allow_once", optionId: "allow_once" }, { kind: "reject_once", optionId: "cancel" }, { kind: "reject_once", optionId: "decline" }];
-  const d = decidePermission({ title: "Run command?", subject: { type: "command", command: "bun test" }, options }, true);
+  const options = [
+    { kind: "allow_once", optionId: "allow_once" },
+    { kind: "reject_once", optionId: "cancel" },
+    { kind: "reject_once", optionId: "decline" },
+  ];
+  const d = decidePermission(
+    { title: "Run command?", subject: { type: "command", command: "bun test" }, options },
+    true,
+  );
   expect(d.outcome).toEqual({ outcome: "selected", optionId: "decline" });
-  for (const tool of ["ask_user", "close_question"]) expect(decidePermission({ title: `mcp__orbit__${tool}`, subject: { type: "tool_call", toolCall: { kind: "other" } }, options }, true)).toEqual(decidePermission({ title: "Read", subject: { type: "tool_call", toolCall: { kind: "read" } }, options }, true));
-  const only = decidePermission({ title: "Edit", subject: { type: "tool_call", toolCall: { kind: "edit" } }, options: options.slice(0, 2) }, true);
+  for (const tool of ["ask_user", "close_question"])
+    expect(
+      decidePermission(
+        { title: `mcp__orbit__${tool}`, subject: { type: "tool_call", toolCall: { kind: "other" } }, options },
+        true,
+      ),
+    ).toEqual(
+      decidePermission({ title: "Read", subject: { type: "tool_call", toolCall: { kind: "read" } }, options }, true),
+    );
+  const only = decidePermission(
+    { title: "Edit", subject: { type: "tool_call", toolCall: { kind: "edit" } }, options: options.slice(0, 2) },
+    true,
+  );
   expect(only.outcome).toEqual({ outcome: "selected", optionId: "cancel" });
 });
 
@@ -432,14 +550,20 @@ test("a refused command declines rather than cancelling the turn", () => {
 test("tasks that share only GLOSSARY.md run at once", () => {
   expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/b.ts", "GLOSSARY.md"], defaultWorkflow.sharedDocs)).toBe(false);
   expect(overlaps(["src/a.ts", "GLOSSARY.md"], ["src/a.ts"], ["GLOSSARY.md"])).toBe(true);
-  expect(overlaps(["src/a.ts", "docs/GLOSSARY.md"], ["src/b.ts", "docs/GLOSSARY.md"], ["docs/GLOSSARY.md"])).toBe(false);
+  expect(overlaps(["src/a.ts", "docs/GLOSSARY.md"], ["src/b.ts", "docs/GLOSSARY.md"], ["docs/GLOSSARY.md"])).toBe(
+    false,
+  );
   expect(overlaps(["GLOSSARY.md"], ["GLOSSARY.md"])).toBe(true);
 });
 
 test("every task owns done.docsToKeepCurrent, and two tasks sharing only one run at once", async () => {
   const repo = await repoWith();
   const hold = gate();
-  const h = harness(repo, { hold: { T1: hold.p, T2: hold.p } }, { workflow: { done: { checks: [], criteria: [], docsToKeepCurrent: ["README.md"] } } });
+  const h = harness(
+    repo,
+    { hold: { T1: hold.p, T2: hold.p } },
+    { workflow: { done: { checks: [], criteria: [], docsToKeepCurrent: ["README.md"] } } },
+  );
   const a = await h.engine.createTask({ title: "Add a", brief: "a", owned: ["T1.txt"] });
   const b = await h.engine.createTask({ title: "Add b", brief: "b", owned: ["T2.txt", "./README.md"] });
   expect(a.owned).toEqual(["T1.txt", "README.md"]);

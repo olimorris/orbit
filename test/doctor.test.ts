@@ -18,14 +18,22 @@ async function tempRepo(sub = "") {
   return dir;
 }
 
-const probe = async (agent: string) => agent === "codex"
-  ? [{ id: "mode", values: ["read-only", "workspace-write"] }, { id: "model", values: ["gpt-x"] }, { id: "reasoning_effort", values: ["low", "high"] }]
-  : [{ id: "effort", values: ["low", "high"] }];
+const probe = async (agent: string) =>
+  agent === "codex"
+    ? [
+        { id: "mode", values: ["read-only", "workspace-write"] },
+        { id: "model", values: ["gpt-x"] },
+        { id: "reasoning_effort", values: ["low", "high"] },
+      ]
+    : [{ id: "effort", values: ["low", "high"] }];
 
 test("doctor checks the review fallback like any reviewer", async () => {
   const dir = await tempRepo();
   const check = async (fallback = "") => {
-    await Bun.write(join(dir, ".orbit/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: claude\n${fallback}`);
+    await Bun.write(
+      join(dir, ".orbit/workflow.yaml"),
+      `stages:\n  review:\n    reviewers:\n      - agent: claude\n${fallback}`,
+    );
     // An empty home, so the user's own config can't add a fallback.
     const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     return checks.find((c) => c.label === "Review fallback");
@@ -50,10 +58,14 @@ test("doctor checks the review fallback like any reviewer", async () => {
 
 test("doctor keeps the Agent MCP check, which passes while every agent can keep its MCP servers", async () => {
   const dir = await tempRepo();
-  const line = async () => (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Agent MCP");
+  const line = async () =>
+    (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Agent MCP");
   try {
     expect(await line()).toMatchObject({ ok: true, group: "Agents" });
-    await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ orchestrator: { useAgentsOwnMcpServers: true } }));
+    await Bun.write(
+      join(dir, "home/.config/orbit/config.json"),
+      JSON.stringify({ orchestrator: { useAgentsOwnMcpServers: true } }),
+    );
     expect(await line()).toMatchObject({ ok: true });
     // Every agent Orbit runs keeps them today, so the line never fails.
   } finally {
@@ -63,10 +75,13 @@ test("doctor keeps the Agent MCP check, which passes while every agent can keep 
 
 test("doctor prints keep-awake only when the machine can't keep awake", async () => {
   const dir = await tempRepo();
-  const line = async (able: boolean) => (await doctor(dir, undefined, probe, offline, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
+  const line = async (able: boolean) =>
+    (await doctor(dir, undefined, probe, offline, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
   try {
     expect(await line(true)).toEqual([]);
-    expect(await line(false)).toEqual([expect.objectContaining({ ok: "warn", detail: "on · Orbit can't keep this machine awake" })]);
+    expect(await line(false)).toEqual([
+      expect.objectContaining({ ok: "warn", detail: "on · Orbit can't keep this machine awake" }),
+    ]);
     await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ keepAwake: false }));
     for (const able of [true, false]) expect(await line(able)).toEqual([]);
   } finally {
@@ -77,15 +92,32 @@ test("doctor prints keep-awake only when the machine can't keep awake", async ()
 test("doctor warns about holdNewWorkWhenMachineBusy only when it's on and the machine can't be read", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
-  const line = async (cpu: boolean, memory: boolean) => (await doctor(dir, undefined, probe, offline, home, true, undefined, {
-    cpu() { if (!cpu) throw new Error("no"); return { busy: 0, total: 1 }; },
-    async memory() { if (!memory) throw new Error("no"); return { kind: "level", value: 1 }; },
-  })).filter((c) => c.label === "Hold new work");
+  const line = async (cpu: boolean, memory: boolean) =>
+    (
+      await doctor(dir, undefined, probe, offline, home, true, undefined, {
+        cpu() {
+          if (!cpu) throw new Error("no");
+          return { busy: 0, total: 1 };
+        },
+        async memory() {
+          if (!memory) throw new Error("no");
+          return { kind: "level", value: 1 };
+        },
+      })
+    ).filter((c) => c.label === "Hold new work");
   try {
     expect(await line(false, false)).toEqual([]);
     await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ holdNewWorkWhenMachineBusy: true }));
     expect(await line(true, true)).toEqual([]);
-    expect(await line(true, false)).toEqual([{ ok: "warn", group: "Config", label: "Hold new work", detail: "on · Orbit can't read this machine's memory", fix: "Orbit carries on as if there's room, so nothing waits for memory." }]);
+    expect(await line(true, false)).toEqual([
+      {
+        ok: "warn",
+        group: "Config",
+        label: "Hold new work",
+        detail: "on · Orbit can't read this machine's memory",
+        fix: "Orbit carries on as if there's room, so nothing waits for memory.",
+      },
+    ]);
     expect((await line(false, false))[0]!.detail).toBe("on · Orbit can't read this machine's CPU or memory");
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -95,15 +127,34 @@ test("doctor warns about holdNewWorkWhenMachineBusy only when it's on and the ma
 test("doctor warns about workers.maxAcrossReposWhenQuiet only when it's set and the machine can't be read in full", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
-  const line = async (cpu: boolean, available?: number) => (await doctor(dir, undefined, probe, offline, home, true, undefined, {
-    cpu() { if (!cpu) throw new Error("no"); return { busy: 0, total: 1 }; },
-    async memory() { return { kind: "level", value: 1, available }; },
-  })).filter((c) => c.label === "Max when quiet");
+  const line = async (cpu: boolean, available?: number) =>
+    (
+      await doctor(dir, undefined, probe, offline, home, true, undefined, {
+        cpu() {
+          if (!cpu) throw new Error("no");
+          return { busy: 0, total: 1 };
+        },
+        async memory() {
+          return { kind: "level", value: 1, available };
+        },
+      })
+    ).filter((c) => c.label === "Max when quiet");
   try {
     expect(await line(false)).toEqual([]);
-    await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers: { maxAcrossReposWhenQuiet: 6 } }));
+    await Bun.write(
+      join(home, ".config/orbit/config.json"),
+      JSON.stringify({ workers: { maxAcrossReposWhenQuiet: 6 } }),
+    );
     expect(await line(true, 70)).toEqual([]);
-    expect(await line(true)).toEqual([{ ok: "warn", group: "Config", label: "Max when quiet", detail: "6 · Orbit can't read this machine's memory", fix: "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual." }]);
+    expect(await line(true)).toEqual([
+      {
+        ok: "warn",
+        group: "Config",
+        label: "Max when quiet",
+        detail: "6 · Orbit can't read this machine's memory",
+        fix: "Orbit can't tell when it's quiet, so no task starts past your normal limits. They work as usual.",
+      },
+    ]);
     expect((await line(false))[0]!.detail).toBe("6 · Orbit can't read this machine's CPU or memory");
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -114,7 +165,9 @@ test("doctor fails the Workflow line for each lifecycle problem, and passes none
   const dir = await tempRepo();
   const lines = async (workflow: string) => {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
-    return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail]);
+    return (await doctor(dir, undefined, probe, offline, join(dir, "home")))
+      .filter((c) => c.label === "Workflow")
+      .map((c) => [c.ok, c.detail]);
   };
   const failed = (message: string) => [false, expect.stringContaining(message)];
   const valid = "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n";
@@ -132,18 +185,26 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
   const dir = await tempRepo();
   const lines = async (workflow: string) => {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
-    return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Workflow").map((c) => [c.ok, c.group, c.detail]);
+    return (await doctor(dir, undefined, probe, offline, join(dir, "home")))
+      .filter((c) => c.label === "Workflow")
+      .map((c) => [c.ok, c.group, c.detail]);
   };
   const failed = (message: string) => [false, "Config", `.orbit/workflow.yaml: ${message}`];
   try {
     expect(await lines("workflows:\n  pr:\n    target: push\n    steps:\n      - kind: build\n")).toEqual([
       failed(`workflow "pr": target must be pr.`),
-      failed(`workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`),
+      failed(
+        `workflow "pr" step "build": a named workflow edits and merges nothing, so only report and review steps are allowed.`,
+      ),
     ]);
-    expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - { kind: report, agent: aider }\n")).toEqual([
+    expect(
+      await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - { kind: report, agent: aider }\n"),
+    ).toEqual([
       failed(`workflows.pr.report names the agent "aider". Orbit runs claude, codex, gemini or antigravity.`),
     ]);
-    expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: report\n")).toEqual([[true, "Config", ".orbit/workflow.yaml"]]);
+    expect(await lines("workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: report\n")).toEqual([
+      [true, "Config", ".orbit/workflow.yaml"],
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -151,7 +212,9 @@ test("doctor fails the Workflow line for each named workflow problem, and passes
 
 test("doctor probes every stage of every named lifecycle, and passes a valid lifecycles:", async () => {
   const dir = await tempRepo();
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), `defaultLifecycle: feature
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    `defaultLifecycle: feature
 lifecycles:
   feature:
     when: New behaviour.
@@ -169,17 +232,28 @@ lifecycles:
       - { name: polish, kind: build, agent: codex, model: gpt-y }
       - { kind: review, reviewers: [{ agent: claude }], advance: later }
       - kind: merge
-`);
+`,
+  );
   try {
     const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     const roles = checks.filter((c) => c.group === "Agents" && /^(Orchestrator|feature:|bugfix:)/.test(c.label));
     expect(roles.map((c) => c.label)).toEqual([
       "Orchestrator",
-      "feature: Spec agent", "feature: Design", "feature: Implement", "feature: Escalate",
-      "feature: Reviewer 1", "feature: Reviewer 2", "feature: Review fallback",
-      "bugfix: Spec agent", "bugfix: Implement", "bugfix: Implement (polish)", "bugfix: Reviewer 1",
+      "feature: Spec agent",
+      "feature: Design",
+      "feature: Implement",
+      "feature: Escalate",
+      "feature: Reviewer 1",
+      "feature: Reviewer 2",
+      "feature: Review fallback",
+      "bugfix: Spec agent",
+      "bugfix: Implement",
+      "bugfix: Implement (polish)",
+      "bugfix: Reviewer 1",
     ]);
-    expect(roles.find((c) => c.label === "bugfix: Implement (polish)")!.fix).toContain("It doesn't offer the model gpt-y.");
+    expect(roles.find((c) => c.label === "bugfix: Implement (polish)")!.fix).toContain(
+      "It doesn't offer the model gpt-y.",
+    );
     expect(checks.some((c) => c.label === "Spec agent" || c.label === "Implement")).toBe(false);
     expect(checks.filter((c) => c.label === "Workflow").map((c) => [c.ok, c.detail])).toEqual([
       [false, `.orbit/workflow.yaml: lifecycle "bugfix" stage "review": advance must be auto or approve.`],
@@ -190,7 +264,12 @@ lifecycles:
 });
 
 test("doctor's Helper line passes or fails on the guard start_helper checks", async () => {
-  for (const [agent, ok] of [["claude", true], ["codex", true], ["antigravity", false], ["gemini", false]] as const) {
+  for (const [agent, ok] of [
+    ["claude", true],
+    ["codex", true],
+    ["antigravity", false],
+    ["gemini", false],
+  ] as const) {
     const dir = await tempRepo();
     try {
       await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ helper: { agent } }));
@@ -208,7 +287,15 @@ test("doctor no longer prints the autonomy level or its switches", async () => {
   try {
     await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off" }));
     const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
-    expect(checks.some((c) => c.label === "Autonomy" || c.label.startsWith("merge.") || c.label.endsWith("advance") || c.label.startsWith("orchestrator."))).toBe(false);
+    expect(
+      checks.some(
+        (c) =>
+          c.label === "Autonomy" ||
+          c.label.startsWith("merge.") ||
+          c.label.endsWith("advance") ||
+          c.label.startsWith("orchestrator."),
+      ),
+    ).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -233,11 +320,27 @@ test("doctor passes a scratch repo's local origin and skips GitHub's required ch
   const tmp = tempDir("/tmp/orbit-abcdef12-t");
   const elsewhere = tempDir("/tmp/not-orbit-");
   try {
-    for (const [dir, origin, ok] of [[join(tmp, "t"), join(tmp, "t.origin.git"), true], [join(elsewhere, "t"), join(elsewhere, "t.origin.git"), false]] as const) {
-      await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a && git add . && git commit -qm init && git remote add origin ${origin}`.cwd(dir.startsWith(tmp) ? tmp : elsewhere).quiet();
+    for (const [dir, origin, ok] of [
+      [join(tmp, "t"), join(tmp, "t.origin.git"), true],
+      [join(elsewhere, "t"), join(elsewhere, "t.origin.git"), false],
+    ] as const) {
+      await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a && git add . && git commit -qm init && git remote add origin ${origin}`
+        .cwd(dir.startsWith(tmp) ? tmp : elsewhere)
+        .quiet();
       await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  merge:\n    maxRisk: low\n");
       let asked = false;
-      const checks = await doctor(dir, { required: async () => { asked = true; return ["ci"]; } }, probe, offline, join(dir, "home"));
+      const checks = await doctor(
+        dir,
+        {
+          required: async () => {
+            asked = true;
+            return ["ci"];
+          },
+        },
+        probe,
+        offline,
+        join(dir, "home"),
+      );
       expect(checks.find((c) => c.label === "Remote")?.ok).toBe(ok);
       expect(asked).toBe(false);
     }
@@ -253,7 +356,10 @@ test("doctor prints one line when everything passes, and only the problems other
   expect(formatChecks(healthy, { colour: false, repo: "~/x" })).toBe("✓ 3 checks passed");
   expect(formatChecks([ok("Git")], { colour: false, repo: "~/x" })).toBe("✓ 1 check passed");
 
-  const warned = [...healthy, { ok: "warn", label: "Codex", detail: "no login", fix: "Run codex login.", group: "Agents" } as Check];
+  const warned = [
+    ...healthy,
+    { ok: "warn", label: "Codex", detail: "no login", fix: "Run codex login.", group: "Agents" } as Check,
+  ];
   const out = formatChecks(warned, { colour: false, repo: "~/x" });
   expect(out).toContain("Codex");
   expect(out).toContain("→ Run codex login.");
@@ -261,7 +367,10 @@ test("doctor prints one line when everything passes, and only the problems other
   expect(out).not.toContain("Git");
   expect(out).not.toContain("Remote");
 
-  const failed = formatChecks([...warned, { ok: false, label: "Claude", detail: "not logged in", fix: "Log in.", group: "Agents" }], { colour: false, repo: "~/x" });
+  const failed = formatChecks(
+    [...warned, { ok: false, label: "Claude", detail: "not logged in", fix: "Log in.", group: "Agents" }],
+    { colour: false, repo: "~/x" },
+  );
   expect(failed).toMatch(/Claude.*\n.*→ Log in\./);
   expect(failed).toContain("1 problem, 1 warning");
   expect(failed).not.toContain("Git");
@@ -274,17 +383,22 @@ test("doctor --all lists every check, passed ones too, grouped", () => {
     { ok: "warn", label: "Codex", detail: "no login", fix: "Run codex login.", group: "Agents" },
   ];
   const out = formatChecks(checks, { colour: false, repo: "~/x", all: true });
-  for (const part of ["Repo", "Agents", "Git", "repo has commits", "Claude", "logged in", "Codex"]) expect(out).toContain(part);
+  for (const part of ["Repo", "Agents", "Git", "repo has commits", "Claude", "logged in", "Codex"])
+    expect(out).toContain(part);
   expect(out).toContain("No problems, 1 warning");
   // Healthy, --all still lists the checks.
-  expect(formatChecks(checks.slice(0, 2), { colour: false, repo: "~/x", all: true })).toContain("✓ No problems. Orbit is ready.");
+  expect(formatChecks(checks.slice(0, 2), { colour: false, repo: "~/x", all: true })).toContain(
+    "✓ No problems. Orbit is ready.",
+  );
 });
 
 test("doctor fails an agent without MCP over http, warns for one without stdio, and passes one with both", async () => {
   const dir = await tempRepo();
   const line = async (mcp: { http: boolean; stdio: boolean }) => {
     const p = async (agent: string) => ({ options: (await probe(agent)) as never[], images: false, mcp });
-    return (await doctor(dir, undefined, p as never, offline, join(dir, "home"))).find((c) => c.label === "MCP (claude)");
+    return (await doctor(dir, undefined, p as never, offline, join(dir, "home"))).find(
+      (c) => c.label === "MCP (claude)",
+    );
   };
   try {
     expect(await line({ http: false, stdio: true })).toMatchObject({ ok: false, group: "Agents" });
@@ -298,24 +412,60 @@ test("doctor fails an agent without MCP over http, warns for one without stdio, 
 test("doctor fails the adapter line when the installed version is older than the minimum, and says Gemini can run no role yet", async () => {
   const dir = await tempRepo();
   const root = tempDir("orbit-minimum-");
-  const adapter = (version: string) => Bun.write(join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), JSON.stringify({ version }));
-  await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": ">=1.2.3" } }));
+  const adapter = (version: string) =>
+    Bun.write(
+      join(root, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"),
+      JSON.stringify({ version }),
+    );
+  await Bun.write(
+    join(root, "package.json"),
+    JSON.stringify({ dependencies: { "@agentclientprotocol/claude-agent-acp": ">=1.2.3" } }),
+  );
   const realPath = process.env.PATH;
   process.env.PATH = join(root, "empty");
-  const line = async () => (await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Claude adapter");
+  const line = async () =>
+    (
+      await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)
+    ).find((c) => c.label === "Claude adapter");
   try {
     for (const version of ["1.2.3", "1.2.4", "1.3.0", "2.0.0", "1.2.4-preview.1"]) {
       await adapter(version);
-      expect(await line()).toMatchObject({ ok: true, detail: `claude-agent-acp ${version} bundled (needs 1.2.3 or newer)` });
+      expect(await line()).toMatchObject({
+        ok: true,
+        detail: `claude-agent-acp ${version} bundled (needs 1.2.3 or newer)`,
+      });
     }
     await adapter("1.2.2");
-    expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp 1.2.2 bundled is too old (needs 1.2.3 or newer)", fix: "Run `bun install` in Orbit's folder." });
+    expect(await line()).toMatchObject({
+      ok: false,
+      detail: "claude-agent-acp 1.2.2 bundled is too old (needs 1.2.3 or newer)",
+      fix: "Run `bun install` in Orbit's folder.",
+    });
     // An agent no role uses only warns.
-    const unused = await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: dir, used: false, root, path: "", home: join(dir, "home") });
+    const unused = await checkAgent("claude", {
+      exec: async () => ({ ok: true, out: "{}" }),
+      repo: dir,
+      used: false,
+      root,
+      path: "",
+      home: join(dir, "home"),
+    });
     expect(unused.lines[0]).toMatchObject({ ok: "warn", detail: expect.stringContaining("too old") });
 
     await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: gemini\n");
-    const gemini = (await doctor(dir, undefined, async () => { throw new Error("protocol v1"); }, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)).find((c) => c.label === "Implement");
+    const gemini = (
+      await doctor(
+        dir,
+        undefined,
+        async () => {
+          throw new Error("protocol v1");
+        },
+        async () => ({ ok: true, out: "{}" }),
+        join(dir, "home"),
+        true,
+        root,
+      )
+    ).find((c) => c.label === "Implement");
     expect(gemini).toMatchObject({ ok: false });
     expect(gemini!.fix).toContain("can run no role yet");
     expect(gemini!.fix).toContain("verified live");
@@ -342,40 +492,72 @@ test("doctor's adapter line says a PATH copy runs, passes when it is the minimum
     await symlink(join(lib, "dist/index.js"), join(root, "g/bin/claude-agent-acp"));
   };
   const line = async (path: string, exec = async () => ({ ok: false, out: "" })) =>
-    (await (await checkAgent("claude", { exec, repo: root, used: true, root, path, home: join(root, "home") })).lines)[0]!;
+    (
+      await (
+        await checkAgent("claude", { exec, repo: root, used: true, root, path, home: join(root, "home") })
+      ).lines
+    )[0]!;
   try {
     await global("1.2.3");
-    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: expect.stringContaining("1.2.3 from PATH") });
+    expect(await line(join(root, "g/bin"))).toMatchObject({
+      ok: true,
+      detail: expect.stringContaining("1.2.3 from PATH"),
+    });
     await global("1.3.0");
-    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: expect.stringContaining("1.3.0 from PATH") });
+    expect(await line(join(root, "g/bin"))).toMatchObject({
+      ok: true,
+      detail: expect.stringContaining("1.3.0 from PATH"),
+    });
     // An older one loses to the bundled copy.
     await global("1.2.2");
-    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: "claude-agent-acp 1.2.3 bundled (needs 1.2.3 or newer)" });
+    expect(await line(join(root, "g/bin"))).toMatchObject({
+      ok: true,
+      detail: "claude-agent-acp 1.2.3 bundled (needs 1.2.3 or newer)",
+    });
     // Orbit's own copy runs when it's the newest.
     const own = join(root, "home/.config/orbit/adapters/claude-agent-acp/1.4.0/node_modules/.bin/claude-agent-acp");
     await Bun.write(own, "");
-    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: true, detail: "claude-agent-acp 1.4.0 installed by Orbit" });
+    expect(await line(join(root, "g/bin"))).toMatchObject({
+      ok: true,
+      detail: "claude-agent-acp 1.4.0 installed by Orbit",
+    });
     await rm(join(root, "home"), { recursive: true, force: true });
     // Not a package layout: falls back to --version, and warns when that fails too.
     await rm(join(root, "g/bin"), { recursive: true, force: true });
     await Bun.write(join(root, "plain/claude-agent-acp"), "#!/bin/sh\n");
     await chmod(join(root, "plain/claude-agent-acp"), 0o755);
-    expect(await line(join(root, "plain"), async () => ({ ok: true, out: "claude-agent-acp 1.2.3\n" }))).toMatchObject({ ok: true });
-    expect(await line(join(root, "plain"))).toMatchObject({ ok: "warn", detail: expect.stringContaining("unreadable") });
+    expect(await line(join(root, "plain"), async () => ({ ok: true, out: "claude-agent-acp 1.2.3\n" }))).toMatchObject({
+      ok: true,
+    });
+    expect(await line(join(root, "plain"))).toMatchObject({
+      ok: "warn",
+      detail: expect.stringContaining("unreadable"),
+    });
     // No PATH copy: the bundled check applies.
     expect(await line(join(root, "nothing"))).toMatchObject({ ok: true, detail: expect.stringContaining("bundled") });
     // With the bundled copy missing, an older copy runs, with a warning.
     await rm(join(root, "node_modules"), { recursive: true, force: true });
     await global("1.2.2");
     const fix = "Run `bun install` in Orbit's folder.";
-    expect(await line(join(root, "g/bin"))).toMatchObject({ ok: "warn", detail: expect.stringMatching(/1\.2\.2 from PATH .* is too old \(needs 1\.2\.3 or newer\)$/), fix });
+    expect(await line(join(root, "g/bin"))).toMatchObject({
+      ok: "warn",
+      detail: expect.stringMatching(/1\.2\.2 from PATH .* is too old \(needs 1\.2\.3 or newer\)$/),
+      fix,
+    });
     await Bun.write(own.replace("1.4.0", "1.2.1"), "");
-    expect(await line(join(root, "nothing"))).toMatchObject({ ok: "warn", detail: "claude-agent-acp 1.2.1 installed by Orbit is too old (needs 1.2.3 or newer)", fix });
+    expect(await line(join(root, "nothing"))).toMatchObject({
+      ok: "warn",
+      detail: "claude-agent-acp 1.2.1 installed by Orbit is too old (needs 1.2.3 or newer)",
+      fix,
+    });
     // No minimum in package.json. The fix doesn't pin it.
     await rm(join(root, "home"), { recursive: true, force: true });
     await Bun.write(join(root, "package.json"), "{}");
     const none = await line(join(root, "nothing"));
-    expect(none).toMatchObject({ ok: false, detail: "claude-agent-acp has no minimum version in Orbit's package.json" });
+    expect(none).toMatchObject({
+      ok: false,
+      detail: "claude-agent-acp has no minimum version in Orbit's package.json",
+    });
     expect(none.fix).not.toMatch(/--exact|>=|pin/);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -386,9 +568,20 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
   const tmp = tempDir("orbit-npm-");
   const pkg = "@agentclientprotocol/claude-agent-acp";
   const root = join(tmp, "node_modules/@olimorris/orbit");
-  const adapter = (version: string) => Bun.write(join(tmp, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version }));
+  const adapter = (version: string) =>
+    Bun.write(join(tmp, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version }));
   await Bun.write(join(root, "package.json"), JSON.stringify({ dependencies: { [pkg]: ">=1.2.3" } }));
-  const line = async () => (await checkAgent("claude", { exec: async () => ({ ok: true, out: "{}" }), repo: tmp, used: true, root, path: "", home: join(tmp, "home") })).lines[0]!;
+  const line = async () =>
+    (
+      await checkAgent("claude", {
+        exec: async () => ({ ok: true, out: "{}" }),
+        repo: tmp,
+        used: true,
+        root,
+        path: "",
+        home: join(tmp, "home"),
+      })
+    ).lines[0]!;
   const fix = "Reinstall Orbit: `bun install -g --force @olimorris/orbit`.";
   try {
     expect(await line()).toMatchObject({ ok: false, detail: "claude-agent-acp isn't on PATH or installed", fix });
@@ -402,7 +595,14 @@ test("in an npm install, doctor reads the adapter beside the package, and its fi
 });
 
 test("no agent is named in doctor, session or the config outside the registry", async () => {
-  for (const f of ["src/acp/session.ts", "src/tasks/engine.ts", "src/commands/run.ts", "src/commands/doctor.ts", "src/runtime.ts", "src/config/workflow.ts"]) {
+  for (const f of [
+    "src/acp/session.ts",
+    "src/tasks/engine.ts",
+    "src/commands/run.ts",
+    "src/commands/doctor.ts",
+    "src/runtime.ts",
+    "src/config/workflow.ts",
+  ]) {
     const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
     expect(text.match(/["'](claude|codex|gemini|antigravity)["']/g) ?? []).toEqual([]);
   }
@@ -429,7 +629,9 @@ test("doctor's Compact line passes with a compact command, warns without one, an
 
 test("doctor warns when a lifecycle merges without a review stage", async () => {
   const dir = await tempRepo();
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), `defaultLifecycle: quick
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    `defaultLifecycle: quick
 lifecycles:
   quick:
     when: A tiny change.
@@ -437,7 +639,8 @@ lifecycles:
       - kind: spec
       - kind: build
       - { kind: merge, maxRisk: medium, withoutReview: true }
-`);
+`,
+  );
   try {
     const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"));
     const w = checks.find((c) => c.label === "Merge without review");
@@ -462,7 +665,9 @@ test("doctor names no lifecycle when the repo has just one", async () => {
 
 test("formatChecks wraps a long fix under the arrow's text, ignoring colour codes", () => {
   const fix = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
-  const checks = [{ group: "Config", label: "Thing", ok: "warn", detail: "d", fix }] as Parameters<typeof formatChecks>[0];
+  const checks = [{ group: "Config", label: "Thing", ok: "warn", detail: "d", fix }] as Parameters<
+    typeof formatChecks
+  >[0];
   for (const colour of [false, true]) {
     const out = formatChecks(checks, { colour, repo: "r", columns: 50 }).split("\n");
     const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -473,7 +678,10 @@ test("formatChecks wraps a long fix under the arrow's text, ignoring colour code
     for (let j = i + 1; out[j] && out[j]!.startsWith(" "); j++) rest.push(strip(out[j]!));
     expect(rest.length).toBeGreaterThan(0);
     for (const l of [first, ...rest]) expect(l.length).toBeLessThanOrEqual(50);
-    for (const l of rest) { expect(l.slice(0, col).trim()).toBe(""); expect(l[col]).not.toBe(" "); }
+    for (const l of rest) {
+      expect(l.slice(0, col).trim()).toBe("");
+      expect(l[col]).not.toBe(" ");
+    }
     expect([first.slice(col), ...rest.map((l) => l.slice(col))].join(" ")).toBe(fix);
   }
 });
@@ -481,16 +689,23 @@ test("formatChecks wraps a long fix under the arrow's text, ignoring colour code
 test("doctor says what each agent does with skills, and fails a Codex role that's given some", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
-  const lines = async () => (await doctor(dir, undefined, probe, offline, home)).filter((c) => c.label.startsWith("Skills"));
+  const lines = async () =>
+    (await doctor(dir, undefined, probe, offline, home)).filter((c) => c.label.startsWith("Skills"));
   try {
-    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n");
+    await Bun.write(
+      join(dir, ".orbit/workflow.yaml"),
+      "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n",
+    );
     // No skills entries: Claude limits, and Codex can only warn that it keeps everything.
     let got = await lines();
     expect(got.find((c) => c.label === "Skills (claude)")).toMatchObject({ ok: true });
     expect(got.find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: "warn" });
     expect(got.find((c) => c.label === "Skills (codex)")!.detail).toContain("keeps all");
     // A skill for the reviewer, which runs on Codex.
-    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ skills: [{ name: "code-review", roles: ["reviewer"] }] }));
+    await Bun.write(
+      join(dir, ".orbit/config.json"),
+      JSON.stringify({ skills: [{ name: "code-review", roles: ["reviewer"] }] }),
+    );
     got = await lines();
     expect(got.find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: false });
     expect(got.find((c) => c.label === "Skills (codex)")!.fix).toContain("can only keep all its skills or none");
@@ -514,12 +729,17 @@ test("doctor has a Plugins line for each agent once there's an entry, and fails 
     const all = await doctor(dir, undefined, probe, exec, join(dir, "home"));
     return (label: string) => all.find((c) => c.label === label);
   };
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n");
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n",
+  );
   expect((await lines({}))("Plugins (claude)")).toBeUndefined();
   let at = await lines({ plugins: [{ name: "tools@m", roles: ["worker"] }] });
   expect(at("Plugins (claude)")).toMatchObject({ ok: true, detail: "turns on tools@m (Implement)" });
   expect(at("Plugins (codex)")).toMatchObject({ ok: true });
-  at = await lines({ plugins: [{ name: "tools@m" }, { name: "bad@m", roles: ["worker"] }, { name: "missing@m", roles: ["spec"] }] });
+  at = await lines({
+    plugins: [{ name: "tools@m" }, { name: "bad@m", roles: ["worker"] }, { name: "missing@m", roles: ["spec"] }],
+  });
   expect(at("Plugins (claude)")).toMatchObject({ ok: false });
   expect(at("Plugins (claude)")!.detail).toContain("Implement · bad@m can't be turned on");
   expect(at("Plugins (claude)")!.detail).toContain("Spec agent · missing@m can't be turned on");
@@ -531,17 +751,25 @@ test("doctor has a Plugins line for each agent once there's an entry, and fails 
   expect(at("Skills (claude)")).toMatchObject({ ok: false });
   expect(at("Skills (claude)")!.detail).toContain("Implement");
   expect(at("Skills (claude)")!.fix).toContain('{"name":"tools@m","roles":["worker"]}');
-  at = await lines({ skills: [{ name: "tools:lint", roles: ["worker"] }], plugins: [{ name: "tools@m", roles: ["worker"] }] });
+  at = await lines({
+    skills: [{ name: "tools:lint", roles: ["worker"] }],
+    plugins: [{ name: "tools@m", roles: ["worker"] }],
+  });
   expect(at("Skills (claude)")).toMatchObject({ ok: true });
   // The orchestrator keeps every skill it has, a plugin's included.
-  expect((await lines({ skills: [{ name: "tools:lint", roles: ["orchestrator"] }] }))("Skills (claude)")).toMatchObject({ ok: true });
+  expect((await lines({ skills: [{ name: "tools:lint", roles: ["orchestrator"] }] }))("Skills (claude)")).toMatchObject(
+    { ok: true },
+  );
 });
 
 test("doctor fails a Codex stage whose instructions.skills names a skill", async () => {
   const dir = await tempRepo();
   const home = join(dir, "home");
   try {
-    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n");
+    await Bun.write(
+      join(dir, ".orbit/workflow.yaml"),
+      "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n",
+    );
     const got = (await doctor(dir, undefined, probe, offline, home)).find((c) => c.label === "Skills (codex)");
     expect(got).toMatchObject({ ok: false });
   } finally {
@@ -556,7 +784,10 @@ test("doctor fails a Codex stage role whose model has a modelSkills entry with s
     return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Skills (codex)")!;
   };
   try {
-    await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n      - agent: codex\n        model: gpt-y\n");
+    await Bun.write(
+      join(dir, ".orbit/workflow.yaml"),
+      "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n      - agent: codex\n        model: gpt-y\n",
+    );
     const got = await line([{ agent: "codex", model: "gpt-x", skills: ["pdf"] }]);
     expect(got.ok).toBe(false);
     expect(got.detail).toContain("Reviewer 1");
@@ -564,7 +795,15 @@ test("doctor fails a Codex stage role whose model has a modelSkills entry with s
     expect(got.fix).toContain("codex/gpt-x in `modelSkills`");
     expect(got.fix).not.toContain("skills entries");
     // Another model, another agent, an empty entry, and the orchestrator or helper on the model don't fail it.
-    expect((await line([{ agent: "codex", model: "gpt-z", skills: ["pdf"] }, { agent: "claude", model: "gpt-x", skills: ["pdf"] }, { agent: "codex", model: "gpt-y", skills: [] }])).ok).toBe("warn");
+    expect(
+      (
+        await line([
+          { agent: "codex", model: "gpt-z", skills: ["pdf"] },
+          { agent: "claude", model: "gpt-x", skills: ["pdf"] },
+          { agent: "codex", model: "gpt-y", skills: [] },
+        ])
+      ).ok,
+    ).toBe("warn");
     const ref = { agent: "codex", model: "gpt-o" };
     expect((await line([{ ...ref, skills: ["pdf"] }], { orchestrator: ref, helper: ref })).ok).toBe("warn");
   } finally {
@@ -621,7 +860,11 @@ lifecycles:
 });
 
 test("doctor gives no no-effect warning when withoutReview applies", async () => {
-  expect(await noEffect("lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: medium\n    withoutReview: true\n")).toHaveLength(0);
+  expect(
+    await noEffect(
+      "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n    maxRisk: medium\n    withoutReview: true\n",
+    ),
+  ).toHaveLength(0);
 });
 
 test("doctor gives each blocked lifecycle its own withoutReview warning", async () => {
@@ -642,7 +885,8 @@ lifecycles:
       - { kind: merge, maxRisk: none, withoutReview: true }
 `);
   expect(ws).toHaveLength(2);
-  const a = ws.find((w) => w.detail.includes(" in a "))!, b = ws.find((w) => w.detail.includes(" in b "))!;
+  const a = ws.find((w) => w.detail.includes(" in a "))!,
+    b = ws.find((w) => w.detail.includes(" in b "))!;
   expect(a.ok).toBe("warn");
   expect(a.detail).toContain("review stage");
   expect(a.detail).not.toContain("maxRisk");
@@ -655,7 +899,9 @@ lifecycles:
 });
 
 test("doctor shows one unnamed warning for a single lifecycle blocked twice", async () => {
-  const ws = await noEffect("lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: review\n  - kind: merge\n    maxRisk: none\n    withoutReview: true\n");
+  const ws = await noEffect(
+    "lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: review\n  - kind: merge\n    maxRisk: none\n    withoutReview: true\n",
+  );
   expect(ws).toHaveLength(1);
   expect(ws[0]!.detail).toContain("review stage");
   expect(ws[0]!.detail).toContain("maxRisk is none");
@@ -666,7 +912,17 @@ async function squashLine(origin: string, answer: boolean | undefined | "none") 
   const dir = await tempRepo();
   await $`git remote add origin ${origin}`.cwd(dir).quiet();
   let asked = false;
-  const forge = { required: async () => ["ci"], ...(answer === "none" ? {} : { squashAllowed: async () => { asked = true; return answer; } }) };
+  const forge = {
+    required: async () => ["ci"],
+    ...(answer === "none"
+      ? {}
+      : {
+          squashAllowed: async () => {
+            asked = true;
+            return answer;
+          },
+        }),
+  };
   try {
     const checks = await doctor(dir, forge, probe, offline, join(dir, "home"));
     return { line: checks.find((c) => c.label === "Squash merges"), asked };
@@ -699,7 +955,8 @@ test("doctor warns when the socket path is too long, and not when it's short", a
   const short = await tempRepo();
   const long = await tempRepo("x".repeat(MAX_SOCKET));
   try {
-    const find = async (d: string) => (await doctor(d, undefined, probe, offline, join(d, "home"))).find((c) => c.label === "Serve socket");
+    const find = async (d: string) =>
+      (await doctor(d, undefined, probe, offline, join(d, "home"))).find((c) => c.label === "Serve socket");
     expect(await find(short)).toBeUndefined();
     const w = await find(long);
     expect(w?.ok).toBe("warn");
@@ -725,30 +982,64 @@ test("doctor checks agy and its login when a role uses Antigravity, passes it as
   const report = async (workflow: string, { onPath = true, loggedIn = true } = {}) => {
     await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
     process.env.PATH = onPath ? `${bin}:${realPath}` : join(dir, "bare");
-    const exec = async (cmd: string[], cwd: string) => (cmd[0] === "agy" ? (cmd[1] === "models" ? { ok: loggedIn, out: "" } : { ok: true, out: "1.6.3" }) : offline(cmd, cwd));
-    const offers = async (agent: string) => (agent === "antigravity" ? [{ id: "model", values: ["gemini-4-neon"] }, { id: "thought_level", values: ["low", "high"] }] : probe(agent));
-    try { return await doctor(dir, undefined, offers, exec, join(dir, "home")); } finally { process.env.PATH = realPath; }
+    const exec = async (cmd: string[], cwd: string) =>
+      cmd[0] === "agy"
+        ? cmd[1] === "models"
+          ? { ok: loggedIn, out: "" }
+          : { ok: true, out: "1.6.3" }
+        : offline(cmd, cwd);
+    const offers = async (agent: string) =>
+      agent === "antigravity"
+        ? [
+            { id: "model", values: ["gemini-4-neon"] },
+            { id: "thought_level", values: ["low", "high"] },
+          ]
+        : probe(agent);
+    try {
+      return await doctor(dir, undefined, offers, exec, join(dir, "home"));
+    } finally {
+      process.env.PATH = realPath;
+    }
   };
   const line = (checks: Check[], label: string) => checks.find((c) => c.label === label);
-  const reviewer = (effort: string) => `stages:\n  review:\n    reviewers:\n      - agent: antigravity\n        effort: ${effort}\n    fallback:\n      agent: antigravity\n`;
+  const reviewer = (effort: string) =>
+    `stages:\n  review:\n    reviewers:\n      - agent: antigravity\n        effort: ${effort}\n    fallback:\n      agent: antigravity\n`;
   try {
     const good = await report(reviewer("low"));
     expect(line(good, "Antigravity adapter")).toMatchObject({ ok: true, detail: "agy 1.6.3 on PATH" });
     expect(line(good, "Antigravity")).toMatchObject({ ok: true, detail: "logged in" });
-    expect(line(good, "Reviewer 1")).toMatchObject({ ok: true, detail: expect.stringContaining("read-only, kept by Orbit's hook") });
+    expect(line(good, "Reviewer 1")).toMatchObject({
+      ok: true,
+      detail: expect.stringContaining("read-only, kept by Orbit's hook"),
+    });
     expect(line(good, "Review fallback")).toMatchObject({ ok: true });
-    expect(line(await report(reviewer("max")), "Reviewer 1")).toMatchObject({ ok: false, fix: "It doesn't offer the effort max. Its efforts: low, high." });
+    expect(line(await report(reviewer("max")), "Reviewer 1")).toMatchObject({
+      ok: false,
+      fix: "It doesn't offer the effort max. Its efforts: low, high.",
+    });
 
     const bad = await report(reviewer("low"), { onPath: false, loggedIn: false });
-    expect(line(bad, "Antigravity adapter")).toMatchObject({ ok: false, detail: "agy isn't on PATH", fix: "Install Antigravity so `agy acp` runs." });
+    expect(line(bad, "Antigravity adapter")).toMatchObject({
+      ok: false,
+      detail: "agy isn't on PATH",
+      fix: "Install Antigravity so `agy acp` runs.",
+    });
     expect(line(bad, "Antigravity")).toMatchObject({ ok: false, fix: expect.stringContaining("Run `agy` and log in") });
 
-    const others = await report("stages:\n  spec:\n    agent: antigravity\n  build:\n    research:\n      agent: antigravity\n    design:\n      agent: antigravity\n    implement:\n      agent: antigravity\n      escalate:\n        agent: antigravity\n");
-    for (const label of ["Spec agent", "Research", "Design", "Implement", "Escalate"]) expect(line(others, label), label).toMatchObject({ ok: false, fix: expect.stringContaining("Antigravity can only review") });
+    const others = await report(
+      "stages:\n  spec:\n    agent: antigravity\n  build:\n    research:\n      agent: antigravity\n    design:\n      agent: antigravity\n    implement:\n      agent: antigravity\n      escalate:\n        agent: antigravity\n",
+    );
+    for (const label of ["Spec agent", "Research", "Design", "Implement", "Escalate"])
+      expect(line(others, label), label).toMatchObject({
+        ok: false,
+        fix: expect.stringContaining("Antigravity can only review"),
+      });
     // With no role on it, doctor says nothing about it. A comment that names it gives it no role.
-    const antigravity = (checks: Check[]) => checks.filter((c) => c.label.startsWith("Antigravity")).map((c) => c.label);
+    const antigravity = (checks: Check[]) =>
+      checks.filter((c) => c.label.startsWith("Antigravity")).map((c) => c.label);
     expect(antigravity(await report(""))).toEqual([]);
-    const commented = "# Then put back { agent: antigravity, model: gemini-4-neon }\nstages:\n  review:\n    reviewers:\n      - agent: claude # or agent: antigravity\n";
+    const commented =
+      "# Then put back { agent: antigravity, model: gemini-4-neon }\nstages:\n  review:\n    reviewers:\n      - agent: claude # or agent: antigravity\n";
     expect(antigravity(await report(commented, { onPath: false, loggedIn: false }))).toEqual([]);
 
     // Named only in the lifecycle that isn't the default, in any of its places, it's checked.
@@ -766,7 +1057,8 @@ lifecycles:
       "{ kind: build }, { kind: review, reviewers: [{ agent: antigravity }] }",
       "{ kind: build }, { kind: review, reviewers: [{ agent: claude }], fallback: { agent: antigravity } }",
       "{ kind: build, escalate: { agent: antigravity } }",
-    ]) expect(antigravity(await report(other(stages))), stages).toEqual(["Antigravity adapter", "Antigravity"]);
+    ])
+      expect(antigravity(await report(other(stages))), stages).toEqual(["Antigravity adapter", "Antigravity"]);
 
     // A workflow that can't be loaded still gets its report, and the config problem.
     const broken = await report("stages: [\n# agent: antigravity\n");
@@ -781,21 +1073,61 @@ test("doctor says whether the sandbox is on when any role can use it, and a miss
   const dir = await tempRepo();
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const line = async (reviewer: string) => {
-    await Bun.write(join(dir, ".orbit/workflow.yaml"), `stages:\n  review:\n    reviewers:\n      - agent: ${reviewer}\n`);
+    await Bun.write(
+      join(dir, ".orbit/workflow.yaml"),
+      `stages:\n  review:\n    reviewers:\n      - agent: ${reviewer}\n`,
+    );
     return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).filter((c) => c.label === "Sandbox");
   };
   onMachine("darwin", "installed");
-  expect(await line("claude")).toMatchObject([{ ok: true, group: "Agents", detail: "on · Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks run inside it" }]);
+  expect(await line("claude")).toMatchObject([
+    {
+      ok: true,
+      group: "Agents",
+      detail: "on · Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks run inside it",
+    },
+  ]);
   // Claude is still the orchestrator, the spec agent, the helper and the worker.
-  expect(await line("codex")).toMatchObject([{ ok: true, detail: "on · Claude's orchestrator, spec and helper sessions, Claude workers and checks run inside it" }]);
+  expect(await line("codex")).toMatchObject([
+    {
+      ok: true,
+      detail: "on · Claude's orchestrator, spec and helper sessions, Claude workers and checks run inside it",
+    },
+  ]);
   onMachine("darwin");
-  expect(await line("claude")).toMatchObject([{ ok: "warn", detail: expect.stringMatching(/^off · srt's files are missing/) }]);
+  expect(await line("claude")).toMatchObject([
+    { ok: "warn", detail: expect.stringMatching(/^off · srt's files are missing/) },
+  ]);
   onMachine("linux");
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · this machine isn't ready for it: .*Run `orbit sandbox setup`.* Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks stay outside it on Linux/), fix: undefined }]);
+  expect(await line("claude")).toMatchObject([
+    {
+      ok: true,
+      detail: expect.stringMatching(
+        /^off · this machine isn't ready for it: .*Run `orbit sandbox setup`.* Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks stay outside it on Linux/,
+      ),
+      fix: undefined,
+    },
+  ]);
   // A repo the user listed is off by choice, so it isn't a warning.
   onMachine("darwin", "installed");
   await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: [dir] }));
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: "on · Claude workers and checks run inside it. This repo is in reposWithoutSandbox in ~/.config/orbit/config.json, so Claude's orchestrator, spec, helper and reviewer sessions are held only by their own locks" }]);
-  await Bun.write(join(dir, "home/.config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: [dir], reposWithoutWorkerSandbox: [dir] }));
-  expect(await line("claude")).toMatchObject([{ ok: true, detail: expect.stringMatching(/^off · this repo is in reposWithoutSandbox .*reposWithoutWorkerSandbox .*so Claude workers and checks run outside it/) }]);
+  expect(await line("claude")).toMatchObject([
+    {
+      ok: true,
+      detail:
+        "on · Claude workers and checks run inside it. This repo is in reposWithoutSandbox in ~/.config/orbit/config.json, so Claude's orchestrator, spec, helper and reviewer sessions are held only by their own locks",
+    },
+  ]);
+  await Bun.write(
+    join(dir, "home/.config/orbit/config.json"),
+    JSON.stringify({ reposWithoutSandbox: [dir], reposWithoutWorkerSandbox: [dir] }),
+  );
+  expect(await line("claude")).toMatchObject([
+    {
+      ok: true,
+      detail: expect.stringMatching(
+        /^off · this repo is in reposWithoutSandbox .*reposWithoutWorkerSandbox .*so Claude workers and checks run outside it/,
+      ),
+    },
+  ]);
 });

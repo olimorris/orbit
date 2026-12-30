@@ -18,35 +18,71 @@ const YES = "Yes runs this repo's workers and checks without the sandbox. Review
 
 type Options = {
   /** What the worker reports in its first turns, in place of a hand-in. `more` is each turn's own setup. */
-  says?: { reason: string; stoppedBySandbox?: boolean }; turns?: number; /** Turns that hand in before it. */ skip?: number; inTurn?: (o: SessionOptions) => void;
+  says?: { reason: string; stoppedBySandbox?: boolean };
+  turns?: number /** Turns that hand in before it. */;
+  skip?: number;
+  inTurn?: (o: SessionOptions) => void;
   /** The task's fix rounds are spent before its first turn, so one failure stops it. */
   lastRound?: boolean;
-  check?: string; level?: Autonomy; takeOut?: (() => void) | null; repo?: string; verdict?: "approve" | "changes";
+  check?: string;
+  level?: Autonomy;
+  takeOut?: (() => void) | null;
+  repo?: string;
+  verdict?: "approve" | "changes";
 };
 async function setUp(o: Options = {}) {
-  const repo = o.repo ?? (await tempRepo()), thread: string[] = [], prompts: string[] = [], sessions: number[] = [], taken: string[] = [];
-  let blocked = 0, skip = o.skip ?? 0;
-  const fakes = fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; }, verdict: o.verdict });
+  const repo = o.repo ?? (await tempRepo()),
+    thread: string[] = [],
+    prompts: string[] = [],
+    sessions: number[] = [],
+    taken: string[] = [];
+  let blocked = 0,
+    skip = o.skip ?? 0;
+  const fakes = fakeAgents({
+    write: (p) => {
+      prompts.push(p);
+      return ["src/a.ts"];
+    },
+    verdict: o.verdict,
+  });
   const agents: StartAgent = async (opts) => {
     const s = await fakes(opts);
     if (opts.role !== "implement") return s;
     sessions.push(1);
-    if (o.lastRound) await (h.engine as unknown as { moves: { change(t: Task, f: Partial<Task>): Promise<boolean> } }).moves.change((await h.store.load("T1"))!, { rounds: 2 });
-    return { ...s, prompt: async (t: string) => {
-      if (!o.says || blocked >= (o.turns ?? 1) || skip-- > 0) return s.prompt(t);
-      blocked++;
-      prompts.push(t);
-      await Bun.write(opts.cwd + "/src/half.ts", "half\n");
-      o.inTurn?.(opts);
-      await callTool(opts, "report_blocked", o.says);
-      opts.onEvent({ kind: "done", stopReason: "end_turn" });
-    } };
+    if (o.lastRound)
+      await (h.engine as unknown as { moves: { change(t: Task, f: Partial<Task>): Promise<boolean> } }).moves.change(
+        (await h.store.load("T1"))!,
+        { rounds: 2 },
+      );
+    return {
+      ...s,
+      prompt: async (t: string) => {
+        if (!o.says || blocked >= (o.turns ?? 1) || skip-- > 0) return s.prompt(t);
+        blocked++;
+        prompts.push(t);
+        await Bun.write(opts.cwd + "/src/half.ts", "half\n");
+        o.inTurn?.(opts);
+        await callTool(opts, "report_blocked", o.says);
+        opts.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+    };
   };
-  const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, thread, { done: { ...defaultWorkflow.done, checks: [o.check ?? "true"], checkRetries: 0 } });
-  if (o.takeOut !== null) h.engine.takeOutWorkers = o.takeOut ?? (() => { taken.push(repo); });
+  const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, thread, {
+    done: { ...defaultWorkflow.done, checks: [o.check ?? "true"], checkRetries: 0 },
+  });
+  if (o.takeOut !== null)
+    h.engine.takeOutWorkers =
+      o.takeOut ??
+      (() => {
+        taken.push(repo);
+      });
   if (o.level) h.engine.autonomy = () => o.level!;
   const add = (title = "Add a", owned = "src") => h.engine.createTask({ title, brief: "x", owned: [owned] });
-  const card = async (kind: string, id = "T1") => { const of = (c: Card) => c.id.startsWith(`${id}-${kind}-`); await until(() => h.cards.some(of)); return h.cards.findLast(of)!; };
+  const card = async (kind: string, id = "T1") => {
+    const of = (c: Card) => c.id.startsWith(`${id}-${kind}-`);
+    await until(() => h.cards.some(of));
+    return h.cards.findLast(of)!;
+  };
   return { ...h, repo, thread, prompts, sessions, taken, add, card };
 }
 const CLAIM = { reason: "The tests need Docker.", stoppedBySandbox: true };
@@ -59,11 +95,21 @@ test("a worker that says the sandbox stopped it asks, and a yes gives it a turn 
   const h = await setUp({ says: CLAIM });
   await h.add();
   const card = await h.card("sandbox");
-  expect(card).toMatchObject({ from: "Orbit", title: "T1 Add a - turn the sandbox off for this repo's workers?", actions: ["yes", "no"], stage: "build" });
+  expect(card).toMatchObject({
+    from: "Orbit",
+    title: "T1 Add a - turn the sandbox off for this repo's workers?",
+    actions: ["yes", "no"],
+    stage: "build",
+  });
   // Only claimed, so it's said as the worker's word.
-  expect(card.summary).toBe(`${YES}\nThe worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`);
+  expect(card.summary).toBe(
+    `${YES}\nThe worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`,
+  );
   expect(h.cards.filter((c) => c.id.includes("-blocked-"))).toEqual([]);
-  expect(await h.store.load("T1")).toMatchObject({ status: "blocked", note: "The worker can't go on: The tests need Docker." });
+  expect(await h.store.load("T1")).toMatchObject({
+    status: "blocked",
+    note: "The worker can't go on: The tests need Docker.",
+  });
   await h.engine.decide(card.id, "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
   expect(h.taken).toEqual([h.repo]);
@@ -74,29 +120,55 @@ test("a worker that says the sandbox stopped it asks, and a yes gives it a turn 
   const task = (await h.store.load("T1"))!;
   expect([task.rounds ?? 0, task.sandboxAsk]).toEqual([0, undefined]);
   // What the first turn left is in the task's commit.
-  expect((await Bun.$`git show --stat ${task.branch}`.cwd(h.repo).text())).toContain("src/half.ts");
+  expect(await Bun.$`git show --stat ${task.branch}`.cwd(h.repo).text()).toContain("src/half.ts");
 });
 
 test("what Orbit saw the sandbox refuse the worker is stated as fact, beside its claim", async () => {
   onMachine("darwin", "installed");
   skipSandboxWaits();
-  const h = await setUp({ says: CLAIM, inTurn: (o) => o.onEvent({ kind: "refused", note: "The sandbox may be why this failed: it refused a write to dist/a.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload." }) });
+  const h = await setUp({
+    says: CLAIM,
+    inTurn: (o) =>
+      o.onEvent({
+        kind: "refused",
+        note: "The sandbox may be why this failed: it refused a write to dist/a.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.",
+      }),
+  });
   await h.add();
-  expect((await h.card("sandbox")).summary).toBe(`${YES}\nThe sandbox refused the worker a write to dist/a.js. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`);
+  expect((await h.card("sandbox")).summary).toBe(
+    `${YES}\nThe sandbox refused the worker a write to dist/a.js. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`,
+  );
 });
 
 test("what was refused is read back from a message that first says why GitHub is shut", () => {
   const shut = "The sandbox can't stop writes to GitHub here, so the check can't open it: openssl is missing.";
-  const refused = "The sandbox may be why this failed: it refused a write to dist/a.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.";
-  expect([seenRefused(refused), seenRefused(`${shut} ${refused}`), seenRefused(shut), seenRefused()]).toEqual(["a write to dist/a.js", "a write to dist/a.js", "", ""]);
+  const refused =
+    "The sandbox may be why this failed: it refused a write to dist/a.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.";
+  expect([seenRefused(refused), seenRefused(`${shut} ${refused}`), seenRefused(shut), seenRefused()]).toEqual([
+    "a write to dist/a.js",
+    "a write to dist/a.js",
+    "",
+    "",
+  ]);
 });
 
 test("a claim after a failed check cites what the sandbox refused the check, not what the agent tried by itself", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
   skipSandboxWaits(true);
-  const h = await setUp({ says: CLAIM, check: insideFails(await runsFile()), inTurn: (o) => o.onEvent({ kind: "refused", note: "The sandbox may be why this failed: it refused a write to /noise. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload." }), skip: 1 });
+  const h = await setUp({
+    says: CLAIM,
+    check: insideFails(await runsFile()),
+    inTurn: (o) =>
+      o.onEvent({
+        kind: "refused",
+        note: "The sandbox may be why this failed: it refused a write to /noise. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.",
+      }),
+    skip: 1,
+  });
   await h.add();
-  expect((await h.card("sandbox")).summary).toBe(`${YES}\nThe sandbox refused the checks a write to /elsewhere/x. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`);
+  expect((await h.card("sandbox")).summary).toBe(
+    `${YES}\nThe sandbox refused the checks a write to /elsewhere/x. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`,
+  );
 });
 
 test("a worker that doesn't say so, whatever its reason, gets the usual message, and so does one with no sandbox around it", async () => {
@@ -152,10 +224,16 @@ const CHECKS_ASK = `${YES}\nThe checks still fail, and the sandbox refused them 
 test("checks the sandbox refused something get their fix rounds first, and ask once those are spent", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
   skipSandboxWaits(true);
-  const runs = await runsFile(), h = await setUp({ check: insideFails(runs) });
+  const runs = await runsFile(),
+    h = await setUp({ check: insideFails(runs) });
   await h.add();
   expect((await h.card("sandbox")).summary).toBe(CHECKS_ASK);
-  expect(await h.store.load("T1")).toMatchObject({ status: "needs-you", stage: "build", note: "Checks still fail after 2 rounds", rounds: 2 });
+  expect(await h.store.load("T1")).toMatchObject({
+    status: "needs-you",
+    stage: "build",
+    note: "Checks still fail after 2 rounds",
+    rounds: 2,
+  });
   // The first turn and 2 fix rounds.
   expect(h.prompts).toHaveLength(3);
   expect(new Set(readFileSync(runs, "utf8").trim().split("\n"))).toEqual(new Set(["in"]));
@@ -164,11 +242,13 @@ test("checks the sandbox refused something get their fix rounds first, and ask o
 test("checks that still fail after the sandbox refused them something ask, and a yes runs them again outside with no fix round", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
   skipSandboxWaits(true);
-  const runs = await runsFile(), h = await setUp({ check: insideFails(runs), lastRound: true });
+  const runs = await runsFile(),
+    h = await setUp({ check: insideFails(runs), lastRound: true });
   await h.add();
   const card = await h.card("sandbox");
   expect(card.summary).toBe(CHECKS_ASK);
-  const turns = h.prompts.length, inside = readFileSync(runs, "utf8").trim().split("\n");
+  const turns = h.prompts.length,
+    inside = readFileSync(runs, "utf8").trim().split("\n");
   expect(new Set(inside)).toEqual(new Set(["in"]));
   await h.engine.decide(card.id, "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
@@ -203,10 +283,17 @@ test("an error between a refused check and its fix round isn't put down to the s
   skipSandboxWaits(true);
   const h = await setUp({ check: insideFails(await runsFile()) });
   // The checks have failed and the sandbox refused them something. The fix round then never gets its turn.
-  const engine = h.engine as unknown as { failedInSandbox: Map<string, string[]>; handoff: (...a: unknown[]) => Promise<unknown> };
+  const engine = h.engine as unknown as {
+    failedInSandbox: Map<string, string[]>;
+    handoff: (...a: unknown[]) => Promise<unknown>;
+  };
   const handoff = engine.handoff.bind(h.engine);
   let seen: string[] | undefined;
-  engine.handoff = async (...a) => { seen = engine.failedInSandbox.get("T1"); if (seen) throw new Error("The worker didn't start"); return handoff(...a); };
+  engine.handoff = async (...a) => {
+    seen = engine.failedInSandbox.get("T1");
+    if (seen) throw new Error("The worker didn't start");
+    return handoff(...a);
+  };
   await h.add();
   expect((await h.card("blocked")).summary).toContain("The worker didn't start");
   expect(seen).toEqual(["a write to /elsewhere/x"]);
@@ -217,11 +304,20 @@ test("checks that still fail after a report stage's fix rounds ask too, though t
   onMachine("darwin", "installed", { reported: [REFUSED] });
   skipSandboxWaits(true);
   const h = await setUp();
-  const engine = h.engine as unknown as { failedInSandbox: Map<string, string[]>; handoff: (...a: unknown[]) => Promise<unknown> };
+  const engine = h.engine as unknown as {
+    failedInSandbox: Map<string, string[]>;
+    handoff: (...a: unknown[]) => Promise<unknown>;
+  };
   const handoff = engine.handoff.bind(h.engine);
-  engine.handoff = async (...a) => { if (a[1] !== "worker") return handoff(...a); engine.failedInSandbox.set("T1", ["a write to /elsewhere/x"]); throw new Error("The design step's checks still fail after 2 rounds:\n`true` failed"); };
+  engine.handoff = async (...a) => {
+    if (a[1] !== "worker") return handoff(...a);
+    engine.failedInSandbox.set("T1", ["a write to /elsewhere/x"]);
+    throw new Error("The design step's checks still fail after 2 rounds:\n`true` failed");
+  };
   await h.add();
-  expect((await h.card("sandbox")).summary).toBe(`${YES}\nThe checks still fail, and the sandbox refused them a write to /elsewhere/x.`);
+  expect((await h.card("sandbox")).summary).toBe(
+    `${YES}\nThe checks still fail, and the sandbox refused them a write to /elsewhere/x.`,
+  );
 });
 
 test("at hands-off it goes straight to the user, and wakes no orchestrator", async () => {
@@ -289,7 +385,15 @@ test("a worker stopped in a fix round gets the same findings again after a resta
   let turn = 0;
   (h.engine as unknown as { startAgent: StartAgent }).startAgent = async (o) => {
     const s = await start(o);
-    return o.role !== "implement" ? s : { ...s, prompt: async (t: string) => { if (turn++ !== 1) return s.prompt(t); await callTool(o, "report_blocked", CLAIM); } };
+    return o.role !== "implement"
+      ? s
+      : {
+          ...s,
+          prompt: async (t: string) => {
+            if (turn++ !== 1) return s.prompt(t);
+            await callTool(o, "report_blocked", CLAIM);
+          },
+        };
   };
   await h.add();
   await h.card("sandbox");
@@ -307,7 +411,12 @@ test("a setting that can't be saved says why, and the task stays stopped with it
   onMachine("darwin", "installed");
   skipSandboxWaits();
   let fails = true;
-  const h = await setUp({ says: CLAIM, takeOut: () => { if (fails) throw new Error("EACCES: permission denied"); } });
+  const h = await setUp({
+    says: CLAIM,
+    takeOut: () => {
+      if (fails) throw new Error("EACCES: permission denied");
+    },
+  });
   await h.add();
   const card = await h.card("sandbox");
   await h.engine.decide(card.id, "approve");

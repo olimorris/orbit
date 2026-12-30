@@ -9,7 +9,9 @@ import { onlyReads } from "./github-query.mjs";
 // The file cli.js itself loads, so the manager changed here is the one it starts.
 const { SandboxManager } = await import(pathToFileURL(join(dirname(realpathSync(process.argv[1])), "index.js")).href);
 const { initialize } = SandboxManager;
-if (typeof initialize !== "function") throw new Error("srt doesn't have what Orbit needs to tell a read of GitHub from a write");
+if (typeof initialize !== "function")
+  throw new Error("srt doesn't have what Orbit needs to tell a read of GitHub from a write");
 
 const holds = (when, request) => when === "it only reads" && onlyReads(request);
-SandboxManager.initialize = (config, ...rest) => initialize({ ...config, network: { ...config.network, ruleCallbacks: { holds } } }, ...rest);
+SandboxManager.initialize = (config, ...rest) =>
+  initialize({ ...config, network: { ...config.network, ruleCallbacks: { holds } } }, ...rest);

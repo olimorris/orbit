@@ -5,7 +5,17 @@ import { KeyCodes } from "@opentui/core/testing";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { colour } from "../src/tui/theme.ts";
-import { closeRenders, darkTerminal, testRender, setup, still, settle, planText, withPlan, longChat } from "./fixtures/tui.tsx";
+import {
+  closeRenders,
+  darkTerminal,
+  testRender,
+  setup,
+  still,
+  settle,
+  planText,
+  withPlan,
+  longChat,
+} from "./fixtures/tui.tsx";
 
 closeRenders();
 darkTerminal();
@@ -84,7 +94,12 @@ test("the input left shows a faint rule, a dim draft and no new hints, and typin
     const lines = t.captureSpans().lines;
     const span = (text: string) => lines.flatMap((l) => l.spans).find((x) => x.text.includes(text))!.fg;
     const rule = lines.map((l) => l.spans.map((x) => x.text).join("")).findIndex((l) => l.includes("my draft")) - 1;
-    return { draft: span("my draft"), rule: lines[rule]!.spans.find((x) => x.text.includes("─"))!.fg, header: lines[0]!.spans.map((x) => x.text).join(""), ruleText: lines[rule]!.spans.map((x) => x.text).join("") };
+    return {
+      draft: span("my draft"),
+      rule: lines[rule]!.spans.find((x) => x.text.includes("─"))!.fg,
+      header: lines[0]!.spans.map((x) => x.text).join(""),
+      ruleText: lines[rule]!.spans.map((x) => x.text).join(""),
+    };
   };
   const before = look();
   await t.press("esc");
@@ -122,7 +137,10 @@ test("enter after esc closes the / list sends the line as typed, and runs only a
   model.setCommands([{ name: "review", desc: "review the code" }]);
   const sent: string[] = [];
   const commands: string[] = [];
-  const t = await testRender(() => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />, { width: 100, height: 24 });
+  const t = await testRender(
+    () => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />,
+    { width: 100, height: 24 },
+  );
   await t.renderOnce();
   /** Types a line whose list shows, closes the list with esc, moves the cursor to the start if asked, then sends. */
   const closeAndSend = async (text: string, listed: string, toStart = false) => {
@@ -142,7 +160,10 @@ test("enter after esc closes the / list sends the line as typed, and runs only a
   const review = "review the code";
   expect(await closeAndSend("please run /review", review)).toEqual({ sent: ["please run /review"], commands: [] });
   expect(await closeAndSend("please run /rev", review)).toEqual({ sent: ["please run /rev"], commands: [] });
-  expect(await closeAndSend("please run /review", review, true)).toEqual({ sent: ["please run /review"], commands: [] });
+  expect(await closeAndSend("please run /review", review, true)).toEqual({
+    sent: ["please run /review"],
+    commands: [],
+  });
   expect(await closeAndSend("/re", "/restart")).toEqual({ sent: ["/re"], commands: [] });
   expect(await closeAndSend("/rev", review)).toEqual({ sent: ["/rev"], commands: [] });
   expect(await closeAndSend("/review", review)).toEqual({ sent: ["/review"], commands: [] });

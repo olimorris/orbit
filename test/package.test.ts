@@ -23,7 +23,8 @@ test("a new install takes any adapter from the minimum up, and one exact ACP SDK
     const range: string = dependencies[name];
     const minimum = range.match(/\d+\.\d+\.\d+/)![0];
     const [major, minor] = minimum.split(".").map(Number) as [number, number];
-    for (const version of [minimum, `${major}.${minor + 1}.0`, `${major + 1}.0.0`]) expect([name, version, Bun.semver.satisfies(version, range)]).toEqual([name, version, true]);
+    for (const version of [minimum, `${major}.${minor + 1}.0`, `${major + 1}.0.0`])
+      expect([name, version, Bun.semver.satisfies(version, range)]).toEqual([name, version, true]);
     expect(Bun.semver.satisfies("0.0.1", range)).toBe(false);
   }
   expect(isVersion(dependencies["@agentclientprotocol/sdk"])).toBe(true);
@@ -42,8 +43,11 @@ test("the sandbox comes with Orbit, at one exact version that the lock file has 
 test("the packed file holds only what an install needs", async () => {
   const out = await $`bun pm pack --dry-run`.cwd(root).text();
   const files = [...out.matchAll(/^packed \S+ (.+)$/gm)].map((m) => m[1]!);
-  expect(files.filter((f) => !/^(package\.json$|README\.md$|LICEN[CS]E$|bin\/|src\/|prompts\/|docs\/guide\/)/.test(f))).toEqual([]);
-  for (const f of ["package.json", "README.md", "LICENSE", "bin/orbit", "src/cli.ts", "prompts/orchestrator.md"]) expect(files).toContain(f);
+  expect(
+    files.filter((f) => !/^(package\.json$|README\.md$|LICEN[CS]E$|bin\/|src\/|prompts\/|docs\/guide\/)/.test(f)),
+  ).toEqual([]);
+  for (const f of ["package.json", "README.md", "LICENSE", "bin/orbit", "src/cli.ts", "prompts/orchestrator.md"])
+    expect(files).toContain(f);
   expect(files.some((f) => f.startsWith("docs/guide/"))).toBe(true);
 });
 
@@ -57,7 +61,12 @@ test("bin/orbit keeps its named copy of bun in a clone, and outside the package 
       await Bun.write(join(dir, "src/cli.ts"), "console.log(process.execPath);\n");
       // Unset, not empty: Bun puts its own cache in the current folder when XDG_CACHE_HOME is "".
       const { XDG_CACHE_HOME: _, ...base } = process.env;
-      return (await $`${join(dir, "bin/orbit")}`.cwd(tmp).env({ ...base, HOME: join(tmp, "home"), ...env }).text()).trim();
+      return (
+        await $`${join(dir, "bin/orbit")}`
+          .cwd(tmp)
+          .env({ ...base, HOME: join(tmp, "home"), ...env })
+          .text()
+      ).trim();
     };
     const clone = join(tmp, "clone");
     expect(await run(clone)).toBe(join(clone, "node_modules/.cache/orbit/orbit"));

@@ -15,10 +15,12 @@ test("the PR opens with a Screenshots section linking the shots on orbit/shots, 
   const h = await setup();
   await handedShots(h);
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
-  await h.stage.run((await h.load()));
+  await h.stage.run(await h.load());
   const sha = (await $`git ls-remote origin refs/heads/orbit/shots`.cwd(h.repo).text()).split("\t")[0];
   expect(sha).toMatch(/^[0-9a-f]{40}$/);
-  expect(h.calls.bodies[0]).toContain(`## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/${sha}/T1/a.png?raw=true)`);
+  expect(h.calls.bodies[0]).toContain(
+    `## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/${sha}/T1/a.png?raw=true)`,
+  );
   expect((await $`git ls-tree -r --name-only ${sha}`.cwd(h.repo).text()).trim()).toBe("T1/a.png");
   expect((await $`git ls-tree -r --name-only orbit/t1`.cwd(h.repo).text()).trim()).toBe("README.md\na.txt");
   expect((await $`git ls-tree -r --name-only main`.cwd(h.repo).text()).trim()).toBe("README.md");
@@ -37,8 +39,14 @@ async function openedBody(o: { template?: string; at?: string; filled?: string; 
   await takePrDescription(h.store, h.task, { prDescription: o.filled });
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined, ...(o.after ? { after: ["T9"] } : {}) });
   initLog(h.repo, {});
-  try { await h.stage.run(await h.load()); } finally { stopLog(); }
-  const logged = (await Bun.file(join(h.repo, ".orbit/state/log.jsonl")).text()).split("\n").filter((l) => l.includes("pr_template_unused"));
+  try {
+    await h.stage.run(await h.load());
+  } finally {
+    stopLog();
+  }
+  const logged = (await Bun.file(join(h.repo, ".orbit/state/log.jsonl")).text())
+    .split("\n")
+    .filter((l) => l.includes("pr_template_unused"));
   expect(h.calls.opened).toBe(1);
   return { body: h.calls.bodies[0]!, logged };
 }
@@ -54,7 +62,9 @@ test("with a template, the PR opens with the filled one, then what it builds on 
 
 test("the shots go in the template's own Screenshots section, or last when it has none", async () => {
   const own = (await openedBody({ template: TEMPLATE, filled: FILLED_IN, shots: true })).body;
-  expect(own).toMatch(/^## What\nAdds a\.\n\n### Review\n\n- [^\n]+ok\n\n## Screenshots\n\n!\[thread folded[^\n]+\n\n# Checks\n- \[x\] Tested$/);
+  expect(own).toMatch(
+    /^## What\nAdds a\.\n\n### Review\n\n- [^\n]+ok\n\n## Screenshots\n\n!\[thread folded[^\n]+\n\n# Checks\n- \[x\] Tested$/,
+  );
   expect(shotSections(own)).toBe(1);
   const last = (await openedBody({ template: "## What\n", filled: "## What\nAdds a.", shots: true })).body;
   expect(last).toMatch(/^## What\nAdds a\.\n\n### Review\n\n[^\n]+\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
@@ -62,7 +72,11 @@ test("the shots go in the template's own Screenshots section, or last when it ha
 
 test("a template's commented-out Screenshots section stays whole, so the review and the shots show", async () => {
   const hidden = "<!--\n## Screenshots\nAdd if UI changed\n-->";
-  const { body } = await openedBody({ template: `## What\n\n${hidden}\n`, filled: `## What\nAdds a.\n\n${hidden}`, shots: true });
+  const { body } = await openedBody({
+    template: `## What\n\n${hidden}\n`,
+    filled: `## What\nAdds a.\n\n${hidden}`,
+    shots: true,
+  });
   expect(body).toStartWith(`## What\nAdds a.\n\n${hidden}\n\n### Review\n\n`);
   expect(body).toMatch(/ok\n\n## Screenshots\n\n!\[thread folded[^\n]+$/);
 });
@@ -70,14 +84,23 @@ test("a template's commented-out Screenshots section stays whole, so the review 
 test("the review goes at the end of the Summary section, under its subsections and before the next heading", async () => {
   const filled = "## Why\nx\n\n## Summary\nAdds a.\n\n### Detail\ny\n\n## Checklist\n- [x] Tested";
   const { body } = await openedBody({ template: "## Summary\n", filled, after: true });
-  expect(body).toMatch(/^## Why\nx\n\n## Summary\nAdds a\.\n\n### Detail\ny\n\nBuilds on T9 [^\n]+\n\n### Review\n\n- [^\n]+ok\n\n## Checklist\n- \[x\] Tested$/);
+  expect(body).toMatch(
+    /^## Why\nx\n\n## Summary\nAdds a\.\n\n### Detail\ny\n\nBuilds on T9 [^\n]+\n\n### Review\n\n- [^\n]+ok\n\n## Checklist\n- \[x\] Tested$/,
+  );
 });
 
 test("a review in the template's Screenshots section survives the shots, when the PR opens and when it updates", async () => {
   for (const after of [true, false]) {
-    const { body } = await openedBody({ template: "## Screenshots\n", filled: "## Screenshots\nNone.", shots: true, after });
+    const { body } = await openedBody({
+      template: "## Screenshots\n",
+      filled: "## Screenshots\nNone.",
+      shots: true,
+      after,
+    });
     const builds = after ? "Builds on T9 [^\\n]+\\n\\n" : "";
-    const whole = new RegExp(`^## Screenshots\\n\\n!\\[thread folded[^\\n]+\\n\\n${builds}### Review\\n\\n- [^\\n]+ok$`);
+    const whole = new RegExp(
+      `^## Screenshots\\n\\n!\\[thread folded[^\\n]+\\n\\n${builds}### Review\\n\\n- [^\\n]+ok$`,
+    );
     expect(body).toMatch(whole);
     const h = await setup({ prBody: body });
     await handedShots(h);
@@ -116,13 +139,16 @@ test("an updated PR gets its body again, with the shots", async () => {
 });
 
 test("an updated PR replaces only its Screenshots section, so a hand-edited body survives", async () => {
-  const edited = "My own summary, edited by hand.\n\n## Notes\nKeep this.\n\n## Screenshots\n\n![old](https://example.com/old.png)\n\n## Test plan\nAlso keep this.";
+  const edited =
+    "My own summary, edited by hand.\n\n## Notes\nKeep this.\n\n## Screenshots\n\n![old](https://example.com/old.png)\n\n## Test plan\nAlso keep this.";
   const h = await setup({ prBody: edited });
   await handedShots(h);
   await h.stage.run(h.task);
   expect(h.calls.opened).toBe(0);
   const sent = h.calls.described[0]!;
-  expect(sent).toStartWith("My own summary, edited by hand.\n\n## Notes\nKeep this.\n\n## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/");
+  expect(sent).toStartWith(
+    "My own summary, edited by hand.\n\n## Notes\nKeep this.\n\n## Screenshots\n\n![thread folded · 130x36](https://github.com/o/r/blob/",
+  );
   expect(sent).toEndWith("\n\n## Test plan\nAlso keep this.");
   expect(sent).not.toContain("old.png");
 });
@@ -141,9 +167,16 @@ const held: Setup = { merge: { maxRisk: "none" } };
 async function reworked(o: Setup & { shots?: boolean; template?: boolean } = {}) {
   const h = await setup(o);
   const pr = { body: "" };
-  h.forge.open = async (_c, _b, _t, body) => { pr.body = body; return PR; };
+  h.forge.open = async (_c, _b, _t, body) => {
+    pr.body = body;
+    return PR;
+  };
   h.forge.body = async () => pr.body;
-  h.forge.describe = async (_c, _pr, body) => { h.calls.described.push(body); pr.body = body; return undefined; };
+  h.forge.describe = async (_c, _pr, body) => {
+    h.calls.described.push(body);
+    pr.body = body;
+    return undefined;
+  };
   if (o.template !== false) await Bun.write(join(h.repo, ".github/pull_request_template.md"), "## What\n");
   await h.store.write("T1", "spec.md", "THE SPEC");
   if (o.shots) await handedShots(h);
@@ -177,7 +210,10 @@ test("a reworked PR's description is rewritten with the latest template and verd
 
 test("Orbit is linked in the AI usage section when the PR opens and each time its description is rewritten", async () => {
   const linked = "## AI usage\nClaude Code through [Orbit](https://github.com/olimorris/orbit). Orbit ran it.";
-  const { body } = await openedBody({ template: "## What\n", filled: "## What\nFor Orbit.\n\n## AI usage\nClaude Code through Orbit. Orbit ran it." });
+  const { body } = await openedBody({
+    template: "## What\n",
+    filled: "## What\nFor Orbit.\n\n## AI usage\nClaude Code through Orbit. Orbit ran it.",
+  });
   expect(body).toStartWith("## What\nFor Orbit.\n\n### Review\n\n");
   expect(body).toEndWith(linked);
   const h = await reworked(held);
@@ -234,18 +270,36 @@ test("a merged PR's description isn't changed, with or without shots, and its ti
 
 test("a description that can't be read or updated is logged, and the PR still goes through the gate", async () => {
   const breaks: ((forge: Forge) => void)[] = [
-    (f) => { f.body = async () => undefined; },
-    (f) => { f.body = async () => { throw new Error("no network"); }; },
-    (f) => { f.describe = async () => "refused"; },
-    (f) => { f.describe = async () => { throw new Error("no network"); }; },
+    (f) => {
+      f.body = async () => undefined;
+    },
+    (f) => {
+      f.body = async () => {
+        throw new Error("no network");
+      };
+    },
+    (f) => {
+      f.describe = async () => "refused";
+    },
+    (f) => {
+      f.describe = async () => {
+        throw new Error("no network");
+      };
+    },
   ];
   for (const broken of breaks) {
     const h = await reworked(held);
     broken(h.forge);
     await h.store.save({ ...(await h.load()), status: "working", gate: undefined });
     initLog(h.repo, {});
-    try { await h.rework("Second."); } finally { stopLog(); }
-    const logged = (await Bun.file(join(h.repo, ".orbit/state/log.jsonl")).text()).split("\n").filter((l) => l.includes("pr_describe_failed"));
+    try {
+      await h.rework("Second.");
+    } finally {
+      stopLog();
+    }
+    const logged = (await Bun.file(join(h.repo, ".orbit/state/log.jsonl")).text())
+      .split("\n")
+      .filter((l) => l.includes("pr_describe_failed"));
     expect(logged).toHaveLength(1);
     expect(await h.load()).toMatchObject({ status: "needs-you", gate: expect.anything() });
     expect(h.asked).not.toContain("block T1");
@@ -258,7 +312,7 @@ test("when the shots fail to push, the PR still opens and its body lists the nam
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
   // Origin can't take the push, but the PR opens on the forge's own word.
   await $`git remote set-url --push origin ${"/nonexistent/origin.git"}`.cwd(h.repo).quiet();
-  await h.stage.run((await h.load()));
+  await h.stage.run(await h.load());
   expect(h.calls.opened).toBe(1);
   expect(h.calls.bodies[0]).toContain("## Screenshots\n\n- thread folded · 130x36");
   expect(h.calls.bodies[0]).not.toContain("![");
@@ -267,6 +321,6 @@ test("when the shots fail to push, the PR still opens and its body lists the nam
 test("a task with no shots has no Screenshots section", async () => {
   const h = await setup();
   await h.store.save({ ...h.task, pr: undefined, prBase: undefined });
-  await h.stage.run((await h.load()));
+  await h.stage.run(await h.load());
   expect(h.calls.bodies[0]).not.toContain("Screenshots");
 });

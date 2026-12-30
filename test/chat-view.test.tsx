@@ -11,7 +11,8 @@ import { closeRenders, planText, settle, testRender } from "./fixtures/tui.tsx";
 closeRenders();
 
 /** The view fills the terminal, so a screenful is 20 rows, and as many are mounted past each edge. */
-const WIDTH = 60, HEIGHT = 20;
+const WIDTH = 60,
+  HEIGHT = 20;
 /** A section's heading, its one line and the blank line above it. */
 const ROWS = 3;
 
@@ -27,20 +28,46 @@ async function view(model: ReturnType<typeof createModel>) {
   let typing = 0;
   const [shown, setShown] = createSignal(true);
   const [asking, setAsking] = createSignal<string>();
-  const t = await testRender(() => (
-    <MarkdownStyles>
-      <box flexDirection="column" width="100%" height="100%">
-        <ChatView ref={(c) => (chat = c)} model={model} width={WIDTH} height={HEIGHT} shown={shown()} visible={shown()} rowsUnder={1} asking={asking()} onTyping={() => typing++} />
-      </box>
-    </MarkdownStyles>
-  ), { width: WIDTH, height: HEIGHT });
-  const find = (n: Renderable): Renderable | undefined => (n.constructor.name.startsWith("ScrollBoxRenderable") ? n : n.getChildren().map(find).find(Boolean));
+  const t = await testRender(
+    () => (
+      <MarkdownStyles>
+        <box flexDirection="column" width="100%" height="100%">
+          <ChatView
+            ref={(c) => (chat = c)}
+            model={model}
+            width={WIDTH}
+            height={HEIGHT}
+            shown={shown()}
+            visible={shown()}
+            rowsUnder={1}
+            asking={asking()}
+            onTyping={() => typing++}
+          />
+        </box>
+      </MarkdownStyles>
+    ),
+    { width: WIDTH, height: HEIGHT },
+  );
+  const find = (n: Renderable): Renderable | undefined =>
+    n.constructor.name.startsWith("ScrollBoxRenderable") ? n : n.getChildren().map(find).find(Boolean);
   const box = find(t.renderer.root) as ScrollBoxRenderable;
-  const texts = (n: Renderable): string[] => [(n as { plainText?: string }).plainText ?? "", ...n.getChildren().flatMap(texts)];
+  const texts = (n: Renderable): string[] => [
+    (n as { plainText?: string }).plainText ?? "",
+    ...n.getChildren().flatMap(texts),
+  ];
   /** The numbers of the lines that are mounted, on screen or not. */
-  const mounted = () => texts(box).flatMap((x) => x.match(/^line (\d+)\.$/)?.[1] ?? []).map(Number);
-  const settled = async () => { await settle(t); await settle(t); };
-  const go = async (move: (c: ChatActions) => void) => { move(chat); await settled(); };
+  const mounted = () =>
+    texts(box)
+      .flatMap((x) => x.match(/^line (\d+)\.$/)?.[1] ?? [])
+      .map(Number);
+  const settled = async () => {
+    await settle(t);
+    await settle(t);
+  };
+  const go = async (move: (c: ChatActions) => void) => {
+    move(chat);
+    await settled();
+  };
   await settled();
   return { ...t, box, mounted, settled, go, setShown, setAsking, typing: () => typing };
 }
@@ -102,7 +129,11 @@ test("an empty chat mounts no section and shows the welcome, until something is 
 
 test("a section that was never drawn counts its wrapped and empty lines", async () => {
   // Text is drawn 2 columns in, so 58 wide.
-  for (const [text, rows] of [["short", 1], ["x".repeat(130), 3], ["a\n\nb", 3]] as const) {
+  for (const [text, rows] of [
+    ["short", 1],
+    ["x".repeat(130), 3],
+    ["a\n\nb", 3],
+  ] as const) {
     const model = createModel({ quiet: false });
     model.say(text);
     for (let i = 1; i < 60; i++) (i % 2 ? model.notice : model.say)("line " + i + ".");
@@ -120,7 +151,11 @@ test("a section that was never drawn counts its wrapped and empty lines", async 
 test("each action moves its own distance", async () => {
   const model = sections(100);
   const t = await view(model);
-  const moved = async (move: (c: ChatActions) => void) => { const from = t.box.scrollTop; await t.go(move); return t.box.scrollTop - from; };
+  const moved = async (move: (c: ChatActions) => void) => {
+    const from = t.box.scrollTop;
+    await t.go(move);
+    return t.box.scrollTop - from;
+  };
   await t.go((c) => c.scrollPage(-1));
   await t.go((c) => c.scrollPage(-1));
   for (const dir of [-1, 1] as const) {
@@ -133,7 +168,14 @@ test("each action moves its own distance", async () => {
 test("hidden and shown again, it's on the line you left, and at the end if that's where you were", async () => {
   const model = sections(100);
   const t = await view(model);
-  const visit = async (said: string) => { t.setShown(false); await t.settled(); model.warn(said); await t.settled(); t.setShown(true); await t.settled(); };
+  const visit = async (said: string) => {
+    t.setShown(false);
+    await t.settled();
+    model.warn(said);
+    await t.settled();
+    t.setShown(true);
+    await t.settled();
+  };
   await visit("said while away");
   expect(t.captureCharFrame()).toContain("said while away");
   await t.go((c) => c.scrollPage(-1));

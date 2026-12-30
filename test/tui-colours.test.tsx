@@ -28,7 +28,11 @@ test("bands step from the terminal's background toward its text, on light and da
 
 test("a light palette sets the key list's background and the bands from the terminal, not dark fallbacks", async () => {
   const { usePalette, useMode, colour } = await import("../src/tui/theme.ts");
-  usePalette(Array.from({ length: 16 }, () => null), "#383a42", "#fafafa");
+  usePalette(
+    Array.from({ length: 16 }, () => null),
+    "#383a42",
+    "#fafafa",
+  );
   expect(colour.background).toBe("#fafafa");
   expect(colour.text).toBe("#383a42");
   expect(colour.you).not.toBe("#fafafa");
@@ -51,7 +55,11 @@ test("colours follow the terminal when it switches light or dark", async () => {
   const t = await setup(100);
   const palette = (c: string) => Array.from({ length: 16 }, () => c);
   const switchTo = async (mode: "light" | "dark", bg: string, fg: string, c: string) => {
-    (t.renderer as any).getPalette = async () => ({ palette: palette(c), defaultForeground: fg, defaultBackground: bg });
+    (t.renderer as any).getPalette = async () => ({
+      palette: palette(c),
+      defaultForeground: fg,
+      defaultBackground: bg,
+    });
     t.renderer.emit("theme_mode", mode);
     await settle(t);
   };
@@ -63,7 +71,9 @@ test("colours follow the terminal when it switches light or dark", async () => {
   expect(stageColour.plan).toBe("#445566");
   expect(colour.background).toBe("#fafafa");
   // A terminal that won't give its palette falls back on the mode.
-  (t.renderer as any).getPalette = async () => { throw new Error("no palette"); };
+  (t.renderer as any).getPalette = async () => {
+    throw new Error("no palette");
+  };
   t.renderer.emit("theme_mode", "dark");
   await settle(t);
   expect(colour.background).toBe("#1e1e1e");
@@ -72,7 +82,11 @@ test("colours follow the terminal when it switches light or dark", async () => {
 test("the input's cursor is the colour of the text, in light and dark", async () => {
   const t = await setup(100);
   const switchTo = async (mode: "light" | "dark", bg: string, fg: string) => {
-    (t.renderer as any).getPalette = async () => ({ palette: Array.from({ length: 16 }, () => "#445566"), defaultForeground: fg, defaultBackground: bg });
+    (t.renderer as any).getPalette = async () => ({
+      palette: Array.from({ length: 16 }, () => "#445566"),
+      defaultForeground: fg,
+      defaultBackground: bg,
+    });
     t.renderer.emit("theme_mode", mode);
     await settle(t);
   };
@@ -84,10 +98,19 @@ test("the input's cursor is the colour of the text, in light and dark", async ()
 });
 
 test("a reload with no palette reply keeps the colours the terminal gave before", async () => {
-  const { colour, setColour, stageColour, setStageColour, rainbow, setRainbow, fileColours } = await import("../src/tui/theme.ts");
+  const { colour, setColour, stageColour, setStageColour, rainbow, setRainbow, fileColours } = await import(
+    "../src/tui/theme.ts"
+  );
   const dir = tempDir();
   const builtIn = () => {
-    setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
+    setColour({
+      dim: "#6b7280",
+      faint: "#9ca3af",
+      text: undefined,
+      background: undefined,
+      you: undefined,
+      band: undefined,
+    });
     setStageColour("plan", "#8b5cf6");
     setRainbow(0, "#ef4444");
   };
@@ -97,8 +120,21 @@ test("a reload with no palette reply keeps the colours the terminal gave before"
     // The app before it is still asking for its colours, and a late answer would replace this one's.
     last?.renderer.destroy();
     builtIn();
-    const t = last = await testRender(() => <App model={createModel({ planning: false })} colours={fileColours(dir, reloaded)} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
-    (t.renderer as any).getPalette = async () => { if (!reply) throw new Error("timed out"); return reply; };
+    const t = (last = await testRender(
+      () => (
+        <App
+          model={createModel({ planning: false })}
+          colours={fileColours(dir, reloaded)}
+          onSubmit={() => {}}
+          onQuit={() => {}}
+        />
+      ),
+      { width: 100, height: 16 },
+    ));
+    (t.renderer as any).getPalette = async () => {
+      if (!reply) throw new Error("timed out");
+      return reply;
+    };
     // The launch's own query has no terminal to answer it. A mode report asks again.
     await settle(t);
     t.renderer.emit("theme_mode", "dark");
@@ -132,37 +168,79 @@ test("a reload with no palette reply keeps the colours the terminal gave before"
 const ansi = (c: string) => Array.from({ length: 16 }, (_, i) => c + i.toString(16).padStart(2, "0"));
 const night = { palette: ansi("#4455"), defaultForeground: "#c0caf5", defaultBackground: "#222435" };
 const day = { palette: ansi("#6677"), defaultForeground: "#383a42", defaultBackground: "#fafafa" };
-const until = async (f: () => unknown, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(20); expect(!!f()).toBe(true); };
+const until = async (f: () => unknown, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await Bun.sleep(20);
+  expect(!!f()).toBe(true);
+};
 
 /** Starts the app with a terminal that answers each later query with reply(). saved: the colours the run before kept. */
 async function start(o: { saved?: typeof night; reply: () => unknown }) {
   const { fileColours, setColour, setStageColour } = await import("../src/tui/theme.ts");
-  setColour({ dim: "#6b7280", faint: "#9ca3af", text: undefined, background: undefined, you: undefined, band: undefined });
+  setColour({
+    dim: "#6b7280",
+    faint: "#9ca3af",
+    text: undefined,
+    background: undefined,
+    you: undefined,
+    band: undefined,
+  });
   setStageColour("plan", "#8b5cf6");
   const dir = tempDir();
   const file = join(dir, ".orbit/state/palette.json");
-  if (o.saved) fileColours(dir, true).save({ palette: o.saved.palette, foreground: o.saved.defaultForeground, background: o.saved.defaultBackground });
+  if (o.saved)
+    fileColours(dir, true).save({
+      palette: o.saved.palette,
+      foreground: o.saved.defaultForeground,
+      background: o.saved.defaultBackground,
+    });
   initLog(dir, {});
   const asked = { count: 0 };
-  const t = await testRender(() => <App model={createModel({ planning: false })} colours={fileColours(dir, !!o.saved)} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
-  (t.renderer as any).getPalette = async () => { asked.count++; const r = await o.reply(); if (!r) throw new Error("timed out"); return r; };
+  const t = await testRender(
+    () => (
+      <App
+        model={createModel({ planning: false })}
+        colours={fileColours(dir, !!o.saved)}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+      />
+    ),
+    { width: 100, height: 16 },
+  );
+  (t.renderer as any).getPalette = async () => {
+    asked.count++;
+    const r = await o.reply();
+    if (!r) throw new Error("timed out");
+    return r;
+  };
   await settle(t);
   const themes = () => {
     flushLog();
     const log = join(dir, ".orbit/state/log.jsonl");
     if (!existsSync(log)) return [];
     // The log is appended in the background, so the last line may be only part written.
-    return readFileSync(log, "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l)).filter((l) => l.event === "theme").map((l) => l.palette as string);
+    return readFileSync(log, "utf8")
+      .split("\n")
+      .slice(0, -1)
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.event === "theme")
+      .map((l) => l.palette as string);
   };
   /** themes(), once n of them have reached the file. */
-  const logged = async (n: number) => { await until(() => themes().length >= n); return themes(); };
+  const logged = async (n: number) => {
+    await until(() => themes().length >= n);
+    return themes();
+  };
   // The launch's own query can outlast settle() on a busy machine, and nothing is logged until it's handled.
   await logged(1);
   return { t, asked, logged, saved: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined) };
 }
 afterEach(() => stopLog());
 
-for (const [name, saved, first] of [["saved", day, "saved"], ["built-in", undefined, "fallback"]] as const) {
+for (const [name, saved, first] of [
+  ["saved", day, "saved"],
+  ["built-in", undefined, "fallback"],
+] as const) {
   test(`a late answer replaces the ${name} colours by itself, is saved, and ends the asking`, async () => {
     const { colour, stageColour } = await import("../src/tui/theme.ts");
     let reply: unknown;
@@ -173,7 +251,11 @@ for (const [name, saved, first] of [["saved", day, "saved"], ["built-in", undefi
     reply = night;
     await until(() => colour.background === night.defaultBackground);
     expect(stageColour.plan).toBe(night.palette[5]!);
-    expect(a.saved()).toEqual({ palette: night.palette, foreground: night.defaultForeground, background: night.defaultBackground });
+    expect(a.saved()).toEqual({
+      palette: night.palette,
+      foreground: night.defaultForeground,
+      background: night.defaultBackground,
+    });
     expect(await a.logged(2)).toEqual([first, "terminal"]);
     await Bun.sleep(1200);
     expect(a.asked.count).toBe(2);

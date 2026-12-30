@@ -60,7 +60,10 @@ export class SavedConversation {
     this.left = o.supervised ? this.files.queue.read() : { turns: [], news: [] };
     this.rejoining = !!o.held && (o.held.turn !== undefined || !!this.left.running);
     // Streamed text changes the chat many times a second, so changes are saved together.
-    if (o.supervised) o.model.onChat(() => { this.timer ??= setTimeout(() => this.saveChat(), 500); });
+    if (o.supervised)
+      o.model.onChat(() => {
+        this.timer ??= setTimeout(() => this.saveChat(), 500);
+      });
   }
 
   // Starting up
@@ -68,7 +71,8 @@ export class SavedConversation {
   /** Puts back what /model picked, when the supervisor kept the session. Any other start forgets it, so the config applies again. Returns whether there was a pick. */
   restorePick(): boolean {
     const pick = this.o.held ? this.files.pick.read() : undefined;
-    if (pick?.agent && isAgent(pick.agent)) Object.assign(this.o.settings, { agent: pick.agent, model: pick.model, effort: pick.effort });
+    if (pick?.agent && isAgent(pick.agent))
+      Object.assign(this.o.settings, { agent: pick.agent, model: pick.model, effort: pick.effort });
     else this.files.pick.remove();
     return !!pick;
   }
@@ -87,14 +91,20 @@ export class SavedConversation {
       last.sessionId = chatWith;
     }
     const resume = last && last.agent === settings.agent ? last.sessionId : undefined;
-    const chat = held ? this.files.chat.read("session", held.session) : resume ? this.files.chat.read("acp", resume) : undefined;
+    const chat = held
+      ? this.files.chat.read("session", held.session)
+      : resume
+        ? this.files.chat.read("acp", resume)
+        : undefined;
     if (chat) model.loadChat(chat, this.rejoining);
     this.restoredItems = chat?.items.length ?? 0;
     return resume;
   }
 
   /** Whether the chat on screen came from a saved one, so it already has what the last runtime was given. */
-  get restored() { return this.restoredItems > 0; }
+  get restored() {
+    return this.restoredItems > 0;
+  }
 
   // The session
 
@@ -120,8 +130,11 @@ export class SavedConversation {
     // Replaces the last session's saved chat.
     this.session = s.id;
     this.saveChat();
-    try { this.files.fingerprint.write({ session: s.id, fingerprint: await fingerprint }); }
-    catch (e) { logError("engine", "save_fingerprint", e); }
+    try {
+      this.files.fingerprint.write({ session: s.id, fingerprint: await fingerprint });
+    } catch (e) {
+      logError("engine", "save_fingerprint", e);
+    }
   }
 
   /** The runtime is taking over the session the supervisor kept. It starts none, so the agent's ID is saved here: without it a full restart can't find the chat again. */
@@ -149,10 +162,14 @@ export class SavedConversation {
   }
 
   /** The session is closed for good, so no later start resumes it, even if the next session fails to start. */
-  closed() { this.files.session.remove(); }
+  closed() {
+    this.files.session.remove();
+  }
 
   /** /model picked what the orchestrator runs. */
-  pickedModel(pick: SavedPick) { this.files.pick.write(pick); }
+  pickedModel(pick: SavedPick) {
+    this.files.pick.write(pick);
+  }
 
   /** Whether to say that the agent has no compact command: once a session, across reloads too. */
   firstNoCompact(): boolean {
@@ -214,10 +231,14 @@ export class SavedConversation {
   }
 
   /** Orbit is ready to reload. */
-  handingOver() { this.saveChat(); }
+  handingOver() {
+    this.saveChat();
+  }
 
   /** An event of the session has been dealt with. The supervisor won't send it again, so once a reload has stopped this runtime it's saved at once. */
-  eventHandled() { if (this.ending === "reload") this.saveChat(); }
+  eventHandled() {
+    if (this.ending === "reload") this.saveChat();
+  }
 
   /** The runtime is stopping, with this still waiting for the orchestrator. */
   stop(ending: Ending, waiting: Saved) {
@@ -228,7 +249,10 @@ export class SavedConversation {
     // A reload's queue was saved as it changed, and the next runtime takes all of it.
     if (!this.o.supervised || ending === "reload") return;
     // A restart keeps every turn with your words in it, and quiet news: the session it resumes still takes a dismissed question as open. Wake-ups and Orbit's own /compact go. A quit keeps nothing.
-    const turns = ending === "restart" ? waiting.turns.filter((q) => q.text && (!q.command || q.typed !== undefined || q.yours)) : [];
+    const turns =
+      ending === "restart"
+        ? waiting.turns.filter((q) => q.text && (!q.command || q.typed !== undefined || q.yours))
+        : [];
     const news = ending === "restart" ? waiting.news.filter((n) => n.quiet) : [];
     if (turns.length || news.length) this.files.queue.write({ turns, news });
     else this.files.queue.remove();
@@ -239,7 +263,9 @@ export class SavedConversation {
     if (sessionId) this.files.session.write({ sessionId, agent: this.agent });
   }
 
-  private isOpenQuestion(i: ChatItem) { return i.kind === "question" && i.id === this.o.model.state.plan?.id; }
+  private isOpenQuestion(i: ChatItem) {
+    return i.kind === "question" && i.id === this.o.model.state.plan?.id;
+  }
 
   /** What's on screen is saved first, so the list is up to date. */
   private pastChats(): PastChat[] {
@@ -256,6 +282,13 @@ export class SavedConversation {
     this.files.chat.write({ session: this.session, acp: this.acp, ...chat });
     // Kept per agent session too, so /resume can bring it back. One with nothing from you isn't worth listing.
     const first = chat.items.find((i) => i.kind === "you");
-    if (this.acp && first?.kind === "you") this.files.chats.write({ acp: this.acp, agent: this.agent, at: Date.now(), first: firstLine(first.text), ...chat });
+    if (this.acp && first?.kind === "you")
+      this.files.chats.write({
+        acp: this.acp,
+        agent: this.agent,
+        at: Date.now(),
+        first: firstLine(first.text),
+        ...chat,
+      });
   }
 }

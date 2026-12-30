@@ -4,7 +4,15 @@ import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 test("a warning on a done task leaves only when dismissed, and the task stays done", () => {
   const m = createModel();
   m.upsertTask({ id: "T1", title: "Add a", stage: "merge", status: "done", owned: [] });
-  m.message({ id: "T1-warning-a", taskId: "T1", stage: "merge", from: "Orbit", title: "T1 Add a - your edits are in a git stash", summary: "`a.ts`", actions: ["dismiss"] });
+  m.message({
+    id: "T1-warning-a",
+    taskId: "T1",
+    stage: "merge",
+    from: "Orbit",
+    title: "T1 Add a - your edits are in a git stash",
+    summary: "`a.ts`",
+    actions: ["dismiss"],
+  });
   expect(m.taskGroups().waiting.map((t) => t.id)).toEqual(["T1"]);
   m.handled("T1", "the orchestrator sent it back");
   recordReply(m, "T1", "thanks");

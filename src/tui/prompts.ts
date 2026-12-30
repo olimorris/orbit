@@ -32,7 +32,9 @@ export function memoryPrompts(list: Prompt[] = [], save?: (prompt: Prompt) => vo
 const isPrompt = (p: unknown): p is Prompt => {
   if (typeof p === "string") return true;
   const { text, longPastes } = (p ?? {}) as { text?: unknown; longPastes?: unknown };
-  return typeof text === "string" && Array.isArray(longPastes) && longPastes.every((paste) => typeof paste === "string");
+  return (
+    typeof text === "string" && Array.isArray(longPastes) && longPastes.every((paste) => typeof paste === "string")
+  );
 };
 
 /**

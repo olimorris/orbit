@@ -23,7 +23,9 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const running: Runtime[] = [];
-afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+afterEach(() => {
+  for (const r of running.splice(0)) r.stop();
+});
 
 async function repo() {
   const dir = tempDir("orbit-rt-");
@@ -34,13 +36,23 @@ const file = (dir: string) => join(dir, ".orbit/state/orchestrator-queue.json");
 const saved = (dir: string) => JSON.parse(readFileSync(file(dir), "utf8"));
 
 async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestrator?: StartAgent, watchMs?: number) {
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, watchMs, supervisor: sup?.client, agents: orchestrator && { orchestrator } });
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    watchMs,
+    supervisor: sup?.client,
+    agents: orchestrator && { orchestrator },
+  });
   running.push(r);
   await r.ready;
   return r;
 }
 
-const chat = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "orchestrator" ? [i.text] : i.kind === "tool" ? [`tool ${i.title} ${i.status}`] : []));
+const chat = (r: Runtime) =>
+  r.model.state.items.flatMap((i) =>
+    i.kind === "orchestrator" ? [i.text] : i.kind === "tool" ? [`tool ${i.title} ${i.status}`] : [],
+  );
 test("without a supervisor nothing is saved, and reload waits for the turn and refuses messages", async () => {
   const dir = await repo();
   const a = agent();
@@ -48,7 +60,9 @@ test("without a supervisor nothing is saved, and reload waits for the turn and r
   void r.say("one");
   await until(() => a.prompts.length === 1);
   let reloaded = false;
-  const reload = r.reload().then(() => { reloaded = true; });
+  const reload = r.reload().then(() => {
+    reloaded = true;
+  });
   await r.say("two");
   expect(r.model.state.items.some((i) => i.kind === "notice" && i.text.includes("didn't get that"))).toBe(true);
   await Bun.sleep(200);
@@ -60,7 +74,10 @@ test("without a supervisor nothing is saved, and reload waits for the turn and r
 });
 
 /** The chat's messages and replies in order, as "you: ..." and "it: ...". */
-const talk = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "you" ? ["you: " + i.text] : i.kind === "orchestrator" ? ["it: " + i.text] : []));
+const talk = (r: Runtime) =>
+  r.model.state.items.flatMap((i) =>
+    i.kind === "you" ? ["you: " + i.text] : i.kind === "orchestrator" ? ["it: " + i.text] : [],
+  );
 
 for (const how of ["reload", "restart"] as const) {
   test(`a queued message, its images and a queued command survive a ${how}, and are sent and shown once`, async () => {
@@ -90,9 +107,14 @@ for (const how of ["reload", "restart"] as const) {
     running.splice(0);
 
     const got: (string | undefined)[][] = [];
-    const second = supervisor(how === "reload" ? [{ ...orchestratorSession, session: "new", turn: "t1" }] : [], [], { id: "acp-1" });
+    const second = supervisor(how === "reload" ? [{ ...orchestratorSession, session: "new", turn: "t1" }] : [], [], {
+      id: "acp-1",
+    });
     const prompt = second.session.prompt;
-    second.session.prompt = function (text: string, images?: { data: string }[]) { got.push((images ?? []).map((i) => i.data)); return prompt.call(this, text); };
+    second.session.prompt = function (text: string, images?: { data: string }[]) {
+      got.push((images ?? []).map((i) => i.data));
+      return prompt.call(this, text);
+    };
     const b = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: second.client });
     running.push(b);
     if (how === "reload") {
@@ -101,7 +123,10 @@ for (const how of ["reload", "restart"] as const) {
       second.turnEnd("t1");
     }
     await until(() => second.prompts.length === 1);
-    expect(second.prompts[0]).toBe(NO_MEMORY + "[The user ran these shell commands in the repo root]\n$ ls\na.txt\n\ntwo [Image 1]\n\nthree [Image 2]");
+    expect(second.prompts[0]).toBe(
+      NO_MEMORY +
+        "[The user ran these shell commands in the repo root]\n$ ls\na.txt\n\ntwo [Image 1]\n\nthree [Image 2]",
+    );
     expect(got[0]).toEqual(["MQ", "Mg"]);
     expect(b.model.state.queued).toEqual(["/review"]);
     second.end();
@@ -128,7 +153,11 @@ test("changed supervisor files are said in red, and nothing is said without any"
   };
   expect(await notices([])).toEqual([]);
   expect(await notices(["bun.lock", "src/log.ts"])).toMatchObject([
-    { kind: "notice", text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Run /restart to use it.", tone: "bad" },
+    {
+      kind: "notice",
+      text: "Reloaded. The supervisor changed too (bun.lock, src/log.ts). Run /restart to use it.",
+      tone: "bad",
+    },
   ]);
 });
 
@@ -150,24 +179,56 @@ async function waitingOnYou(extra: Partial<Parameters<TaskStore["save"]>[0]> = {
   if (autonomy) await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
   await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
   // A new task needs an origin on GitHub. git rewrites it to this repo, so nothing leaves the machine.
-  await $`git remote add origin https://github.com/o/r.git && git config url.${dir}.insteadOf https://github.com/o/r.git`.cwd(dir);
+  await $`git remote add origin https://github.com/o/r.git && git config url.${dir}.insteadOf https://github.com/o/r.git`.cwd(
+    dir,
+  );
   // Saved before Orbit starts, so the message is the one Orbit posts for it. A task added later could be found by the start's resume, which posts another.
   const store = new TaskStore(dir);
-  await store.save({ id: "T34", title: "a", stage: "build", status: "blocked", owned: ["a.ts"], ...extra,
+  await store.save({
+    id: "T34",
+    title: "a",
+    stage: "build",
+    status: "blocked",
+    owned: ["a.ts"],
+    ...extra,
     // An overrule's PR step runs git in the worktree, or where `bun test` was started without one.
-    ...(extra.stage === "review" ? { worktree: dir } : {}) });
+    ...(extra.stage === "review" ? { worktree: dir } : {}),
+  });
   await store.write("T34", "spec.md", "# T\n\n## Acceptance criteria\n1. a");
-  if (extra.stage === "review") await store.write("T34", "review.json", JSON.stringify(["claude", "codex"].map((reviewer) => ({ reviewer, verdict: "changes", risk: "low", summary: "s", findings: [] }))));
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { start: async () => agent().session, orchestrator: async () => agent().session } });
+  if (extra.stage === "review")
+    await store.write(
+      "T34",
+      "review.json",
+      JSON.stringify(
+        ["claude", "codex"].map((reviewer) => ({
+          reviewer,
+          verdict: "changes",
+          risk: "low",
+          summary: "s",
+          findings: [],
+        })),
+      ),
+    );
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    agents: { start: async () => agent().session, orchestrator: async () => agent().session },
+  });
   running.push(r);
   await r.ready;
   await until(() => r.model.waiting().some((m) => m.taskId === "T34"));
   const { id } = r.model.waiting().find((m) => m.taskId === "T34")!;
   const before = r.model.state.items.length;
-  const chat = () => r.model.state.items.slice(before).flatMap((i) => (i.kind === "record" || i.kind === "notice" ? [i.text] : []));
-  const answer = () => r.model.state.threads.T34?.flatMap((e) => (e.kind === "answer" && e.id === id ? [e.answer.text] : []));
+  const chat = () =>
+    r.model.state.items.slice(before).flatMap((i) => (i.kind === "record" || i.kind === "notice" ? [i.text] : []));
+  const answer = () =>
+    r.model.state.threads.T34?.flatMap((e) => (e.kind === "answer" && e.id === id ? [e.answer.text] : []));
   /** The thread's full lines about what was decided for you. */
-  const decided = () => r.model.state.threads.T34?.flatMap((e) => (e.kind === "move" && e.text.startsWith("Decided for you") ? [e.text] : []));
+  const decided = () =>
+    r.model.state.threads.T34?.flatMap((e) =>
+      e.kind === "move" && e.text.startsWith("Decided for you") ? [e.text] : [],
+    );
   return { r, chat, answer, decided, dir };
 }
 
@@ -182,7 +243,10 @@ test("a send-back says the worker is starting when a queue pass already under wa
   const { r, chat } = await waitingOnYou();
   const pump = r.engine.pump.bind(r.engine);
   // Puts another pass ahead of the send-back's own, after the task is saved as queued.
-  spyOn(r.engine, "pump").mockImplementation((id) => { void pump(); return pump(id); });
+  spyOn(r.engine, "pump").mockImplementation((id) => {
+    void pump();
+    return pump(id);
+  });
   await r.engine.sendBack("T34", "Use tabs.");
   expect(chat()).toEqual(["The orchestrator sent T34 back. A worker is starting."]);
 });
@@ -236,12 +300,33 @@ test("at hands-off, each decision is one short line in the chat, and the thread 
   const note = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the note.`).join("\n");
   type Case = [move: (r: Runtime) => unknown, chat: string, thread: string, extra?: Parameters<typeof waitingOnYou>[0]];
   const cases: Case[] = [
-    [(r) => r.engine.sendBack("T34", note), "The orchestrator sent T34 back. A worker is starting.", `Decided for you: Sent it back to the worker with the note: ${note}`],
-    [(r) => r.engine.addOwnedPaths("T34", ["b.ts"], "It needs b"), "The orchestrator added owned paths to T34.", "Decided for you: Added owned paths b.ts. Reason: It needs b"],
-    [(r) => r.engine.waive("T34", "1. a", "Not worth it"), "The orchestrator waived one of T34's criteria.", 'Decided for you: Waived "1. a". Reason: Not worth it'],
-    [(r) => r.engine.dropTask("T34", "Not needed"), "The orchestrator dropped T34.", "Decided for you: Dropped the task. Reason: Not needed"],
+    [
+      (r) => r.engine.sendBack("T34", note),
+      "The orchestrator sent T34 back. A worker is starting.",
+      `Decided for you: Sent it back to the worker with the note: ${note}`,
+    ],
+    [
+      (r) => r.engine.addOwnedPaths("T34", ["b.ts"], "It needs b"),
+      "The orchestrator added owned paths to T34.",
+      "Decided for you: Added owned paths b.ts. Reason: It needs b",
+    ],
+    [
+      (r) => r.engine.waive("T34", "1. a", "Not worth it"),
+      "The orchestrator waived one of T34's criteria.",
+      'Decided for you: Waived "1. a". Reason: Not worth it',
+    ],
+    [
+      (r) => r.engine.dropTask("T34", "Not needed"),
+      "The orchestrator dropped T34.",
+      "Decided for you: Dropped the task. Reason: Not needed",
+    ],
     // The other reviewer still wants changes, so the task stays where it is.
-    [(r) => expect(r.engine.overrule("T34", "claude", "Wrong about tabs")).rejects.toThrow("codex still want changes"), "The orchestrator overruled claude on T34.", "Decided for you: Overruled claude. Reason: Wrong about tabs", { stage: "review", status: "needs-you" }],
+    [
+      (r) => expect(r.engine.overrule("T34", "claude", "Wrong about tabs")).rejects.toThrow("codex still want changes"),
+      "The orchestrator overruled claude on T34.",
+      "Decided for you: Overruled claude. Reason: Wrong about tabs",
+      { stage: "review", status: "needs-you" },
+    ],
   ];
   for (const [move, line, full, extra] of cases) {
     const { r, chat, decided } = await waitingOnYou(extra, "hands-off");
@@ -249,7 +334,8 @@ test("at hands-off, each decision is one short line in the chat, and the thread 
     expect(chat()).toEqual([line]);
     expect(decided()).toEqual([full]);
     // The waiting card's answer is in the thread too, and doesn't repeat the note.
-    if (full.includes(note)) expect(JSON.stringify(r.model.state.threads.T34).split(JSON.stringify(note).slice(1, -1))).toHaveLength(2);
+    if (full.includes(note))
+      expect(JSON.stringify(r.model.state.threads.T34).split(JSON.stringify(note).slice(1, -1))).toHaveLength(2);
   }
 });
 
@@ -259,7 +345,9 @@ test("a move is decided for you by the level in the home Orbit was given, as it 
   await Bun.write(join(own, ".config/orbit/config.json"), JSON.stringify({ autonomy: "hands-on" }));
   const was = process.env.HOME;
   process.env.HOME = own;
-  onTestFinished(() => { process.env.HOME = was; });
+  onTestFinished(() => {
+    process.env.HOME = was;
+  });
   const { r, decided, dir } = await waitingOnYou();
   // Written after launch. The runtime's home is dir.
   await Bun.write(join(dir, ".config/orbit/config.json"), JSON.stringify({ autonomy: "hands-off" }));
@@ -300,14 +388,26 @@ const replayed: ClientEvent[] = [
 test("the chat comes back after a reload during a turn, with nothing shown twice", async () => {
   const dir = await repo();
   const before = await reloadedChat(dir);
-  expect(before.map((i) => i.kind)).toEqual(["shell", "you", "orchestrator", "tool", "record", "warning", "notice", "orchestrator"]);
+  expect(before.map((i) => i.kind)).toEqual([
+    "shell",
+    "you",
+    "orchestrator",
+    "tool",
+    "record",
+    "warning",
+    "notice",
+    "orchestrator",
+  ]);
   expect(chatFile(dir)).toMatchObject({ session: "new", items: before });
 
   const second = supervisor([{ ...orchestratorSession, session: "new", turn: "t1" }], replayed);
   second.client.welcome.changed = ["src/log.ts"];
   const b = await start(dir, second);
   // The start's own notice follows the restored chat. Only the text that's new is added, to the reply still in hand.
-  expect(items(b).slice(0, before.length)).toEqual([...before.slice(0, -1), { ...before.at(-1), text: "Nearly. Found it." }]);
+  expect(items(b).slice(0, before.length)).toEqual([
+    ...before.slice(0, -1),
+    { ...before.at(-1), text: "Nearly. Found it." },
+  ]);
   expect(items(b).slice(before.length)).toMatchObject([{ kind: "notice", tone: "bad" }]);
   // The turn in hand keeps its number, and the next one gets its own.
   second.event({ kind: "tool", id: "b", title: "Grep", status: "completed" });
@@ -355,29 +455,45 @@ const outdated = (dir: string) => Bun.write(printFile(dir), JSON.stringify({ ses
 
 test("a kept session whose prompt or tools changed gets one notice that points to /new", async () => {
   const { r, sup } = await adopted(outdated);
-  expect(offered(r)).toMatchObject([{ text: "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation." }]);
+  expect(offered(r)).toMatchObject([
+    {
+      text: "The orchestrator's prompt or tools changed, but its session still has the old ones. /new starts a fresh conversation.",
+    },
+  ]);
   expect(sup.starts).toEqual([]);
 });
 
 test("a changed prompt is noticed after a reload", async () => {
-  const { r } = await adopted((dir) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { instructions: "Be brief." } })));
+  const { r } = await adopted((dir) =>
+    Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { instructions: "Be brief." } })),
+  );
   expect(offered(r)).toHaveLength(1);
 });
 
 test("a kept session that's current, or has no fingerprint of its own, gets no notice", async () => {
   expect(offered((await adopted()).r)).toEqual([]);
   expect(offered((await adopted((dir) => rm(printFile(dir)))).r)).toEqual([]);
-  expect(offered((await adopted((dir) => Bun.write(printFile(dir), JSON.stringify({ session: "other", fingerprint: "old" })))).r)).toEqual([]);
+  expect(
+    offered(
+      (await adopted((dir) => Bun.write(printFile(dir), JSON.stringify({ session: "other", fingerprint: "old" })))).r,
+    ),
+  ).toEqual([]);
 });
 
 test("the fingerprint changes with a tool's name, description or schema alone", async () => {
   const dir = await repo();
   const server = createServer({} as never, new TaskStore(dir));
-  const { result } = (await server.respond({ id: 1, method: "tools/list" })) as { result: { tools: { name: string; description: string; inputSchema: { required: string[] } }[] } };
+  const { result } = (await server.respond({ id: 1, method: "tools/list" })) as {
+    result: { tools: { name: string; description: string; inputSchema: { required: string[] } }[] };
+  };
   const [first, ...rest] = result.tools;
   const same = fingerprint("prompt", result.tools);
   expect(fingerprint("prompt", structuredClone(result.tools))).toBe(same);
-  for (const changed of [{ name: "other" }, { description: "other" }, { inputSchema: { ...first!.inputSchema, required: [] } }])
+  for (const changed of [
+    { name: "other" },
+    { description: "other" },
+    { inputSchema: { ...first!.inputSchema, required: [] } },
+  ])
     expect(fingerprint("prompt", [{ ...first!, ...changed }, ...rest])).not.toBe(same);
 });
 
@@ -451,11 +567,20 @@ test("/new is refused while the orchestrator is busy, while reloading and in the
 
   const a = agent();
   let started = 0;
-  const demo = await startRuntime({ cwd: await repo(), demo: true, home: dir, agents: { orchestrator: async () => (started++, a.session) } });
+  const demo = await startRuntime({
+    cwd: await repo(),
+    demo: true,
+    home: dir,
+    agents: { orchestrator: async () => (started++, a.session) },
+  });
   running.push(demo);
   demo.newCommand();
   await demo.ready;
-  expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "The demo can't start a new conversation." });
+  expect(demo.model.state.items.at(-1)).toMatchObject({
+    kind: "notice",
+    tone: "bad",
+    text: "The demo can't start a new conversation.",
+  });
   expect(started).toBe(1);
   expect(a.isClosed()).toBe(false);
 });
@@ -472,7 +597,10 @@ test("a plan question survives a restart, and your next chat message answers it 
 
   const a = agent();
   let event: (e: ClientEvent) => void = () => {};
-  const r = await start(dir, undefined, async (o) => { event = o.onEvent; return a.session; });
+  const r = await start(dir, undefined, async (o) => {
+    event = o.onEvent;
+    return a.session;
+  });
   await until(() => r.model.state.plan);
   expect(questions(r)).toHaveLength(1);
   const said = r.say("b, but keep the old flag");
@@ -513,7 +641,16 @@ test("each way of naming an option answers the plan question", async () => {
   const dir = await repo();
   const a = agent();
   const r = await start(dir, undefined, async () => a.session);
-  for (const answer of ["b", " B) ", "b) two", "b, but keep the old flag", "a) whatever", "Keep it as is", "yes", "NO"]) {
+  for (const answer of [
+    "b",
+    " B) ",
+    "b) two",
+    "b, but keep the old flag",
+    "a) whatever",
+    "Keep it as is",
+    "yes",
+    "NO",
+  ]) {
     r.engine.askPlan("Change it?", ["yes, change it", "no, not yet", "keep it as is"]);
     const n = a.prompts.length;
     const said = r.say(answer);
@@ -560,7 +697,13 @@ test("a config change is written only by a yes, and an answer that adds more wri
   const a = agent();
   const r = await start(dir, undefined, async () => a.session);
   const config = join(dir, ".orbit/config.json");
-  for (const [answer, writes] of [["a, but change the budget too", false], ["a", true], ["a)", true], ["yes", true], ["Yes, write it", true]] as const) {
+  for (const [answer, writes] of [
+    ["a, but change the budget too", false],
+    ["a", true],
+    ["a)", true],
+    ["yes", true],
+    ["Yes, write it", true],
+  ] as const) {
     rmSync(config, { force: true });
     r.engine.askPlan("Change the config?", ["Yes, write it", "No, leave it"]);
     savePendingChange(dir, { file: ".orbit/config.json", content: "{}", question: r.model.state.plan!.id });
@@ -585,8 +728,16 @@ test("dismissing the plan question clears it and what waits on it, writes nothin
   r.dismissQuestion();
   expect(r.model.state.plan).toBeUndefined();
   expect(new TaskStore(dir).planQuestion()).toBeUndefined();
-  for (const f of [".orbit/state/config-change.json", ".orbit/state/file-change.json", ".orbit/config.json", "outside.txt"]) expect(existsSync(join(dir, f))).toBe(false);
-  expect(r.model.state.items.slice(before).map((i) => [i.kind, "text" in i && i.text])).toEqual([["notice", "You dismissed the plan question."]]);
+  for (const f of [
+    ".orbit/state/config-change.json",
+    ".orbit/state/file-change.json",
+    ".orbit/config.json",
+    "outside.txt",
+  ])
+    expect(existsSync(join(dir, f))).toBe(false);
+  expect(r.model.state.items.slice(before).map((i) => [i.kind, "text" in i && i.text])).toEqual([
+    ["notice", "You dismissed the plan question."],
+  ]);
   // A second one finds nothing open.
   r.dismissQuestion();
   expect(r.model.state.items.length).toBe(before + 1);
@@ -597,7 +748,12 @@ test("dismissing the plan question clears it and what waits on it, writes nothin
   const one = r.say("hello");
   await until(() => a.prompts.length === 1);
   expect(a.prompts[0]).toStartWith(`[Orbit updates]\n- ${DISMISSED}`);
-  for (const part of ["neither a yes nor a no", "Don't ask it again unless they bring it up", "Change the config?\na) Yes, write it\nb) No, leave it"]) expect(a.prompts[0]).toContain(part);
+  for (const part of [
+    "neither a yes nor a no",
+    "Don't ask it again unless they bring it up",
+    "Change the config?\na) Yes, write it\nb) No, leave it",
+  ])
+    expect(a.prompts[0]).toContain(part);
   expect(a.prompts[0]).toEndWith("\n\nhello");
   a.end();
   await one;
@@ -640,7 +796,9 @@ test("closing the plan question draws one line with the reason", async () => {
   r.engine.closePlan("You asked for\nsomething else.");
   expect(r.model.state.plan).toBeUndefined();
   expect(new TaskStore(dir).planQuestion()).toBeUndefined();
-  expect(r.model.state.items.filter((i) => i.kind === "notice").map((i) => i.text)).toContain("The orchestrator closed its plan question: You asked for something else.");
+  expect(r.model.state.items.filter((i) => i.kind === "notice").map((i) => i.text)).toContain(
+    "The orchestrator closed its plan question: You asked for something else.",
+  );
   r.engine.askPlan("Another?", ["x", "y"]);
   expect(r.model.state.plan?.text).toStartWith("Another?");
 });
@@ -681,10 +839,21 @@ test("an open plan question is last after a reload mid-reply and after a full re
       expect("done" in asked && (await asked.done)).toBe(true);
     }
     first.stop({ restarts: how === "restart" });
-    expect(chatFile(dir).items.map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator", ...(how === "restart" ? ["notice"] : []), "question"]);
+    expect(chatFile(dir).items.map((i: { kind: string }) => i.kind)).toEqual([
+      "you",
+      "orchestrator",
+      ...(how === "restart" ? ["notice"] : []),
+      "question",
+    ]);
 
-    const seen: ClientEvent[] = [{ kind: "text", text: "Some background. More of it. ", seen: true }, { kind: "text", text: "The end." }];
-    const next = how === "reload" ? supervisor([{ ...orchestratorSession, session: "new", turn: "t1", sessionId: "acp-1" }], seen) : supervisor([], [], acp);
+    const seen: ClientEvent[] = [
+      { kind: "text", text: "Some background. More of it. ", seen: true },
+      { kind: "text", text: "The end." },
+    ];
+    const next =
+      how === "reload"
+        ? supervisor([{ ...orchestratorSession, session: "new", turn: "t1", sessionId: "acp-1" }], seen)
+        : supervisor([], [], acp);
     next.client.welcome.changed = ["src/log.ts"];
     const r = await start(dir, next);
     await r.ready;
@@ -692,7 +861,9 @@ test("an open plan question is last after a reload mid-reply and after a full re
     const got = items(r);
     expect(got.at(-1)).toMatchObject({ kind: "question" });
     expect(questions(r)).toHaveLength(1);
-    expect(got.filter((i: { kind: string }) => i.kind === "orchestrator").map((i: { text: string }) => i.text)).toEqual([how === "reload" ? "Some background. More of it. The end." : "Some background. More of it. "]);
+    expect(got.filter((i: { kind: string }) => i.kind === "orchestrator").map((i: { text: string }) => i.text)).toEqual(
+      [how === "reload" ? "Some background. More of it. The end." : "Some background. More of it. "],
+    );
     expect(got.slice(0, 2).map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator"]);
     expect(got.filter((i: { kind: string }) => i.kind === "notice").length).toBeGreaterThanOrEqual(2);
     r.stop();
@@ -714,7 +885,13 @@ test("text still on its way when a question is closed or dismissed goes above it
     r.model.chat();
     sup.end();
     await r.idle();
-    expect(items(r).map((i: { kind: string }) => i.kind)).toEqual(["you", "orchestrator", "question", "notice", "orchestrator"]);
+    expect(items(r).map((i: { kind: string }) => i.kind)).toEqual([
+      "you",
+      "orchestrator",
+      "question",
+      "notice",
+      "orchestrator",
+    ]);
   }
 });
 
@@ -727,7 +904,10 @@ test("a plan question stays in the chat when the saved chat is dropped with its 
 
   const sup = supervisor([orchestratorSession]);
   let fail = () => {};
-  sup.client.setMeta = () => new Promise<void>((_, reject) => { fail = () => reject(new Error("gone")); });
+  sup.client.setMeta = () =>
+    new Promise<void>((_, reject) => {
+      fail = () => reject(new Error("gone"));
+    });
   const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup.client });
   running.push(r);
   // The question is back before the session turns out to be gone.
@@ -741,10 +921,22 @@ test("a plan question stays in the chat when the saved chat is dropped with its 
 });
 
 /** A runtime on a repo with a task stopped at build (no worktree, so no worker turn starts) and the orchestrator's prompts. */
-async function replying(autonomy: string | undefined, task: Partial<import("../src/tasks/store.ts").Task> = {}, watchMs?: number) {
+async function replying(
+  autonomy: string | undefined,
+  task: Partial<import("../src/tasks/store.ts").Task> = {},
+  watchMs?: number,
+) {
   const dir = await repo();
   if (autonomy) await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy }));
-  await new TaskStore(dir).save({ id: "T1", title: "x", stage: "build", step: "build", status: "blocked", owned: ["a.txt"], ...task });
+  await new TaskStore(dir).save({
+    id: "T1",
+    title: "x",
+    stage: "build",
+    step: "build",
+    status: "blocked",
+    owned: ["a.txt"],
+    ...task,
+  });
   const a = agent();
   const r = await start(dir, undefined, async () => a.session, watchMs);
   const said = join(dir, ".orbit/state/tasks/T1/worker-messages.json");
@@ -757,7 +949,9 @@ test("at hands-on, a reply on a build stage goes to the worker, not the orchestr
   expect(routed).toEqual({ to: "worker", sent: true, text: "" });
   // Saved before it's sent, and in the thread.
   expect(JSON.parse(readFileSync(said, "utf8"))[0]).toMatchObject({ text: "Use tabs" });
-  expect(r.model.state.threads.T1?.some((e) => e.kind === "say" && e.from === "you" && e.text === "Use tabs")).toBe(true);
+  expect(r.model.state.threads.T1?.some((e) => e.kind === "say" && e.from === "you" && e.text === "Use tabs")).toBe(
+    true,
+  );
   await Bun.sleep(50);
   expect(a.prompts).toEqual([]);
   // The orchestrator reads it in its next updates, word for word, and wasn't woken.
@@ -790,7 +984,14 @@ test("at hands-on, a reply at a non-build stage goes to the orchestrator", async
 
 test("at hands-on, an open orchestrator question is still answered to the orchestrator", async () => {
   const { r, a, said } = await replying("hands-on");
-  r.model.message({ id: "T1-question-1", taskId: "T1", stage: "build", from: "Orchestrator", title: "Which?", summary: "a or b" });
+  r.model.message({
+    id: "T1-question-1",
+    taskId: "T1",
+    stage: "build",
+    from: "Orchestrator",
+    title: "Which?",
+    summary: "a or b",
+  });
   const routed = r.userReply("T1", "a");
   await until(() => a.prompts.length === 1);
   expect(existsSync(said)).toBe(false);
@@ -862,7 +1063,9 @@ for (const ends of ["restart", "cancel"] as const) {
         await until(() => sup.prompts.length === 2);
       }
       const at = sup.prompts.length - 1;
-      expect(sup.prompts[at]).toContain(`[The user answered your plan question]\n${answer}\n\nThe question it answers:\nWrite .orbit/config.json?`);
+      expect(sup.prompts[at]).toContain(
+        `[The user answered your plan question]\n${answer}\n\nThe question it answers:\nWrite .orbit/config.json?`,
+      );
       expect(sup.prompts[at]).not.toContain("and then?");
       expect(r.model.state.queued).toEqual(["and then?"]);
       sup.end();
@@ -885,7 +1088,8 @@ test("a thread reply sent while a restart waits shows in its thread at once, and
   const asked = a.restart();
   if (!("done" in asked)) throw new Error("expected a wait");
   void a.userReply("T1", "why?");
-  const said = (r: Runtime) => (r.model.state.threads.T1 ?? []).flatMap((e) => (e.kind === "say" ? [`${e.from}: ${e.text}`] : []));
+  const said = (r: Runtime) =>
+    (r.model.state.threads.T1 ?? []).flatMap((e) => (e.kind === "say" ? [`${e.from}: ${e.text}`] : []));
   await until(() => said(a).length === 1);
   expect(said(a)).toEqual(["you: why?"]);
   await Bun.sleep(20);
@@ -919,7 +1123,10 @@ test("a quit after a restart has committed, while it still parks tasks, drops th
   // Hold the parking, so the restart has committed but Orbit hasn't exited for it.
   const hold = Promise.withResolvers<void>();
   const park = r.engine.park.bind(r.engine);
-  r.engine.park = async () => { await hold.promise; return park(); };
+  r.engine.park = async () => {
+    await hold.promise;
+    return park();
+  };
   sup.end();
   await until(() => r.restartCommitted);
   r.stop();
@@ -968,7 +1175,9 @@ test("/new forgets the saved session, so a restart doesn't resume the old conver
   const saved = join(dir, ".orbit/state/orchestrator-session.json");
   expect(existsSync(saved)).toBe(true);
   // The new session fails to start, so nothing writes the file again.
-  sup.client.start = async () => { throw new Error("no agent"); };
+  sup.client.start = async () => {
+    throw new Error("no agent");
+  };
   a.newCommand();
   await a.ready;
   expect(existsSync(saved)).toBe(false);
@@ -981,7 +1190,11 @@ test("/clear does what /new does, and a refusal names /clear", async () => {
   void r.say("hello one");
   await until(() => sup.prompts.length === 1);
   r.newCommand("clear");
-  expect(r.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("busy") });
+  expect(r.model.state.items.at(-1)).toMatchObject({
+    kind: "notice",
+    tone: "bad",
+    text: expect.stringContaining("busy"),
+  });
   sup.end();
   await r.idle();
   acp.id = "acp-2";
@@ -1047,7 +1260,9 @@ test("resuming a session shows that chat and resumes that agent session", async 
   expect(sup.starts.at(-1)!.resume).toBe("acp-1");
   expect(texts(r)).toContain("hello one");
   expect(texts(r)).not.toContain("hello two");
-  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({ sessionId: "acp-1" });
+  expect(JSON.parse(readFileSync(join(dir, ".orbit/state/orchestrator-session.json"), "utf8"))).toMatchObject({
+    sessionId: "acp-1",
+  });
   expect(chatFile(dir)).toMatchObject({ acp: "acp-1" });
   // The chat left behind is in the picker now.
   r.resumeCommand();
@@ -1116,10 +1331,19 @@ test("/resume is refused while busy, while reloading and in the demo, and no pic
   expect(last()).toMatchObject({ kind: "notice", tone: "bad", text: expect.stringContaining("reloading") });
   expect(picker(r)).toBeUndefined();
   expect(sup.starts.length).toBe(starts);
-  const demo = await startRuntime({ cwd: await repo(), demo: true, home: await repo(), agents: { orchestrator: async () => agent().session } });
+  const demo = await startRuntime({
+    cwd: await repo(),
+    demo: true,
+    home: await repo(),
+    agents: { orchestrator: async () => agent().session },
+  });
   running.push(demo);
   demo.resumeCommand();
-  expect(demo.model.state.items.at(-1)).toMatchObject({ kind: "notice", tone: "bad", text: "The demo can't resume a conversation." });
+  expect(demo.model.state.items.at(-1)).toMatchObject({
+    kind: "notice",
+    tone: "bad",
+    text: "The demo can't resume a conversation.",
+  });
   expect(picker(demo)).toBeUndefined();
 });
 
@@ -1151,7 +1375,12 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
   expect(on).toContain("`small`");
   expect(on).toContain(defaultSpecTemplate.trim());
   expect(on).not.toContain("{{small-tasks}}");
-  const off = await fillOrchestratorPrompt(prompt, cwd, { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, smallTasks: false } }, defaultSettings);
+  const off = await fillOrchestratorPrompt(
+    prompt,
+    cwd,
+    { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, smallTasks: false } },
+    defaultSettings,
+  );
   expect(off).not.toContain("`small`");
   expect(off).not.toContain("{{small-tasks}}");
 });
@@ -1161,7 +1390,11 @@ test("the orchestrator picks relevant skills only with pickSkillsForTasks on, an
   const { defaultSettings, defaultWorkflow } = await import("../src/config/workflow.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
   const cwd = tempDir("orbit-rt-");
-  const fill = (pickSkillsForTasks?: boolean) => fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, { ...defaultSettings, orchestrator: { ...defaultSettings.orchestrator, pickSkillsForTasks } });
+  const fill = (pickSkillsForTasks?: boolean) =>
+    fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, {
+      ...defaultSettings,
+      orchestrator: { ...defaultSettings.orchestrator, pickSkillsForTasks },
+    });
   for (const off of [await fill(), await fill(false)]) {
     expect(off).toContain("Pass on every skill the user names");
     expect(off).toContain("Don't pick any yourself");
@@ -1177,7 +1410,14 @@ test("the orchestrator picks relevant skills only with pickSkillsForTasks on, an
 test("news of a dropped task wakes nobody, and rides in the next prompt after a message", async () => {
   const { dir, r, a } = await started("balanced");
   // Another task still runs, so the run isn't idle.
-  await new TaskStore(dir).save({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"] });
+  await new TaskStore(dir).save({
+    id: "T2",
+    title: "y",
+    stage: "build",
+    step: "build",
+    status: "working",
+    owned: ["b.txt"],
+  });
   await r.engine.decide("T1-blocked-x0", "reject");
   await Bun.sleep(50);
   expect(a.prompts).toEqual([]);
@@ -1189,7 +1429,14 @@ test("news of a dropped task wakes nobody, and rides in the next prompt after a 
 
 test("a task that needs a decision wakes the orchestrator at once, and the queued drop news rides in that wake-up", async () => {
   const { dir, r, a } = await started("balanced");
-  await new TaskStore(dir).save({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"] });
+  await new TaskStore(dir).save({
+    id: "T2",
+    title: "y",
+    stage: "build",
+    step: "build",
+    status: "working",
+    owned: ["b.txt"],
+  });
   await r.engine.decide("T1-blocked-x0", "reject");
   // The drop is judged while T2 still works, so it isn't news of an idle run. Judged after T2 stops, it would go out on its own.
   await until(() => pendingIdle(dir).length === 0);
@@ -1219,12 +1466,24 @@ test("a new task's skills land in its thread with the brief, and are there after
 
 test("the orchestrator gets all skills unless a skills entry names it", async () => {
   const seen: unknown[] = [];
-  const grab = (dir: string) => start(dir, undefined, async (o) => { seen.push(o.skills); return agent().session; });
+  const grab = (dir: string) =>
+    start(dir, undefined, async (o) => {
+      seen.push(o.skills);
+      return agent().session;
+    });
   const plain = await repo();
   await grab(plain);
   const named = await repo();
   mkdirSync(join(named, ".orbit"), { recursive: true });
-  writeFileSync(join(named, ".orbit/config.json"), JSON.stringify({ skills: [{ name: "grilling", roles: ["orchestrator"] }, { name: "code-review", roles: ["reviewer"] }] }));
+  writeFileSync(
+    join(named, ".orbit/config.json"),
+    JSON.stringify({
+      skills: [
+        { name: "grilling", roles: ["orchestrator"] },
+        { name: "code-review", roles: ["reviewer"] },
+      ],
+    }),
+  );
   await grab(named);
   expect(seen).toEqual(["all", ["grilling"]]);
 });
@@ -1236,7 +1495,14 @@ const GOOD_JSON = '{\n  "autonomy": "hands-off"\n}\n';
 async function proposer(dir: string, r: Runtime) {
   const server = createServer(r.engine, new TaskStore(dir), "all", undefined, dir);
   let id = 0;
-  return async (args: object) => (await server.respond({ id: ++id, method: "tools/call", params: { name: "update_config", arguments: args } }) as any).result;
+  return async (args: object) =>
+    (
+      (await server.respond({
+        id: ++id,
+        method: "tools/call",
+        params: { name: "update_config", arguments: args },
+      })) as any
+    ).result;
 }
 const configAt = (dir: string, rel: string) => join(dir, rel);
 
@@ -1364,14 +1630,17 @@ test("a pending config change survives a reload, and a yes writes it with the re
   void r.say("a");
   await until(() => next.prompts.length === 1);
   expect(readFileSync(configAt(dir, WORKFLOW), "utf8")).toBe("done:\n  checkRetries: 3\n");
-  expect(next.prompts[0]).toContain("[Orbit] Orbit wrote .orbit/workflow.yaml. Orbit will reload by itself to apply it.\n");
+  expect(next.prompts[0]).toContain(
+    "[Orbit] Orbit wrote .orbit/workflow.yaml. Orbit will reload by itself to apply it.\n",
+  );
 });
 
 test("update_config's diff fence is longer than any backtick run in the diff, so a fence in the file can't close it", async () => {
   const dir = await repo();
   mkdirSync(join(dir, ".orbit"), { recursive: true });
   // Both versions hold a line that is a bare ``` fence, so it's an unchanged context line of the diff.
-  const wf = (kind: string) => `lifecycle:\n  - kind: spec\n  - kind: build\n    instructions:\n      prompt: |\n        Example:\n        \`\`\`\n        x\n        \`\`\`\n        ${kind}\n  - kind: review\n  - kind: merge\n`;
+  const wf = (kind: string) =>
+    `lifecycle:\n  - kind: spec\n  - kind: build\n    instructions:\n      prompt: |\n        Example:\n        \`\`\`\n        x\n        \`\`\`\n        ${kind}\n  - kind: review\n  - kind: merge\n`;
   writeFileSync(configAt(dir, WORKFLOW), wf("one"));
   const a = agent();
   const r = await start(dir, undefined, async () => a.session);
@@ -1398,7 +1667,10 @@ async function ask(r: Runtime, sup: { prompts: string[]; end(): void }, text: st
 /** Calls an Orbit tool over the MCP URL the session was given. */
 async function tool(o: SessionOptions, name: string, args: object) {
   const url = (o.mcp!.find((s) => s.name === "orbit") as { url: string }).url;
-  const res = await fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+  const res = await fetch(url, {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
   return ((await res.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text;
 }
 
@@ -1407,25 +1679,49 @@ test("update_memory shows a line in the chat, asks nothing, and no stage session
   await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
   const sup = supervisor();
   const stages: string[] = [];
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, agents: {
-    orchestrator: (o) => sup.client.start(o),
-    start: async (o) => ({ async prompt(text: string) { stages.push(`${o.instructions}\n${text}`); }, async cancel() {}, close() {} }),
-  } });
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    agents: {
+      orchestrator: (o) => sup.client.start(o),
+      start: async (o) => ({
+        async prompt(text: string) {
+          stages.push(`${o.instructions}\n${text}`);
+        },
+        async cancel() {},
+        close() {},
+      }),
+    },
+  });
   running.push(r);
   await r.ready;
   // The test uses dir as both the repo and the home, so the exclude line has to be written by the save itself.
   await Bun.write(join(dir, ".git/info/exclude"), "");
   await tool(sup.starts[0]!, "update_memory", { add: "Put #wk:personal last", level: "global" });
-  await tool(sup.starts[0]!, "update_memory", { remove: "Put #wk:personal last", add: "Put #wk:personal first", level: "global" });
+  await tool(sup.starts[0]!, "update_memory", {
+    remove: "Put #wk:personal last",
+    add: "Put #wk:personal first",
+    level: "global",
+  });
   await tool(sup.starts[0]!, "update_memory", { add: "Put #wk:work last" });
   expect(await Bun.file(projectMemoryPath(dir)).text()).toBe("- Put #wk:work last\n");
-  expect((await $`git status --porcelain -uall`.cwd(dir).text())).not.toContain(".orbit/memory.md");
-  expect(notices(r)).toEqual(["Remembered for every repo: Put #wk:personal last", `Changed what's remembered for every repo: "Put #wk:personal last" is now "Put #wk:personal first"`, "Remembered for this project: Put #wk:work last"]);
+  expect(await $`git status --porcelain -uall`.cwd(dir).text()).not.toContain(".orbit/memory.md");
+  expect(notices(r)).toEqual([
+    "Remembered for every repo: Put #wk:personal last",
+    `Changed what's remembered for every repo: "Put #wk:personal last" is now "Put #wk:personal first"`,
+    "Remembered for this project: Put #wk:work last",
+  ]);
   expect(r.model.state.plan).toBeUndefined();
   const both = `For this project (.orbit/memory.md):\n\n- Put #wk:work last\n\n${everywhere("- Put #wk:personal first")}`;
   expect(await ask(r, sup, "one")).toBe(`${memoryUpdate(both)}\n\none`);
 
-  await tool(sup.starts[0]!, "create_task", { title: "Add a", brief: "Make a", owned: ["src/a.ts"], summary: "Adds a" });
+  await tool(sup.starts[0]!, "create_task", {
+    title: "Add a",
+    brief: "Make a",
+    owned: ["src/a.ts"],
+    summary: "Adds a",
+  });
   await until(() => stages.length > 0);
   expect(stages.join("\n")).not.toContain("#wk:personal");
   expect(stages.join("\n")).not.toContain("#wk:work");
@@ -1437,13 +1733,26 @@ test("update_memory shows a line in the chat, asks nothing, and no stage session
 const IDLE = "The run is idle: nothing is running";
 /** T1 held at merge. It has no PR, or Orbit would ask GitHub about it. */
 const held = { stage: "merge", step: undefined, status: "needs-you" } as const;
-const other = (o: Partial<Task>): Task => ({ id: "T2", title: "y", stage: "build", step: "build", status: "working", owned: ["b.txt"], ...o });
+const other = (o: Partial<Task>): Task => ({
+  id: "T2",
+  title: "y",
+  stage: "build",
+  step: "build",
+  status: "working",
+  owned: ["b.txt"],
+  ...o,
+});
 /** replying, once Orbit's start has restored the tasks, so it carries on none that a test saves as working. */
 async function started(level: string, task: Partial<Task> = {}, watchMs?: number) {
-  const h = await replying(level, { ...task, ...(task.status === "working" ? { status: "blocked" as const } : {}) }, watchMs);
+  const h = await replying(
+    level,
+    { ...task, ...(task.status === "working" ? { status: "blocked" as const } : {}) },
+    watchMs,
+  );
   await until(() => h.r.engine["resumed"]);
   await h.r.engine.pump();
-  if (task.status === "working") await new TaskStore(h.dir).save({ ...(await new TaskStore(h.dir).load("T1"))!, status: "working" });
+  if (task.status === "working")
+    await new TaskStore(h.dir).save({ ...(await new TaskStore(h.dir).load("T1"))!, status: "working" });
   return h;
 }
 /** Ends T1 as you do when you leave its held PR open. */
@@ -1452,7 +1761,10 @@ const leave = (r: Runtime) => r.engine.decide("T1-merge-x0", "reject");
 const WATCH = 100;
 const pendingIdle = (dir: string) => new TaskStore(dir).idleWake().map((w) => w.id);
 /** Lets the queue settle and any wake-up it caused go out. */
-const settle = async (r: Runtime) => { await r.engine.pump(); await Bun.sleep(50); };
+const settle = async (r: Runtime) => {
+  await r.engine.pump();
+  await Bun.sleep(50);
+};
 
 for (const level of ["hands-on", "balanced", "hands-off"]) {
   test(`at ${level}, the only task ending wakes the orchestrator once, with what ended and that nothing is running`, async () => {
@@ -1462,8 +1774,12 @@ for (const level of ["hands-on", "balanced", "hands-off"]) {
     expect(a.prompts[0]).toStartWith("[Orbit updates]\n");
     expect(a.prompts[0]).toContain("- The user left T1's PR open");
     expect(a.prompts[0]).toContain(`${IDLE}, and nothing queued can start. T1 (x) is done.`);
-    expect(a.prompts[0]).toContain("Start any agreed work that's left and doesn't need a task that's waiting. Its usual approvals");
-    expect(a.prompts[0]).toContain("Leave out roadmap items they haven't agreed, such as backlog notes. If you aren't sure about one, ask.");
+    expect(a.prompts[0]).toContain(
+      "Start any agreed work that's left and doesn't need a task that's waiting. Its usual approvals",
+    );
+    expect(a.prompts[0]).toContain(
+      "Leave out roadmap items they haven't agreed, such as backlog notes. If you aren't sure about one, ask.",
+    );
     expect(a.prompts[0]).toContain("ask what's next, with `ask_user` and no `id`");
     a.end();
     await r.idle();
@@ -1529,11 +1845,18 @@ test("the last running task's stop says the run is idle in its own wake-up, and 
 test("a held PR's idle wake-up keeps to one line about the PR, and still lets agreed work start", async () => {
   const { dir, r, a } = await started("hands-off", { status: "working", stage: "merge" });
   const t = (await new TaskStore(dir).load("T1"))!;
-  await r.engine.moves.hold(t, { note: "big", gate: { checks: [], reasons: [] }, text: "", news: "T1's PR is held. Say one line only about this PR." });
+  await r.engine.moves.hold(t, {
+    note: "big",
+    gate: { checks: [], reasons: [] },
+    text: "",
+    news: "T1's PR is held. Say one line only about this PR.",
+  });
   await until(() => a.prompts.length === 1);
   expect(a.prompts[0]).toContain("Say one line only about this PR.");
   expect(a.prompts[0]).toContain(IDLE);
-  expect(a.prompts[0]).toContain("One line is all to say about the held PR. That doesn't stop you from starting other agreed work.");
+  expect(a.prompts[0]).toContain(
+    "One line is all to say about the held PR. That doesn't stop you from starting other agreed work.",
+  );
   a.end();
 });
 
@@ -1626,7 +1949,8 @@ for (const how of ["raised", "reset"]) {
   test(`a spent budget.totalTokens holds the idle wake-up back until it's ${how}`, async () => {
     const { dir, r, a } = await started("balanced", held, WATCH);
     const store = new TaskStore(dir);
-    const budget = (run: number) => Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ budget: { totalTokens: run } }));
+    const budget = (run: number) =>
+      Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ budget: { totalTokens: run } }));
     store.addOrchestratorTokens({ input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 });
     await budget(500);
     await leave(r);
@@ -1706,8 +2030,14 @@ test("a lifted halt restores its tasks before the queue is looked at again", asy
   await until2(() => r.model.state.halted);
   const calls: string[] = [];
   const { lifted, carryOnIfFree } = r.engine;
-  r.engine.lifted = () => { calls.push("lifted"); return lifted.call(r.engine); };
-  r.engine.carryOnIfFree = () => { calls.push("carryOnIfFree"); return carryOnIfFree.call(r.engine); };
+  r.engine.lifted = () => {
+    calls.push("lifted");
+    return lifted.call(r.engine);
+  };
+  r.engine.carryOnIfFree = () => {
+    calls.push("carryOnIfFree");
+    return carryOnIfFree.call(r.engine);
+  };
   lift(dir);
   await until2(() => calls.length > 0);
   expect(calls).toEqual(["lifted"]);
@@ -1723,17 +2053,30 @@ async function until2(check: () => unknown) {
 const sharedPlaces = (home: string): { repo: string; tasks: string[] }[] | undefined => {
   const dir = join(home, ".config/orbit/places");
   if (!existsSync(dir)) return undefined;
-  const last = Math.max(...readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => parseInt(f, 10)));
-  const { orbits } = JSON.parse(readFileSync(join(dir, `${last}.json`), "utf8")) as { orbits: Record<string, { repo: string; tasks: { held: string[] } }> };
+  const last = Math.max(
+    ...readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => parseInt(f, 10)),
+  );
+  const { orbits } = JSON.parse(readFileSync(join(dir, `${last}.json`), "utf8")) as {
+    orbits: Record<string, { repo: string; tasks: { held: string[] } }>;
+  };
   return Object.values(orbits).map((o) => ({ repo: o.repo, tasks: o.tasks.held }));
 };
-const myConfig = (home: string, workers: object) => Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers }));
+const myConfig = (home: string, workers: object) =>
+  Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify({ workers }));
 
 /** Starts Orbit with a task whose worker never ends its turn, and waits until it's working. */
 async function withWorker(sup: ReturnType<typeof supervisor> | undefined, dir: string) {
   await $`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.cwd(dir);
   await new TaskStore(dir).save({ id: "T1", title: "Add a", stage: "build", status: "queued", owned: ["a.txt"] });
-  const r = await startRuntime({ cwd: dir, demo: false, home: dir, supervisor: sup?.client, agents: { start: async () => agent().session, orchestrator: async () => agent().session } });
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    supervisor: sup?.client,
+    agents: { start: async () => agent().session, orchestrator: async () => agent().session },
+  });
   running.push(r);
   if (sup) void r.engine.resume();
   await until(() => r.model.state.tasks.find((t) => t.id === "T1")?.status === "working");
@@ -1750,7 +2093,10 @@ test("with workers.maxAcrossRepos unset, or set only in the repo's config, Orbit
 test("the machine is read only with holdNewWorkWhenMachineBusy on, and not after a quit", async () => {
   const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
   const stop = spyOn(Machine.prototype, "stop");
-  onTestFinished(() => { start.mockRestore(); stop.mockRestore(); });
+  onTestFinished(() => {
+    start.mockRestore();
+    stop.mockRestore();
+  });
   const off = await repo();
   await Bun.write(join(off, ".orbit/config.json"), JSON.stringify({ holdNewWorkWhenMachineBusy: true }));
   await withWorker(undefined, off);
@@ -1766,7 +2112,9 @@ test("the machine is read only with holdNewWorkWhenMachineBusy on, and not after
 
 test("workers.maxAcrossReposWhenQuiet alone reads the machine, for extra tasks only, and counts in the shared places", async () => {
   const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
-  onTestFinished(() => { start.mockRestore(); });
+  onTestFinished(() => {
+    start.mockRestore();
+  });
   const dir = await repo();
   await myConfig(dir, { maxAcrossReposWhenQuiet: 6 });
   const r = await withWorker(undefined, dir);
@@ -1778,7 +2126,9 @@ test("workers.maxAcrossReposWhenQuiet alone reads the machine, for extra tasks o
 
 test("a reload that swaps workers.maxAcrossRepos for workers.maxAcrossReposWhenQuiet keeps the shared places", async () => {
   const start = spyOn(Machine.prototype, "start").mockImplementation(() => {});
-  onTestFinished(() => { start.mockRestore(); });
+  onTestFinished(() => {
+    start.mockRestore();
+  });
   const dir = await repo();
   await myConfig(dir, { maxAcrossRepos: 1 });
   const r = await withWorker(supervisor(), dir);
@@ -1815,10 +2165,24 @@ test("Orbit starts while the npm lookup for a newer adapter hangs, and stopping 
   const dir = await repo();
   const home = tempDir("orbit-home-");
   const looked: { pkg: string; signal: AbortSignal }[] = [];
-  const latest = (pkg: string, signal: AbortSignal) => { looked.push({ pkg, signal }); return new Promise<string>(() => {}); };
+  const latest = (pkg: string, signal: AbortSignal) => {
+    looked.push({ pkg, signal });
+    return new Promise<string>(() => {});
+  };
   const a = agent();
   let started = 0;
-  const rt = await startRuntime({ cwd: dir, demo: false, home, adapters: { latest }, agents: { orchestrator: async () => { started++; return a.session; } } });
+  const rt = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home,
+    adapters: { latest },
+    agents: {
+      orchestrator: async () => {
+        started++;
+        return a.session;
+      },
+    },
+  });
   for (let i = 0; i < 400 && !started; i++) await Bun.sleep(25);
   expect(started).toBe(1);
   expect(looked).toHaveLength(1);
@@ -1831,7 +2195,8 @@ test("Orbit starts while the npm lookup for a newer adapter hangs, and stopping 
 test("the chat warns once at launch when the sandbox can't run, and not after a reload or where there's nothing to fix", async () => {
   const warned = async (r: Runtime) => {
     // The check runs in the background, so a wait for nothing has to be a real one.
-    const found = () => r.model.state.items.flatMap((i) => (i.kind === "notice" && i.text.startsWith("Sandbox ") ? [i.text] : []));
+    const found = () =>
+      r.model.state.items.flatMap((i) => (i.kind === "notice" && i.text.startsWith("Sandbox ") ? [i.text] : []));
     for (let n = 0; n < 40 && !found().length; n++) await Bun.sleep(25);
     return found();
   };
@@ -1839,7 +2204,9 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   const dir = await repo();
   onMachine("darwin");
   const first = await start(dir, undefined, orchestrator);
-  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
+  expect(await warned(first)).toEqual([
+    "Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again.",
+  ]);
   await first.reload();
   first.stop();
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
@@ -1847,13 +2214,23 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   // It's about the roles the agent has. Here Claude reviews nothing.
   mkdirSync(join(dir, ".orbit"), { recursive: true });
   writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n");
-  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([expect.stringContaining("Claude's orchestrator, spec and helper sessions, Claude workers and checks still run")]);
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([
+    expect.stringContaining("Claude's orchestrator, spec and helper sessions, Claude workers and checks still run"),
+  ]);
   // Checks run inside it whichever agents are in use, so it's missed even where no agent could use it.
   const codex = await repo();
   mkdirSync(join(codex, ".orbit"), { recursive: true });
-  writeFileSync(join(codex, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex" }, helper: { agent: "codex" } }));
-  writeFileSync(join(codex, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: codex\n");
-  expect(await warned(await start(codex, undefined, orchestrator))).toEqual([expect.stringMatching(/^Sandbox off · srt's files are missing\. Checks still run/)]);
+  writeFileSync(
+    join(codex, ".orbit/config.json"),
+    JSON.stringify({ orchestrator: { agent: "codex" }, helper: { agent: "codex" } }),
+  );
+  writeFileSync(
+    join(codex, ".orbit/workflow.yaml"),
+    "stages:\n  spec:\n    agent: codex\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: codex\n",
+  );
+  expect(await warned(await start(codex, undefined, orchestrator))).toEqual([
+    expect.stringMatching(/^Sandbox off · srt's files are missing\. Checks still run/),
+  ]);
   onMachine("linux");
   expect(await warned(await start(await repo(), undefined, orchestrator))).toEqual([]);
   onMachine("darwin", "installed");
@@ -1861,21 +2238,49 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
 });
 
 test("the orchestrator is started with the sandbox settings, and no other role gets what's opened for it", async () => {
-  const dir = await repo(), home = tempDir("orbit-home-");
+  const dir = await repo(),
+    home = tempDir("orbit-home-");
   onMachine("darwin");
   const allows = { writableFolders: ["~/notes"], unixSockets: ["/tmp/app.sock"], localPorts: [5432] };
   const given = async () => {
-    const own: SessionOptions[] = [], others: SessionOptions[] = [];
-    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async (o) => { own.push(o); return agent().session; }, start: async (o) => { others.push(o); return agent().session; } } });
+    const own: SessionOptions[] = [],
+      others: SessionOptions[] = [];
+    const r = await startRuntime({
+      cwd: dir,
+      demo: false,
+      home,
+      agents: {
+        orchestrator: async (o) => {
+          own.push(o);
+          return agent().session;
+        },
+        start: async (o) => {
+          others.push(o);
+          return agent().session;
+        },
+      },
+    });
     running.push(r);
     await r.ready;
-    for (const role of ["spec", "research", "design", "helper", "review", "implement"]) await (r.engine as unknown as { startAgent: StartAgent }).startAgent({ cwd: dir, role, onEvent: () => {} });
+    for (const role of ["spec", "research", "design", "helper", "review", "implement"])
+      await (r.engine as unknown as { startAgent: StartAgent }).startAgent({ cwd: dir, role, onEvent: () => {} });
     r.stop();
     expect(others.map((o) => o.sandboxAllows)).toEqual(others.map(() => undefined));
-    return own.map(({ sandboxAllows, allowedSites, withoutSandbox }) => ({ sandboxAllows, allowedSites, withoutSandbox }));
+    return own.map(({ sandboxAllows, allowedSites, withoutSandbox }) => ({
+      sandboxAllows,
+      allowedSites,
+      withoutSandbox,
+    }));
   };
-  const all = { orchestrator: { sandboxAllows: allows }, allowedSitesForAllButWorkersAndReviewers: ["docs.example.com"], reposWithoutSandbox: [dir] };
-  const write = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify(all)); };
+  const all = {
+    orchestrator: { sandboxAllows: allows },
+    allowedSitesForAllButWorkersAndReviewers: ["docs.example.com"],
+    reposWithoutSandbox: [dir],
+  };
+  const write = (at: string) => {
+    mkdirSync(join(at, ".."), { recursive: true });
+    writeFileSync(at, JSON.stringify(all));
+  };
   // The repo's own files open nothing.
   write(join(dir, ".orbit/config.json"));
   expect(await given()).toEqual([{ sandboxAllows: {}, allowedSites: "any", withoutSandbox: false }]);
@@ -1885,11 +2290,28 @@ test("the orchestrator is started with the sandbox settings, and no other role g
 
 test("the orchestrator is told it's in the sandbox only when its session is", async () => {
   const told = async ({ off = false, agentName }: { off?: boolean; agentName?: string } = {}) => {
-    const dir = await repo(), home = tempDir("orbit-home-");
+    const dir = await repo(),
+      home = tempDir("orbit-home-");
     mkdirSync(join(home, ".config/orbit"), { recursive: true });
-    writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ ...(off ? { reposWithoutSandbox: [dir] } : {}), ...(agentName ? { orchestrator: { agent: agentName } } : {}) }));
+    writeFileSync(
+      join(home, ".config/orbit/config.json"),
+      JSON.stringify({
+        ...(off ? { reposWithoutSandbox: [dir] } : {}),
+        ...(agentName ? { orchestrator: { agent: agentName } } : {}),
+      }),
+    );
     let instructions = "";
-    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async (o) => { instructions = o.instructions!; return agent().session; } } });
+    const r = await startRuntime({
+      cwd: dir,
+      demo: false,
+      home,
+      agents: {
+        orchestrator: async (o) => {
+          instructions = o.instructions!;
+          return agent().session;
+        },
+      },
+    });
     running.push(r);
     await r.ready;
     r.stop();
@@ -1909,19 +2331,36 @@ test("the orchestrator is told it's in the sandbox only when its session is", as
 });
 
 test("the list of allowed sites reaches the roles that look things up, from the personal config alone", async () => {
-  const dir = await repo(), home = tempDir("orbit-home-");
+  const dir = await repo(),
+    home = tempDir("orbit-home-");
   onMachine("darwin");
-  const name = "allowedSitesForAllButWorkersAndReviewers", roles = ["spec", "research", "design", "helper", "review", "implement"];
+  const name = "allowedSitesForAllButWorkersAndReviewers",
+    roles = ["spec", "research", "design", "helper", "review", "implement"];
   const given = async () => {
     const passed: SessionOptions[] = [];
-    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
+    const r = await startRuntime({
+      cwd: dir,
+      demo: false,
+      home,
+      agents: {
+        orchestrator: async () => agent().session,
+        start: async (o) => {
+          passed.push(o);
+          return agent().session;
+        },
+      },
+    });
     running.push(r);
     await r.ready;
-    for (const role of roles) await (r.engine as unknown as { startAgent: StartAgent }).startAgent({ cwd: dir, role, onEvent: () => {} });
+    for (const role of roles)
+      await (r.engine as unknown as { startAgent: StartAgent }).startAgent({ cwd: dir, role, onEvent: () => {} });
     r.stop();
     return passed.map((o) => o.allowedSites);
   };
-  const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ [name]: ["docs.example.com"] })); };
+  const list = (at: string) => {
+    mkdirSync(join(at, ".."), { recursive: true });
+    writeFileSync(at, JSON.stringify({ [name]: ["docs.example.com"] }));
+  };
   list(join(dir, ".orbit/config.json"));
   expect(await given()).toEqual(["any", "any", "any", "any", undefined, undefined]);
   list(join(home, ".config/orbit/config.json"));
@@ -1929,55 +2368,104 @@ test("the list of allowed sites reaches the roles that look things up, from the 
   expect(await given()).toEqual([only, only, only, only, undefined, undefined]);
 });
 
-test.each([["reposWithoutSandbox", false], ["reposWithoutWorkerSandbox", true]] as const)("%s reaches only its own sessions, from the personal config alone, and a change counts after a reload", async (key, builds) => {
-  const dir = await repo(), home = tempDir("orbit-home-");
-  onMachine("darwin");
-  const ROLES = ["review", "spec", "research", "design", "helper", "implement"];
-  const passed: SessionOptions[] = [];
-  const launch = async () => {
-    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
-    running.push(r);
-    await r.ready;
-    // What the engine starts its agents with.
+test.each([
+  ["reposWithoutSandbox", false],
+  ["reposWithoutWorkerSandbox", true],
+] as const)(
+  "%s reaches only its own sessions, from the personal config alone, and a change counts after a reload",
+  async (key, builds) => {
+    const dir = await repo(),
+      home = tempDir("orbit-home-");
+    onMachine("darwin");
+    const ROLES = ["review", "spec", "research", "design", "helper", "implement"];
+    const passed: SessionOptions[] = [];
+    const launch = async () => {
+      const r = await startRuntime({
+        cwd: dir,
+        demo: false,
+        home,
+        agents: {
+          orchestrator: async () => agent().session,
+          start: async (o) => {
+            passed.push(o);
+            return agent().session;
+          },
+        },
+      });
+      running.push(r);
+      await r.ready;
+      // What the engine starts its agents with.
+      const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
+      for (const role of ROLES) await start({ cwd: dir, role, onEvent: () => {} });
+      return { r, given: passed.splice(0).map((o) => o.withoutSandbox) };
+    };
+    const list = (at: string) => {
+      mkdirSync(join(at, ".."), { recursive: true });
+      writeFileSync(at, JSON.stringify({ [key]: [dir] }));
+    };
+    // The repo's own files can't turn it off.
+    list(join(dir, ".orbit/config.json"));
+    writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ [key]: [dir] }));
+    const { r, given } = await launch();
+    expect(given).toEqual(ROLES.map(() => false));
+    list(join(home, ".config/orbit/config.json"));
     const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
-    for (const role of ROLES) await start({ cwd: dir, role, onEvent: () => {} });
-    return { r, given: passed.splice(0).map((o) => o.withoutSandbox) };
-  };
-  const list = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify({ [key]: [dir] })); };
-  // The repo's own files can't turn it off.
-  list(join(dir, ".orbit/config.json"));
-  writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ [key]: [dir] }));
-  const { r, given } = await launch();
-  expect(given).toEqual(ROLES.map(() => false));
-  list(join(home, ".config/orbit/config.json"));
-  const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
-  await start({ cwd: dir, role: "review", onEvent: () => {} });
-  expect(passed.splice(0).map((o) => o.withoutSandbox)).toEqual([false]);
-  await r.reload();
-  r.stop();
-  const next = await launch();
-  expect(next.given).toEqual(ROLES.map((role) => (role === "implement") === builds));
-  // The checks go by the same list as the workers.
-  expect(!!(next.r.engine as unknown as { limits: { withoutWorkerSandbox?: boolean } }).limits.withoutWorkerSandbox).toBe(builds);
-  // Off by choice, so there's nothing to warn about.
-  await Bun.sleep(200);
-  expect(next.r.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Sandbox "))).toBe(false);
-});
+    await start({ cwd: dir, role: "review", onEvent: () => {} });
+    expect(passed.splice(0).map((o) => o.withoutSandbox)).toEqual([false]);
+    await r.reload();
+    r.stop();
+    const next = await launch();
+    expect(next.given).toEqual(ROLES.map((role) => (role === "implement") === builds));
+    // The checks go by the same list as the workers.
+    expect(
+      !!(next.r.engine as unknown as { limits: { withoutWorkerSandbox?: boolean } }).limits.withoutWorkerSandbox,
+    ).toBe(builds);
+    // Off by choice, so there's nothing to warn about.
+    await Bun.sleep(200);
+    expect(next.r.model.state.items.some((i) => i.kind === "notice" && i.text.startsWith("Sandbox "))).toBe(false);
+  },
+);
 
 test("a yes to turning the sandbox off for workers is saved in the personal config, and the next worker starts outside with no reload", async () => {
-  const dir = await repo(), home = tempDir("orbit-home-"), mine = join(home, ".config/orbit/config.json");
+  const dir = await repo(),
+    home = tempDir("orbit-home-"),
+    mine = join(home, ".config/orbit/config.json");
   onMachine("darwin", "installed");
   mkdirSync(join(mine, ".."), { recursive: true });
   writeFileSync(mine, '{ "keepAwake": false }\n');
   const store = new TaskStore(dir);
   const text = "The worker says the sandbox stopped it.";
-  await store.save({ id: "T1", title: "Add a", stage: "build", status: "blocked", note: "The worker can't go on: Needs Docker.", owned: ["src"], dependsOn: [], sandboxAsk: { text } } as unknown as Task);
+  await store.save({
+    id: "T1",
+    title: "Add a",
+    stage: "build",
+    status: "blocked",
+    note: "The worker can't go on: Needs Docker.",
+    owned: ["src"],
+    dependsOn: [],
+    sandboxAsk: { text },
+  } as unknown as Task);
   const passed: SessionOptions[] = [];
-  const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home,
+    agents: {
+      orchestrator: async () => agent().session,
+      start: async (o) => {
+        passed.push(o);
+        return agent().session;
+      },
+    },
+  });
   running.push(r);
   await r.ready;
   const start = (r.engine as unknown as { startAgent: StartAgent }).startAgent;
-  const given = async () => { passed.length = 0; for (const role of ["implement", "review", "spec"]) await start({ cwd: dir, role, onEvent: () => {} }); return passed.filter((o) => o.cwd === dir).map((o) => o.withoutSandbox); };
+  const given = async () => {
+    passed.length = 0;
+    for (const role of ["implement", "review", "spec"]) await start({ cwd: dir, role, onEvent: () => {} });
+    return passed.filter((o) => o.cwd === dir).map((o) => o.withoutSandbox);
+  };
   expect(await given()).toEqual([false, false, false]);
   await until(() => r.model.waiting().some((m) => m.id.startsWith("T1-sandbox-")));
   await r.engine.decide(r.model.waiting().find((m) => m.id.startsWith("T1-sandbox-"))!.id, "approve");

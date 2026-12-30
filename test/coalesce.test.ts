@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { coalesce } from "../src/tui/coalesce";
 
-const busy = (ms: number) => { const t = performance.now(); while (performance.now() - t < ms); };
+const busy = (ms: number) => {
+  const t = performance.now();
+  while (performance.now() - t < ms);
+};
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("a chunk is applied at once while updates are fast", () => {
@@ -15,7 +18,10 @@ test("a chunk is applied at once while updates are fast", () => {
 test("chunks are held after a slow apply, and joined per key", async () => {
   const c = coalesce(20, 8);
   const got: string[] = [];
-  c.add("a", "1", (t) => { busy(15); got.push(t); });
+  c.add("a", "1", (t) => {
+    busy(15);
+    got.push(t);
+  });
   c.add("a", "2", (t) => got.push(t));
   c.add("a", "3", (t) => got.push(t));
   expect(got).toEqual(["1"]);

@@ -14,11 +14,16 @@ import { initWithOrigin } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
 const tmp = () => tempDir("orbit-br-");
 const until = async (f: () => boolean | Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
-  while (!(await f())) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }
+  while (!(await f())) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await Bun.sleep(20);
+  }
 };
 const sha = async (cwd: string, ref = "HEAD") => (await $`git rev-parse ${ref}`.cwd(cwd).text()).trim();
 
@@ -36,8 +41,10 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
   const store = new TaskStore(repo);
   const agents: StartAgent = async (a) => ({
     async prompt(text: string) {
-      if (a.instructions?.includes("You are a spec agent")) await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-      else if (a.instructions?.includes("You are a reviewer")) await callTool(a, "submit_verdict", verdictArgs("approve"));
+      if (a.instructions?.includes("You are a spec agent"))
+        await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
+      else if (a.instructions?.includes("You are a reviewer"))
+        await callTool(a, "submit_verdict", verdictArgs("approve"));
       else {
         const turn = { cwd: a.cwd, text };
         turns.push(turn);
@@ -50,22 +57,49 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
     close() {},
   });
   const forge: Forge = {
-    async open(cwd, branch) { await push(cwd, branch); return "https://example.test/pr/1"; },
-    async view() { return { state: "OPEN", base: "main", mergeable: "MERGEABLE", checks: [] }; },
-    async required() { return []; },
-    async merge() { return "no"; },
-    async close() { return undefined; },
+    async open(cwd, branch) {
+      await push(cwd, branch);
+      return "https://example.test/pr/1";
+    },
+    async view() {
+      return { state: "OPEN", base: "main", mergeable: "MERGEABLE", checks: [] };
+    },
+    async required() {
+      return [];
+    },
+    async merge() {
+      return "no";
+    },
+    async close() {
+      return undefined;
+    },
   };
-  const workflow: Workflow = { ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, done: { checks: [], criteria: [], docsToKeepCurrent: [] } };
-  const engine = new Engine(repo, withStages(workflow), store, agents,
+  const workflow: Workflow = {
+    ...defaultWorkflow,
+    spec: { ...defaultWorkflow.spec, advance: "auto" },
+    done: { checks: [], criteria: [], docsToKeepCurrent: [] },
+  };
+  const engine = new Engine(
+    repo,
+    withStages(workflow),
+    store,
+    agents,
     { task: () => {}, card: (c) => cards.push(c), feed: () => {}, notice: (t) => notices.push(t) },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: 2, checkWait: { total: 3, every: 1 } }, forge);
+    { workers: 2, checkWait: { total: 3, every: 1 } },
+    forge,
+  );
   servers.push(serveMcp(engine, store));
 
   const load = async (id = "T1") => (await store.load(id))!;
-  const blocked = (id = "T1") => until(async () => (await store.load(id))?.status === "blocked" && cards.some((c) => c.id.startsWith(`${id}-blocked-`)));
-  const held = (id = "T1") => until(async () => (await store.load(id))?.status === "needs-you" && cards.some((c) => c.id.startsWith(`${id}-merge-`)));
+  const blocked = (id = "T1") =>
+    until(
+      async () => (await store.load(id))?.status === "blocked" && cards.some((c) => c.id.startsWith(`${id}-blocked-`)),
+    );
+  const held = (id = "T1") =>
+    until(
+      async () => (await store.load(id))?.status === "needs-you" && cards.some((c) => c.id.startsWith(`${id}-merge-`)),
+    );
   /** Something else lands on origin's main. */
   const moveMain = async (file: string, text: string) => {
     await Bun.write(join(repo, file), text);
@@ -102,7 +136,10 @@ for (const how of ["sent back", "retried"]) {
 async function conflicting(resolution: string, owned?: string[]) {
   const s = await setup(async (t, n) => {
     if (t.text.includes("Orbit is rebasing")) return void (await Bun.write(join(t.cwd, "README.md"), resolution));
-    if (n === 1) { await Bun.write(join(t.cwd, "README.md"), "task\n"); return "block"; }
+    if (n === 1) {
+      await Bun.write(join(t.cwd, "README.md"), "task\n");
+      return "block";
+    }
   });
   await create(s.engine);
   await s.blocked();
@@ -129,7 +166,9 @@ test("a conflict goes to the worker, then the build carries on with the note, ev
 
 test("a rebase that fails leaves the branch as it was and blocks the task", async () => {
   const s = await conflicting("<<<<<<< ours\nstill\n>>>>>>> theirs\n");
-  await until(async () => (await s.load()).status === "blocked" && !!(await s.load()).note?.includes("conflict markers"));
+  await until(
+    async () => (await s.load()).status === "blocked" && !!(await s.load()).note?.includes("conflict markers"),
+  );
   expect(await sha(s.task.worktree!)).toBe(s.before);
   expect(await rebasing(s.task.worktree!)).toBe(false);
   expect(s.turns).toHaveLength(2);
@@ -147,11 +186,15 @@ test("a rebase that fails leaves the branch as it was and blocks the task", asyn
 
 test("a send-back after a failed rebase rebases again", async () => {
   const s = await conflicting("<<<<<<< ours\nstill\n>>>>>>> theirs\n");
-  await until(async () => (await s.load()).status === "blocked" && !!(await s.load()).note?.includes("conflict markers"));
+  await until(
+    async () => (await s.load()).status === "blocked" && !!(await s.load()).note?.includes("conflict markers"),
+  );
   await s.engine.sendBack("T1", "try again");
   await until(() => s.turns.length === 3);
   expect(s.turns[2]!.text).toContain("Orbit is rebasing");
-  await until(async () => (await s.load()).status === "blocked" && (await s.store.read("T1", "rebase-due.json")) === "");
+  await until(
+    async () => (await s.load()).status === "blocked" && (await s.store.read("T1", "rebase-due.json")) === "",
+  );
 });
 
 test("a task stacked on an unmerged parent isn't rebased", async () => {

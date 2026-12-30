@@ -13,12 +13,17 @@ export function isOwned(cwd: string, file: string, owned: string[]): boolean {
   });
 }
 
-const deny = (reason: string) => JSON.stringify({
-  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
-});
+const deny = (reason: string) =>
+  JSON.stringify({
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
+  });
 
 /** Answers Claude Code's PreToolUse hook. Returns the hook's stdout, or "" to allow. */
-export function preToolUse(input: { cwd: string; tool_name?: string; tool_input?: Record<string, unknown> }, owned: string[], role: Role = "agent"): string {
+export function preToolUse(
+  input: { cwd: string; tool_name?: string; tool_input?: Record<string, unknown> },
+  owned: string[],
+  role: Role = "agent",
+): string {
   const command = input.tool_input?.command;
   if (input.tool_name === "Bash" || (input.tool_name === undefined && typeof command === "string")) {
     const why = typeof command === "string" ? forbiddenCommand(command, role, input.cwd) : undefined;
@@ -40,7 +45,10 @@ const GUARDED_KINDS = new Set(["edit", "delete", "move", "execute"]);
  * Orbit's hook has seen it. With an ask rule, Claude Code asks Orbit about the call as it will run, whatever that hook
  * answered. Claude Code's sandbox would let Bash skip the question, so that part of it is off.
  */
-export const pluginGuardSettings = () => ({ permissions: { ask: [...GUARDED] }, sandbox: { autoAllowBashIfSandboxed: false } });
+export const pluginGuardSettings = () => ({
+  permissions: { ask: [...GUARDED] },
+  sandbox: { autoAllowBashIfSandboxed: false },
+});
 
 /**
  * Runs a check with the session's TMPDIR. The hook runs inside the session, and the rule that lets a worker use git in a
@@ -50,16 +58,27 @@ export function withTmp<T>(tmp: string | undefined, check: () => T): T {
   const before = process.env.TMPDIR;
   if (!tmp || tmp === before) return check();
   process.env.TMPDIR = tmp;
-  try { return check(); }
-  finally { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before; }
+  try {
+    return check();
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+  }
 }
 
 /** The hook's check, on a call the agent asks about. True when it's refused. A guarded call that doesn't show what it would do is refused too. */
-export function refusesCall(call: { name?: string | null; kind?: string | null; rawInput?: unknown }, owned: string[], role: Role, cwd: string): boolean {
+export function refusesCall(
+  call: { name?: string | null; kind?: string | null; rawInput?: unknown },
+  owned: string[],
+  role: Role,
+  cwd: string,
+): boolean {
   if (call.name ? !GUARDED.includes(call.name) : !GUARDED_KINDS.has(call.kind ?? "")) return false;
   const input = (call.rawInput ?? {}) as Record<string, unknown>;
-  const denied = (tool_name: string, at = cwd) => preToolUse({ cwd: at, tool_name, tool_input: input }, owned, role) !== "";
-  if (call.name ? call.name === "Bash" : typeof input.command === "string") return typeof input.command !== "string" || denied("Bash");
+  const denied = (tool_name: string, at = cwd) =>
+    preToolUse({ cwd: at, tool_name, tool_input: input }, owned, role) !== "";
+  if (call.name ? call.name === "Bash" : typeof input.command === "string")
+    return typeof input.command !== "string" || denied("Bash");
   if (typeof (input.file_path ?? input.notebook_path) !== "string") return true;
   // Claude Code names files by the folder's real path, which isn't always how Orbit has it: macOS's tmp is a symlink.
   return denied("Edit") && denied("Edit", real(cwd) ?? cwd);
@@ -73,10 +92,17 @@ export function guardSettings(owned: string[], role: Role = "agent") {
   const cli = resolve(import.meta.dir, "../cli.ts");
   return {
     hooks: {
-      PreToolUse: [{
-        matcher: GUARDED.join("|"),
-        hooks: [{ type: "command", command: `${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} hook pre-tool-use --owned ${JSON.stringify(owned.join(","))}${role === "orchestrator" ? " --role orchestrator" : ""}` }],
-      }],
+      PreToolUse: [
+        {
+          matcher: GUARDED.join("|"),
+          hooks: [
+            {
+              type: "command",
+              command: `${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} hook pre-tool-use --owned ${JSON.stringify(owned.join(","))}${role === "orchestrator" ? " --role orchestrator" : ""}`,
+            },
+          ],
+        },
+      ],
     },
   };
 }

@@ -76,14 +76,25 @@ export type Forge = {
  */
 export const isConflict = (error: string) => /cannot be cleanly created|merge conflicts?\b/i.test(error);
 
-type Rollup = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
+type Rollup = {
+  __typename?: string;
+  name?: string;
+  context?: string;
+  status?: string;
+  conclusion?: string;
+  state?: string;
+};
 const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];
 
 /** gh mixes GitHub Actions check runs with the older commit statuses, and they spell their results differently. */
 export function checksOf(rollup: Rollup[] = []): Check[] {
   return rollup.map((c) => {
     const name = c.name || c.context || "an unnamed check";
-    if (c.__typename === "StatusContext") return { name, state: c.state === "SUCCESS" ? "pass" : c.state === "PENDING" || c.state === "EXPECTED" ? "pending" : "fail" };
+    if (c.__typename === "StatusContext")
+      return {
+        name,
+        state: c.state === "SUCCESS" ? "pass" : c.state === "PENDING" || c.state === "EXPECTED" ? "pending" : "fail",
+      };
     if (c.status !== "COMPLETED") return { name, state: "pending" };
     return { name, state: PASSED.includes(c.conclusion ?? "") ? "pass" : "fail" };
   });
@@ -98,7 +109,11 @@ async function gh(cwd: string, args: string[], stdin = "") {
 /** partial: reads the answer even when gh failed. gh exits non-zero on a GraphQL answer with any errors, and still prints its data. */
 async function ghJson(cwd: string, args: string[], partial = false): Promise<any> {
   const r = await gh(cwd, args);
-  try { return r.exitCode === 0 || partial ? JSON.parse(r.stdout.toString()) : undefined; } catch { return undefined; }
+  try {
+    return r.exitCode === 0 || partial ? JSON.parse(r.stdout.toString()) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -110,17 +125,29 @@ async function requiredChecks(cwd: string, base: string): Promise<string[] | und
   const rules = await ghJson(cwd, ["api", `repos/{owner}/{repo}/rules/branches/${b}?per_page=100`]);
   const branch = await ghJson(cwd, ["api", `repos/{owner}/{repo}/branches/${b}`]);
   if (!Array.isArray(rules) || rules.length >= 100 || !branch) return undefined;
-  const names = (checks: unknown) => (Array.isArray(checks) && checks.every((c) => typeof c?.context === "string") ? checks.map((c) => c.context as string) : undefined);
-  const fromRules = rules.filter((r) => r?.type === "required_status_checks").map((r) => names(r.parameters?.required_status_checks));
+  const names = (checks: unknown) =>
+    Array.isArray(checks) && checks.every((c) => typeof c?.context === "string")
+      ? checks.map((c) => c.context as string)
+      : undefined;
+  const fromRules = rules
+    .filter((r) => r?.type === "required_status_checks")
+    .map((r) => names(r.parameters?.required_status_checks));
   if (fromRules.some((l) => !l)) return undefined;
   const prot = branch.protection;
-  const fromProtection = branch.protected === false || prot?.enabled === false ? [] : names(prot?.required_status_checks?.checks);
-  return fromProtection && [...new Set([...fromRules.flat() as string[], ...fromProtection])];
+  const fromProtection =
+    branch.protected === false || prot?.enabled === false ? [] : names(prot?.required_status_checks?.checks);
+  return fromProtection && [...new Set([...(fromRules.flat() as string[]), ...fromProtection])];
 }
 
 async function mergeMethod(cwd: string): Promise<"squash" | "merge" | "rebase"> {
   const a = await ghJson(cwd, ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]);
-  return a?.squashMergeAllowed ? "squash" : a?.mergeCommitAllowed ? "merge" : a?.rebaseMergeAllowed ? "rebase" : "squash";
+  return a?.squashMergeAllowed
+    ? "squash"
+    : a?.mergeCommitAllowed
+      ? "merge"
+      : a?.rebaseMergeAllowed
+        ? "rebase"
+        : "squash";
 }
 
 /** Takes the PR out of draft. One that isn't a draft counts as done. */
@@ -140,7 +167,10 @@ async function runsOf(cwd: string, pr: string, names: string[]): Promise<{ runs:
   const rollup: (Rollup & { detailsUrl?: string })[] = v?.statusCheckRollup ?? [];
   const runs = new Set<string>();
   for (const n of names) {
-    const run = rollup.filter((c) => (c.name || c.context) === n && c.__typename !== "StatusContext").map((c) => runOf(c.detailsUrl)).find(Boolean);
+    const run = rollup
+      .filter((c) => (c.name || c.context) === n && c.__typename !== "StatusContext")
+      .map((c) => runOf(c.detailsUrl))
+      .find(Boolean);
     if (!run) return { missing: n };
     runs.add(run);
   }
@@ -155,7 +185,8 @@ const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $after: S
 }`;
 
 /** GraphQL gives a bot's login without the `[bot]` REST adds, and says it's a Bot. */
-const restLogin = (a?: { __typename?: string; login?: string }) => (!a?.login ? "" : a.__typename === "Bot" && !a.login.endsWith("[bot]") ? `${a.login}[bot]` : a.login);
+const restLogin = (a?: { __typename?: string; login?: string }) =>
+  !a?.login ? "" : a.__typename === "Bot" && !a.login.endsWith("[bot]") ? `${a.login}[bot]` : a.login;
 
 /** The unresolved threads' comments. Only GraphQL says which threads are resolved. Part of an answer counts as none. */
 async function unresolvedComments(cwd: string, pr: string): Promise<ThreadComment[] | undefined> {
@@ -163,14 +194,32 @@ async function unresolvedComments(cwd: string, pr: string): Promise<ThreadCommen
   if (!number) return undefined;
   const out: ThreadComment[] = [];
   for (let after: string | undefined; ; ) {
-    const r = await ghJson(cwd, ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${number}`, ...(after ? ["-f", `after=${after}`] : []), "-f", `query=${THREADS}`]);
+    const r = await ghJson(cwd, [
+      "api",
+      "graphql",
+      "-F",
+      "owner={owner}",
+      "-F",
+      "repo={repo}",
+      "-F",
+      `number=${number}`,
+      ...(after ? ["-f", `after=${after}`] : []),
+      "-f",
+      `query=${THREADS}`,
+    ]);
     const threads = r?.data?.repository?.pullRequest?.reviewThreads;
     if (r?.errors?.length || !Array.isArray(threads?.nodes)) return undefined;
     for (const t of threads.nodes) {
       if (t?.isResolved === true) continue;
       if (!Array.isArray(t?.comments?.nodes) || t.comments.pageInfo?.hasNextPage) return undefined;
       const line = t.line ?? t.originalLine;
-      for (const c of t.comments.nodes) out.push({ author: restLogin(c?.author), ...(t.path ? { path: t.path } : {}), ...(line ? { line } : {}), body: String(c?.body ?? "") });
+      for (const c of t.comments.nodes)
+        out.push({
+          author: restLogin(c?.author),
+          ...(t.path ? { path: t.path } : {}),
+          ...(line ? { line } : {}),
+          body: String(c?.body ?? ""),
+        });
     }
     if (!threads.pageInfo?.hasNextPage) return out;
     // Without a new cursor the same page would come back for ever.
@@ -202,7 +251,11 @@ export const ghForge: Forge = {
     if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Orbit can't rerun it`;
     for (const run of found.runs) {
       const r = await gh(cwd, ["run", "rerun", run, "--failed"]);
-      if (r.exitCode !== 0) return `couldn't rerun run ${run}: ` + (r.stderr.toString().trim().split("\n")[0] || `gh run rerun exited with ${r.exitCode}`);
+      if (r.exitCode !== 0)
+        return (
+          `couldn't rerun run ${run}: ` +
+          (r.stderr.toString().trim().split("\n")[0] || `gh run rerun exited with ${r.exitCode}`)
+        );
     }
     // GitHub takes a moment to show the new run. Until it does, the gate would read the old failure.
     for (let i = 0; i < 15; i++) {
@@ -232,36 +285,91 @@ export const ghForge: Forge = {
     const runs = await ghJson(cwd, ["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`]);
     if (!Array.isArray(runs?.check_runs) || !Array.isArray(status.statuses)) return undefined;
     const rollup: Rollup[] = [
-      ...runs.check_runs.map((c: any) => ({ name: c.name, status: String(c.status).toUpperCase(), conclusion: String(c.conclusion ?? "").toUpperCase() })),
-      ...status.statuses.map((c: any) => ({ __typename: "StatusContext", context: c.context, state: String(c.state).toUpperCase() })),
+      ...runs.check_runs.map((c: any) => ({
+        name: c.name,
+        status: String(c.status).toUpperCase(),
+        conclusion: String(c.conclusion ?? "").toUpperCase(),
+      })),
+      ...status.statuses.map((c: any) => ({
+        __typename: "StatusContext",
+        context: c.context,
+        state: String(c.state).toUpperCase(),
+      })),
     ];
     return { sha, checks: checksOf(rollup) };
   },
   open: openPr,
   async view(cwd, pr) {
-    const v = await ghJson(cwd, ["pr", "view", pr, "--json", "state,headRefOid,baseRefName,mergeable,statusCheckRollup"]);
-    return v && { state: v.state, sha: v.headRefOid, base: v.baseRefName, mergeable: v.mergeable, checks: checksOf(v.statusCheckRollup) };
+    const v = await ghJson(cwd, [
+      "pr",
+      "view",
+      pr,
+      "--json",
+      "state,headRefOid,baseRefName,mergeable,statusCheckRollup",
+    ]);
+    return (
+      v && {
+        state: v.state,
+        sha: v.headRefOid,
+        base: v.baseRefName,
+        mergeable: v.mergeable,
+        checks: checksOf(v.statusCheckRollup),
+      }
+    );
   },
   async states(cwd, prs) {
     const each = (f: (i: number) => string) => prs.map((_, i) => f(i));
     const query = `query(${each((i) => `$u${i}: URI!`).join(", ")}) { ${each((i) => `p${i}: resource(url: $u${i}) { ... on PullRequest { ${STATE} } }`).join(" ")} }`;
     // Without the PR's host, gh asks its default one, which may not be this repo's GitHub Enterprise.
     const host = URL.parse(prs[0] ?? "")?.host;
-    const v = await ghJson(cwd, ["api", "graphql", ...(host ? ["--hostname", host] : []), "-f", `query=${query}`, ...prs.flatMap((pr, i) => ["-f", `u${i}=${pr}`])], true);
+    const v = await ghJson(
+      cwd,
+      [
+        "api",
+        "graphql",
+        ...(host ? ["--hostname", host] : []),
+        "-f",
+        `query=${query}`,
+        ...prs.flatMap((pr, i) => ["-f", `u${i}=${pr}`]),
+      ],
+      true,
+    );
     if (!v?.data) return undefined;
     const errors: any[] = Array.isArray(v.errors) ? v.errors : [];
-    return new Map(prs.flatMap((pr, i): [string, PrState][] => {
-      const p = v.data[`p${i}`];
-      if (!p?.state) return [];
-      // An error that names no PR may be about any of them.
-      const checks = stateChecks(p, errors.some((e) => !e?.path?.length || e.path[0] === `p${i}`));
-      return [[pr, { state: p.state, ...(p.headRefOid ? { sha: p.headRefOid } : {}), ...(checks ? { checks } : {}) }]];
-    }));
+    return new Map(
+      prs.flatMap((pr, i): [string, PrState][] => {
+        const p = v.data[`p${i}`];
+        if (!p?.state) return [];
+        // An error that names no PR may be about any of them.
+        const checks = stateChecks(
+          p,
+          errors.some((e) => !e?.path?.length || e.path[0] === `p${i}`),
+        );
+        return [
+          [pr, { state: p.state, ...(p.headRefOid ? { sha: p.headRefOid } : {}), ...(checks ? { checks } : {}) }],
+        ];
+      }),
+    );
   },
   async info(cwd, pr) {
-    const v = await ghJson(cwd, ["pr", "view", pr, "--json", "number,url,title,headRefOid,baseRefName,isCrossRepository"]);
+    const v = await ghJson(cwd, [
+      "pr",
+      "view",
+      pr,
+      "--json",
+      "number,url,title,headRefOid,baseRefName,isCrossRepository",
+    ]);
     // A fork flag that's missing counts as a fork, so its code is never run by mistake.
-    return v && { number: v.number, url: v.url, title: v.title, sha: v.headRefOid, base: v.baseRefName, fork: v.isCrossRepository !== false };
+    return (
+      v && {
+        number: v.number,
+        url: v.url,
+        title: v.title,
+        sha: v.headRefOid,
+        base: v.baseRefName,
+        fork: v.isCrossRepository !== false,
+      }
+    );
   },
   required: requiredChecks,
   async squashAllowed(cwd) {
@@ -271,7 +379,9 @@ export const ghForge: Forge = {
   async comment(cwd, pr, body) {
     // On stdin, so no body is read as a flag or is too long for a command line.
     const r = await gh(cwd, ["pr", "comment", pr, "--body-file", "-"], body);
-    return r.exitCode === 0 ? undefined : r.stderr.toString().trim().split("\n")[0] || `gh pr comment exited with ${r.exitCode}`;
+    return r.exitCode === 0
+      ? undefined
+      : r.stderr.toString().trim().split("\n")[0] || `gh pr comment exited with ${r.exitCode}`;
   },
   async body(cwd, pr) {
     const v = await ghJson(cwd, ["pr", "view", pr, "--json", "body"]);
@@ -279,7 +389,9 @@ export const ghForge: Forge = {
   },
   async describe(cwd, pr, body) {
     const r = await gh(cwd, ["pr", "edit", pr, "--body-file", "-"], body);
-    return r.exitCode === 0 ? undefined : r.stderr.toString().trim().split("\n")[0] || `gh pr edit exited with ${r.exitCode}`;
+    return r.exitCode === 0
+      ? undefined
+      : r.stderr.toString().trim().split("\n")[0] || `gh pr edit exited with ${r.exitCode}`;
   },
   ready: markReady,
   async merge(cwd, pr, sha) {
@@ -287,16 +399,24 @@ export const ghForge: Forge = {
     if (error) return error;
     // A push after the checks ran would otherwise merge code nobody checked.
     const r = await gh(cwd, ["pr", "merge", pr, `--${await mergeMethod(cwd)}`, "--match-head-commit", sha]);
-    return r.exitCode === 0 ? undefined : (r.stderr.toString() || r.stdout.toString()).trim().split("\n")[0] || `gh pr merge exited with ${r.exitCode}`;
+    return r.exitCode === 0
+      ? undefined
+      : (r.stderr.toString() || r.stdout.toString()).trim().split("\n")[0] || `gh pr merge exited with ${r.exitCode}`;
   },
   async close(cwd, pr, branch) {
     // Not `gh pr close --delete-branch`, which deletes the local branch too.
     const closed = await gh(cwd, ["pr", "close", pr]);
-    if (closed.exitCode !== 0) return "couldn't close the PR: " + (closed.stderr.toString().trim().split("\n")[0] || `gh pr close exited with ${closed.exitCode}`);
+    if (closed.exitCode !== 0)
+      return (
+        "couldn't close the PR: " +
+        (closed.stderr.toString().trim().split("\n")[0] || `gh pr close exited with ${closed.exitCode}`)
+      );
     const r = await gh(cwd, ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${branch}`]);
     const error = r.stderr.toString().trim();
     // GitHub may have deleted it already.
     if (r.exitCode === 0 || /reference does not exist/i.test(error)) return undefined;
-    return `couldn't delete the remote branch ${branch}: ` + (error.split("\n")[0] || `gh api exited with ${r.exitCode}`);
+    return (
+      `couldn't delete the remote branch ${branch}: ` + (error.split("\n")[0] || `gh api exited with ${r.exitCode}`)
+    );
   },
 };

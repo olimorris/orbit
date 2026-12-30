@@ -4,7 +4,8 @@ import { createModel } from "../src/tui/model.ts";
 import { threadItems, type ThreadItem } from "../src/tui/thread.tsx";
 
 type Spec = Extract<ThreadItem, { kind: "spec" }>;
-const ofKind = <K extends ThreadItem["kind"]>(items: ThreadItem[], kind: K) => items.filter((i) => i.kind === kind) as Extract<ThreadItem, { kind: K }>[];
+const ofKind = <K extends ThreadItem["kind"]>(items: ThreadItem[], kind: K) =>
+  items.filter((i) => i.kind === kind) as Extract<ThreadItem, { kind: K }>[];
 const events = [
   { kind: "brief", at: 1, text: "Do a." },
   { kind: "result", at: 2, stage: "spec", role: "spec", text: "## What to build\nOne." },
@@ -12,7 +13,16 @@ const events = [
   { kind: "move", at: 4, stage: "build", text: "Moved to build" },
   { kind: "result", at: 5, stage: "build", role: "implement", text: "Built." },
   { kind: "move", at: 6, stage: "review", text: "Moved to review" },
-  { kind: "result", at: 7, stage: "review", role: "review", reviewer: "codex", verdict: "approve", risk: "low", text: "Good." },
+  {
+    kind: "result",
+    at: 7,
+    stage: "review",
+    role: "review",
+    reviewer: "codex",
+    verdict: "approve",
+    risk: "low",
+    text: "Good.",
+  },
 ] as const;
 const items = threadItems([...events], [], []);
 
@@ -41,7 +51,8 @@ test("items start folded and stay as you leave them, each on its own and by task
 
 test("a waiting spec starts open, can be closed, and folds once it's answered however it was left", () => {
   const model = createModel();
-  const answered = ofKind(items, "spec")[1]!, waiting: Spec = { ...answered, waiting: true };
+  const answered = ofKind(items, "spec")[1]!,
+    waiting: Spec = { ...answered, waiting: true };
   expect(isOpen(model, "T1", waiting)).toBe(true);
   setOpen(model, "T1", waiting, false);
   expect(isOpen(model, "T1", waiting)).toBe(false);

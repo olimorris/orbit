@@ -10,4 +10,7 @@ export function nameParts(task: { id: string; pr?: string }): { text: string; ur
 }
 
 /** A task's name as text: `T259 (#441)`, or `T259` before it has a PR. */
-export const taskName = (task: { id: string; pr?: string }) => nameParts(task).map((p) => p.text).join("");
+export const taskName = (task: { id: string; pr?: string }) =>
+  nameParts(task)
+    .map((p) => p.text)
+    .join("");

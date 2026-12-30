@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { limitError, limitOf, resetTime, usageLimit, UsageLimitError } from "../src/acp/limits.ts";
 
 test("spots Claude's usage limit message", () => {
-  expect(usageLimit("You've hit your 5-hour limit · resets 12:40pm (Europe/London)")).toBe("You've hit your 5-hour limit · resets 12:40pm (Europe/London)");
+  expect(usageLimit("You've hit your 5-hour limit · resets 12:40pm (Europe/London)")).toBe(
+    "You've hit your 5-hour limit · resets 12:40pm (Europe/London)",
+  );
   expect(usageLimit("Done. I added src/hello.ts.")).toBeUndefined();
   expect(usageLimit("I raised the rate limit in config.ts")).toBeUndefined();
 });
@@ -23,10 +25,12 @@ test("spots a quota or limit stop error, and reads a limit back from an error's 
   expect(limitOf(new Error("boom"))).toBeUndefined();
 });
 
-const QUOTA = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.";
+const QUOTA =
+  "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.";
 
 test("spots Antigravity's quota message, with or without its sign and reset time, and after other text", () => {
-  const said = QUOTA.slice(2), short = said.replace(" Resets in 1h8m14s.", "");
+  const said = QUOTA.slice(2),
+    short = said.replace(" Resets in 1h8m14s.", "");
   expect(usageLimit(QUOTA)).toBe(said);
   expect(usageLimit(said)).toBe(said);
   expect(usageLimit("⚠ " + short)).toBe(short);
@@ -87,11 +91,14 @@ test("reads a reset time given as a clock time, in the named zone", () => {
 
 test("reads a clock time with no zone as local time", () => {
   const now = new Date(2026, 11, 26, 9, 0).getTime();
-  expect(resetTime("You've hit your 5-hour limit · resets 12:40pm", now)).toBe(new Date(2026, 11, 26, 12, 40).getTime());
+  expect(resetTime("You've hit your 5-hour limit · resets 12:40pm", now)).toBe(
+    new Date(2026, 11, 26, 12, 40).getTime(),
+  );
 });
 
 test("a clock time that passed less than 5 minutes ago means now, not tomorrow", () => {
-  const read = (now: string, when = "12:40pm") => resetTime(`You've hit your 5-hour limit · resets ${when} (UTC)`, at(now));
+  const read = (now: string, when = "12:40pm") =>
+    resetTime(`You've hit your 5-hour limit · resets ${when} (UTC)`, at(now));
   expect(read("2026-12-26T12:44:59Z")).toBe(at("2026-12-26T12:44:59Z"));
   expect(read("2026-12-26T12:45:00Z")).toBe(at("2026-12-27T12:40:00Z"));
   expect(read("2026-12-27T00:01:00Z", "11:59pm")).toBe(at("2026-12-27T00:01:00Z"));
@@ -109,5 +116,6 @@ test("a message with no time, or one that isn't sure, gives none", () => {
     "You've hit your 5-hour limit · resets 11pm (Mars/Olympus)",
     "Individual quota reached. Resets in 3 weeks",
     "Individual quota reached. Resets in 2d or so",
-  ]) expect([said, resetTime(said, NOW)]).toEqual([said, undefined]);
+  ])
+    expect([said, resetTime(said, NOW)]).toEqual([said, undefined]);
 });

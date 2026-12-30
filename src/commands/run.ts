@@ -4,7 +4,16 @@ import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAgent, type AgentSession } from "../acp/session.ts";
-import { checkConfig, loadSettings, loadWorkflow, type AgentRef, type NamedWorkflow, type Settings, type Workflow, type WorkflowStep } from "../config/workflow.ts";
+import {
+  checkConfig,
+  loadSettings,
+  loadWorkflow,
+  type AgentRef,
+  type NamedWorkflow,
+  type Settings,
+  type Workflow,
+  type WorkflowStep,
+} from "../config/workflow.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { initLog, log, logError } from "../log.ts";
 import { serveStages } from "../mcp/server.ts";
@@ -28,7 +37,15 @@ const DIFF_LIMIT = 100_000;
 /** How often a running workflow looks for orbit halt. */
 const HALT_EVERY_MS = 2000;
 
-export type RunReviewer = { reviewer: string; agent: string; model?: string; verdict?: Verdict["verdict"]; risk?: Verdict["risk"]; summary?: string; findings?: string[] };
+export type RunReviewer = {
+  reviewer: string;
+  agent: string;
+  model?: string;
+  verdict?: Verdict["verdict"];
+  risk?: Verdict["risk"];
+  summary?: string;
+  findings?: string[];
+};
 export type RunStep = {
   name: string;
   kind: "report" | "review";
@@ -96,9 +113,13 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
   if (!workflow) {
     const names = Object.keys(workflows);
     if (lifecycles && Object.hasOwn(lifecycles, name)) {
-      throw new Stop(`"${name}" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
+      throw new Stop(
+        `"${name}" is a lifecycle, not a workflow. orbit run runs only the workflows: in .orbit/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`,
+      );
     }
-    throw new Stop(`There's no workflow "${name}" in .orbit/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`);
+    throw new Stop(
+      `There's no workflow "${name}" in .orbit/workflow.yaml. ${names.length ? `It defines: ${names.join(", ")}.` : "It defines none."}`,
+    );
   }
   const empty = workflow.steps.find((s) => s.kind === "review" && !s.reviewers.length);
   if (empty) throw new Stop(`Step "${empty.name}" has no reviewers, so nothing could approve it.`);
@@ -109,14 +130,15 @@ async function prepare(repo: string, args: string[], forge: Forge, home: string)
   if (spent) throw new Stop(spent);
   const pr = await forge.info?.(repo, target);
   if (!pr) throw new Stop(`Couldn't read PR ${target} with gh. Check it exists, and run gh auth status.`);
-  if (pr.fork && workflow.steps.some((s) => checksOf(s).length)) throw new Stop(`PR #${pr.number} is from a fork and "${name}" has checks. Orbit won't run a fork's code.`);
+  if (pr.fork && workflow.steps.some((s) => checksOf(s).length))
+    throw new Stop(`PR #${pr.number} is from a fork and "${name}" has checks. Orbit won't run a fork's code.`);
   return { name, workflow, settings, store, pr };
 }
 
 /** Why the run budget stops the run, or undefined while there's some left. */
 async function budgetSpent(store: TaskStore, settings: Settings): Promise<string | undefined> {
   const budget = settings.budget.totalTokens;
-  if (budget === undefined || Math.max(0, await store.lifetimeTokens() - store.baseline()) < budget) return undefined;
+  if (budget === undefined || Math.max(0, (await store.lifetimeTokens()) - store.baseline()) < budget) return undefined;
   return `The run's token budget (${short(budget)}) is spent. Raise budget.totalTokens in .orbit/config.json, or run orbit budget reset.`;
 }
 
@@ -126,7 +148,10 @@ const checksOf = (step: WorkflowStep): string[] => [step.checks].flat();
 async function runGit(repo: string, args: string[]): Promise<string> {
   const r = await $`git ${args}`.cwd(repo).quiet().nothrow();
   log("git", "cmd", { cmd: "git " + args.join(" "), cwd: repo, exit: r.exitCode });
-  if (r.exitCode !== 0) throw new Stop(`git ${args.find((a) => !a.startsWith("-") && !a.includes("="))} failed: ${git.reason(r.stderr.toString())}`);
+  if (r.exitCode !== 0)
+    throw new Stop(
+      `git ${args.find((a) => !a.startsWith("-") && !a.includes("="))} failed: ${git.reason(r.stderr.toString())}`,
+    );
   return r.stdout.toString();
 }
 
@@ -135,9 +160,13 @@ async function fetchPr(repo: string, pr: PrInfo): Promise<string> {
   const ref = `refs/pull/${pr.number}/head`;
   const head = (await runGit(repo, ["ls-remote", "origin", ref])).split(/\s/)[0];
   // A URL for another repo's PR ends here too.
-  if (head !== pr.sha) throw new Stop(`origin's ${ref} isn't the commit gh reports for PR #${pr.number}. Check the PR is in this repo, then run it again.`);
+  if (head !== pr.sha)
+    throw new Stop(
+      `origin's ${ref} isn't the commit gh reports for PR #${pr.number}. Check the PR is in this repo, then run it again.`,
+    );
   await runGit(repo, ["fetch", "-q", "--no-tags", "origin", ref]);
-  if (!(await git.fetchBranch(repo, pr.base))) throw new Stop(`Couldn't fetch the PR's base branch ${pr.base} from origin.`);
+  if (!(await git.fetchBranch(repo, pr.base)))
+    throw new Stop(`Couldn't fetch the PR's base branch ${pr.base} from origin.`);
   return runGit(repo, ["diff", "--no-ext-diff", "--no-textconv", `refs/remotes/origin/${pr.base}...${pr.sha}`]);
 }
 
@@ -161,55 +190,81 @@ async function snapshot(cwd: string, ignore: (file: string) => boolean) {
 }
 
 /** Fails the step when something changed during it. Nothing is put back: Orbit can't tell your edits from an agent's. */
-async function untouched(repo: string, before: Awaited<ReturnType<typeof snapshot>>, ignore: (file: string) => boolean, where: string) {
+async function untouched(
+  repo: string,
+  before: Awaited<ReturnType<typeof snapshot>>,
+  ignore: (file: string) => boolean,
+  where: string,
+) {
   const after = await snapshot(before.cwd, ignore);
   const changed = after.dirty.filter((f) => !before.dirty.includes(f));
-  if (changed.length) throw new Stop(`Its agents are read-only, but ${changed.join(", ")} changed in ${where} while it ran. Orbit left the files as they are.`);
+  if (changed.length)
+    throw new Stop(
+      `Its agents are read-only, but ${changed.join(", ")} changed in ${where} while it ran. Orbit left the files as they are.`,
+    );
   if (after.head === before.head) return;
   // A running Orbit moves your base branch on after a merge.
-  const synced: unknown = await Bun.file(join(repo, ".orbit/state/synced.json")).json().catch(() => []);
+  const synced: unknown = await Bun.file(join(repo, ".orbit/state/synced.json"))
+    .json()
+    .catch(() => []);
   if (before.cwd === repo && Array.isArray(synced) && synced.includes(after.head)) return;
-  throw new Stop(`Its agents are read-only, but HEAD in ${where} moved while it ran. This may be your own commit or pull.`);
+  throw new Stop(
+    `Its agents are read-only, but HEAD in ${where} moved while it ran. This may be your own commit or pull.`,
+  );
 }
 
 const label = (r: AgentRef) => (r.model ? `${r.agent}/${r.model}` : r.agent);
 /** Two reviewers on the same agent and model are told apart by number, as in a task's review. */
-const reviewerNames = (refs: AgentRef[]) => refs.map((r, i) => {
-  const earlier = refs.slice(0, i).filter((o) => label(o) === label(r)).length;
-  return earlier ? `${label(r)}#${earlier + 1}` : label(r);
-});
+const reviewerNames = (refs: AgentRef[]) =>
+  refs.map((r, i) => {
+    const earlier = refs.slice(0, i).filter((o) => label(o) === label(r)).length;
+    return earlier ? `${label(r)}#${earlier + 1}` : label(r);
+  });
 
 const verdictBlock = (r: RunReviewer) =>
   [`${r.reviewer}: ${r.verdict}, ${r.risk} risk. ${r.summary}`, ...(r.findings ?? []).map((f) => "- " + f)].join("\n");
 
 /** What a step produced: its report, or each verdict that came in, then any failed check's output. */
 function resultText(step: RunStep): string {
-  const handed = step.kind === "report" ? step.report : step.reviewers?.filter((r) => r.verdict).map(verdictBlock).join("\n\n");
+  const handed =
+    step.kind === "report"
+      ? step.report
+      : step.reviewers
+          ?.filter((r) => r.verdict)
+          .map(verdictBlock)
+          .join("\n\n");
   const failed = step.checks.filter((c) => !c.ok).map((c) => `Check failed: ${c.command}\n${c.output.trim()}`);
   return [handed, ...failed].filter(Boolean).join("\n\n");
 }
 
 const outcomeText = (step: RunStep): string => {
-  if (step.outcome === "approve" || step.outcome === "changes") return `${step.outcome} (${combine(step.reviewers as Verdict[]).risk} risk)`;
+  if (step.outcome === "approve" || step.outcome === "changes")
+    return `${step.outcome} (${combine(step.reviewers as Verdict[]).risk} risk)`;
   return step.outcome ?? "failed";
 };
 
 /** The printed result: a line per step, each step's result, then where it's saved. */
 function report(run: Run, saved: string): string {
   const width = (of: (s: RunStep) => string) => Math.max(0, ...run.steps.map((s) => of(s).length));
-  const names = width((s) => s.name), kinds = width((s) => s.kind);
+  const names = width((s) => s.name),
+    kinds = width((s) => s.kind);
   const lines = run.steps.map((s) => `${s.name.padEnd(names)} ${s.kind.padEnd(kinds)} ${outcomeText(s)}`);
   const results = run.steps.flatMap((s) => (resultText(s) ? [`## ${s.name}\n${resultText(s)}`] : []));
   return [lines.join("\n"), ...results, `Saved to ${saved}`].filter(Boolean).join("\n\n");
 }
 
 const SYSTEM = {
-  report: "You're running one step of a review of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_report with { report }. Orbit reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
-  review: "You're a reviewer of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_verdict with { verdict, risk, summary, findings }. Orbit reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
+  report:
+    "You're running one step of a review of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_report with { report }. Orbit reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
+  review:
+    "You're a reviewer of a pull request. You can't edit files or run commands that change anything. Finish by calling submit_verdict with { verdict, risk, summary, findings }. Orbit reads nothing you say, only what you hand in. If you can't go on, call report_blocked with { reason } instead.",
 };
 
 function stepPrompt(pr: PrInfo, worktree: string, diff: string, step: WorkflowStep, earlier: RunStep[]): string {
-  const cut = diff.length > DIFF_LIMIT ? `\nThe diff is cut at ${DIFF_LIMIT} of ${diff.length} characters. Read the changed files in the worktree for the rest.` : "";
+  const cut =
+    diff.length > DIFF_LIMIT
+      ? `\nThe diff is cut at ${DIFF_LIMIT} of ${diff.length} characters. Read the changed files in the worktree for the rest.`
+      : "";
   const results = earlier.map((s) => `### ${s.name} (${s.kind}: ${outcomeText(s)})\n${resultText(s)}`).join("\n\n");
   return [
     `# PR #${pr.number}: ${pr.title}\n${pr.url}`,
@@ -217,7 +272,9 @@ function stepPrompt(pr: PrInfo, worktree: string, diff: string, step: WorkflowSt
     `## Diff against ${pr.base}\n\`\`\`diff\n${diff.slice(0, DIFF_LIMIT)}\n\`\`\`${cut}`,
     earlier.length ? `## Earlier steps\n${results}` : "",
     `## Your step: ${step.name}\n${step.instructions ?? (step.kind === "review" ? "Review the change." : "Report on the change.")}`,
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** Runs `orbit run` and returns its exit code: 0 all approved, 3 a reviewer wants changes, 1 it couldn't finish. */
@@ -248,7 +305,9 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
 
   const stop = new AbortController();
   const sessions = new Set<AgentSession>();
-  const stopped = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(new Stop(String(stop.signal.reason)))));
+  const stopped = new Promise<never>((_, reject) =>
+    stop.signal.addEventListener("abort", () => reject(new Stop(String(stop.signal.reason)))),
+  );
   stopped.catch(() => {});
   stop.signal.addEventListener("abort", () => {
     log("engine", "run_stop", { reason: String(stop.signal.reason) }, id);
@@ -258,7 +317,9 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
   const interrupt = () => stop.abort(deps.signal!.reason);
   deps.signal?.addEventListener("abort", interrupt);
   if (deps.signal?.aborted) interrupt();
-  const halts = setInterval(() => { if (haltRefusal(repo)) stop.abort("Orbit was halted."); }, deps.haltEvery ?? HALT_EVERY_MS);
+  const halts = setInterval(() => {
+    if (haltRefusal(repo)) stop.abort("Orbit was halted.");
+  }, deps.haltEvery ?? HALT_EVERY_MS);
 
   const stages = new Stages();
   stages.onProgress = (_, e) => err(`  ${"text" in e ? e.text : ""}`);
@@ -272,26 +333,51 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
     try {
       let metered = false;
       const starting = start({
-        cwd: repo, agent: ref.agent, model: ref.model, effort: ref.effort, readOnly: true, access: "read-only", headless: true,
+        cwd: repo,
+        agent: ref.agent,
+        model: ref.model,
+        effort: ref.effort,
+        readOnly: true,
+        access: "read-only",
+        headless: true,
         owned: [],
-        role: step.kind, task: id, instructions: SYSTEM[step.kind], mcp: [{ name: "orbit", url: grant.url }],
+        role: step.kind,
+        task: id,
+        instructions: SYSTEM[step.kind],
+        mcp: [{ name: "orbit", url: grant.url }],
         onEvent: (e) => {
           if (e.kind !== "tokens") return;
           metered = true;
           const t = step.tokens;
-          t.input += e.input; t.output += e.output; t.cacheRead += e.cacheRead; t.cacheWrite = (t.cacheWrite ?? 0) + e.cacheWrite;
+          t.input += e.input;
+          t.output += e.output;
+          t.cacheRead += e.cacheRead;
+          t.cacheWrite = (t.cacheWrite ?? 0) + e.cacheWrite;
           save();
         },
       });
       // A session still starting when the run stops is closed as soon as it's there.
-      void starting.then((s) => { if (stop.signal.aborted) s.close(); }, () => {});
+      void starting.then(
+        (s) => {
+          if (stop.signal.aborted) s.close();
+        },
+        () => {},
+      );
       session = await Promise.race([starting, stopped]);
       sessions.add(session);
       for (let attempt = 0; attempt < 2; attempt++) {
         grant.expect();
-        await Promise.race([session.prompt(attempt === 0 ? prompt : `You ended without calling ${grant.tool}. Call it now.`), stopped]);
+        await Promise.race([
+          session.prompt(attempt === 0 ? prompt : `You ended without calling ${grant.tool}. Call it now.`),
+          stopped,
+        ]);
         const got = grant.take();
-        if (!metered && settings.budget.totalTokens !== undefined && counted(step.tokens) === 0 && !unmetered.has(ref.agent)) {
+        if (
+          !metered &&
+          settings.budget.totalTokens !== undefined &&
+          counted(step.tokens) === 0 &&
+          !unmetered.has(ref.agent)
+        ) {
           unmetered.add(ref.agent);
           err(`${ref.agent} reports no token usage, so its tokens aren't counted and the budget can't stop it.`);
         }
@@ -302,13 +388,21 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
       throw new Stop(`${who} ended its turn without calling ${grant.tool}, even after a reminder.`);
     } finally {
       grant.close();
-      if (session) { sessions.delete(session); session.close(); }
+      if (session) {
+        sessions.delete(session);
+        session.close();
+      }
     }
   }
 
   async function runStep(config: WorkflowStep, worktree: string, diff: string) {
     const prompt = stepPrompt(pr, worktree, diff, config, run.steps);
-    const step: RunStep = { name: config.name, kind: config.kind, checks: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    const step: RunStep = {
+      name: config.name,
+      kind: config.kind,
+      checks: [],
+      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    };
     run.steps.push(step);
     err(`Running ${step.name} (${step.kind})...`);
     log("engine", "run_step", { step: step.name, kind: step.kind }, id);
@@ -325,11 +419,18 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
       const names = reviewerNames(config.reviewers);
       step.reviewers = config.reviewers.map((r, i) => ({ reviewer: names[i]!, agent: r.agent, model: r.model }));
       // Side by side. All of them finish before a failure stops the run.
-      const all = await Promise.allSettled(config.reviewers.map(async (r, i) => {
-        const v = await handIn(step, r, `${step.name} reviewer ${names[i]}`, prompt);
-        Object.assign(step.reviewers![i]!, { verdict: v.verdict, risk: v.risk, summary: v.summary, findings: v.findings });
-        save();
-      }));
+      const all = await Promise.allSettled(
+        config.reviewers.map(async (r, i) => {
+          const v = await handIn(step, r, `${step.name} reviewer ${names[i]}`, prompt);
+          Object.assign(step.reviewers![i]!, {
+            verdict: v.verdict,
+            risk: v.risk,
+            summary: v.summary,
+            findings: v.findings,
+          });
+          save();
+        }),
+      );
       const failed = all.find((r) => r.status === "rejected");
       if (failed) throw failed.reason;
     }
@@ -360,8 +461,9 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
         if (haltRefusal(repo)) throw new Stop("Orbit was halted.");
         const spent = i > 0 ? await budgetSpent(store, settings) : undefined;
         if (spent) throw new Stop(spent);
-        try { await runStep(step, worktree, diff); }
-        catch (e) {
+        try {
+          await runStep(step, worktree, diff);
+        } catch (e) {
           run.steps.at(-1)!.outcome = "failed";
           const why = stop.signal.aborted ? String(stop.signal.reason) : oneLine(e);
           throw new Stop(`Step "${step.name}" didn't finish: ${why}`);
@@ -389,9 +491,12 @@ export async function runCommand(repo: string, args: string[], deps: RunDeps = {
   if (run.error) err(run.error);
   // With no step started there's no result, and the PR may not even be in this repo.
   if (workflow.post && run.steps.length) {
-    const failed = stop.signal.aborted || haltRefusal(repo)
-      ? "the run was stopped"
-      : forge.comment ? await forge.comment(repo, pr.url, result) : "this forge can't comment";
+    const failed =
+      stop.signal.aborted || haltRefusal(repo)
+        ? "the run was stopped"
+        : forge.comment
+          ? await forge.comment(repo, pr.url, result)
+          : "this forge can't comment";
     if (failed) {
       const why = `Couldn't post the result on PR #${pr.number}: ${failed}`;
       log("engine", "run_post_failed", { error: failed }, id);

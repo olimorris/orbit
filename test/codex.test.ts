@@ -12,35 +12,52 @@ const options = [
   { kind: "allow_always", optionId: "always" },
   { kind: "reject_once", optionId: "no" },
 ];
-const pick = (kind: string, readOnly: boolean, opts = options) => decidePermission({ subject: { type: "tool_call", toolCall: { kind } }, options: opts }, readOnly).outcome;
+const pick = (kind: string, readOnly: boolean, opts = options) =>
+  decidePermission({ subject: { type: "tool_call", toolCall: { kind } }, options: opts }, readOnly).outcome;
 
 test("a read-only session is denied every edit and command, and allowed reads", () => {
-  for (const kind of ["edit", "delete", "move", "execute", "other"]) expect(pick(kind, true)).toEqual({ outcome: "selected", optionId: "no" });
-  for (const kind of ["read", "search", "fetch", "think"]) expect(pick(kind, true)).toEqual({ outcome: "selected", optionId: "yes" });
+  for (const kind of ["edit", "delete", "move", "execute", "other"])
+    expect(pick(kind, true)).toEqual({ outcome: "selected", optionId: "no" });
+  for (const kind of ["read", "search", "fetch", "think"])
+    expect(pick(kind, true)).toEqual({ outcome: "selected", optionId: "yes" });
 });
 
 test("a read-only session may call Orbit's own tools, named exactly, even as an execute call", () => {
-  const ask = (title: string, kind = "execute") => decidePermission({ title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind, title } as never }, options }, true).outcome;
+  const ask = (title: string, kind = "execute") =>
+    decidePermission(
+      { title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind, title } as never }, options },
+      true,
+    ).outcome;
   // Codex sends the generic title above and marks the call execute. The call's own title names the tool.
   expect(ask("orbit: submit_design")).toEqual({ outcome: "selected", optionId: "yes" });
   expect(ask("mcp__orbit__submit_verdict", "other")).toEqual({ outcome: "selected", optionId: "yes" });
   // A command that only mentions a tool, or another server's tool, is still denied.
   expect(ask("echo orbit: submit_design")).toEqual({ outcome: "selected", optionId: "no" });
   expect(ask("github: create_issue")).toEqual({ outcome: "selected", optionId: "no" });
-  expect(decidePermission({ subject: { type: "command", command: "orbit: submit_design" }, options }, true).outcome).toEqual({ outcome: "selected", optionId: "no" });
+  expect(
+    decidePermission({ subject: { type: "command", command: "orbit: submit_design" }, options }, true).outcome,
+  ).toEqual({ outcome: "selected", optionId: "no" });
 });
-
 
 test("workflow.yaml reviewers can be Codex", async () => {
   const dir = tempDir();
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n      - model: opus\n");
-  expect((await loadWorkflow(dir)).reviewers).toEqual([{ agent: "codex", model: "gpt-5" }, { agent: "claude", model: "opus" }]);
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n      - model: opus\n",
+  );
+  expect((await loadWorkflow(dir)).reviewers).toEqual([
+    { agent: "codex", model: "gpt-5" },
+    { agent: "claude", model: "opus" },
+  ]);
 });
 
 test("doctor reports the Codex adapter, and accepts Codex in any role", async () => {
   const dir = tempDir();
   await $`git init -q`.cwd(dir);
-  await Bun.write(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n");
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-5\n",
+  );
   let checks = await doctor(dir, undefined, undefined, offline);
   expect(checks.find((c) => c.label === "Codex" || c.label === "Codex adapter")?.detail).toContain("codex-acp");
   expect(checks.find((c) => c.label === "Workflow")?.ok).toBe(true);

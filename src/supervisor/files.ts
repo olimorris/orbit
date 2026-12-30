@@ -8,7 +8,11 @@ const ENTRY = "src/supervisor/main.ts";
 const ALSO = ["src/cli.ts", "package.json", "bun.lock"];
 
 const read = (root: string, path: string) => {
-  try { return readFileSync(join(root, path), "utf8"); } catch { return undefined; }
+  try {
+    return readFileSync(join(root, path), "utf8");
+  } catch {
+    return undefined;
+  }
 };
 
 /** The paths the supervisor runs, relative to Orbit's folder. An import that's only types isn't run, so isn't listed. */
@@ -21,7 +25,9 @@ function run(root: string): string[] {
     if (source === undefined) continue;
     let imports: { path: string }[] = [];
     // A file that doesn't parse has changed, which its hash already says.
-    try { imports = transpiler.scanImports(source); } catch {}
+    try {
+      imports = transpiler.scanImports(source);
+    } catch {}
     for (const { path: to } of imports) {
       if (!to.startsWith(".")) continue;
       const next = relative(root, resolve(root, dirname(path), to));
@@ -31,10 +37,13 @@ function run(root: string): string[] {
   return [...found, ...ALSO];
 }
 
-const hashes = (root: string, paths: string[]) => new Map(paths.map((p) => {
-  const source = read(root, p);
-  return [p, source === undefined ? undefined : Bun.hash(source).toString()] as const;
-}));
+const hashes = (root: string, paths: string[]) =>
+  new Map(
+    paths.map((p) => {
+      const source = read(root, p);
+      return [p, source === undefined ? undefined : Bun.hash(source).toString()] as const;
+    }),
+  );
 
 /** Hashes what the supervisor runs now. The function it returns lists the paths edited, added or deleted since. */
 export function watchFiles(root: string): () => string[] {

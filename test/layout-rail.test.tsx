@@ -6,7 +6,11 @@ import { draw, views, wrapped, type Node } from "./fixtures/layout.tsx";
 closeRenders();
 
 // The rail by your choice: shown on a small screen, down to a chat of 60 columns, and hidden on a wide one.
-for (const [width, choice] of [[96, { small: true }], [100, { small: true }], [130, { wide: false }]] as const) {
+for (const [width, choice] of [
+  [96, { small: true }],
+  [100, { small: true }],
+  [130, { wide: false }],
+] as const) {
   const shown = "small" in choice;
   for (const [name, v] of Object.entries(views)) {
     test(`${name} at ${width} columns with the rail ${shown ? "shown" : "hidden"} has no wrapped one-line element`, async () => {

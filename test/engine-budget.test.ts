@@ -12,15 +12,26 @@ test("with a task budget, an agent that reports no usage gets one notice across 
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await h.reach("T1", "done");
-  expect(h.notices.filter((n) => n.includes("no token usage"))).toEqual(["claude reports no token usage, so its tokens aren't counted and budgets can't stop it."]);
+  expect(h.notices.filter((n) => n.includes("no token usage"))).toEqual([
+    "claude reports no token usage, so its tokens aren't counted and budgets can't stop it.",
+  ]);
 });
 
 test("with no budget, or with usage reported, there's no notice about tokens", async () => {
-  for (const [tokens, budget] of [[0, {}], [5, { tokensPerTask: 1_000_000 }]] as const) {
+  for (const [tokens, budget] of [
+    [0, {}],
+    [5, { tokensPerTask: 1_000_000 }],
+  ] as const) {
     const base = fakeAgents({ write: ["src/a.ts"] });
     const agents: StartAgent = async (o) => {
       const s = await base(o);
-      return { ...s, async prompt(text: string) { if (tokens) o.onEvent({ kind: "tokens", input: tokens, output: 1, cacheRead: 0, cacheWrite: 0 }); await s.prompt(text); } };
+      return {
+        ...s,
+        async prompt(text: string) {
+          if (tokens) o.onEvent({ kind: "tokens", input: tokens, output: 1, cacheRead: 0, cacheWrite: 0 });
+          await s.prompt(text);
+        },
+      };
     };
     const h = harness(await tempRepo(), agents, 3, budget);
     await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
@@ -46,16 +57,33 @@ test("tokens are recorded per step: input, cache writes and output count, cache 
 test("a spec flow and a build that count tokens for one task at once lose none and count none twice", async () => {
   const inner = fakeAgents({ write: ["a.txt"] });
   const tokens = (input: number) => ({ kind: "tokens", input, output: 0, cacheRead: 0, cacheWrite: 0 }) as const;
-  const building = Promise.withResolvers<void>(), go = Promise.withResolvers<void>();
+  const building = Promise.withResolvers<void>(),
+    go = Promise.withResolvers<void>();
   let late: (input: number) => void = () => {};
-  const h = harness(await tempRepo(), async (o) => {
-    const s = await inner(o);
-    return { ...s, async prompt(text: string) {
-      if (o.instructions?.includes("You are a spec agent")) { late = (input) => o.onEvent(tokens(input)); late(100); }
-      else if (o.instructions?.includes("You are a worker")) { o.onEvent(tokens(7)); building.resolve(); await go.promise; o.onEvent(tokens(20)); }
-      await s.prompt(text);
-    } };
-  }, 3, {}, { advance: "auto" });
+  const h = harness(
+    await tempRepo(),
+    async (o) => {
+      const s = await inner(o);
+      return {
+        ...s,
+        async prompt(text: string) {
+          if (o.instructions?.includes("You are a spec agent")) {
+            late = (input) => o.onEvent(tokens(input));
+            late(100);
+          } else if (o.instructions?.includes("You are a worker")) {
+            o.onEvent(tokens(7));
+            building.resolve();
+            await go.promise;
+            o.onEvent(tokens(20));
+          }
+          await s.prompt(text);
+        },
+      };
+    },
+    3,
+    {},
+    { advance: "auto" },
+  );
   await h.engine.createTask({ title: "Add a", brief: "a", owned: ["a.txt"] });
   await building.promise;
   // The spec agent reports the end of its turn while the build has its own copy of the task.
@@ -72,7 +100,10 @@ test("saved orchestrator tokens count toward the run budget and Engine.usage()",
   // The agent reports tokens, so only the saved orchestrator total can be what stops the task.
   const inner = fakeAgents({ write: ["a.txt"], tokens: 100 });
   const starts: string[] = [];
-  const agents: StartAgent = async (o) => { if (!o.instructions?.includes("You are a spec agent")) starts.push(o.role ?? "?"); return inner(o); };
+  const agents: StartAgent = async (o) => {
+    if (!o.instructions?.includes("You are a spec agent")) starts.push(o.role ?? "?");
+    return inner(o);
+  };
   const h = harness(repo, agents, 3, { totalTokens: 1000 });
   await h.store.addOrchestratorTokens({ input: 700, output: 200, cacheRead: 99_999, cacheWrite: 100 });
   expect((await h.engine.usage()).tokens).toBe(1000);
@@ -129,7 +160,10 @@ test("a retry after a budget block in review resumes at review without re-runnin
   const budget: { tokensPerTask?: number } = { tokensPerTask: 2500 };
   const inner = fakeAgents({ write: ["a.txt"], tokens: 600 });
   const started: string[] = [];
-  const agents: StartAgent = async (o) => { started.push(o.role ?? "?"); return inner(o); };
+  const agents: StartAgent = async (o) => {
+    started.push(o.role ?? "?");
+    return inner(o);
+  };
   const h = harness(repo, agents, 3, budget);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await h.engine.decide(await h.specCard(t.id), "approve");
@@ -152,7 +186,15 @@ test("a budget block in review waits for the other reviewer, so its late turn ca
   const agents: StartAgent = async (o) => {
     const s = await inner(o);
     // The second reviewer is still mid-turn when the first one's turn spends the budget.
-    return o.role === "review" && ++reviewing === 2 ? { ...s, prompt: async (text: string) => { await hold; await s.prompt(text); } } : s;
+    return o.role === "review" && ++reviewing === 2
+      ? {
+          ...s,
+          prompt: async (text: string) => {
+            await hold;
+            await s.prompt(text);
+          },
+        }
+      : s;
   };
   const h = harness(repo, agents, 3, budget);
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
@@ -202,10 +244,20 @@ test("a run that hits its token budget starts no new work", async () => {
 });
 
 test("a task that has spent exactly budget.tokensPerTask tokens blocks with the budget note, and one token under doesn't", async () => {
-  for (const [spentTokens, blocks] of [[1000, true], [999, false]] as const) {
+  for (const [spentTokens, blocks] of [
+    [1000, true],
+    [999, false],
+  ] as const) {
     const repo = await tempRepo();
     const h = harness(repo, fakeAgents({ write: ["a.txt"] }), 3, { tokensPerTask: 1000 });
-    await h.store.save({ id: "T1", title: "a", stage: "build", status: "queued", owned: ["a.txt"], tokens: { build: { input: spentTokens, output: 0, cacheRead: 0, cacheWrite: 0 } } });
+    await h.store.save({
+      id: "T1",
+      title: "a",
+      stage: "build",
+      status: "queued",
+      owned: ["a.txt"],
+      tokens: { build: { input: spentTokens, output: 0, cacheRead: 0, cacheWrite: 0 } },
+    });
     await h.engine.pump();
     if (blocks) {
       expect(h.tasks.get("T1")?.status).toBe("blocked");
@@ -223,10 +275,25 @@ test("a task blocked at the round cap gets fresh rounds on retry: 2 fix prompts 
   let reviews = 0;
   // Each turn counts 1011 tokens. The budget runs out on the third review, after both fix rounds.
   const budget: { tokensPerTask?: number } = { tokensPerTask: 8500 };
-  const inner = fakeAgents({ write: (p) => { prompts.push(p); return ["src/a.ts"]; }, verdict: "changes", tokens: 1 });
+  const inner = fakeAgents({
+    write: (p) => {
+      prompts.push(p);
+      return ["src/a.ts"];
+    },
+    verdict: "changes",
+    tokens: 1,
+  });
   const agents: StartAgent = async (o) => {
     const s = await inner(o);
-    return o.instructions?.includes("You are a reviewer") ? { ...s, prompt: (t: string) => { reviews++; return s.prompt(t); } } : s;
+    return o.instructions?.includes("You are a reviewer")
+      ? {
+          ...s,
+          prompt: (t: string) => {
+            reviews++;
+            return s.prompt(t);
+          },
+        }
+      : s;
   };
   const h = harness(repo, agents, 3, budget);
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });

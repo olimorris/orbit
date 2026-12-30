@@ -13,16 +13,37 @@ import { waitedFor } from "../machine.ts";
 
 /** Each status's icon, read when it's drawn. */
 export const mark: Readonly<Record<TaskStatus, string>> = {
-  get queued() { return icons.queued; }, get working() { return icons.working; }, get "needs-you"() { return icons.needsYou; },
-  get blocked() { return icons.blocked; }, get done() { return icons.done; }, get dropped() { return icons.dropped; },
+  get queued() {
+    return icons.queued;
+  },
+  get working() {
+    return icons.working;
+  },
+  get "needs-you"() {
+    return icons.needsYou;
+  },
+  get blocked() {
+    return icons.blocked;
+  },
+  get done() {
+    return icons.done;
+  },
+  get dropped() {
+    return icons.dropped;
+  },
 };
 export const markColour = (t: Task) =>
-  t.halted && t.status === "blocked" ? colour.dim
-  : t.status === "needs-you" ? colour.needsYou
-  : t.status === "blocked" || t.status === "dropped" ? colour.blocked
-  : t.status === "done" ? stageColour.merge
-  : t.status === "queued" ? colour.dim
-  : stageColour[currentKind(t)];
+  t.halted && t.status === "blocked"
+    ? colour.dim
+    : t.status === "needs-you"
+      ? colour.needsYou
+      : t.status === "blocked" || t.status === "dropped"
+        ? colour.blocked
+        : t.status === "done"
+          ? stageColour.merge
+          : t.status === "queued"
+            ? colour.dim
+            : stageColour[currentKind(t)];
 
 /** A task's mark: its status, except a task the halt stopped, which waits like a queued one. */
 export const statusMark = (t: Task) => (t.halted && t.status === "blocked" ? mark.queued : mark[t.status]);
@@ -36,7 +57,7 @@ export function fitIds(ids: string[], room: number): { shown: string[]; more: nu
   const width = (n: number) => ids.slice(0, n).join(" ").length;
   let n = ids.length;
   // Showing "+N" takes room too, so it counts once anything is left out.
-  while (n > 0 && (width(n) + (n < ids.length ? 1 + String(ids.length - n).length + 1 : 0) > room)) n--;
+  while (n > 0 && width(n) + (n < ids.length ? 1 + String(ids.length - n).length + 1 : 0) > room) n--;
   return { shown: ids.slice(0, n), more: ids.length - n };
 }
 
@@ -56,7 +77,8 @@ export function stageLine(t: Task): string {
 /** How the checks on a merging task's PR are going: the icon once they've passed or one has failed, else passed out of total. */
 export function checksMark(t: Task): { text: string; fg: string } | undefined {
   const c = t.prChecks;
-  if (!c?.total || t.stage !== "merge" || t.halted || !["working", "needs-you", "blocked"].includes(t.status)) return undefined;
+  if (!c?.total || t.stage !== "merge" || t.halted || !["working", "needs-you", "blocked"].includes(t.status))
+    return undefined;
   if (c.failed) return { text: icons.dropped, fg: colour.blocked };
   if (c.passed === c.total) return { text: icons.done, fg: stageColour.merge };
   return { text: `${c.passed}/${c.total}`, fg: colour.dim };
@@ -105,14 +127,22 @@ function fill(tasks: Task[], lines: number, selected: string | null | undefined,
  * What the rail shows in `height` lines: each group's rows, and the tasks left out behind a "+ N more" line. Needs you shows
  * in full, then Running fills, then Queued. The Done header always has its line. Done has rows only when shown, after the budget.
  */
-export function railLayout(groups: Groups, showDone: boolean, selected: string | null | undefined, height: number, heightOf: (t: Task) => number = () => 2) {
+export function railLayout(
+  groups: Groups,
+  showDone: boolean,
+  selected: string | null | undefined,
+  height: number,
+  heightOf: (t: Task) => number = () => 2,
+) {
   const sum = (ts: Task[]) => ts.reduce((n, t) => n + heightOf(t), 0);
   // A group's header is a line, and a blank line above it unless it's first.
   const header = (n: number, first: boolean) => (n ? 1 + (first ? 0 : 1) : 0);
-  const used = header(groups.waiting.length, true) + sum(groups.waiting)
-    + header(groups.running.length, !groups.waiting.length)
-    + header(groups.queued.length, !groups.waiting.length && !groups.running.length)
-    + header(groups.finished.length, !groups.waiting.length && !groups.running.length && !groups.queued.length);
+  const used =
+    header(groups.waiting.length, true) +
+    sum(groups.waiting) +
+    header(groups.running.length, !groups.waiting.length) +
+    header(groups.queued.length, !groups.waiting.length && !groups.running.length) +
+    header(groups.finished.length, !groups.waiting.length && !groups.running.length && !groups.queued.length);
   const avail = height - used;
   const runAll = sum(groups.running);
   let running: { shown: Task[]; more: Task[] };
@@ -143,19 +173,28 @@ export const track = (t: Task, markOf: string) => trackCells(t, markOf).join("")
 /** What a message wants, short: its title without the "ID title - " in front. */
 export function askOf(task: Task, message: Message): string {
   const prefix = `${task.id} ${task.title} - `;
-  const what = message.title.startsWith(prefix) ? message.title.slice(prefix.length) : message.title.includes(" - ") ? message.title.slice(message.title.lastIndexOf(" - ") + 3) : message.title;
+  const what = message.title.startsWith(prefix)
+    ? message.title.slice(prefix.length)
+    : message.title.includes(" - ")
+      ? message.title.slice(message.title.lastIndexOf(" - ") + 3)
+      : message.title;
   return what.replace(/\s+/g, " ").trim();
 }
 
 /** The tasks a queued task still waits on: its `after` tasks that aren't done. */
-const waitsOn = (t: Task, all: Task[]) => (t.after ?? []).filter((id) => all.some((x) => x.id === id && x.status !== "done"));
+const waitsOn = (t: Task, all: Task[]) =>
+  (t.after ?? []).filter((id) => all.some((x) => x.id === id && x.status !== "done"));
 
 /** Pads to a number of terminal columns, not UTF-16 units, so wide characters don't overflow the row. */
 const padWidth = (s: string, n: number) => s + " ".repeat(Math.max(0, n - Bun.stringWidth(s)));
 
 /** A task's name inside a line of text. Only its PR's number is underlined. */
 export function TaskName(props: { task: Task; fg?: string; bg?: string; bold?: boolean }) {
-  return <For each={nameParts(props.task)}>{(x) => <span style={{ fg: props.fg, bg: props.bg, bold: !!props.bold, underline: !!x.url }}>{x.text}</span>}</For>;
+  return (
+    <For each={nameParts(props.task)}>
+      {(x) => <span style={{ fg: props.fg, bg: props.bg, bold: !!props.bold, underline: !!x.url }}>{x.text}</span>}
+    </For>
+  );
 }
 
 /** A click handler for a one-line text with a task's name `from` columns in: a left click on the PR's number opens it, and nothing else sees that click. */
@@ -171,8 +210,15 @@ export const onPrClick = (task: () => Task, from: () => number, open: (url: stri
 
 const rowId = (task: string) => "task-row-" + task;
 const idColour = (t: Task) =>
-  t.halted && t.status === "blocked" ? colour.dim
-  : t.status === "needs-you" ? colour.needsYou : t.status === "blocked" ? colour.blocked : t.status === "queued" || t.status === "dropped" ? colour.dim : colour.text;
+  t.halted && t.status === "blocked"
+    ? colour.dim
+    : t.status === "needs-you"
+      ? colour.needsYou
+      : t.status === "blocked"
+        ? colour.blocked
+        : t.status === "queued" || t.status === "dropped"
+          ? colour.dim
+          : colour.text;
 
 /**
  * The rail: every task in one list, the same beside the chat and beside a thread. Needs you, Running, Queued, then Done,
@@ -181,7 +227,17 @@ const idColour = (t: Task) =>
  * `width` is the text width inside the rail.
  */
 export function Rail(props: {
-  groups: Groups; tasks: Task[]; asks: Record<string, string>; selected?: string | null; showDone: boolean; width: number; wide: boolean; spinner?: string; onOpen: (id: string) => void; onOpenUrl?: (url: string) => void; onToggleDone?: () => void;
+  groups: Groups;
+  tasks: Task[];
+  asks: Record<string, string>;
+  selected?: string | null;
+  showDone: boolean;
+  width: number;
+  wide: boolean;
+  spinner?: string;
+  onOpen: (id: string) => void;
+  onOpenUrl?: (url: string) => void;
+  onToggleDone?: () => void;
 }) {
   // Memos, worked out once per change: every row reads them.
   const askedIds = createMemo(() => new Set(props.groups.waiting.map((t) => t.id)));
@@ -190,7 +246,8 @@ export function Rail(props: {
     if (!props.wide) return undefined;
     if (t.halted && t.status === "blocked") return "stopped by the halt";
     if (t.status === "queued") {
-      const ids = waitsOn(t, props.tasks), what = waitedFor(t.note);
+      const ids = waitsOn(t, props.tasks),
+        what = waitedFor(t.note);
       return ids.length ? "waits on " + ids.join(", ") : what && "waiting for " + what;
     }
     const asked = askedIds().has(t.id);
@@ -199,8 +256,13 @@ export function Rail(props: {
   };
   // The panel's height, so the groups fill it and only what doesn't fit folds. Unmeasured, every row shows.
   const [height, setHeight] = createSignal(Infinity);
-  const layout = createMemo(() => railLayout(props.groups, props.showDone, props.selected, height(), (t) => (secondOf(t) ? 3 : 2)));
-  const rows = createMemo(() => { const l = layout(); return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished]; });
+  const layout = createMemo(() =>
+    railLayout(props.groups, props.showDone, props.selected, height(), (t) => (secondOf(t) ? 3 : 2)),
+  );
+  const rows = createMemo(() => {
+    const l = layout();
+    return [...l.waiting, ...l.running.shown, ...l.queued.shown, ...l.finished];
+  });
   // A name is never cut, so its column is as wide as the longest and the title gives up the room.
   const idWidth = createMemo(() => Math.max(2, ...rows().map((t) => taskName(t).length)));
 
@@ -231,7 +293,11 @@ export function Rail(props: {
     const checks = () => checksMark(p.t);
     const before = () => {
       const tail = checks() ? " · " : "";
-      return indent + clip(second() ?? "", props.width - indent.length - Bun.stringWidth(tail + (checks()?.text ?? ""))) + tail;
+      return (
+        indent +
+        clip(second() ?? "", props.width - indent.length - Bun.stringWidth(tail + (checks()?.text ?? ""))) +
+        tail
+      );
     };
     const cells = () => trackCells(p.t, markOf());
     const cellColour = (i: number) => {
@@ -240,34 +306,87 @@ export function Rail(props: {
     };
     return (
       <box id={rowId(p.t.id)} flexDirection="column" onMouseDown={() => props.onOpen(p.t.id)}>
-        <text wrapMode="none" onMouseDown={onPrClick(() => p.t, () => lead + 1, (url) => (props.onOpenUrl ?? openInBrowser)(url))}>
+        <text
+          wrapMode="none"
+          onMouseDown={onPrClick(
+            () => p.t,
+            () => lead + 1,
+            (url) => (props.onOpenUrl ?? openInBrowser)(url),
+          )}
+        >
           <span style={{ fg: markFg(), bg: bg() }}>{padIcon(leadOf(), lead) + " "}</span>
-          <TaskName task={p.t} fg={on() ? colour.text : idColour(p.t)} bg={bg()} bold={on() || p.t.status === "needs-you"} />
+          <TaskName
+            task={p.t}
+            fg={on() ? colour.text : idColour(p.t)}
+            bg={bg()}
+            bold={on() || p.t.status === "needs-you"}
+          />
           <span style={{ bg: bg() }}>{" ".repeat(idWidth() - taskName(p.t).length + 1)}</span>
-          <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>{padWidth(clip(split().prefix, titleWidth()), titleWidth())}</span>
+          <span style={{ fg: on() || !quiet() ? colour.text : colour.dim, bg: bg() }}>
+            {padWidth(clip(split().prefix, titleWidth()), titleWidth())}
+          </span>
           <span style={{ bg: bg() }}>{cells().length ? " " : ""}</span>
           <For each={cells()}>{(c, i) => <span style={{ fg: cellColour(i()), bg: bg() }}>{c}</span>}</For>
         </text>
-        <text fg={on() || !quiet() ? colour.text : colour.dim} bg={bg()} attributes={TextAttributes.ITALIC} wrapMode="none">{padWidth(indent + clip(split().rest, props.width - indent.length), on() ? props.width : 0)}</text>
+        <text
+          fg={on() || !quiet() ? colour.text : colour.dim}
+          bg={bg()}
+          attributes={TextAttributes.ITALIC}
+          wrapMode="none"
+        >
+          {padWidth(indent + clip(split().rest, props.width - indent.length), on() ? props.width : 0)}
+        </text>
         <Show when={second()}>
-          <text fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim} bg={bg()} wrapMode="none">
-            {before()}<span style={{ fg: checks()?.fg }}>{checks()?.text ?? ""}</span>{padWidth("", on() ? props.width - Bun.stringWidth(before() + (checks()?.text ?? "")) : 0)}
+          <text
+            fg={!asked() && p.t.status === "working" ? stageColour[currentKind(p.t)] : colour.dim}
+            bg={bg()}
+            wrapMode="none"
+          >
+            {before()}
+            <span style={{ fg: checks()?.fg }}>{checks()?.text ?? ""}</span>
+            {padWidth("", on() ? props.width - Bun.stringWidth(before() + (checks()?.text ?? "")) : 0)}
           </text>
         </Show>
       </box>
     );
   };
 
-  const Header = (p: { title: string; count: number; colour: string; hint?: string; first: boolean; onClick?: () => void }) => (
-    <text fg={p.colour} attributes={TextAttributes.BOLD} wrapMode="none" marginTop={p.first ? 0 : 1}
+  const Header = (p: {
+    title: string;
+    count: number;
+    colour: string;
+    hint?: string;
+    first: boolean;
+    onClick?: () => void;
+  }) => (
+    <text
+      fg={p.colour}
+      attributes={TextAttributes.BOLD}
+      wrapMode="none"
+      marginTop={p.first ? 0 : 1}
       // preventDefault: the click takes the focus from nothing, so what you're typing stays typed into.
-      onMouseDown={(e: MouseEvent) => { if (e.button !== 0 || !p.onClick) return; e.preventDefault(); p.onClick(); }}>{clip(p.title + "  " + p.count + (p.hint ? " · " + p.hint : ""), props.width)}</text>
+      onMouseDown={(e: MouseEvent) => {
+        if (e.button !== 0 || !p.onClick) return;
+        e.preventDefault();
+        p.onClick();
+      }}
+    >
+      {clip(p.title + "  " + p.count + (p.hint ? " · " + p.hint : ""), props.width)}
+    </text>
   );
   /** "+ 3 more T8 T9 T10": the IDs that fit. */
   const More = (p: { tasks: Task[] }) => {
     const head = () => "+ " + p.tasks.length + " more";
-    const ids = () => fitIds(p.tasks.map((t) => t.id), props.width - head().length - 1).shown.join(" ");
-    return <text fg={colour.dim} wrapMode="none">{clip(head() + (ids() ? " " + ids() : ""), props.width)}</text>;
+    const ids = () =>
+      fitIds(
+        p.tasks.map((t) => t.id),
+        props.width - head().length - 1,
+      ).shown.join(" ");
+    return (
+      <text fg={colour.dim} wrapMode="none">
+        {clip(head() + (ids() ? " " + ids() : ""), props.width)}
+      </text>
+    );
   };
 
   const g = () => props.groups;
@@ -276,16 +395,30 @@ export function Rail(props: {
   let list: ScrollBoxRenderable | undefined;
   // Where the selected row sits, so the list follows it when it moves, and otherwise stays where you scrolled it.
   const place = () => rows().findIndex((t) => t.id === props.selected);
-  createEffect(on([() => props.selected, place], ([id, at]) => {
-    const box = list;
-    if (!box || !id || at < 0) return;
-    // The first row scrolls to the top, so its group's header shows too.
-    box.afterLayout(() => (at === 0 ? box.scrollTo(0) : box.scrollChildIntoView(rowId(id))));
-  }));
+  createEffect(
+    on([() => props.selected, place], ([id, at]) => {
+      const box = list;
+      if (!box || !id || at < 0) return;
+      // The first row scrolls to the top, so its group's header shows too.
+      box.afterLayout(() => (at === 0 ? box.scrollTo(0) : box.scrollChildIntoView(rowId(id))));
+    }),
+  );
   // A scrollbox, because a plain column that's too tall squeezes its one-line texts to nothing.
   return (
-    <scrollbox ref={(el: ScrollBoxRenderable) => (list = el)} onSizeChange={() => { if (list) setHeight(list.height); }} focusable={false} flexGrow={1} flexShrink={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
-      <Show when={none()}><text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text></Show>
+    <scrollbox
+      ref={(el: ScrollBoxRenderable) => (list = el)}
+      onSizeChange={() => {
+        if (list) setHeight(list.height);
+      }}
+      focusable={false}
+      flexGrow={1}
+      flexShrink={1}
+      minHeight={0}
+      verticalScrollbarOptions={{ visible: false }}
+    >
+      <Show when={none()}>
+        <text fg={colour.dim}>No tasks yet. Plan with the orchestrator.</text>
+      </Show>
       <Show when={g().waiting.length}>
         <Header title={icons.needsYou + " Needs you"} count={g().waiting.length} colour={colour.needsYou} first />
         <For each={l().waiting}>{(t) => <Row t={t} />}</For>
@@ -293,15 +426,31 @@ export function Rail(props: {
       <Show when={g().running.length}>
         <Header title="Running" count={g().running.length} colour={colour.dim} first={g().waiting.length === 0} />
         <For each={l().running.shown}>{(t) => <Row t={t} />}</For>
-        <Show when={l().running.more.length}><More tasks={l().running.more} /></Show>
+        <Show when={l().running.more.length}>
+          <More tasks={l().running.more} />
+        </Show>
       </Show>
       <Show when={g().queued.length}>
-        <Header title="Queued" count={g().queued.length} colour={colour.dim} first={g().waiting.length + g().running.length === 0} />
+        <Header
+          title="Queued"
+          count={g().queued.length}
+          colour={colour.dim}
+          first={g().waiting.length + g().running.length === 0}
+        />
         <For each={l().queued.shown}>{(t) => <Row t={t} />}</For>
-        <Show when={l().queued.more.length}><More tasks={l().queued.more} /></Show>
+        <Show when={l().queued.more.length}>
+          <More tasks={l().queued.more} />
+        </Show>
       </Show>
       <Show when={g().finished.length}>
-        <Header title="Done" count={g().finished.length} hint={keyOf("toggleDone") + (props.showDone ? " to hide" : " to show")} colour={colour.dim} first={g().waiting.length + g().running.length + g().queued.length === 0} onClick={props.onToggleDone} />
+        <Header
+          title="Done"
+          count={g().finished.length}
+          hint={keyOf("toggleDone") + (props.showDone ? " to hide" : " to show")}
+          colour={colour.dim}
+          first={g().waiting.length + g().running.length + g().queued.length === 0}
+          onClick={props.onToggleDone}
+        />
         <For each={l().finished}>{(t) => <Row t={t} />}</For>
       </Show>
     </scrollbox>

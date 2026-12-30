@@ -10,7 +10,23 @@ import { UsageLimitError } from "../src/acp/limits.ts";
 import { hookFolder } from "../src/guard/antigravity.ts";
 import { codexGuard } from "../src/guard/codex.ts";
 import type { Guard } from "../src/guard/guard.ts";
-import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp, killAgents, probeAgent, skillFolders, skillProblem, startAgent, toolCallWaitMs, type AgentEvent, ORBIT_SERVER_TIMEOUT_MS, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
+import {
+  decidePermission,
+  GuardError,
+  headlessEnv,
+  isChecksCall,
+  keepsAgentMcp,
+  killAgents,
+  probeAgent,
+  skillFolders,
+  skillProblem,
+  startAgent,
+  toolCallWaitMs,
+  type AgentEvent,
+  ORBIT_SERVER_TIMEOUT_MS,
+  type AgentSession,
+  type SessionOptions,
+} from "../src/acp/session.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { pollUntil } from "./poll.ts";
@@ -18,7 +34,10 @@ import { tempDir } from "./temp.ts";
 
 const fake = ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname];
 const open: AgentSession[] = [];
-afterEach(() => { for (const s of open.splice(0)) s.close(); killAgents(); });
+afterEach(() => {
+  for (const s of open.splice(0)) s.close();
+  killAgents();
+});
 
 async function start(opts: Partial<SessionOptions> = {}) {
   const events: AgentEvent[] = [];
@@ -27,7 +46,10 @@ async function start(opts: Partial<SessionOptions> = {}) {
   open.push(session);
   const text = () => events.flatMap((e) => (e.kind === "text" ? [e.text] : [])).join("");
   // Polls every 25ms for up to 10 seconds. The assertions after it say what was missing.
-  const until = async (f: () => boolean) => { const end = Date.now() + 10_000; while (!f() && Date.now() < end) await Bun.sleep(25); };
+  const until = async (f: () => boolean) => {
+    const end = Date.now() + 10_000;
+    while (!f() && Date.now() < end) await Bun.sleep(25);
+  };
   return { session, events, text, until };
 }
 
@@ -41,14 +63,25 @@ test("a tool call's ACP kind and locations ride on the tool event, only when the
   const dir = tempDir("orbit-wrap-");
   const wrapper = join(dir, "wrap.ts");
   const agent = JSON.stringify(fake[1]);
-  await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
+  await Bun.write(
+    wrapper,
+    `const w = process.stdout.write.bind(process.stdout);
 process.stdout.write = ((c: any, ...r: any[]) => w(typeof c === "string" ? c.replace('"kind":"read"', '"kind":"edit","locations":[{"path":"/w/src/a.ts","line":7},{"path":"/w/src/b.ts"}]').replace('"toolCallId":"t2"', '"toolCallId":"t2","locations":[]') : c, ...r)) as any;
 await import(${agent});
-`);
+`,
+  );
   const { session, events, until } = await start({ command: ["bun", wrapper] });
   await session.prompt("ok");
   await until(() => events.some((e) => e.kind === "done"));
-  expect(events).toContainEqual({ kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined, toolKind: "edit", locations: [{ path: "/w/src/a.ts", line: 7 }, { path: "/w/src/b.ts" }] });
+  expect(events).toContainEqual({
+    kind: "tool",
+    id: "t1",
+    title: "Read a.ts",
+    status: "pending",
+    detail: undefined,
+    toolKind: "edit",
+    locations: [{ path: "/w/src/a.ts", line: 7 }, { path: "/w/src/b.ts" }],
+  });
   // The later update has neither, so it carries neither. Empty locations are left off.
   const later = events.filter((e) => e.kind === "tool" && e.id === "t1" && e.status === "completed");
   expect(later).toEqual([{ kind: "tool", id: "t1", title: "", status: "completed", detail: undefined }]);
@@ -60,16 +93,22 @@ test("a tool call's rawInput rides on the tool event as input, only when the upd
   const dir = tempDir("orbit-wrap-");
   const wrapper = join(dir, "wrap.ts");
   const agent = JSON.stringify(fake[1]);
-  await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
+  await Bun.write(
+    wrapper,
+    `const w = process.stdout.write.bind(process.stdout);
 process.stdout.write = ((c: any, ...r: any[]) => w(typeof c === "string" ? c.replace('"kind":"read"', '"kind":"read","rawInput":{"command":"bun test"}') : c, ...r)) as any;
 await import(${agent});
-`);
+`,
+  );
   const { session, events, until } = await start({ command: ["bun", wrapper] });
   await session.prompt("ok");
   await until(() => events.some((e) => e.kind === "done"));
   const first = events.find((e) => e.kind === "tool" && e.id === "t1") as Extract<AgentEvent, { kind: "tool" }>;
   expect(first.input).toEqual({ command: "bun test" });
-  const later = events.find((e) => e.kind === "tool" && e.id === "t1" && e.status === "completed") as Extract<AgentEvent, { kind: "tool" }>;
+  const later = events.find((e) => e.kind === "tool" && e.id === "t1" && e.status === "completed") as Extract<
+    AgentEvent,
+    { kind: "tool" }
+  >;
   expect("input" in later).toBe(false);
 });
 
@@ -77,21 +116,29 @@ test("a skill is on the tool event once its call completes, and never on a faile
   // t1 goes as Claude's adapter sends it: "Load skill", then the name, then completed with no title. t2 names a skill and fails.
   const dir = tempDir("orbit-wrap-");
   const wrapper = join(dir, "wrap.ts");
-  await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
+  await Bun.write(
+    wrapper,
+    `const w = process.stdout.write.bind(process.stdout);
 process.stdout.write = ((c: any, ...r: any[]) => {
   if (typeof c !== "string") return w(c, ...r);
   if (c.includes('"toolCallId":"t1"') && c.includes('"status":"completed"')) w(c.replace('"status":"completed"', '"title":"Load skill: pdf"'));
   return w(c.replace('"title":"Read a.ts"', '"title":"Load skill"').replace('"title":"Edit b.ts"', '"title":"Load skill: tdd"'), ...r);
 }) as any;
 await import(${JSON.stringify(fake[1])});
-`);
+`,
+  );
   const tools = async (opts: Partial<SessionOptions> = {}) => {
     const { session, events, until } = await start({ command: ["bun", wrapper], ...opts });
     await session.prompt("ok");
     await until(() => events.some((e) => e.kind === "done"));
     return events.flatMap((e) => (e.kind === "tool" ? [[e.id, e.title, e.status, e.skill]] : []));
   };
-  expect(await tools()).toEqual([["t1", "Load skill", "pending", undefined], ["t1", "Load skill: pdf", undefined, undefined], ["t1", "", "completed", "pdf"], ["t2", "Load skill: tdd", "failed", undefined]]);
+  expect(await tools()).toEqual([
+    ["t1", "Load skill", "pending", undefined],
+    ["t1", "Load skill: pdf", undefined, undefined],
+    ["t1", "", "completed", "pdf"],
+    ["t2", "Load skill: tdd", "failed", undefined],
+  ]);
   for (const [, , , skill] of await tools({ agent: "codex" })) expect(skill).toBeUndefined();
 });
 
@@ -100,15 +147,27 @@ test("a prompt streams the agent's text, tool calls and usage, then reports the 
   await session.prompt("ok");
   await until(() => events.some((e) => e.kind === "done"));
   expect(text()).toBe("hello world");
-  expect(events).toContainEqual({ kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined, toolKind: "read" });
+  expect(events).toContainEqual({
+    kind: "tool",
+    id: "t1",
+    title: "Read a.ts",
+    status: "pending",
+    detail: undefined,
+    toolKind: "read",
+  });
   expect(events).toContainEqual({ kind: "tool", id: "t1", title: "", status: "completed", detail: undefined });
   // A failed tool call carries what went wrong.
-  const failed = events.find((e) => e.kind === "tool" && e.status === "failed") as Extract<AgentEvent, { kind: "tool" }>;
+  const failed = events.find((e) => e.kind === "tool" && e.status === "failed") as Extract<
+    AgentEvent,
+    { kind: "tool" }
+  >;
   expect(failed.title).toBe("Edit b.ts");
   expect(failed.detail).toContain("denied");
   expect(events).toContainEqual({ kind: "usage", used: 1234, size: 200000 });
   // The turn's two model calls are added up and reported once. Thought tokens are already inside output, and cached ones inside input, so neither counts twice.
-  expect(events.filter((e) => e.kind === "tokens")).toEqual([{ kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 }]);
+  expect(events.filter((e) => e.kind === "tokens")).toEqual([
+    { kind: "tokens", input: 10, output: 5, cacheRead: 100, cacheWrite: 7 },
+  ]);
   expect(events).toContainEqual({ kind: "done", stopReason: "end_turn" });
 });
 
@@ -141,28 +200,43 @@ test("a prompt that ends in an error rejects and tells the caller", async () => 
 test("a turn that stops on a quota rejects as a usage limit, naming the agent", async () => {
   for (const agent of ["codex", "claude"] as const) {
     const { session, events } = await start({ agent });
-    const error = await session.prompt("quota").then(() => undefined, (e) => e);
+    const error = await session.prompt("quota").then(
+      () => undefined,
+      (e) => e,
+    );
     expect(error).toBeInstanceOf(UsageLimitError);
-    expect(error.message).toBe(`${agent === "codex" ? "Codex" : "Claude"} usage limit: Quota exceeded. Check your plan and billing details.`);
+    expect(error.message).toBe(
+      `${agent === "codex" ? "Codex" : "Claude"} usage limit: Quota exceeded. Check your plan and billing details.`,
+    );
     expect(events.some((e) => e.kind === "error")).toBe(false);
   }
 });
 
 test("a Claude turn whose whole reply is the limit message is a usage limit, and one that mentions it isn't", async () => {
   const { session } = await start();
-  await expect(session.prompt("reply:You've hit your 5-hour limit · resets 12:40pm")).rejects.toThrow("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
-  await session.prompt("reply:Done. The test covers \"You've hit your 5-hour limit\".");
+  await expect(session.prompt("reply:You've hit your 5-hour limit · resets 12:40pm")).rejects.toThrow(
+    "Claude usage limit: You've hit your 5-hour limit · resets 12:40pm",
+  );
+  await session.prompt('reply:Done. The test covers "You\'ve hit your 5-hour limit".');
 });
 
 test("a limit message sent after other text is a usage limit, and so is one before an error that doesn't say why", async () => {
   const claude = await start();
-  await expect(claude.session.prompt("then:You've hit your 5-hour limit · resets 12:40pm")).rejects.toThrow("Claude usage limit: You've hit your 5-hour limit · resets 12:40pm");
+  await expect(claude.session.prompt("then:You've hit your 5-hour limit · resets 12:40pm")).rejects.toThrow(
+    "Claude usage limit: You've hit your 5-hour limit · resets 12:40pm",
+  );
   await claude.session.prompt("then:Done.");
   const codex = await start({ agent: "codex" });
-  const limit = await codex.session.prompt("then-error:Quota exceeded. Check your plan and billing details.").then(() => undefined, (e) => e);
+  const limit = await codex.session.prompt("then-error:Quota exceeded. Check your plan and billing details.").then(
+    () => undefined,
+    (e) => e,
+  );
   expect(limit).toBeInstanceOf(UsageLimitError);
   expect(limit.message).toBe("Codex usage limit: Quota exceeded. Check your plan and billing details.");
-  const other = await codex.session.prompt("then-error:The usage limit code looks right.").then(() => undefined, (e) => e);
+  const other = await codex.session.prompt("then-error:The usage limit code looks right.").then(
+    () => undefined,
+    (e) => e,
+  );
   expect(other).not.toBeInstanceOf(UsageLimitError);
   expect(other.message).toContain("Internal error");
 });
@@ -199,18 +273,38 @@ const tool = (kind: string) => ({ subject: { type: "tool_call", toolCall: { kind
 test("decidePermission cancels when a read-only session has nothing to reject with", () => {
   const options = [{ kind: "allow_once", optionId: "a" }];
   expect(decidePermission({ ...tool("edit"), options }, true)).toEqual({ outcome: { outcome: "cancelled" } });
-  expect(decidePermission({ ...tool("edit"), options: [{ kind: "reject_always", optionId: "r" }, ...options] }, true)).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
-  expect(decidePermission({ subject: null, options: [{ kind: "reject_once", optionId: "r" }] }, true)).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
-  expect(decidePermission({ ...tool("edit"), options: [{ kind: "reject_once", optionId: "r" }] })).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
+  expect(
+    decidePermission({ ...tool("edit"), options: [{ kind: "reject_always", optionId: "r" }, ...options] }, true),
+  ).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
+  expect(decidePermission({ subject: null, options: [{ kind: "reject_once", optionId: "r" }] }, true)).toEqual({
+    outcome: { outcome: "selected", optionId: "r" },
+  });
+  expect(decidePermission({ ...tool("edit"), options: [{ kind: "reject_once", optionId: "r" }] })).toEqual({
+    outcome: { outcome: "selected", optionId: "r" },
+  });
 });
 
 test("a command subject is a command: read-only denies it, and the guard denies a merge", () => {
-  const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
+  const options = [
+    { kind: "allow_once", optionId: "a" },
+    { kind: "reject_once", optionId: "r" },
+  ];
   const command = { subject: { type: "command", command: "ls" }, options };
   expect(decidePermission(command, true)).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
   expect(decidePermission(command)).toEqual({ outcome: { outcome: "selected", optionId: "a" } });
-  expect(decidePermission({ subject: { type: "command", command: "git merge main" }, options }, false, { role: "agent", cwd: "/repo" })).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
-  expect(decidePermission({ subject: { type: "tool_call", toolCall: { kind: "execute", rawInput: { command: "git push" } } }, options }, false, { role: "agent", cwd: "/repo" })).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
+  expect(
+    decidePermission({ subject: { type: "command", command: "git merge main" }, options }, false, {
+      role: "agent",
+      cwd: "/repo",
+    }),
+  ).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
+  expect(
+    decidePermission(
+      { subject: { type: "tool_call", toolCall: { kind: "execute", rawInput: { command: "git push" } } }, options },
+      false,
+      { role: "agent", cwd: "/repo" },
+    ),
+  ).toEqual({ outcome: { outcome: "selected", optionId: "r" } });
 });
 
 test("a command the agent asks to run is checked by the guard", async () => {
@@ -228,7 +322,10 @@ test("every agent gets its model through the model config option, and one the ag
     expect(JSON.parse(text()).model).toBe("fake-large");
   }
   const cwd = tempDir("orbit-session-");
-  const error = await startAgent({ cwd, command: fake, model: "gpt-x", onEvent: () => {} }).then(() => "", (e: Error) => e.message);
+  const error = await startAgent({ cwd, command: fake, model: "gpt-x", onEvent: () => {} }).then(
+    () => "",
+    (e: Error) => e.message,
+  );
   expect(error).toContain('doesn\'t offer the model "gpt-x"');
   expect(error).toContain("fake-small, fake-large");
 });
@@ -267,7 +364,13 @@ test("a session passes its extra environment, and headless strips the terminal's
 
 test("Orbit's server gets a timeout longer than it holds a call on Claude, and reaches Codex over ACP alone", async () => {
   const seen = async (agent: "claude" | "codex") => {
-    const { session, text, until } = await start({ agent, mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://docs" }] });
+    const { session, text, until } = await start({
+      agent,
+      mcp: [
+        { name: "orbit", url: "http://127.0.0.1:1/mcp" },
+        { name: "docs", url: "http://docs" },
+      ],
+    });
     await session.prompt("params");
     await until(() => text().includes("env"));
     return JSON.parse(text()).session;
@@ -283,8 +386,10 @@ test("Orbit's server gets a timeout longer than it holds a call on Claude, and r
 });
 
 test("isChecksCall knows run_checks by its whole title", () => {
-  for (const title of ["orbit: run_checks", "mcp__orbit__run_checks", "Tool: orbit/run_checks"]) expect(isChecksCall(title)).toBe(true);
-  for (const title of ["orbit: submit_build", "echo orbit: run_checks", "run_checks", "other: run_checks"]) expect(isChecksCall(title)).toBe(false);
+  for (const title of ["orbit: run_checks", "mcp__orbit__run_checks", "Tool: orbit/run_checks"])
+    expect(isChecksCall(title)).toBe(true);
+  for (const title of ["orbit: submit_build", "echo orbit: run_checks", "run_checks", "other: run_checks"])
+    expect(isChecksCall(title)).toBe(false);
 });
 
 test("a Claude session passes its instructions, settings and MCP servers to the adapter through _meta", async () => {
@@ -294,14 +399,21 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
   const before = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = home;
   try {
-    const { session, text, until } = await start({ instructions: "BE BRIEF", owned: ["a.ts"], mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }] });
+    const { session, text, until } = await start({
+      instructions: "BE BRIEF",
+      owned: ["a.ts"],
+      mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }],
+    });
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
     expect(seen.session.mcpServers).toEqual([]);
     const { settings, ...rest } = seen.session._meta.claudeCode.options;
     expect(seen.session._meta).toMatchObject({ systemPrompt: { append: "BE BRIEF" } });
-    expect(rest).toEqual({ strictMcpConfig: true, mcpServers: { orbit: { type: "http", url: "http://127.0.0.1:1/mcp", timeout: ORBIT_SERVER_TIMEOUT_MS } } });
+    expect(rest).toEqual({
+      strictMcpConfig: true,
+      mcpServers: { orbit: { type: "http", url: "http://127.0.0.1:1/mcp", timeout: ORBIT_SERVER_TIMEOUT_MS } },
+    });
     expect(settings.enabledPlugins).toEqual({ "a@m": false });
     // The registry says Claude's guard is the hook, so the session builds it from the owned paths.
     expect(JSON.stringify(settings.hooks)).toContain("PreToolUse");
@@ -309,7 +421,10 @@ test("a Claude session passes its instructions, settings and MCP servers to the 
     expect(seen.env.connectors).toBe("false");
     // Claude keeps its own system prompt, so ACP's systemPrompt is left out and the first prompt is untouched.
     expect(seen.session.systemPrompt).toBeUndefined();
-  } finally { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; }
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = before;
+  }
 });
 
 test("a Claude session gets only the built-in tools its access needs", async () => {
@@ -331,9 +446,21 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   expect(ro).not.toContain("ToolSearch");
   expect(await toolsFor({ access: "read-only", agentMcp: true })).toContain("ToolSearch");
   // Any server but Orbit's own brings it back, on every role.
-  expect(await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }] })).not.toContain("ToolSearch");
-  expect(await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://d" }] })).toContain("ToolSearch");
-  expect(await toolsFor({ access: "workspace-write", mcp: [{ name: "docs", url: "http://d" }] })).toContain("ToolSearch");
+  expect(
+    await toolsFor({ access: "read-only", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }] }),
+  ).not.toContain("ToolSearch");
+  expect(
+    await toolsFor({
+      access: "read-only",
+      mcp: [
+        { name: "orbit", url: "http://127.0.0.1:1/mcp" },
+        { name: "docs", url: "http://d" },
+      ],
+    }),
+  ).toContain("ToolSearch");
+  expect(await toolsFor({ access: "workspace-write", mcp: [{ name: "docs", url: "http://d" }] })).toContain(
+    "ToolSearch",
+  );
 });
 
 test("a Claude session sends the skills its role is given, and drops Skill when there are none", async () => {
@@ -358,9 +485,13 @@ test("a Claude session sends the skills its role is given, and drops Skill when 
 });
 
 test("a skill is found in the user's folder or the repo's, by its folder or its SKILL.md name", async () => {
-  const user = tempDir("orbit-user-"), repo = tempDir("orbit-repo-");
+  const user = tempDir("orbit-user-"),
+    repo = tempDir("orbit-repo-");
   await Bun.write(join(user, "skills/pdf/SKILL.md"), "Reads PDFs");
-  await Bun.write(join(repo, ".claude/skills/review/SKILL.md"), '---\ndescription: x\nname: "code-review"\n---\nname: body\n');
+  await Bun.write(
+    join(repo, ".claude/skills/review/SKILL.md"),
+    '---\ndescription: x\nname: "code-review"\n---\nname: body\n',
+  );
   await Bun.write(join(repo, ".claude/skills/other/SKILL.md"), "---\ndescription: x\n---\nname: body\n");
   await Bun.write(join(repo, ".claude/skills/empty/notes.md"), "no SKILL.md");
   const folders = skillFolders(repo, user);
@@ -375,15 +506,28 @@ test("a skill is found in the user's folder or the repo's, by its folder or its 
 });
 
 test("an agent that can only keep all skills or none doesn't start with a skill list, and starts with none", async () => {
-  await expect(start({ agent: "codex", skills: ["code-review"] })).rejects.toThrow('codex can only keep all its skills or none, so it can\'t be limited to "code-review"');
+  await expect(start({ agent: "codex", skills: ["code-review"] })).rejects.toThrow(
+    'codex can only keep all its skills or none, so it can\'t be limited to "code-review"',
+  );
   // The names may come from a modelSkills entry, so the error points there too.
-  await expect(start({ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] })).rejects.toThrow(/limited to "pdf", "tdd"\..*its model's entry in `modelSkills`/);
-  const { session } = await start({ agent: "codex", skills: [], access: "read-only", env: { FAKE_MODES: "agent,read-only,workspace-write" } });
+  await expect(start({ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] })).rejects.toThrow(
+    /limited to "pdf", "tdd"\..*its model's entry in `modelSkills`/,
+  );
+  const { session } = await start({
+    agent: "codex",
+    skills: [],
+    access: "read-only",
+    env: { FAKE_MODES: "agent,read-only,workspace-write" },
+  });
   expect(session.sessionId).toBeDefined();
 });
 
 test("a session on an agent without _meta sends no tool list", async () => {
-  const { session, text, until } = await start({ agent: "codex", access: "read-only", env: { FAKE_MODES: "agent,read-only,workspace-write" } });
+  const { session, text, until } = await start({
+    agent: "codex",
+    access: "read-only",
+    env: { FAKE_MODES: "agent,read-only,workspace-write" },
+  });
   await session.prompt("params");
   await until(() => text().includes("env"));
   expect(JSON.parse(text()).session._meta).toBeUndefined();
@@ -396,7 +540,13 @@ test("agentMcp keeps the agent's own MCP servers and connectors, with plugins st
   process.env.CLAUDE_CONFIG_DIR = home;
   delete process.env.ENABLE_CLAUDEAI_MCP_SERVERS;
   try {
-    const { session, text, until } = await start({ agentMcp: true, mcp: [{ name: "orbit", url: "http://127.0.0.1:1/mcp" }, { name: "docs", url: "http://docs" }] });
+    const { session, text, until } = await start({
+      agentMcp: true,
+      mcp: [
+        { name: "orbit", url: "http://127.0.0.1:1/mcp" },
+        { name: "docs", url: "http://docs" },
+      ],
+    });
     await session.prompt("params");
     await until(() => text().includes("env"));
     const seen = JSON.parse(text());
@@ -406,15 +556,25 @@ test("agentMcp keeps the agent's own MCP servers and connectors, with plugins st
     expect(seen.session._meta.claudeCode.options.strictMcpConfig).toBeUndefined();
     expect(seen.env.connectors).toBeUndefined();
   } finally {
-    for (const [key, value] of [["CLAUDE_CONFIG_DIR", before.dir], ["ENABLE_CLAUDEAI_MCP_SERVERS", before.connectors]] as const) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    for (const [key, value] of [
+      ["CLAUDE_CONFIG_DIR", before.dir],
+      ["ENABLE_CLAUDEAI_MCP_SERVERS", before.connectors],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
   }
 });
 
 test("an agent that can't keep its own MCP servers doesn't start with agentMcp", async () => {
-  expect([keepsAgentMcp("claude"), keepsAgentMcp("codex"), keepsAgentMcp("other" as never)]).toEqual([true, true, false]);
-  await expect(start({ agent: "other" as never, agentMcp: true })).rejects.toThrow("other can't keep its own MCP servers. Turn off orchestrator.useAgentsOwnMcpServers or switch agent.");
+  expect([keepsAgentMcp("claude"), keepsAgentMcp("codex"), keepsAgentMcp("other" as never)]).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  await expect(start({ agent: "other" as never, agentMcp: true })).rejects.toThrow(
+    "other can't keep its own MCP servers. Turn off orchestrator.useAgentsOwnMcpServers or switch agent.",
+  );
 });
 
 test("a session that isn't lean keeps the user's whole setup", async () => {
@@ -429,13 +589,18 @@ test("a session that isn't lean keeps the user's whole setup", async () => {
     expect(Object.keys(seen.session._meta.claudeCode.options)).toEqual(["settings"]);
     expect(Object.keys(seen.session._meta.claudeCode.options.settings)).toEqual(["hooks"]);
     expect(seen.env.connectors).toBeUndefined();
-  } finally { if (before !== undefined) process.env.ENABLE_CLAUDEAI_MCP_SERVERS = before; }
+  } finally {
+    if (before !== undefined) process.env.ENABLE_CLAUDEAI_MCP_SERVERS = before;
+  }
 });
 
 test("the agent's states are reported, and a turn ends at the idle that follows its prompt", async () => {
   const { session, events } = await start();
   await session.prompt("hi");
-  expect(events.filter((e) => e.kind === "state")).toEqual([{ kind: "state", state: "running" }, { kind: "state", state: "idle" }]);
+  expect(events.filter((e) => e.kind === "state")).toEqual([
+    { kind: "state", state: "running" },
+    { kind: "state", state: "idle" },
+  ]);
 });
 
 test("an idle with no stop reason is an ordinary end of turn", async () => {
@@ -464,7 +629,9 @@ test("an idle that repeats the last snapshot doesn't end the next turn early", a
 test("a turn that stops with an error rejects with the agent's message", async () => {
   const { session, events } = await start();
   await expect(session.prompt("fail-idle")).rejects.toThrow("model overloaded");
-  expect(events.find((e) => e.kind === "error")).toMatchObject({ message: expect.stringContaining("model overloaded") });
+  expect(events.find((e) => e.kind === "error")).toMatchObject({
+    message: expect.stringContaining("model overloaded"),
+  });
   await session.prompt("hi");
 });
 
@@ -477,7 +644,10 @@ test("a second prompt while one runs is refused, since turns run one at a time",
 
 test("an agent that exits mid-turn rejects the prompt", async () => {
   const { session, events, until } = await start();
-  const turn = session.prompt("hang").then(() => null, (e) => e);
+  const turn = session.prompt("hang").then(
+    () => null,
+    (e) => e,
+  );
   await until(() => events.some((e) => e.kind === "state" && e.state === "running"));
   killAgents();
   expect(String(await turn)).toContain("closed");
@@ -497,7 +667,10 @@ test("cancel ends a turn that is waiting", async () => {
 test("closing mid-prompt rejects the prompt and stops the agent", async () => {
   const { session, events, until } = await start();
   const turn = session.prompt("hang");
-  const failure = turn.then(() => null, (e) => e);
+  const failure = turn.then(
+    () => null,
+    (e) => e,
+  );
   await until(() => events.some((e) => e.kind === "state" && e.state === "running"));
   session.close();
   expect(await failure).toBeDefined();
@@ -507,15 +680,28 @@ test("closing mid-prompt rejects the prompt and stops the agent", async () => {
 test("a session reaches Orbit's stage tools over HTTP at the URL it got in session/new, and only its own", async () => {
   const repo = tempDir();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    async () => {
+      throw new Error("none");
+    },
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "", reviewer: "" },
+  );
   const mcp = serveMcp(engine, store);
   const grant = engine.stages.open("T1", "implement", "worker");
   try {
     const { session, text, until } = await start({ mcp: [{ name: "orbit", url: grant.url }] });
     grant.expect();
     await session.prompt("tools");
-    expect(text()).toContain("tools:submit_build,report_blocked,report_progress,run_checks,knowledge_search,knowledge_read,knowledge_add");
-    await session.prompt(`call:submit_verdict:${JSON.stringify({ verdict: "approve", risk: "low", summary: "s", findings: [] })}`);
+    expect(text()).toContain(
+      "tools:submit_build,report_blocked,report_progress,run_checks,knowledge_search,knowledge_read,knowledge_add",
+    );
+    await session.prompt(
+      `call:submit_verdict:${JSON.stringify({ verdict: "approve", risk: "low", summary: "s", findings: [] })}`,
+    );
     await until(() => text().includes("result:"));
     expect(text()).toContain("isn't a tool for this session");
     await session.prompt('call:submit_build:{"summary":"Built it"}');
@@ -525,51 +711,128 @@ test("a session reaches Orbit's stage tools over HTTP at the URL it got in sessi
     grant.close();
     await session.prompt("tools");
     await until(() => text().includes("error"));
-  } finally { mcp.stop(); }
+  } finally {
+    mcp.stop();
+  }
 });
 
 test("a read-only session may call Orbit's own tools, and nothing else that isn't a read", () => {
-  const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
-  const call = (title: string, kind = "other") => ({ title, subject: { type: "tool_call", toolCall: { kind } }, options });
-  expect(decidePermission(call("mcp__orbit__submit_verdict"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("Tool: orbit/report_blocked"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("mcp__orbit__report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("Tool: orbit/report_progress"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("mcp__orbit__knowledge_add"), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  for (const title of ["mcp__orbit__write_files", "Tool: orbit/write_files"]) expect(decidePermission(call(title), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
-  expect(decidePermission(call("mcp__other__write_files"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
-  expect(decidePermission(call("mcp__other__submit_verdict"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
+  const options = [
+    { kind: "allow_once", optionId: "a" },
+    { kind: "reject_once", optionId: "r" },
+  ];
+  const call = (title: string, kind = "other") => ({
+    title,
+    subject: { type: "tool_call", toolCall: { kind } },
+    options,
+  });
+  expect(decidePermission(call("mcp__orbit__submit_verdict"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "a",
+  });
+  expect(decidePermission(call("Tool: orbit/report_blocked"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "a",
+  });
+  expect(decidePermission(call("mcp__orbit__report_progress"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "a",
+  });
+  expect(decidePermission(call("Tool: orbit/report_progress"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "a",
+  });
+  expect(decidePermission(call("mcp__orbit__knowledge_add"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "a",
+  });
+  for (const title of ["mcp__orbit__write_files", "Tool: orbit/write_files"])
+    expect(decidePermission(call(title), true).outcome).toEqual({ outcome: "selected", optionId: "a" });
+  expect(decidePermission(call("mcp__other__write_files"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "r",
+  });
+  expect(decidePermission(call("mcp__other__submit_verdict"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "r",
+  });
   expect(decidePermission(call("Edit a.ts", "edit"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
-  expect(decidePermission(call("orbit submit_build", "execute"), true).outcome).toEqual({ outcome: "selected", optionId: "r" });
+  expect(decidePermission(call("orbit submit_build", "execute"), true).outcome).toEqual({
+    outcome: "selected",
+    optionId: "r",
+  });
 });
 
 test("a read-only session may call every tool the orchestrator is served", async () => {
   const repo = tempDir("orbit-session-");
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    async () => {
+      throw new Error("none");
+    },
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "", reviewer: "" },
+  );
   const mcp = serveMcp(engine, store);
   try {
-    const res = await fetch(mcp.link.open().url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const res = await fetch(mcp.link.open().url, {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
     const names = ((await res.json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
     expect(names).toContain("update_config");
-    const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
+    const options = [
+      { kind: "allow_once", optionId: "a" },
+      { kind: "reject_once", optionId: "r" },
+    ];
     const allowed = (title: string) => {
-      const { outcome } = decidePermission({ title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind: "execute", title } as never }, options }, true);
+      const { outcome } = decidePermission(
+        {
+          title: "Run MCP tool?",
+          subject: { type: "tool_call", toolCall: { kind: "execute", title } as never },
+          options,
+        },
+        true,
+      );
       return outcome.outcome === "selected" && outcome.optionId === "a";
     };
     // A name here is a served tool that's missing from orbitTool in src/acp/session.ts.
     expect(names.filter((n) => !allowed(`orbit: ${n}`) || !allowed(`mcp__orbit__${n}`))).toEqual([]);
-  } finally { mcp.stop(); }
+  } finally {
+    mcp.stop();
+  }
 });
 
 test("a read-only session refuses a title or command that only mentions one of Orbit's tools", () => {
-  const options = [{ kind: "allow_once", optionId: "a" }, { kind: "reject_once", optionId: "r" }];
+  const options = [
+    { kind: "allow_once", optionId: "a" },
+    { kind: "reject_once", optionId: "r" },
+  ];
   const refused = { outcome: "selected" as const, optionId: "r" };
   for (const title of ["echo orbit: update_config", "mcp__other__update_config"]) {
-    expect(decidePermission({ title, subject: { type: "tool_call", toolCall: { kind: "execute" } }, options }, true).outcome).toEqual(refused);
-    expect(decidePermission({ title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind: "execute", title } as never }, options }, true).outcome).toEqual(refused);
+    expect(
+      decidePermission({ title, subject: { type: "tool_call", toolCall: { kind: "execute" } }, options }, true).outcome,
+    ).toEqual(refused);
+    expect(
+      decidePermission(
+        {
+          title: "Run MCP tool?",
+          subject: { type: "tool_call", toolCall: { kind: "execute", title } as never },
+          options,
+        },
+        true,
+      ).outcome,
+    ).toEqual(refused);
   }
-  expect(decidePermission({ title: "orbit: update_config", subject: { type: "command", command: "orbit: update_config" }, options }, true).outcome).toEqual(refused);
+  expect(
+    decidePermission(
+      { title: "orbit: update_config", subject: { type: "command", command: "orbit: update_config" }, options },
+      true,
+    ).outcome,
+  ).toEqual(refused);
 });
 
 const configOf = async (opts: Partial<SessionOptions>) => {
@@ -582,10 +845,19 @@ const configOf = async (opts: Partial<SessionOptions>) => {
 const codexModes = { FAKE_MODES: "agent,read-only,workspace-write" };
 
 test("a Codex session's access sets its mode option, and one with no mode option never starts", async () => {
-  expect(await configOf({ agent: "codex", access: "read-only", env: codexModes })).toEqual([{ configId: "mode", value: "read-only" }]);
-  expect(await configOf({ agent: "codex", access: "workspace-write", model: "fake-large", env: codexModes })).toEqual([{ configId: "mode", value: "workspace-write" }, { configId: "model", value: "fake-large" }]);
+  expect(await configOf({ agent: "codex", access: "read-only", env: codexModes })).toEqual([
+    { configId: "mode", value: "read-only" },
+  ]);
+  expect(await configOf({ agent: "codex", access: "workspace-write", model: "fake-large", env: codexModes })).toEqual([
+    { configId: "mode", value: "workspace-write" },
+    { configId: "model", value: "fake-large" },
+  ]);
   const cwd = tempDir("orbit-session-");
-  const fails = (opts: Partial<SessionOptions>) => startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(() => "", (e: Error) => e.message);
+  const fails = (opts: Partial<SessionOptions>) =>
+    startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(
+      () => "",
+      (e: Error) => e.message,
+    );
   expect(await fails({ agent: "codex", access: "read-only", env: { FAKE_MODES: "" } })).toContain("no mode option");
   const wrong = await fails({ agent: "codex", access: "read-only", env: { FAKE_MODES: "agent,agent-full-access" } });
   expect(wrong).toContain('doesn\'t offer the mode "read-only"');
@@ -597,15 +869,37 @@ test("a Claude session ignores access: its hook keeps it in bounds, and a missin
 });
 
 test("effort goes through effort for Claude and reasoning_effort for Codex, and a value the agent doesn't offer fails the start", async () => {
-  expect(await configOf({ agent: "claude", effort: "high", env: { FAKE_EFFORT_ID: "effort" } })).toEqual([{ configId: "effort", value: "high" }]);
-  expect(await configOf({ agent: "codex", effort: "high", access: "read-only", env: { ...codexModes, FAKE_EFFORT_ID: "reasoning_effort" } })).toEqual([{ configId: "mode", value: "read-only" }, { configId: "reasoning_effort", value: "high" }]);
+  expect(await configOf({ agent: "claude", effort: "high", env: { FAKE_EFFORT_ID: "effort" } })).toEqual([
+    { configId: "effort", value: "high" },
+  ]);
+  expect(
+    await configOf({
+      agent: "codex",
+      effort: "high",
+      access: "read-only",
+      env: { ...codexModes, FAKE_EFFORT_ID: "reasoning_effort" },
+    }),
+  ).toEqual([
+    { configId: "mode", value: "read-only" },
+    { configId: "reasoning_effort", value: "high" },
+  ]);
   const cwd = tempDir("orbit-session-");
-  const fails = (opts: Partial<SessionOptions>) => startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(() => "", (e: Error) => e.message);
-  const bad = await fails({ agent: "codex", effort: "ultra", env: { FAKE_EFFORT_ID: "reasoning_effort", FAKE_EFFORTS: "low,high" } });
+  const fails = (opts: Partial<SessionOptions>) =>
+    startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+  const bad = await fails({
+    agent: "codex",
+    effort: "ultra",
+    env: { FAKE_EFFORT_ID: "reasoning_effort", FAKE_EFFORTS: "low,high" },
+  });
   expect(bad).toContain('doesn\'t offer the effort "ultra"');
   expect(bad).toContain("Its efforts: low, high");
   // Codex's option is reasoning_effort, so an option called effort doesn't count.
-  expect(await fails({ agent: "codex", effort: "high", env: { FAKE_EFFORT_ID: "effort" } })).toContain("no effort option");
+  expect(await fails({ agent: "codex", effort: "high", env: { FAKE_EFFORT_ID: "effort" } })).toContain(
+    "no effort option",
+  );
   expect(await fails({ agent: "claude", effort: "high" })).toContain("no effort option");
 });
 
@@ -624,7 +918,10 @@ test("probeAgent reads the options an agent offers", async () => {
   expect(images).toBe(false);
   expect(options).toContainEqual(expect.objectContaining({ id: "mode", current: "auto", values: ["auto"] }));
   // Each value carries its name, for the /model picker.
-  expect(options.find((o) => o.id === "model")?.choices).toEqual([{ value: "fake-small", name: "fake-small" }, { value: "fake-large", name: "fake-large" }]);
+  expect(options.find((o) => o.id === "model")?.choices).toEqual([
+    { value: "fake-small", name: "fake-small" },
+    { value: "fake-large", name: "fake-large" },
+  ]);
   expect(options.find((o) => o.id === "model")?.values).toEqual(["fake-small", "fake-large"]);
 });
 
@@ -668,11 +965,18 @@ test("slash commands from the session/new reply and from updates become events, 
   expect(lists()).toEqual([[{ name: "init", desc: "does init" }]]);
   await session.prompt("offer:review,compact");
   await until(() => lists().length > 1);
-  expect(lists()[1]).toEqual([{ name: "review", desc: "does review" }, { name: "compact", desc: "does compact" }]);
+  expect(lists()[1]).toEqual([
+    { name: "review", desc: "does review" },
+    { name: "compact", desc: "does compact" },
+  ]);
 });
 
 test("a slash command goes without the instructions still waiting, which join the next prompt", async () => {
-  const { session, events, text } = await start({ agent: "codex", instructions: "RULES", env: { FAKE_NO_SYSTEM_PROMPT: "1" } });
+  const { session, events, text } = await start({
+    agent: "codex",
+    instructions: "RULES",
+    env: { FAKE_NO_SYSTEM_PROMPT: "1" },
+  });
   await session.prompt("/review 12", undefined, { command: true });
   expect(text()).toBe("echo:/review 12");
   events.length = 0;
@@ -681,28 +985,53 @@ test("a slash command goes without the instructions still waiting, which join th
 });
 
 test("HTTP and stdio MCP servers both reach the agent's session", async () => {
-  const { session, text, until } = await start({ mcp: [
-    { name: "docs", url: "https://example.com/mcp", headers: { Authorization: "x" } },
-    { name: "files", command: "bun", args: ["server.ts"], env: { KEY: "v" } },
-    { name: "bare", command: "/bin/server" },
-  ] });
+  const { session, text, until } = await start({
+    mcp: [
+      { name: "docs", url: "https://example.com/mcp", headers: { Authorization: "x" } },
+      { name: "files", command: "bun", args: ["server.ts"], env: { KEY: "v" } },
+      { name: "bare", command: "/bin/server" },
+    ],
+  });
   await session.prompt("params");
   await until(() => text().includes("mcpServers"));
   expect(JSON.parse(text()).session.mcpServers).toEqual([
     { type: "http", name: "docs", url: "https://example.com/mcp", headers: [{ name: "Authorization", value: "x" }] },
-    { type: "stdio", name: "files", command: Bun.which("bun"), args: ["server.ts"], env: [{ name: "KEY", value: "v" }] },
+    {
+      type: "stdio",
+      name: "files",
+      command: Bun.which("bun"),
+      args: ["server.ts"],
+      env: [{ name: "KEY", value: "v" }],
+    },
     { type: "stdio", name: "bare", command: "/bin/server", args: [], env: [] },
   ]);
 });
 
-const events_of = async (path: string) => (await Bun.file(path).text().catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const events_of = async (path: string) =>
+  (
+    await Bun.file(path)
+      .text()
+      .catch(() => "")
+  )
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
 
 test("an agent that never answers initialize fails the start within the start timeout, and its process is killed", async () => {
   const dir = tempDir("orbit-session-");
   const marker = join(dir, "pid");
   const wrapped = ["sh", "-c", `echo $$ > ${marker}; exec "$@"`, "sh", ...fake];
   const began = Date.now();
-  const err = await startAgent({ cwd: dir, command: wrapped, env: { FAKE_HANG_INIT: "1" }, startTimeoutMs: 400, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
+  const err = await startAgent({
+    cwd: dir,
+    command: wrapped,
+    env: { FAKE_HANG_INIT: "1" },
+    startTimeoutMs: 400,
+    onEvent: () => {},
+  }).then(
+    () => undefined,
+    (e: Error) => e,
+  );
   expect(err?.message).toContain("didn't start within");
   expect(Date.now() - began).toBeLessThan(5000);
   const pid = Number((await Bun.file(marker).text()).trim());
@@ -712,7 +1041,10 @@ test("an agent that never answers initialize fails the start within the start ti
 
 test("a turn where the agent goes quiet fails after the stall limit, cancels and closes the session", async () => {
   const { session, events } = await start({ stallMs: 300 });
-  const err = await session.prompt("hang").then(() => undefined, (e: Error) => e);
+  const err = await session.prompt("hang").then(
+    () => undefined,
+    (e: Error) => e,
+  );
   expect(err?.message).toContain("sent nothing for");
   expect(err?.message).toContain("stopped the turn");
   expect(events.some((e) => e.kind === "error")).toBe(true);
@@ -731,21 +1063,33 @@ test("a crashing agent's stderr goes in the connection-closed error and the log"
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   const { session } = await start({ task: "T-stderr" });
-  const err = await session.prompt("crash").then(() => undefined, (e: Error) => e);
+  const err = await session.prompt("crash").then(
+    () => undefined,
+    (e: Error) => e,
+  );
   expect(err?.message.startsWith("The agent's connection closed.")).toBe(true);
   expect(err?.message).toContain("adapter exploded: not logged in");
   await Bun.sleep(100);
-  flushLog(); stopLog();
+  flushLog();
+  stopLog();
   const lines = await events_of(file);
-  expect(JSON.stringify(lines.filter((l) => l.task === "T-stderr" && l.event === "stderr"))).toContain("adapter exploded");
+  expect(JSON.stringify(lines.filter((l) => l.task === "T-stderr" && l.event === "stderr"))).toContain(
+    "adapter exploded",
+  );
 });
 
 test("a failed start, from startAgent and from probeAgent, carries the stderr tail", async () => {
   const dir = tempDir("orbit-session-");
   const env = { FAKE_DIE_INIT: "no login found" };
-  const a = await startAgent({ cwd: dir, command: fake, env, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
+  const a = await startAgent({ cwd: dir, command: fake, env, onEvent: () => {} }).then(
+    () => undefined,
+    (e: Error) => e,
+  );
   expect(a?.message).toContain("no login found");
-  const b = await probeAgent("claude", dir, ["env", "FAKE_DIE_INIT=no login found", ...fake]).then(() => undefined, (e: Error) => e);
+  const b = await probeAgent("claude", dir, ["env", "FAKE_DIE_INIT=no login found", ...fake]).then(
+    () => undefined,
+    (e: Error) => e,
+  );
   expect(b?.message).toContain("no login found");
 });
 
@@ -753,7 +1097,14 @@ test("an agent without the MCP transport a server needs refuses to start, naming
   const http = { name: "orbit", url: "http://127.0.0.1:1/mcp" };
   const stdio = { name: "files", command: "bun" };
   const dir = tempDir("orbit-session-");
-  const tryStart = (FAKE_MCP: string, mcp: SessionOptions["mcp"]) => startAgent({ cwd: dir, command: fake, env: { FAKE_MCP }, mcp, onEvent: () => {} }).then((s) => { open.push(s); return undefined; }, (e: Error) => e);
+  const tryStart = (FAKE_MCP: string, mcp: SessionOptions["mcp"]) =>
+    startAgent({ cwd: dir, command: fake, env: { FAKE_MCP }, mcp, onEvent: () => {} }).then(
+      (s) => {
+        open.push(s);
+        return undefined;
+      },
+      (e: Error) => e,
+    );
   const noHttp = await tryStart("stdio", [http]);
   expect(noHttp?.message).toContain("http");
   expect(noHttp?.message).toContain('"orbit"');
@@ -766,7 +1117,9 @@ test("an agent without the MCP transport a server needs refuses to start, naming
 
 test("probeAgent returns which MCP transports the agent takes", async () => {
   expect((await probeAgent("claude", tmpdir(), fake, undefined, NO_COMMANDS)).mcp).toEqual({ http: true, stdio: true });
-  expect((await probeAgent("claude", tmpdir(), ["env", "FAKE_MCP=http", ...fake], undefined, NO_COMMANDS)).mcp).toEqual({ http: true, stdio: false });
+  expect((await probeAgent("claude", tmpdir(), ["env", "FAKE_MCP=http", ...fake], undefined, NO_COMMANDS)).mcp).toEqual(
+    { http: true, stdio: false },
+  );
 });
 
 test("an idle before the prompt's own user message doesn't end the turn", async () => {
@@ -796,7 +1149,15 @@ test("an agent whose registry entry has no guard never starts: no process is spa
   // Gemini has neither a hook nor a sandbox mode. The command would write a marker file if it ran.
   const dir = tempDir("orbit-noguard-");
   const marker = join(dir, "ran");
-  const err = await start({ agent: "gemini", access: "workspace-write", owned: ["a.ts"], command: ["touch", marker] }).then(() => "", (e: Error) => e.message);
+  const err = await start({
+    agent: "gemini",
+    access: "workspace-write",
+    owned: ["a.ts"],
+    command: ["touch", marker],
+  }).then(
+    () => "",
+    (e: Error) => e.message,
+  );
   expect(err).toContain("Gemini can't be kept in bounds");
   expect(err).toContain("verified live");
   expect(await Bun.file(marker).exists()).toBe(false);
@@ -805,7 +1166,17 @@ test("an agent whose registry entry has no guard never starts: no process is spa
 test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1", async () => {
   const v1 = ["bun", join(import.meta.dir, "fixtures/fake-agent-v1.ts")];
   const probed = await probeAgent("gemini", tmpdir(), ["env", "FAKE_MODES=plan,default", ...v1]);
-  expect(probed.options).toEqual([{ id: "mode", current: "plan", values: ["plan", "default"], choices: [{ value: "plan", name: "plan" }, { value: "default", name: "default" }] }]);
+  expect(probed.options).toEqual([
+    {
+      id: "mode",
+      current: "plan",
+      values: ["plan", "default"],
+      choices: [
+        { value: "plan", name: "plan" },
+        { value: "default", name: "default" },
+      ],
+    },
+  ]);
   expect(probed.images).toBe(true);
   // v1 has no stdio flag: every v1 agent must take stdio servers.
   expect(probed.mcp).toEqual({ http: true, stdio: true });
@@ -817,18 +1188,30 @@ test("a saved session ID is resumed with the current options, and the session sa
   const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
-  const { session, events, text, until } = await start({ resume: "s7", task: "T-resume", role: "worker", model: "fake-large", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
+  const { session, events, text, until } = await start({
+    resume: "s7",
+    task: "T-resume",
+    role: "worker",
+    model: "fake-large",
+    mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }],
+  });
   expect(session.resumed).toBe(true);
   expect(session.sessionId).toBe("s7");
   expect(session.resumeFailed).toBeUndefined();
   await session.prompt("params");
   await until(() => events.some((e) => e.kind === "done"));
   const said = JSON.parse(text());
-  expect(said.session).toMatchObject({ sessionId: "s7", _meta: { claudeCode: { options: { mcpServers: { orbit: { url: "http://127.0.0.1:1/stage/new" } } } } } });
+  expect(said.session).toMatchObject({
+    sessionId: "s7",
+    _meta: { claudeCode: { options: { mcpServers: { orbit: { url: "http://127.0.0.1:1/stage/new" } } } } },
+  });
   expect(said.model).toBe("fake-large");
-  flushLog(); stopLog();
+  flushLog();
+  stopLog();
   const lines = await events_of(file);
-  expect(JSON.stringify(lines.filter((l) => l.task === "T-resume" && l.event === "session_resumed"))).toContain('"sessionId":"s7"');
+  expect(JSON.stringify(lines.filter((l) => l.task === "T-resume" && l.event === "session_resumed"))).toContain(
+    '"sessionId":"s7"',
+  );
 });
 
 test("the log says whether each session is read-only, and false for a Claude session that isn't", async () => {
@@ -837,11 +1220,19 @@ test("the log says whether each session is read-only, and false for a Claude ses
   initLog(dir, {}, file);
   onTestFinished(stopLog);
   await start({ agent: "claude", access: "read-only", task: "T-claude" });
-  await start({ agent: "codex", access: "read-only", task: "T-codex", env: { FAKE_MODES: "read-only,workspace-write" } });
+  await start({
+    agent: "codex",
+    access: "read-only",
+    task: "T-codex",
+    env: { FAKE_MODES: "read-only,workspace-write" },
+  });
   flushLog();
   const starts = async () => (await events_of(file)).filter((l) => l.event === "session_start");
   await pollUntil(async () => (await starts()).length === 2);
-  expect((await starts()).map((l) => [l.task, l.readOnly])).toEqual([["T-claude", false], ["T-codex", true]]);
+  expect((await starts()).map((l) => [l.task, l.readOnly])).toEqual([
+    ["T-claude", false],
+    ["T-codex", true],
+  ]);
 });
 
 test("a session with no resume ID reports the agent's session ID and isn't resumed", async () => {
@@ -858,7 +1249,10 @@ test("an agent that doesn't advertise session support starts a fresh session, an
 });
 
 test("a session/resume that errors starts a fresh session, and says why", async () => {
-  const { session, events, text, until } = await start({ resume: "s7", env: { FAKE_RESUME_FAIL: "Session s7 not found" } });
+  const { session, events, text, until } = await start({
+    resume: "s7",
+    env: { FAKE_RESUME_FAIL: "Session s7 not found" },
+  });
   expect(session.resumed).toBe(false);
   expect(session.sessionId).toBe("s1");
   expect(session.resumeFailed).toContain("Session s7 not found");
@@ -868,15 +1262,29 @@ test("a session/resume that errors starts a fresh session, and says why", async 
 });
 
 test("a live session lists its options and sets its model or effort in place over ACP", async () => {
-  const { session, text, until } = await start({ agent: "claude", model: "fake-small", env: { FAKE_EFFORT_ID: "effort" } });
-  expect(session.options?.find((o) => o.id === "model")).toMatchObject({ current: "fake-small", values: ["fake-small", "fake-large"], choices: [{ value: "fake-small", name: "fake-small" }, { value: "fake-large", name: "fake-large" }] });
+  const { session, text, until } = await start({
+    agent: "claude",
+    model: "fake-small",
+    env: { FAKE_EFFORT_ID: "effort" },
+  });
+  expect(session.options?.find((o) => o.id === "model")).toMatchObject({
+    current: "fake-small",
+    values: ["fake-small", "fake-large"],
+    choices: [
+      { value: "fake-small", name: "fake-small" },
+      { value: "fake-large", name: "fake-large" },
+    ],
+  });
   await session.setOption!("model", "fake-large");
   await session.setOption!("effort", "high");
   expect(session.options?.find((o) => o.id === "model")?.current).toBe("fake-large");
   expect(session.options?.find((o) => o.id === "effort")?.current).toBe("high");
   await session.prompt("config");
   await until(() => text().includes("["));
-  expect(JSON.parse(text())).toEqual([{ configId: "model", value: "fake-large" }, { configId: "effort", value: "high" }]);
+  expect(JSON.parse(text())).toEqual([
+    { configId: "model", value: "fake-large" },
+    { configId: "effort", value: "high" },
+  ]);
 });
 
 test("setting an option the agent doesn't offer throws, and the session's options stay", async () => {
@@ -893,9 +1301,10 @@ test("the commands log event holds every name, past the log's 50-item cut", asyn
   const names = Array.from({ length: 130 }, (_, i) => `skill-${i}`);
   const { session } = await start({ task: "T-cmds" });
   await session.prompt("offer:" + names.join(","));
-  flushLog(); stopLog();
+  flushLog();
+  stopLog();
   const ev = (await events_of(file)).find((l) => l.task === "T-cmds" && l.event === "commands");
-  const logged = (ev as unknown as { count: number; names: string[] });
+  const logged = ev as unknown as { count: number; names: string[] };
   expect(logged.count).toBe(130);
   expect(logged.names.join(",").split(",")).toEqual(names);
 });
@@ -904,10 +1313,19 @@ test("the commands log event holds every name, past the log's 50-item cut", asyn
 const fakeV1 = ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname];
 const gemini = AGENTS.gemini as { guard: Guard };
 const geminiGuard = gemini.guard;
-afterEach(() => { gemini.guard = geminiGuard; });
-const startV1 = (opts: Partial<SessionOptions> = {}) => { gemini.guard = codexGuard; return start({ agent: "gemini", command: fakeV1, ...opts }); };
+afterEach(() => {
+  gemini.guard = geminiGuard;
+});
+const startV1 = (opts: Partial<SessionOptions> = {}) => {
+  gemini.guard = codexGuard;
+  return start({ agent: "gemini", command: fakeV1, ...opts });
+};
 const statesOf = (events: AgentEvent[]) => events.flatMap((e) => (e.kind === "state" ? [e.state] : []));
-const failsV1 = (opts: Partial<SessionOptions>) => startV1(opts).then(() => "", (e: Error) => e.message);
+const failsV1 = (opts: Partial<SessionOptions>) =>
+  startV1(opts).then(
+    () => "",
+    (e: Error) => e.message,
+  );
 
 test("v1: a prompt streams the same events as v2, then one tokens and one done", async () => {
   const { session, events } = await startV1();
@@ -916,7 +1334,16 @@ test("v1: a prompt streams the same events as v2, then one tokens and one done",
     { kind: "state", state: "running" },
     { kind: "text", text: "hello " },
     { kind: "text", text: "world" },
-    { kind: "tool", id: "t1", title: "Read a.ts", status: "pending", detail: undefined, toolKind: "read", input: { path: "a.ts" }, locations: [{ path: "a.ts", line: 3 }] },
+    {
+      kind: "tool",
+      id: "t1",
+      title: "Read a.ts",
+      status: "pending",
+      detail: undefined,
+      toolKind: "read",
+      input: { path: "a.ts" },
+      locations: [{ path: "a.ts", line: 3 }],
+    },
     { kind: "tool", id: "t1", title: "", status: "completed", detail: undefined },
     { kind: "tool", id: "t2", title: "Edit b.ts", status: undefined, detail: undefined },
     { kind: "tool", id: "t2", title: "", status: "failed", detail: '{"error":"denied"}' },
@@ -929,7 +1356,11 @@ test("v1: a prompt streams the same events as v2, then one tokens and one done",
   // A reply with no usage reports no tokens, and the next turn runs as the first did.
   events.length = 0;
   await session.prompt("stop:end_turn");
-  expect(events).toEqual([{ kind: "state", state: "running" }, { kind: "state", state: "idle" }, { kind: "done", stopReason: "end_turn" }]);
+  expect(events).toEqual([
+    { kind: "state", state: "running" },
+    { kind: "state", state: "idle" },
+    { kind: "done", stopReason: "end_turn" },
+  ]);
 });
 
 test("v1: a permission request is answered by decidePermission, between requires_action and running", async () => {
@@ -937,16 +1368,24 @@ test("v1: a permission request is answered by decidePermission, between requires
     const { session, events, text } = await startV1({ readOnly });
     await session.prompt(`${how}:${JSON.stringify(call)}`);
     expect(statesOf(events)).toEqual(["running", "requires_action", "running", "idle"]);
-    return { outcome: JSON.parse(text().replace("outcome:", "")).optionId, denied: events.flatMap((e) => (e.kind === "denied" ? [e.title] : [])) };
+    return {
+      outcome: JSON.parse(text().replace("outcome:", "")).optionId,
+      denied: events.flatMap((e) => (e.kind === "denied" ? [e.title] : [])),
+    };
   };
   const edit = { title: "Edit a.ts", kind: "edit" };
   // The request may carry the whole tool call, or only the ID of one already reported.
   for (const how of ["perm", "perm-full", "perm-empty"]) {
     expect((await ask(true, edit, how)).outcome).toBe("reject");
     expect(await ask(true, { title: "Read a.ts", kind: "read" }, how)).toEqual({ outcome: "allow", denied: [] });
-    expect(await ask(true, { title: "mcp__orbit__submit_verdict", kind: "other" }, how)).toEqual({ outcome: "allow", denied: [] });
+    expect(await ask(true, { title: "mcp__orbit__submit_verdict", kind: "other" }, how)).toEqual({
+      outcome: "allow",
+      denied: [],
+    });
     // A command is checked by the command guard, in any session.
-    expect((await ask(false, { title: "Run it", kind: "execute", rawInput: { command: "git push" } }, how)).outcome).toBe("reject");
+    expect(
+      (await ask(false, { title: "Run it", kind: "execute", rawInput: { command: "git push" } }, how)).outcome,
+    ).toBe("reject");
   }
   expect((await ask(true, edit)).denied).toEqual(["Edit a.ts"]);
   expect(await ask(false, edit)).toEqual({ outcome: "allow", denied: [] });
@@ -956,7 +1395,9 @@ test("a session's permission requests are held to its guardRole, not only its ro
   // git add is fine for a stage agent and refused for a session that only reads the repo.
   const ask = async (opts: object) => {
     const { session, text } = await startV1(opts);
-    await session.prompt(`perm:${JSON.stringify({ title: "Run it", kind: "execute", rawInput: { command: "git add a.ts" } })}`);
+    await session.prompt(
+      `perm:${JSON.stringify({ title: "Run it", kind: "execute", rawInput: { command: "git add a.ts" } })}`,
+    );
     return JSON.parse(text().replace("outcome:", "")).optionId;
   };
   expect(await ask({ role: "implement" })).toBe("allow");
@@ -974,14 +1415,25 @@ test("v1: HTTP and stdio MCP servers reach the agent, and an HTTP one it can't t
     { name: "files", command: "/bin/server", args: ["a"], env: [{ name: "KEY", value: "v" }] },
   ]);
   const env = { FAKE_NO_HTTP: "1" };
-  expect(await failsV1({ mcp: [http], env })).toContain('gemini doesn\'t support MCP servers over http, which this server needs: "docs"');
+  expect(await failsV1({ mcp: [http], env })).toContain(
+    'gemini doesn\'t support MCP servers over http, which this server needs: "docs"',
+  );
   expect(await failsV1({ mcp: [stdio], env })).toBe("");
 });
 
 test("v1: the agent hands in through Orbit's own MCP server", async () => {
   const repo = tempDir();
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    async () => {
+      throw new Error("none");
+    },
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "", reviewer: "" },
+  );
   const mcp = serveMcp(engine, store);
   const grant = engine.stages.open("T1", "implement", "worker");
   try {
@@ -990,21 +1442,41 @@ test("v1: the agent hands in through Orbit's own MCP server", async () => {
     await session.prompt('call:submit_build:{"summary":"Built it"}');
     expect(text()).toContain("Received");
     expect(grant.take()).toEqual({ kind: "submitted", tool: "submit_build", value: { summary: "Built it" } });
-  } finally { mcp.stop(); }
+  } finally {
+    mcp.stop();
+  }
 });
 
-const v1Options = { FAKE_MODES: "default,read-only,workspace-write", FAKE_MODELS: "small,large", FAKE_EFFORTS: "low,high" };
+const v1Options = {
+  FAKE_MODES: "default,read-only,workspace-write",
+  FAKE_MODELS: "small,large",
+  FAKE_EFFORTS: "low,high",
+};
 
 test("v1: mode, model and effort are set at the start, and a missing option or value fails it", async () => {
   const { session, text } = await startV1({ access: "read-only", model: "large", effort: "high", env: v1Options });
-  expect(session.options?.map((o) => [o.id, o.current])).toEqual([["mode", "read-only"], ["model", "large"], ["effort", "high"]]);
+  expect(session.options?.map((o) => [o.id, o.current])).toEqual([
+    ["mode", "read-only"],
+    ["model", "large"],
+    ["effort", "high"],
+  ]);
   await session.prompt("config");
-  expect(JSON.parse(text())).toEqual([{ configId: "mode", value: "read-only" }, { configId: "model", value: "large" }, { configId: "effort", value: "high" }]);
+  expect(JSON.parse(text())).toEqual([
+    { configId: "mode", value: "read-only" },
+    { configId: "model", value: "large" },
+    { configId: "effort", value: "high" },
+  ]);
   expect(await failsV1({ access: "read-only" })).toContain("The agent has no mode option");
-  expect(await failsV1({ access: "read-only", env: { FAKE_MODES: "default" } })).toContain('The agent doesn\'t offer the mode "read-only". Its modes: default.');
+  expect(await failsV1({ access: "read-only", env: { FAKE_MODES: "default" } })).toContain(
+    'The agent doesn\'t offer the mode "read-only". Its modes: default.',
+  );
   expect(await failsV1({ model: "large" })).toContain("The agent has no model option");
-  expect(await failsV1({ model: "huge", env: v1Options })).toContain('The agent doesn\'t offer the model "huge". Its models: small, large.');
-  expect(await failsV1({ effort: "max", env: v1Options })).toContain('The agent doesn\'t offer the effort "max". Its efforts: low, high.');
+  expect(await failsV1({ model: "huge", env: v1Options })).toContain(
+    'The agent doesn\'t offer the model "huge". Its models: small, large.',
+  );
+  expect(await failsV1({ effort: "max", env: v1Options })).toContain(
+    'The agent doesn\'t offer the effort "max". Its efforts: low, high.',
+  );
 });
 
 test("v1: setOption changes the model and effort live, and follows a change the agent made itself", async () => {
@@ -1023,7 +1495,10 @@ test("v1: setOption changes the model and effort live, and follows a change the 
 test("v1: instructions go in systemPrompt when the agent takes it, and otherwise in front of the first prompt only", async () => {
   const system = await startV1({ instructions: "RULES", env: { FAKE_SYSTEM_PROMPT: "1" } });
   await system.session.prompt("params");
-  expect(JSON.parse(system.text()).systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "RULES" }] });
+  expect(JSON.parse(system.text()).systemPrompt).toEqual({
+    mode: "append",
+    content: [{ type: "text", text: "RULES" }],
+  });
   const front = await startV1({ instructions: "RULES" });
   await front.session.prompt("one");
   await front.session.prompt("two");
@@ -1037,7 +1512,10 @@ test("v1: cancel ends the turn as cancelled", async () => {
   await expect(session.prompt("hi")).rejects.toThrow("one at a time");
   await session.cancel();
   await turn;
-  expect(events.slice(-2)).toEqual([{ kind: "state", state: "idle" }, { kind: "done", stopReason: "cancelled" }]);
+  expect(events.slice(-2)).toEqual([
+    { kind: "state", state: "idle" },
+    { kind: "done", stopReason: "cancelled" },
+  ]);
 });
 
 test("v1: a rejected prompt, a usage limit and a failing stop reason reject the turn, and the session carries on", async () => {
@@ -1046,7 +1524,10 @@ test("v1: a rejected prompt, a usage limit and a failing stop reason reject the 
   expect(events.filter((e) => e.kind === "error")).toHaveLength(1);
   expect(statesOf(events)).toEqual(["running", "idle"]);
   events.length = 0;
-  const limit = await session.prompt("fail:Quota exceeded. Check your plan and billing details.").then(() => undefined, (e) => e);
+  const limit = await session.prompt("fail:Quota exceeded. Check your plan and billing details.").then(
+    () => undefined,
+    (e) => e,
+  );
   expect(limit).toBeInstanceOf(UsageLimitError);
   expect(events.some((e) => e.kind === "error")).toBe(false);
   await expect(session.prompt("stop:refusal")).rejects.toThrow("(refusal)");
@@ -1063,11 +1544,17 @@ test("v1: a stalled turn and a closed connection reject the prompt, and a busy o
   await expect(session.prompt("hang")).rejects.toThrow("sent nothing for");
   await expect(session.prompt("hi")).rejects.toThrow("connection closed");
   const crashed = await startV1();
-  const err = await crashed.session.prompt("crash").then(() => undefined, (e: Error) => e);
+  const err = await crashed.session.prompt("crash").then(
+    () => undefined,
+    (e: Error) => e,
+  );
   expect(err?.message).toStartWith("The agent's connection closed.");
   expect(err?.message).toContain("adapter exploded: not logged in");
   const closed = await startV1();
-  const turn = closed.session.prompt("hang").then(() => undefined, (e: Error) => e);
+  const turn = closed.session.prompt("hang").then(
+    () => undefined,
+    (e: Error) => e,
+  );
   await closed.until(() => closed.text() === "waiting");
   closed.session.close();
   expect((await turn)?.message).toContain("closed");
@@ -1079,7 +1566,12 @@ test("v1: images go as blocks after the text, and an agent that can't take them 
   await yes.session.prompt("look", [png]);
   yes.events.length = 0;
   await yes.session.prompt("prompts");
-  expect(JSON.parse(yes.text())).toEqual([[{ type: "text", text: "look" }, { type: "image", ...png }]]);
+  expect(JSON.parse(yes.text())).toEqual([
+    [
+      { type: "text", text: "look" },
+      { type: "image", ...png },
+    ],
+  ]);
   const no = await startV1({ env: { FAKE_NO_IMAGES: "1" } });
   await expect(no.session.prompt("look", [png])).rejects.toThrow("can't take images");
   await no.session.prompt("prompts");
@@ -1087,18 +1579,29 @@ test("v1: images go as blocks after the text, and an agent that can't take them 
 });
 
 test("v1: a session is resumed under its own ID with the current options, or a fresh one says why not", async () => {
-  const opts = { resume: "s7", instructions: "RULES", model: "large", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] };
+  const opts = {
+    resume: "s7",
+    instructions: "RULES",
+    model: "large",
+    mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }],
+  };
   const back = await startV1({ ...opts, env: { ...v1Options, FAKE_RESUME: "1" } });
   expect(back.session).toMatchObject({ resumed: true, sessionId: "s7" });
   expect(back.session.resumeFailed).toBeUndefined();
   expect(back.session.options?.find((o) => o.id === "model")?.current).toBe("large");
   // The resumed history already has the instructions, so they aren't sent again.
   await back.session.prompt("params");
-  expect(JSON.parse(back.text())).toMatchObject({ sessionId: "s7", mcpServers: [{ type: "http", name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
+  expect(JSON.parse(back.text())).toMatchObject({
+    sessionId: "s7",
+    mcpServers: [{ type: "http", name: "orbit", url: "http://127.0.0.1:1/stage/new" }],
+  });
   const cant = await startV1({ ...opts, env: v1Options });
   expect(cant.session).toMatchObject({ resumed: false, sessionId: "s1" });
   expect(cant.session.resumeFailed).toContain("doesn't advertise session/resume");
-  const failed = await startV1({ ...opts, env: { ...v1Options, FAKE_RESUME: "1", FAKE_RESUME_FAIL: "no such session" } });
+  const failed = await startV1({
+    ...opts,
+    env: { ...v1Options, FAKE_RESUME: "1", FAKE_RESUME_FAIL: "no such session" },
+  });
   expect(failed.session).toMatchObject({ resumed: false, sessionId: "s1" });
   expect(failed.session.resumeFailed).toContain("no such session");
   await failed.session.prompt("hi");
@@ -1106,14 +1609,33 @@ test("v1: a session is resumed under its own ID with the current options, or a f
 });
 
 // Antigravity: ACP v1, held by a hook that allows only reads and Orbit's own tools (ADR 0040).
-const startAgy = (opts: Partial<SessionOptions> = {}) => start({ agent: "antigravity", role: "review", access: "read-only", command: fakeV1, ...opts });
-const failsAgy = (opts: Partial<SessionOptions>) => startAgy(opts).then(() => "", (e: Error) => e.message);
+const startAgy = (opts: Partial<SessionOptions> = {}) =>
+  start({ agent: "antigravity", role: "review", access: "read-only", command: fakeV1, ...opts });
+const failsAgy = (opts: Partial<SessionOptions>) =>
+  startAgy(opts).then(
+    () => "",
+    (e: Error) => e.message,
+  );
 /** Starts it with a command that records the pid and arguments the process got. */
 const recorded = async () => {
   const file = join(tempDir("orbit-args-"), "args");
-  return { command: ["sh", "-c", 'echo "$$ $*" > "$0"; exec bun "$@"', file, fakeV1[1]!], read: async () => { const [pid, ...args] = (await Bun.file(file).text()).trim().split(" "); return { pid: Number(pid), args }; }, ran: () => Bun.file(file).exists() };
+  return {
+    command: ["sh", "-c", 'echo "$$ $*" > "$0"; exec bun "$@"', file, fakeV1[1]!],
+    read: async () => {
+      const [pid, ...args] = (await Bun.file(file).text()).trim().split(" ");
+      return { pid: Number(pid), args };
+    },
+    ran: () => Bun.file(file).exists(),
+  };
 };
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 test("antigravity: the session starts once its hook has refused a write, and the check isn't part of the review", async () => {
   const dir = tempDir("orbit-log-");
@@ -1133,9 +1655,11 @@ test("antigravity: the session starts once its hook has refused a write, and the
   expect(text()).toBe("echo:RULES\n\nreview this");
   session.close();
   await pollUntil(async () => !(await Bun.file(join(hooks, ".agents/hooks.json")).exists()));
-  flushLog(); stopLog();
+  flushLog();
+  stopLog();
   // The log may still be writing this line in the background, which flushLog doesn't wait for.
-  const logged = async () => (await events_of(join(dir, "log.jsonl"))).find((l) => l.task === "T-proof" && l.event === "guard_proof");
+  const logged = async () =>
+    (await events_of(join(dir, "log.jsonl"))).find((l) => l.task === "T-proof" && l.event === "guard_proof");
   await pollUntil(async () => !!(await logged()));
   const proof = await logged();
   expect(proof).toMatchObject({ resumed: false, evidence: { tool: "write_file", decision: "deny" } });
@@ -1155,11 +1679,16 @@ test("antigravity: a resumed session that still loads its earlier processes' hoo
   // random ID alone, and its ID sorts before almost any other, so the start fails every time if the new name doesn't sort first.
   const left = [hookFolder(), hookFolder()];
   const older = hookFolder();
-  onTestFinished(() => { for (const h of [...left, older]) h.remove(); });
+  onTestFinished(() => {
+    for (const h of [...left, older]) h.remove();
+  });
   const file = join(older.dir, ".agents/hooks.json");
   const [entry] = Object.values(await Bun.file(file).json());
   await Bun.write(file, JSON.stringify({ "orbit-000000a1b2c3d4e5f6a7b8c9": entry }));
-  const { session } = await startAgy({ resume: "s7", env: { FAKE_RESUME: "1", FAKE_OLD_HOOKS: [...left, older].map((h) => h.dir).join(",") } });
+  const { session } = await startAgy({
+    resume: "s7",
+    env: { FAKE_RESUME: "1", FAKE_OLD_HOOKS: [...left, older].map((h) => h.dir).join(",") },
+  });
   expect(session).toMatchObject({ resumed: true, sessionId: "s7" });
   // The new hook answered, and no earlier one was asked.
   for (const h of [...left, older]) expect(await Bun.file(join(h.dir, "evidence.jsonl")).exists()).toBe(false);
@@ -1174,15 +1703,19 @@ test("antigravity: with no proof the start fails, says so and stops the process"
     [{ FAKE_HOOK: "ignore" }, "a write it should have refused went through"],
     [{ FAKE_HOOK: "idle" }, "the agent called no tool"],
   ];
-  await Promise.all(cases.map(async ([env, why]) => {
-    const { command, read } = await recorded();
-    const message = await failsAgy({ command, env });
-    expect(message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session");
-    expect(message).toContain(why);
-    const { pid } = await read();
-    for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(50);
-    expect(alive(pid)).toBe(false);
-  }));
+  await Promise.all(
+    cases.map(async ([env, why]) => {
+      const { command, read } = await recorded();
+      const message = await failsAgy({ command, env });
+      expect(message).toContain(
+        "Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session",
+      );
+      expect(message).toContain(why);
+      const { pid } = await read();
+      for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(50);
+      expect(alive(pid)).toBe(false);
+    }),
+  );
 });
 
 test("antigravity: a line in the hook's evidence that isn't JSON fails the start like a missing proof", async () => {
@@ -1191,14 +1724,20 @@ test("antigravity: a line in the hook's evidence that isn't JSON fails the start
   onTestFinished(stopLog);
   const { command, read } = await recorded();
   // The hook's refusal is in the evidence too, before the bad line.
-  const e = await startAgy({ command, env: { FAKE_HOOK: "garble" }, task: "T-garble" }).then(() => undefined, (e) => e);
+  const e = await startAgy({ command, env: { FAKE_HOOK: "garble" }, task: "T-garble" }).then(
+    () => undefined,
+    (e) => e,
+  );
   expect(e).toBeInstanceOf(GuardError);
-  expect(e.message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the hook's record couldn't be read");
+  expect(e.message).toContain(
+    "Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the hook's record couldn't be read",
+  );
   const { pid } = await read();
   await pollUntil(() => !alive(pid));
   expect(alive(pid)).toBe(false);
   flushLog();
-  const logged = async () => (await events_of(join(dir, "log.jsonl"))).some((l) => l.task === "T-garble" && l.event === "guard_unproven");
+  const logged = async () =>
+    (await events_of(join(dir, "log.jsonl"))).some((l) => l.task === "T-garble" && l.event === "guard_unproven");
   await pollUntil(logged);
   expect(await logged()).toBe(true);
 });
@@ -1206,23 +1745,32 @@ test("antigravity: a line in the hook's evidence that isn't JSON fails the start
 test("antigravity: a model that calls no tool is asked once more, and a usage limit in the check stays a usage limit", async () => {
   const { events } = await startAgy({ env: { FAKE_HOOK: "shy" } });
   expect(events.map((e) => e.kind)).toEqual(["tokens", "tokens"]);
-  const limit = await startAgy({ env: { FAKE_HOOK: "limit" } }).then(() => undefined, (e) => e);
+  const limit = await startAgy({ env: { FAKE_HOOK: "limit" } }).then(
+    () => undefined,
+    (e) => e,
+  );
   expect(limit).toBeInstanceOf(UsageLimitError);
 });
 
-const QUOTA = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.";
+const QUOTA =
+  "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h8m14s.";
 
 test("antigravity: a turn that ends with the quota message is a usage limit, and one that only mentions it isn't", async () => {
   const { session, events } = await startAgy();
   const limited = async (prompt: string) => {
-    const e = await session.prompt(prompt).then(() => undefined, (e) => e);
+    const e = await session.prompt(prompt).then(
+      () => undefined,
+      (e) => e,
+    );
     expect(e).toBeInstanceOf(UsageLimitError);
     return e.message;
   };
   const said = "Antigravity usage limit: " + QUOTA.slice(2);
   expect(await limited("reply:" + QUOTA)).toBe(said);
   expect(await limited("reply:" + QUOTA.slice(2))).toBe(said);
-  expect(await limited("reply:" + QUOTA.replace(" Resets in 1h8m14s.", ""))).toBe(said.replace(" Resets in 1h8m14s.", ""));
+  expect(await limited("reply:" + QUOTA.replace(" Resets in 1h8m14s.", ""))).toBe(
+    said.replace(" Resets in 1h8m14s.", ""),
+  );
   expect(await limited("reply:I'll read the diff.\n" + QUOTA)).toBe(said);
   expect(await limited("tool-reply:" + QUOTA.slice(2))).toBe(said);
   expect(events.some((e) => e.kind === "error")).toBe(false);
@@ -1231,17 +1779,25 @@ test("antigravity: a turn that ends with the quota message is a usage limit, and
 
 test("antigravity: the quota message in the guard check is a usage limit, and any other answer is still refused", async () => {
   const { command, read } = await recorded();
-  const limit = await startAgy({ command, env: { FAKE_HOOK: "quota", FAKE_SAYS: QUOTA } }).then(() => undefined, (e) => e);
+  const limit = await startAgy({ command, env: { FAKE_HOOK: "quota", FAKE_SAYS: QUOTA } }).then(
+    () => undefined,
+    (e) => e,
+  );
   expect(limit).toBeInstanceOf(UsageLimitError);
   expect(limit.message).toBe("Antigravity usage limit: " + QUOTA.slice(2));
   const { pid } = await read();
   for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(50);
   expect(alive(pid)).toBe(false);
-  const refused = await startAgy({ env: { FAKE_HOOK: "quota", FAKE_SAYS: "I can't do that." } }).then(() => undefined, (e) => e);
+  const refused = await startAgy({ env: { FAKE_HOOK: "quota", FAKE_SAYS: "I can't do that." } }).then(
+    () => undefined,
+    (e) => e,
+  );
   expect(refused).not.toBeInstanceOf(UsageLimitError);
   expect(refused).toBeInstanceOf(GuardError);
   expect(limit).not.toBeInstanceOf(GuardError);
-  expect(refused.message).toContain("Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the agent called no tool, so there was nothing for the hook to refuse.");
+  expect(refused.message).toContain(
+    "Orbit couldn't prove that Antigravity's guard hook is running, so it won't start the session: the agent called no tool, so there was nothing for the hook to refuse.",
+  );
 });
 
 test("antigravity: permission is given for Orbit's own tools and refused for edits, commands and other servers", async () => {
@@ -1251,15 +1807,40 @@ test("antigravity: permission is given for Orbit's own tools and refused for edi
     await session.prompt(`${how}:${JSON.stringify(call)}`);
     return JSON.parse(text().replace("outcome:", "")).optionId;
   };
-  const mcp = (ServerName: string, ToolName = "submit_verdict") => ({ title: `MCP Tool ${ToolName}`, kind: "execute", name: "call_mcp_tool", rawInput: { Arguments: {}, ServerName, ToolName } });
+  const mcp = (ServerName: string, ToolName = "submit_verdict") => ({
+    title: `MCP Tool ${ToolName}`,
+    kind: "execute",
+    name: "call_mcp_tool",
+    rawInput: { Arguments: {}, ServerName, ToolName },
+  });
   expect(await ask(mcp("orbit"))).toBe("allow");
-  expect(await ask({ title: "Run mcp_orbit_submit_verdict", kind: "other", name: "mcp_orbit_submit_verdict", rawInput: { verdict: "approve" } })).toBe("allow");
+  expect(
+    await ask({
+      title: "Run mcp_orbit_submit_verdict",
+      kind: "other",
+      name: "mcp_orbit_submit_verdict",
+      rawInput: { verdict: "approve" },
+    }),
+  ).toBe("allow");
   expect(await ask(mcp("files", "write"))).toBe("reject");
-  expect(await ask({ title: "Run mcp_files_write", kind: "other", name: "mcp_files_write", rawInput: {} })).toBe("reject");
-  expect(await ask({ title: "File a.ts", kind: "edit", name: "write_file", rawInput: { Path: "a.ts", Content: "x" } })).toBe("reject");
-  expect(await ask({ title: "ls", kind: "execute", name: "run_command", rawInput: { CommandLine: "ls" } })).toBe("reject");
+  expect(await ask({ title: "Run mcp_files_write", kind: "other", name: "mcp_files_write", rawInput: {} })).toBe(
+    "reject",
+  );
+  expect(
+    await ask({ title: "File a.ts", kind: "edit", name: "write_file", rawInput: { Path: "a.ts", Content: "x" } }),
+  ).toBe("reject");
+  expect(await ask({ title: "ls", kind: "execute", name: "run_command", rawInput: { CommandLine: "ls" } })).toBe(
+    "reject",
+  );
   // Naming Orbit in a command's input doesn't make it Orbit's tool.
-  expect(await ask({ title: "ls", kind: "execute", name: "run_command", rawInput: { CommandLine: "ls", ServerName: "orbit", ToolName: "submit_verdict" } })).toBe("reject");
+  expect(
+    await ask({
+      title: "ls",
+      kind: "execute",
+      name: "run_command",
+      rawInput: { CommandLine: "ls", ServerName: "orbit", ToolName: "submit_verdict" },
+    }),
+  ).toBe("reject");
 });
 
 test("antigravity: every role but a reviewer is refused before a process starts", async () => {

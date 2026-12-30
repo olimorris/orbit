@@ -16,7 +16,11 @@ import { fromSeed, initWithOrigin } from "../repo.ts";
 import { tempDir } from "../temp.ts";
 
 const dirs: string[] = [];
-const tmp = async (name: string) => { const d = tempDir(name); dirs.push(d); return d; };
+const tmp = async (name: string) => {
+  const d = tempDir(name);
+  dirs.push(d);
+  return d;
+};
 
 export const PR = "https://example.test/pr/1";
 
@@ -26,7 +30,9 @@ async function repoAtMerge() {
   const bare = await tmp("orbit-stage-origin-");
   await fromSeed("at merge", [repo, bare], async (seed, origin) => {
     await initWithOrigin(seed!, origin!);
-    await $`git checkout -qb orbit/t1 && echo a > a.txt && git add . && git commit -qm "feat: add a" && git push -q -u origin orbit/t1`.cwd(seed!).quiet();
+    await $`git checkout -qb orbit/t1 && echo a > a.txt && git add . && git commit -qm "feat: add a" && git push -q -u origin orbit/t1`
+      .cwd(seed!)
+      .quiet();
   });
   const base = (await $`git rev-parse main`.cwd(repo).text()).trim();
   return { repo, base };
@@ -61,8 +67,13 @@ export type Setup = {
 function workflowFor(o: Setup): Workflow {
   const merge: MergeConfig = { ...defaultWorkflow.merge, maxRisk: "high", checkRetries: 1, ...o.merge };
   if (!o.lifecycles) return { ...defaultWorkflow, merge };
-  const stages = (policy: MergeConfig) => defaultWorkflow.lifecycle.filter((s) => !(o.dropReview && s.kind === "review")).map((s) => (s.kind === "merge" ? { ...s, policy } : s));
-  const lifecycles = Object.fromEntries(Object.entries(o.lifecycles).map(([name, own]) => [name, { when: name, stages: stages({ ...merge, ...own }) }]));
+  const stages = (policy: MergeConfig) =>
+    defaultWorkflow.lifecycle
+      .filter((s) => !(o.dropReview && s.kind === "review"))
+      .map((s) => (s.kind === "merge" ? { ...s, policy } : s));
+  const lifecycles = Object.fromEntries(
+    Object.entries(o.lifecycles).map(([name, own]) => [name, { when: name, stages: stages({ ...merge, ...own }) }]),
+  );
   // The repo-wide policy lets everything through, so a test fails if the gate reads it.
   return { ...defaultWorkflow, merge, lifecycles, defaultLifecycle: Object.keys(lifecycles)[0] };
 }
@@ -77,20 +88,55 @@ export async function setup(o: Setup = {}) {
   /** Every task sent to the screen, in order. */
   const shown: Task[] = [];
   const on: Listener = {
-    task: (t) => { shown.push({ ...t }); }, card: (c) => cards.push(c), feed: () => {}, notice: (n) => notices.push(n),
-    thread: (id, text) => thread.push(`${id}: ${text}`), update: (text) => news.push(text),
+    task: (t) => {
+      shown.push({ ...t });
+    },
+    card: (c) => cards.push(c),
+    feed: () => {},
+    notice: (n) => notices.push(n),
+    thread: (id, text) => thread.push(`${id}: ${text}`),
+    update: (text) => news.push(text),
   };
-  const calls = { reruns: 0, merged: [] as string[], ready: [] as string[], opened: 0, bodies: [] as string[], described: [] as string[] };
+  const calls = {
+    reruns: 0,
+    merged: [] as string[],
+    ready: [] as string[],
+    opened: 0,
+    bodies: [] as string[],
+    described: [] as string[],
+  };
   const forge: Forge = {
-    open: async (_c, _b, _t, body) => { calls.opened++; calls.bodies.push(body); return PR; },
-    describe: async (_c, _pr, body) => { calls.described.push(body); return undefined; },
+    open: async (_c, _b, _t, body) => {
+      calls.opened++;
+      calls.bodies.push(body);
+      return PR;
+    },
+    describe: async (_c, _pr, body) => {
+      calls.described.push(body);
+      return undefined;
+    },
     body: async () => o.prBody ?? "",
-    view: async (_c, pr) => ({ state: calls.merged.includes(pr) ? "MERGED" : "OPEN", sha: "abc123", base: "main", checks: [{ name: "ci", state: o.ci?.(calls.reruns) ?? "pass" }], ...o.view?.(pr) }),
+    view: async (_c, pr) => ({
+      state: calls.merged.includes(pr) ? "MERGED" : "OPEN",
+      sha: "abc123",
+      base: "main",
+      checks: [{ name: "ci", state: o.ci?.(calls.reruns) ?? "pass" }],
+      ...o.view?.(pr),
+    }),
     required: async () => ["ci"],
-    ready: async (_c, pr) => { calls.ready.push(pr); return o.ready?.(); },
-    merge: async (_c, pr) => { calls.merged.push(pr); return undefined; },
+    ready: async (_c, pr) => {
+      calls.ready.push(pr);
+      return o.ready?.();
+    },
+    merge: async (_c, pr) => {
+      calls.merged.push(pr);
+      return undefined;
+    },
     close: async () => undefined,
-    rerun: async () => { calls.reruns++; return undefined; },
+    rerun: async () => {
+      calls.reruns++;
+      return undefined;
+    },
     failures: async () => "FAILING OUTPUT",
     ...(o.main ? { branchChecks: async () => ({ sha: "mainsha", checks: [{ name: "ci", state: o.main!() }] }) } : {}),
   };
@@ -99,10 +145,15 @@ export async function setup(o: Setup = {}) {
   const asked: string[] = [];
   let made = 1;
   const rebase: MergeDeps["rebase"] = {
-    commit: async (t) => { asked.push(`commit ${t.id}`); },
+    commit: async (t) => {
+      asked.push(`commit ${t.id}`);
+    },
     onto: async () => true,
     checks: async () => {},
-    update: async (t, b) => { asked.push(`unconflict ${t.id} ${b}`); return o.unconflict?.(t); },
+    update: async (t, b) => {
+      asked.push(`unconflict ${t.id} ${b}`);
+      return o.unconflict?.(t);
+    },
     unchecked: async () => [],
     originKept: async () => o.originKept?.() ?? true,
   };
@@ -111,37 +162,102 @@ export async function setup(o: Setup = {}) {
       asked.push(`sendBack ${t.id} ${checks.join(",")} ${output}`);
       await moves.change(t, { checkSentBack: true, gate: undefined });
     },
-    sendBackForBot: async (t, head) => { asked.push(`sendBackForBot ${t.id} ${head}`); },
-    block: async (t, note) => { asked.push(`block ${t.id}`); await moves.block(t, note); },
+    sendBackForBot: async (t, head) => {
+      asked.push(`sendBackForBot ${t.id} ${head}`);
+    },
+    block: async (t, note) => {
+      asked.push(`block ${t.id}`);
+      await moves.block(t, note);
+    },
     waits: async () => false,
-    release: (id) => { asked.push(`release ${id}`); },
+    release: (id) => {
+      asked.push(`release ${id}`);
+    },
     createTask: async (input, mark) => {
-      const t: Task = { id: `T${++made}`, title: input.title, stage: "spec", status: "working", owned: input.owned, ...mark };
+      const t: Task = {
+        id: `T${++made}`,
+        title: input.title,
+        stage: "spec",
+        status: "working",
+        owned: input.owned,
+        ...mark,
+      };
       await store.save(t);
       await store.write(t.id, "brief.md", input.brief);
       return t;
     },
-    done: async (t) => { asked.push(`done ${t.id}`); },
-    merged: async (t, b, sha) => { asked.push(`merged ${t.id} ${b} ${sha}`); await o.tidy?.(); },
+    done: async (t) => {
+      asked.push(`done ${t.id}`);
+    },
+    merged: async (t, b, sha) => {
+      asked.push(`merged ${t.id} ${b} ${sha}`);
+      await o.tidy?.();
+    },
   };
   /** The reload the merge stage registers with, and what it registered. Every opening ends. */
   const reload = new Reload();
   const registered = { begun: [] as string[], atMerge: [] as string[] };
   const begin = reload.begin.bind(reload);
-  reload.begin = (kind, id) => { registered.begun.push(kind); return begin(kind, id); };
+  reload.begin = (kind, id) => {
+    registered.begun.push(kind);
+    return begin(kind, id);
+  };
   const atMerge = reload.atMerge.bind(reload);
-  reload.atMerge = (id) => { registered.atMerge.push(id); atMerge(id); };
+  reload.atMerge = (id) => {
+    registered.atMerge.push(id);
+    atMerge(id);
+  };
   const stage = new MergeStage({
-    repo, store, moves, forge, on, rebase, work, checkWait: o.checkWait ?? { total: 0, every: 1 },
+    repo,
+    store,
+    moves,
+    forge,
+    on,
+    rebase,
+    work,
+    checkWait: o.checkWait ?? { total: 0, every: 1 },
     workflow: workflowFor(o),
     reload,
   });
-  const task: Task = { id: "T1", title: "Add a", stage: "merge", status: "working", owned: ["a.txt"], worktree: repo, branch: "orbit/t1", base, pr: PR, prBase: "main", risk: "low", ...(o.lifecycleName ? { lifecycleName: o.lifecycleName } : {}) };
+  const task: Task = {
+    id: "T1",
+    title: "Add a",
+    stage: "merge",
+    status: "working",
+    owned: ["a.txt"],
+    worktree: repo,
+    branch: "orbit/t1",
+    base,
+    pr: PR,
+    prBase: "main",
+    risk: "low",
+    ...(o.lifecycleName ? { lifecycleName: o.lifecycleName } : {}),
+  };
   await store.save(task);
   // The reviewers passed it: a PR with no verdict is held.
-  await store.write(task.id, "review.json", JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]));
+  await store.write(
+    task.id,
+    "review.json",
+    JSON.stringify([{ verdict: "approve", risk: "low", summary: "ok", findings: [] }]),
+  );
   const load = async (id = "T1") => (await store.load(id))!;
-  return { repo, store, stage, task, load, forge, calls, asked, reload, registered, cards, thread, notices, news, shown };
+  return {
+    repo,
+    store,
+    stage,
+    task,
+    load,
+    forge,
+    calls,
+    asked,
+    reload,
+    registered,
+    cards,
+    thread,
+    notices,
+    news,
+    shown,
+  };
 }
 
 /** Puts a PNG with a sidecar in the task's shots folder, as the engine does at a build's hand-in. */
@@ -155,5 +271,7 @@ export async function handedShots(h: Awaited<ReturnType<typeof setup>>) {
 
 /** Call it once at the top of a file. */
 export function setUpMergeStage() {
-  afterAll(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
+  afterAll(async () => {
+    for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+  });
 }

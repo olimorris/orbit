@@ -3,14 +3,26 @@
  * from USAGE_LIMIT_ERROR_PREFIXES in Claude's SDK, and Codex's messages for workspace credits.
  */
 const SPENT = [
-  "you're out of (?:usage credits|extra usage|credits)", "your org is out of usage", "your seat type doesn't include (?:extra )?usage",
-  "your usage allocation has been disabled", "fable [\\d.]+ requires usage credits", "your workspace is out of credits", "you hit your spend cap",
+  "you're out of (?:usage credits|extra usage|credits)",
+  "your org is out of usage",
+  "your seat type doesn't include (?:extra )?usage",
+  "your usage allocation has been disabled",
+  "fable [\\d.]+ requires usage credits",
+  "your workspace is out of credits",
+  "you hit your spend cap",
 ].join("|");
 
-const IN_ERROR = new RegExp(`quota exceeded|exceeded your [^\\n]*quota|insufficient_quota|individual quota reached|usage limit|you've (?:hit|reached) your [^\\n]*limit|${SPENT}`, "i");
-const WHOLE_REPLY = new RegExp(`^(?:you've (?:hit|reached) your [^\\n]*limit|(?:claude (?:ai )?)?usage limit[^\\n]*(?:reset|try again)|your group's usage limit is set to|quota exceeded\\. check your plan|${SPENT})[^\\n]*$`, "i");
+const IN_ERROR = new RegExp(
+  `quota exceeded|exceeded your [^\\n]*quota|insufficient_quota|individual quota reached|usage limit|you've (?:hit|reached) your [^\\n]*limit|${SPENT}`,
+  "i",
+);
+const WHOLE_REPLY = new RegExp(
+  `^(?:you've (?:hit|reached) your [^\\n]*limit|(?:claude (?:ai )?)?usage limit[^\\n]*(?:reset|try again)|your group's usage limit is set to|quota exceeded\\. check your plan|${SPENT})[^\\n]*$`,
+  "i",
+);
 /** Antigravity's message, at the end of what it said: on its own line, or after its warning sign. */
-const QUOTA_AT_END = /(?:^|\n|⚠\uFE0F?)[ \t]*(individual quota reached\.(?: please upgrade[^\n.]*\.)?(?: resets in(?: ?\d+[dhms])+\.?)?)$/i;
+const QUOTA_AT_END =
+  /(?:^|\n|⚠\uFE0F?)[ \t]*(individual quota reached\.(?: please upgrade[^\n.]*\.)?(?: resets in(?: ?\d+[dhms])+\.?)?)$/i;
 
 /**
  * Whether a turn's stop error says the plan or quota is used up, such as Codex's "Quota exceeded. Check your plan and
@@ -31,7 +43,12 @@ export function usageLimit(reply: string): string | undefined {
 
 /** A session's agent hit its usage limit or quota. limit is the agent's own message. */
 export class UsageLimitError extends Error {
-  constructor(agent: string, readonly limit: string) { super(`${agent[0]!.toUpperCase()}${agent.slice(1)} usage limit: ${limit}`); }
+  constructor(
+    agent: string,
+    readonly limit: string,
+  ) {
+    super(`${agent[0]!.toUpperCase()}${agent.slice(1)} usage limit: ${limit}`);
+  }
 }
 
 /**
@@ -55,7 +72,14 @@ const RESETS_AT = new RegExp(`\\bresets (\\d{1,2})(?::([0-5]\\d))? ?(am|pm)(?: \
 /** When a limit message says the limit resets, in ms. Undefined when it gives no time, or one Orbit can't be sure of. */
 export function resetTime(limit: string, now = Date.now()): number | undefined {
   const wait = limit.match(RESETS_IN)?.[1];
-  if (wait) return now + [...wait.matchAll(/(\d+)([dhms])/gi)].reduce((ms, [, n, unit]) => ms + Number(n) * UNIT_MS[unit!.toLowerCase() as keyof typeof UNIT_MS], 0);
+  if (wait)
+    return (
+      now +
+      [...wait.matchAll(/(\d+)([dhms])/gi)].reduce(
+        (ms, [, n, unit]) => ms + Number(n) * UNIT_MS[unit!.toLowerCase() as keyof typeof UNIT_MS],
+        0,
+      )
+    );
   const at = limit.match(RESETS_AT);
   if (!at) return undefined;
   const hour = Number(at[1]);
@@ -66,7 +90,20 @@ export function resetTime(limit: string, now = Date.now()): number | undefined {
 /** The next time a clock in this zone shows hour:minute, or now when it just did. Undefined for a zone that doesn't exist. */
 function nextClock(hour: number, minute: number, timeZone: string | undefined, now: number): number | undefined {
   let format: Intl.DateTimeFormat;
-  try { format = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }); } catch { return undefined; }
+  try {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+  } catch {
+    return undefined;
+  }
   /** What the zone's clock shows at t, as if it were UTC. */
   const shown = (t: number) => {
     const p = Object.fromEntries(format.formatToParts(t).map((x) => [x.type, Number(x.value)]));

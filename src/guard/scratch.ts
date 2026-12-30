@@ -5,7 +5,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 const TASK_TMP = /^(?:\/private)?\/tmp\/orbit-[0-9a-f]{8}-[^/]+/;
 
 export function real(path: string): string | undefined {
-  try { return realpathSync(path); } catch { return undefined; }
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The task temp folder `path` is, or (unless `exact`) is inside, with symlinks resolved. Undefined when it isn't in one. */
@@ -31,8 +35,13 @@ const lines = (s: string) => s.split("\n").filter(Boolean);
 export function localIn(tmp: string, path: string): boolean {
   if (!isAbsolute(path) || path.includes("://")) return false;
   // A folder that doesn't exist yet counts by its nearest parent that does, so `..` and symlinks can't lead out.
-  let p = resolve(path), rest = "";
-  for (let r = real(p); !r; r = real(p)) { rest = join(basename(p), rest); p = dirname(p); if (p === "/") return false; }
+  let p = resolve(path),
+    rest = "";
+  for (let r = real(p); !r; r = real(p)) {
+    rest = join(basename(p), rest);
+    p = dirname(p);
+    if (p === "/") return false;
+  }
   return within(tmp, join(real(p)!, rest));
 }
 

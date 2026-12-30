@@ -11,20 +11,43 @@ import { tempDir } from "./temp.ts";
 
 const temp = () => tempDir("ra-");
 async function load(files: { workflow?: string; team?: object; mine?: object } = {}) {
-  const repo = await temp(), home = await temp();
+  const repo = await temp(),
+    home = await temp();
   await $`git init -q -b main`.cwd(repo);
   if (files.workflow) await Bun.write(join(repo, ".orbit/workflow.yaml"), files.workflow);
   if (files.team) await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify(files.team));
   if (files.mine) await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify(files.mine));
   const workflow = await loadWorkflow(repo, home);
   const { orchestrator } = await loadSettings(repo, home);
-  return { repo, home, workflow, orchestrator, advances: workflow.lifecycle.flatMap((s): string[][] => (s.kind === "merge" ? [] : [[s.kind, s.advance]])) };
+  return {
+    repo,
+    home,
+    workflow,
+    orchestrator,
+    advances: workflow.lifecycle.flatMap((s): string[][] => (s.kind === "merge" ? [] : [[s.kind, s.advance]])),
+  };
 }
 
 const steps = "stages:\n  build:\n    research: {}\n    design: {}\n";
-const written = "lifecycle:\n  - kind: spec\n  - kind: report\n    name: research\n  - kind: report\n    name: design\n  - kind: build\n  - kind: review\n  - kind: merge\n";
-const all = (spec: string, rest: string) => [["spec", spec], ["report", rest], ["report", rest], ["build", rest], ["review", "auto"]];
-const handsOff = { maxRisk: "low", protect: [".github/**", ".orbit/**"], maxLines: 400, maxFiles: 15, cooldown: 0, checkRetries: 1, withoutChecks: false, withoutReview: false } as const;
+const written =
+  "lifecycle:\n  - kind: spec\n  - kind: report\n    name: research\n  - kind: report\n    name: design\n  - kind: build\n  - kind: review\n  - kind: merge\n";
+const all = (spec: string, rest: string) => [
+  ["spec", spec],
+  ["report", rest],
+  ["report", rest],
+  ["build", rest],
+  ["review", "auto"],
+];
+const handsOff = {
+  maxRisk: "low",
+  protect: [".github/**", ".orbit/**"],
+  maxLines: 400,
+  maxFiles: 15,
+  cooldown: 0,
+  checkRetries: 1,
+  withoutChecks: false,
+  withoutReview: false,
+} as const;
 
 test("the level comes from the two config files, the personal one winning, and a bad value counts as balanced", () => {
   expect(autonomyOf({}, {})).toBe("balanced");
@@ -68,7 +91,8 @@ test("hands-on waits on spec, report and build, and keeps balanced's merge polic
 test("a written switch wins over the level key by key, even a personal one", async () => {
   const mine = { autonomy: "hands-off" };
   const r = await load({
-    mine, team: { orchestrator: { foundIssues: "ask", reviewNits: "ignore" } },
+    mine,
+    team: { orchestrator: { foundIssues: "ask", reviewNits: "ignore" } },
     workflow: "stages:\n  spec:\n    advance: approve\n  merge:\n    maxRisk: none\nowned:\n  alsoEditable: []\n",
   });
   expect(r.workflow.spec.advance).toBe("approve");
@@ -76,11 +100,21 @@ test("a written switch wins over the level key by key, even a personal one", asy
   expect(r.workflow.owned.alsoEditable).toEqual([]);
   expect(r.orchestrator).toMatchObject({ foundIssues: "ask", reviewNits: "ignore" });
 
-  const l = await load({ mine, workflow: "lifecycle:\n  - kind: spec\n    advance: auto\n  - kind: build\n    advance: approve\n  - kind: merge\n    protect: []\n    maxLines: 9\n" });
-  expect(l.advances).toEqual([["spec", "auto"], ["build", "approve"]]);
+  const l = await load({
+    mine,
+    workflow:
+      "lifecycle:\n  - kind: spec\n    advance: auto\n  - kind: build\n    advance: approve\n  - kind: merge\n    protect: []\n    maxLines: 9\n",
+  });
+  expect(l.advances).toEqual([
+    ["spec", "auto"],
+    ["build", "approve"],
+  ]);
   expect(l.workflow.merge).toMatchObject({ maxRisk: "low", protect: [], maxLines: 9, maxFiles: 15 });
 
-  const on = await load({ mine: { autonomy: "hands-on" }, workflow: "stages:\n  spec:\n    advance: delegate\nowned:\n  alsoEditable: [docs/**]\n" });
+  const on = await load({
+    mine: { autonomy: "hands-on" },
+    workflow: "stages:\n  spec:\n    advance: delegate\nowned:\n  alsoEditable: [docs/**]\n",
+  });
   expect(on.workflow.spec.advance).toBe("delegate");
   expect(on.workflow.owned.alsoEditable).toEqual(["docs/**"]);
 });
@@ -90,7 +124,10 @@ test("none removes a size limit at every level, and the other keys still come fr
     const base = (await load({ team: { autonomy } })).workflow.merge;
     for (const keys of [["maxLines"], ["maxFiles"], ["maxLines", "maxFiles"]] as const) {
       const lines = keys.map((k) => `    ${k}: none\n`).join("");
-      for (const workflow of [`stages:\n  merge:\n${lines}`, `lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n${lines}`]) {
+      for (const workflow of [
+        `stages:\n  merge:\n${lines}`,
+        `lifecycle:\n  - kind: spec\n  - kind: build\n  - kind: merge\n${lines}`,
+      ]) {
         const { merge } = (await load({ team: { autonomy }, workflow })).workflow;
         expect(merge).toEqual({ ...base, ...Object.fromEntries(keys.map((k) => [k, undefined])) });
       }
@@ -100,7 +137,15 @@ test("none removes a size limit at every level, and the other keys still come fr
 
 test("a bad merge value turns merging off at every level", async () => {
   for (const autonomy of autonomyLevels) {
-    for (const bad of ["maxRisk: lwo", "maxRisk:", "maxLines: many", "maxLines: non", "maxLines:", "maxFiles: 0", "protect: all"]) {
+    for (const bad of [
+      "maxRisk: lwo",
+      "maxRisk:",
+      "maxLines: many",
+      "maxLines: non",
+      "maxLines:",
+      "maxFiles: 0",
+      "protect: all",
+    ]) {
       const { workflow } = await load({ team: { autonomy }, workflow: `stages:\n  merge:\n    ${bad}\n` });
       expect(workflow.merge.maxRisk).toBe("none");
       if (bad !== "maxRisk:") expect(workflow.merge.problem).toContain("merge.");
@@ -119,27 +164,51 @@ test("a bad autonomy in either file stops launch, naming the file, and doctor fa
     const { lifecycle } = await checkConfig(repo, home);
     expect(lifecycle).toEqual([{ file, message: expect.stringContaining(`${file}: autonomy is`) }]);
     expect(lifecycle[0]!.message).toContain(levels);
-    const checks = await doctor(repo, { required: async () => [] }, undefined, async (cmd) => ({ ok: cmd[0] === "git", out: "" }), home);
-    expect(checks).toContainEqual(expect.objectContaining({ ok: false, label: "Settings", detail: lifecycle[0]!.message }));
+    const checks = await doctor(
+      repo,
+      { required: async () => [] },
+      undefined,
+      async (cmd) => ({ ok: cmd[0] === "git", out: "" }),
+      home,
+    );
+    expect(checks).toContainEqual(
+      expect.objectContaining({ ok: false, label: "Settings", detail: lifecycle[0]!.message }),
+    );
   }
 });
 
 test("delegate is allowed on the spec stage only", async () => {
-  const stages = (kind: string) => ["spec", "report", "build", "review", "merge"].map((k) => ({ kind: k, ...(k === kind ? { advance: "delegate" } : {}) }));
+  const stages = (kind: string) =>
+    ["spec", "report", "build", "review", "merge"].map((k) => ({
+      kind: k,
+      ...(k === kind ? { advance: "delegate" } : {}),
+    }));
   expect(lifecycleProblems(stages("spec"))).toEqual([]);
-  for (const kind of ["report", "build", "review"]) expect(lifecycleProblems(stages(kind))).toEqual([`lifecycle stage "${kind}": advance must be auto or approve.`]);
-  const r = await load({ workflow: "lifecycle:\n  - kind: spec\n    advance: delegate\n  - kind: build\n  - kind: merge\n" });
+  for (const kind of ["report", "build", "review"])
+    expect(lifecycleProblems(stages(kind))).toEqual([`lifecycle stage "${kind}": advance must be auto or approve.`]);
+  const r = await load({
+    workflow: "lifecycle:\n  - kind: spec\n    advance: delegate\n  - kind: build\n  - kind: merge\n",
+  });
   expect(r.workflow.spec.advance).toBe("delegate");
   expect((await checkConfig(r.repo, r.home)).lifecycle).toEqual([]);
 });
 
 test("orbit refuses to launch with a bad autonomy", async () => {
   const { repo, home } = await load({ team: { autonomy: "full" } });
-  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow('.orbit/config.json: autonomy is "full"');
+  await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(
+    '.orbit/config.json: autonomy is "full"',
+  );
 });
 
 test("the level fills every named lifecycle too", async () => {
-  const workflow = "defaultLifecycle: a\nlifecycles:\n" + ["a", "b"].map((n) => `  ${n}:\n    when: ${n} work\n    stages:\n      - kind: spec\n      - kind: build\n      - kind: merge\n`).join("");
+  const workflow =
+    "defaultLifecycle: a\nlifecycles:\n" +
+    ["a", "b"]
+      .map(
+        (n) =>
+          `  ${n}:\n    when: ${n} work\n    stages:\n      - kind: spec\n      - kind: build\n      - kind: merge\n`,
+      )
+      .join("");
   const r = await load({ workflow, team: { autonomy: "hands-off" } });
   for (const { stages } of Object.values(r.workflow.lifecycles!)) {
     expect(stages[0]).toMatchObject({ advance: "delegate" });

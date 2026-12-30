@@ -15,8 +15,13 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const servers: { stop(): void }[] = [];
-afterAll(() => { for (const s of servers) s.stop(); });
-const until = async (f: () => boolean) => { for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25); expect(f()).toBe(true); };
+afterAll(() => {
+  for (const s of servers) s.stop();
+});
+const until = async (f: () => boolean) => {
+  for (let i = 0; i < 300 && !f(); i++) await Bun.sleep(25);
+  expect(f()).toBe(true);
+};
 
 async function tempRepo() {
   const dir = tempDir();
@@ -31,7 +36,10 @@ const escalate: AgentRef = { agent: "claude", model: "opus", effort: "high" };
  * Reviewers ask for changes in the first `changes` rounds. Every implement session's options are recorded, with
  * the prompts its worker got. A fake Codex worker also moves the branch, which Orbit must catch.
  */
-function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; commit?: boolean; changes?: number; reviewers?: AgentRef[] }) {
+function setup(
+  repo: string,
+  opts: { escalate?: AgentRef; failChecks?: boolean; commit?: boolean; changes?: number; reviewers?: AgentRef[] },
+) {
   const started: SessionOptions[] = [];
   const prompts: { model?: string; text: string }[] = [];
   const threads: string[] = [];
@@ -41,38 +49,59 @@ function setup(repo: string, opts: { escalate?: AgentRef; failChecks?: boolean; 
     if (o.role === "implement") started.push(o);
     return {
       async prompt(text: string) {
-        if (o.instructions?.includes("You are a spec agent")) await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") });
-        else if (o.instructions?.includes("You are a reviewer")) await callTool(o, "submit_verdict", verdictArgs(rounds++ < (opts.changes ?? 0) ? "changes" : "approve"));
+        if (o.instructions?.includes("You are a spec agent"))
+          await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text), "SPEC DRAFT") });
+        else if (o.instructions?.includes("You are a reviewer"))
+          await callTool(o, "submit_verdict", verdictArgs(rounds++ < (opts.changes ?? 0) ? "changes" : "approve"));
         else {
           prompts.push({ model: o.model, text });
           const fixing = /checks failed|asked for changes/.test(text);
           const ok = fixing || !opts.failChecks ? "touch ok.txt" : "true";
-          await $`echo x >> a.txt && ${{ raw: ok }} && ${{ raw: opts.commit && fixing ? "git add -A && git com" + "mit -qm work" : "true" }}`.cwd(o.cwd).nothrow().quiet();
+          await $`echo x >> a.txt && ${{ raw: ok }} && ${{ raw: opts.commit && fixing ? "git add -A && git com" + "mit -qm work" : "true" }}`
+            .cwd(o.cwd)
+            .nothrow()
+            .quiet();
           await callTool(o, "submit_build", { summary: "Done." });
         }
         o.onEvent({ kind: "done", stopReason: "end_turn" });
       },
-      async cancel() {}, close() {},
+      async cancel() {},
+      close() {},
     };
   };
   const workflow: Workflow = {
-    ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" },
+    ...defaultWorkflow,
+    spec: { ...defaultWorkflow.spec, advance: "auto" },
     // Passes on the base commit, where there's no a.txt, so a failure is the task's own.
     done: { checks: ["test -f ok.txt || ! test -f a.txt"], criteria: [], docsToKeepCurrent: [] },
     reviewers: opts.reviewers ?? [{ agent: "claude", model: "opus" }],
     implement: { agent: "claude", model: "sonnet", escalate: opts.escalate },
   };
   const store = new TaskStore(repo);
-  const engine = new Engine(repo, withStages(workflow), store, agents,
-    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, notice: () => {}, thread: (_id, text) => threads.push(text) },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+  const engine = new Engine(
+    repo,
+    withStages(workflow),
+    store,
+    agents,
+    {
+      task: (t) => tasks.set(t.id, t),
+      card: () => {},
+      feed: () => {},
+      notice: () => {},
+      thread: (_id, text) => threads.push(text),
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+  );
   servers.push(serveMcp(engine, store));
   return { engine, store, started, prompts, threads, tasks };
 }
 
 test("loadWorkflow reads implement.escalate, and leaves it undefined when unset", async () => {
   const repo = await tempRepo();
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n      escalate:\n        agent: claude\n        model: opus\n        effort: high\n");
+  await Bun.write(
+    join(repo, ".orbit/workflow.yaml"),
+    "stages:\n  build:\n    implement:\n      model: sonnet\n      escalate:\n        agent: claude\n        model: opus\n        effort: high\n",
+  );
   expect((await loadWorkflow(repo)).implement.escalate).toEqual({ agent: "claude", model: "opus", effort: "high" });
   await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      model: sonnet\n");
   expect((await loadWorkflow(repo)).implement.escalate).toBeUndefined();
@@ -130,7 +159,11 @@ test("the task records each step's agents and models, with no repeats, and keeps
   // Two reviewers, one with no model.
   const h = setup(repo, { escalate, changes: 2, reviewers: [{ agent: "claude", model: "opus" }, { agent: "claude" }] });
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt", "ok.txt"] });
-  await until(() => h.prompts.filter((p) => p.text.includes("asked for changes")).length >= 1 && h.tasks.get(t.id)?.models?.review?.length === 2);
+  await until(
+    () =>
+      h.prompts.filter((p) => p.text.includes("asked for changes")).length >= 1 &&
+      h.tasks.get(t.id)?.models?.review?.length === 2,
+  );
   const spec = defaultWorkflow.spec;
   // A new TaskStore, as after a restart.
   const saved = await new TaskStore(repo).load(t.id);
@@ -141,16 +174,36 @@ test("the task records each step's agents and models, with no repeats, and keeps
 
 test("a session whose model can't be saved is closed", async () => {
   const repo = await tempRepo();
-  let started = 0, closed = 0;
+  let started = 0,
+    closed = 0;
   const store = new TaskStore(repo);
   const save = store.save.bind(store);
   // Only the save that records the model fails, so the task can still be marked blocked.
   let failed = false;
-  store.save = async (task) => { if (task.models && !failed) { failed = true; throw new Error("disk full"); } await save(task); };
-  const engine = new Engine(repo, withStages(defaultWorkflow), store,
-    async () => { started++; return { async prompt() {}, async cancel() {}, close() { closed++; } }; },
+  store.save = async (task) => {
+    if (task.models && !failed) {
+      failed = true;
+      throw new Error("disk full");
+    }
+    await save(task);
+  };
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    async () => {
+      started++;
+      return {
+        async prompt() {},
+        async cancel() {},
+        close() {
+          closed++;
+        },
+      };
+    },
     { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" });
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+  );
   servers.push(serveMcp(engine, store));
   await engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => closed > 0);

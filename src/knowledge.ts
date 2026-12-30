@@ -11,19 +11,32 @@ export type Kind = (typeof KINDS)[number];
 export type Entry = { name: string; kind: Kind; title: string; by?: string; added: string };
 export type Hit = Entry & { snippet: string };
 
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "note";
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 50) || "note";
 export const isKind = (k: unknown): k is Kind => (KINDS as readonly string[]).includes(k as string);
 
 function parse(name: string, text: string): Entry | undefined {
   const field = (f: string) => text.match(new RegExp(`^- ${f}: (.+)$`, "m"))?.[1]?.trim();
   const kind = field("Kind");
   if (!isKind(kind)) return undefined;
-  return { name, kind, title: text.match(/^# (.+)$/m)?.[1]?.trim() ?? name, by: field("By"), added: field("Added") ?? "" };
+  return {
+    name,
+    kind,
+    title: text.match(/^# (.+)$/m)?.[1]?.trim() ?? name,
+    by: field("By"),
+    added: field("Added") ?? "",
+  };
 }
 
 export class Knowledge {
   readonly dir: string;
-  constructor(repo: string) { this.dir = join(repo, ".orbit/state/knowledge"); }
+  constructor(repo: string) {
+    this.dir = join(repo, ".orbit/state/knowledge");
+  }
 
   /** Saves a note as <kind>-<title>.md and returns its name. A title already used gets a number. */
   async add(n: { kind: Kind; title: string; body: string; by?: string }): Promise<string> {
@@ -31,7 +44,13 @@ export class Knowledge {
     const base = `${n.kind}-${slug(n.title)}`;
     let name = base + ".md";
     for (let i = 2; await Bun.file(join(this.dir, name)).exists(); i++) name = `${base}-${i}.md`;
-    const head = [`# ${n.title.trim()}`, "", `- Kind: ${n.kind}`, ...(n.by ? [`- By: ${n.by}`] : []), `- Added: ${new Date().toISOString()}`];
+    const head = [
+      `# ${n.title.trim()}`,
+      "",
+      `- Kind: ${n.kind}`,
+      ...(n.by ? [`- By: ${n.by}`] : []),
+      `- Added: ${new Date().toISOString()}`,
+    ];
     await Bun.write(join(this.dir, name), head.join("\n") + "\n\n" + n.body.trim() + "\n");
     log("mcp", "knowledge_add", { name, kind: n.kind, title: n.title, chars: n.body.length }, n.by);
     return name;
@@ -41,7 +60,9 @@ export class Knowledge {
   async list(kind?: Kind): Promise<Entry[]> {
     const names = (await readdir(this.dir).catch(() => [] as string[])).filter((f) => f.endsWith(".md"));
     const entries = await Promise.all(names.map(async (f) => parse(f, await Bun.file(join(this.dir, f)).text())));
-    return entries.filter((e): e is Entry => !!e && (!kind || e.kind === kind)).sort((a, b) => b.added.localeCompare(a.added) || a.name.localeCompare(b.name));
+    return entries
+      .filter((e): e is Entry => !!e && (!kind || e.kind === kind))
+      .sort((a, b) => b.added.localeCompare(a.added) || a.name.localeCompare(b.name));
   }
 
   /** A note's whole text. Takes the name with or without .md. Undefined when there's none. */
@@ -61,10 +82,19 @@ export class Knowledge {
       const text = (await this.read(e.name)) ?? "";
       const lower = text.toLowerCase();
       if (!terms.every((t) => lower.includes(t))) continue;
-      const line = text.split("\n").find((l) => !l.startsWith("#") && !l.startsWith("- ") && terms.some((t) => l.toLowerCase().includes(t))) ?? e.title;
-      const score = terms.reduce((n, t) => n + lower.split(t).length - 1, 0) + (terms.some((t) => e.title.toLowerCase().includes(t)) ? 5 : 0);
+      const line =
+        text
+          .split("\n")
+          .find((l) => !l.startsWith("#") && !l.startsWith("- ") && terms.some((t) => l.toLowerCase().includes(t))) ??
+        e.title;
+      const score =
+        terms.reduce((n, t) => n + lower.split(t).length - 1, 0) +
+        (terms.some((t) => e.title.toLowerCase().includes(t)) ? 5 : 0);
       hits.push({ ...e, snippet: line.trim().slice(0, 200), score });
     }
-    return hits.sort((a, b) => b.score - a.score).slice(0, max).map(({ score: _s, ...h }) => h);
+    return hits
+      .sort((a, b) => b.score - a.score)
+      .slice(0, max)
+      .map(({ score: _s, ...h }) => h);
   }
 }

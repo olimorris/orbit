@@ -23,10 +23,20 @@ test("ask_user posts one lettered question in the thread, and every choice is re
 
 test("ask_user works on blocked, needs-you, done and dropped tasks, and refuses queued, working and spec", async () => {
   const h = await atReview(await tempRepo());
-  for (const [stage, status, ok] of [["build", "blocked", true], ["review", "needs-you", true], ["merge", "done", true], ["build", "dropped", true], ["build", "queued", false], ["build", "working", false], ["spec", "needs-you", false]] as const) {
+  for (const [stage, status, ok] of [
+    ["build", "blocked", true],
+    ["review", "needs-you", true],
+    ["merge", "done", true],
+    ["build", "dropped", true],
+    ["build", "queued", false],
+    ["build", "working", false],
+    ["spec", "needs-you", false],
+  ] as const) {
     await h.store.save({ id: "T9", title: "x", stage, status, owned: ["src"] });
-    if (ok) { await h.engine.askUser("T9", "q?", ["a", "b"]); expect((await h.store.load("T9"))!.question).toBeDefined(); }
-    else await expect(h.engine.askUser("T9", "q?", ["a", "b"])).rejects.toThrow(`T9 is at ${stage}, ${status}`);
+    if (ok) {
+      await h.engine.askUser("T9", "q?", ["a", "b"]);
+      expect((await h.store.load("T9"))!.question).toBeDefined();
+    } else await expect(h.engine.askUser("T9", "q?", ["a", "b"])).rejects.toThrow(`T9 is at ${stage}, ${status}`);
   }
   await h.store.save({ id: "T8", title: "x", stage: "build", status: "blocked", owned: ["src"] });
   await expect(h.engine.askUser("T8", "q?", ["only"])).rejects.toThrow("at least two");
@@ -86,7 +96,14 @@ test("resume shows an open question in place of the task's usual message", async
 
 test("a reply in the thread answers the question with its text", async () => {
   const m = createModel();
-  m.message({ id: "T1-question-1", taskId: "T1", stage: "review", from: "Orchestrator", title: "q", summary: "Q?\na) x\nb) y" });
+  m.message({
+    id: "T1-question-1",
+    taskId: "T1",
+    stage: "review",
+    from: "Orchestrator",
+    title: "q",
+    summary: "Q?\na) x\nb) y",
+  });
   recordReply(m, "T1", "b, but keep the old flag");
   expect(m.state.messages[0]!.answer).toEqual({ kind: "reply", text: "b, but keep the old flag" });
   expect(m.waiting()).toEqual([]);
@@ -97,7 +114,10 @@ test("ask_user refuses an unknown task and an empty question, and two calls at o
   await expect(h.engine.askUser("T9", "q?", ["x", "y"])).rejects.toThrow("Call list_tasks");
   await expect(h.engine.askUser("T1", "  ", ["x", "y"])).rejects.toThrow("needs some text");
   const n = h.cards.length;
-  const both = await Promise.allSettled([h.engine.askUser("T1", "One?", ["x", "y"]), h.engine.askUser("T1", "Two?", ["x", "y"])]);
+  const both = await Promise.allSettled([
+    h.engine.askUser("T1", "One?", ["x", "y"]),
+    h.engine.askUser("T1", "Two?", ["x", "y"]),
+  ]);
   expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
   expect(h.cards.length).toBe(n + 1);
 });
@@ -117,7 +137,10 @@ test("send_back and overrule close an open question as the orchestrator's move",
 
 test("a done or dropped task's open question shows after a restart, and a stale copy keeps it", async () => {
   const h = harness(await tempRepo(), fakeAgents({ write: [] }));
-  for (const [id, status] of [["T1", "done"], ["T2", "dropped"]] as const) {
+  for (const [id, status] of [
+    ["T1", "done"],
+    ["T2", "dropped"],
+  ] as const) {
     await h.store.save({ id, title: "a", stage: "build", status, owned: ["src"] });
     const stale = (await h.store.load(id))!;
     await h.engine.askUser(id, "Q?", ["x", "y"]);

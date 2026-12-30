@@ -24,8 +24,15 @@ import { tempDir } from "./temp.ts";
 skipOriginCheck();
 
 const temp = () => tempDir("orbit-em-");
-const MEMORY = "Waiting for memory.", CPU = "Waiting for CPU.";
-const queued = (i: number): Task => ({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`] });
+const MEMORY = "Waiting for memory.",
+  CPU = "Waiting for CPU.";
+const queued = (i: number): Task => ({
+  id: `T${i}`,
+  title: `Add ${i}`,
+  stage: "build",
+  status: "queued",
+  owned: [`${i}.txt`],
+});
 
 /** A repo with tasks already past their spec, T1 first, waiting for a worker. */
 async function repoWith(tasks: number) {
@@ -38,52 +45,118 @@ async function repoWith(tasks: number) {
 
 type Held = { o: StageSessionOptions; meta: SessionMeta; closed: boolean; end: () => void; turn?: Promise<void> };
 /** An Orbit whose workers' turns end only when the test says. held: the sessions a supervisor kept from the one before it. */
-async function orbit(repo: string, m: FakeMachine, o: { places?: Places; checks?: string[]; held?: Held[]; workers?: number } = {}) {
+async function orbit(
+  repo: string,
+  m: FakeMachine,
+  o: { places?: Places; checks?: string[]; held?: Held[]; workers?: number } = {},
+) {
   const held = o.held ?? [];
   const session = (h: Held) => ({
-    prompt: () => { const turn = Promise.withResolvers<void>(); h.end = turn.resolve; return (h.turn = turn.promise); },
-    async cancel() {}, close() { h.closed = true; }, setMeta(meta: SessionMeta) { h.meta = meta; },
+    prompt: () => {
+      const turn = Promise.withResolvers<void>();
+      h.end = turn.resolve;
+      return (h.turn = turn.promise);
+    },
+    async cancel() {},
+    close() {
+      h.closed = true;
+    },
+    setMeta(meta: SessionMeta) {
+      h.meta = meta;
+    },
   });
-  const start: StartAgent = async (s: StageSessionOptions) => { const h: Held = { o: s, meta: s.meta!, closed: false, end() {} }; held.push(h); return session(h); };
+  const start: StartAgent = async (s: StageSessionOptions) => {
+    const h: Held = { o: s, meta: s.meta!, closed: false, end() {} };
+    held.push(h);
+    return session(h);
+  };
   const store = new TaskStore(repo);
   /** Each task's notes as they were shown, one for each change. */
   const notes: Record<string, (string | undefined)[]> = {};
   /** What Orbit said about held work, and every other way it can reach you or the orchestrator. */
-  const said: unknown[][] = [], woke: string[] = [];
-  const engine = new Engine(repo, withStages({ ...defaultWorkflow, done: { ...defaultWorkflow.done, checks: o.checks ?? [], checkRetries: 0 } }), store, start,
-    { task: (t) => { const all = (notes[t.id] ??= []); if (!all.length || all.at(-1) !== t.note) all.push(t.note); }, card: (c) => { woke.push(c.id); }, feed: () => {}, report: (id) => { woke.push(id); }, idle: () => { woke.push("idle"); },
-      notice: (...args) => { if (args[0].includes("holdNewWorkWhenMachineBusy")) said.push(args); } },
-    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, { workers: o.workers ?? 3, machine: m.machine, places: o.places }, offline);
+  const said: unknown[][] = [],
+    woke: string[] = [];
+  const engine = new Engine(
+    repo,
+    withStages({ ...defaultWorkflow, done: { ...defaultWorkflow.done, checks: o.checks ?? [], checkRetries: 0 } }),
+    store,
+    start,
+    {
+      task: (t) => {
+        const all = (notes[t.id] ??= []);
+        if (!all.length || all.at(-1) !== t.note) all.push(t.note);
+      },
+      card: (c) => {
+        woke.push(c.id);
+      },
+      feed: () => {},
+      report: (id) => {
+        woke.push(id);
+      },
+      idle: () => {
+        woke.push("idle");
+      },
+      notice: (...args) => {
+        if (args[0].includes("holdNewWorkWhenMachineBusy")) said.push(args);
+      },
+    },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    { workers: o.workers ?? 3, machine: m.machine, places: o.places },
+    offline,
+  );
   const server = serveMcp(engine, store);
   const calls: Promise<unknown>[] = [];
   /** callTool(), for a call the test may end without waiting for. */
-  const call: typeof callTool = (...args) => { const said = callTool(...args); calls.push(said.catch(() => {})); return said; };
+  const call: typeof callTool = (...args) => {
+    const said = callTool(...args);
+    calls.push(said.catch(() => {}));
+    return said;
+  };
   onTestFinished(async () => {
     // A check that still waits would keep the process's only slot, and its call would fail a later test. This stops both.
     const over = engine.handOver();
     await Promise.race([Promise.all([over, ...calls]), Bun.sleep(4_000)]);
-    engine.closeAll(); server.stop(); setCheckSlots(1);
+    engine.closeAll();
+    server.stop();
+    setCheckSlots(1);
   });
   const working = async () => (await store.list()).filter((t) => t.status === "working").map((t) => t.id);
   const works = (...ids: string[]) => pollUntil(async () => (await working()).join() === ids.join(), 10_000);
   const note = async (id: string) => (await store.load(id))?.note;
   /** The task's worker, once its turn has started. */
   const worker = async (id: string) => {
-    const find = () => held.find((h) => h.meta.task === id && h.meta.role === "implement" && !h.closed && h.turn && store.state(id).seats?.[h.meta.label]?.turn);
+    const find = () =>
+      held.find(
+        (h) =>
+          h.meta.task === id &&
+          h.meta.role === "implement" &&
+          !h.closed &&
+          h.turn &&
+          store.state(id).seats?.[h.meta.label]?.turn,
+      );
     await pollUntil(() => !!find(), 10_000);
     return find()!;
   };
-  const live = (): LiveSession[] => held.filter((h) => !h.closed).map((h) => ({
-    meta: h.meta,
-    attach: () => { h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] }; return { session: session(h), turn: h.turn }; },
-  }));
+  const live = (): LiveSession[] =>
+    held
+      .filter((h) => !h.closed)
+      .map((h) => ({
+        meta: h.meta,
+        attach: () => {
+          h.o = { ...h.o, mcp: [{ name: "orbit", url: engine.stages.urlFor(h.meta.grant!.token) }] };
+          return { session: session(h), turn: h.turn };
+        },
+      }));
   return { engine, store, held, call, working, works, note, notes, said, woke, worker, live };
 }
 
 /** A check that records each run outside the worktree. */
 function recorded() {
   const file = join(temp(), "runs");
-  return { check: `echo run >> ${file}`, runs: () => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0) };
+  return {
+    check: `echo run >> ${file}`,
+    runs: () => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0),
+  };
 }
 
 test("with memory low, queued tasks wait with a note and no place, then start by themselves once there's room", async () => {
@@ -147,8 +220,16 @@ test("after 5 minutes one queued task starts, the next waits 5 minutes from then
   await m.pass(3_000);
   await h.works("T1", "T2", "T3");
   stopLog();
-  const forced = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.event === "forced_start");
-  expect(forced.map((l) => [l.src, l.task, l.what])).toEqual([["engine", "T1", "memory"], ["engine", "T2", "memory"], ["engine", "T3", "memory"]]);
+  const forced = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.event === "forced_start");
+  expect(forced.map((l) => [l.src, l.task, l.what])).toEqual([
+    ["engine", "T1", "memory"],
+    ["engine", "T2", "memory"],
+    ["engine", "T3", "memory"],
+  ]);
 });
 
 test("with only CPU high, queued tasks start and the check after a hand-in waits for CPU", async () => {
@@ -220,10 +301,21 @@ test("after a quit during the wait, the next Orbit clears the note, with the set
   // At spec, so nothing queues it again.
   await store.save({ ...queued(1), stage: "spec", status: "working", note: MEMORY });
   await store.save({ ...queued(2), note: MEMORY });
-  const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} }),
-    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "w", reviewer: "r", spec: "s" }, { workers: 3 }, offline);
+  const engine = new Engine(
+    repo,
+    withStages(defaultWorkflow),
+    store,
+    async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} }),
+    { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
+    { worker: "w", reviewer: "r", spec: "s" },
+    { workers: 3 },
+    offline,
+  );
   const server = serveMcp(engine, store);
-  onTestFinished(() => { engine.closeAll(); server.stop(); });
+  onTestFinished(() => {
+    engine.closeAll();
+    server.stop();
+  });
   await engine.resume();
   expect((await store.load("T1"))!.note).toBeUndefined();
   await pollUntil(async () => (await store.load("T2"))!.status === "working");
@@ -235,7 +327,10 @@ test("a task due to start anyway that finds every shared place taken starts as s
   const other = await Places.open({ home, repo: "/other", max: 1 });
   other.put(["X"]);
   const places = await Places.open({ home, repo, max: 1 });
-  onTestFinished(() => { places.close(); other.close(); });
+  onTestFinished(() => {
+    places.close();
+    other.close();
+  });
   const m = fakeMachine();
   await m.lowMemory();
   const h = await orbit(repo, m, { places });

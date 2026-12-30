@@ -6,7 +6,13 @@ import { isTestFile } from "../test/full-run-stop.ts";
  * GitHub runs every test before a merge. It only reads from git, as a task's sandbox can't write to .git.
  */
 function git(cwd: string, ...args: string[]) {
-  const p = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawnSync(["git", ...args], {
+    cwd,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   return { ok: p.exitCode === 0, out: p.stdout.toString(), err: p.stderr.toString().trim() };
 }
 
@@ -19,7 +25,9 @@ const top = git(process.cwd(), "rev-parse", "--show-toplevel");
 if (!top.ok) fail(top.err);
 const root = top.out.replace(/\n$/, "");
 
-const main = ["refs/remotes/origin/main", "refs/heads/main"].find((ref) => git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`).ok);
+const main = ["refs/remotes/origin/main", "refs/heads/main"].find(
+  (ref) => git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`).ok,
+);
 if (!main) fail("there's no origin/main or main branch to compare with.");
 const base = git(root, "merge-base", "HEAD", main);
 if (!base.ok) fail(base.err || `this branch shares no commit with ${main}.`);
@@ -36,5 +44,8 @@ if (!files.length) {
   process.exit(0);
 }
 // The leading ./ makes Bun read each one as a path. Without it, a name also picks every file it's a part of.
-const run = Bun.spawnSync([process.execPath, "test", "--parallel", ...files.map((f) => `./${f}`)], { cwd: root, stdio: ["inherit", "inherit", "inherit"] });
+const run = Bun.spawnSync([process.execPath, "test", "--parallel", ...files.map((f) => `./${f}`)], {
+  cwd: root,
+  stdio: ["inherit", "inherit", "inherit"],
+});
 process.exit(run.exitCode ?? 1);

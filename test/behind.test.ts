@@ -34,7 +34,11 @@ async function setup() {
   await g(root, `clone -q ${origin} other`);
   return { root, origin, work, other };
 }
-const pushTwo = async (other: string) => { await commit(other, "b"); await commit(other, "c"); await g(other, "push -q origin main"); };
+const pushTwo = async (other: string) => {
+  await commit(other, "b");
+  await commit(other, "c");
+  await g(other, "push -q origin main");
+};
 
 test("counts commits behind for the running commit and local main", async () => {
   const { work, other } = await setup();
@@ -88,7 +92,10 @@ test("one notice when newly behind, none while still behind", async () => {
     await w.ready;
     const first = fetch.mock.calls.length;
     await until(() => fetch.mock.calls.length >= first + 6);
-  } finally { w.stop(); fetch.mockRestore(); }
+  } finally {
+    w.stop();
+    fetch.mockRestore();
+  }
   expect(notices.length).toBe(2);
   expect(notices[0]).toContain("Running Orbit is 2 commits behind origin/main");
   expect(notices[1]).toContain("Local main is 2 commits behind origin/main");
@@ -97,7 +104,11 @@ test("one notice when newly behind, none while still behind", async () => {
 
 test("status lines name Orbit, local main and the count", () => {
   const s: Status = { tasks: [], waiting: [], orchestrator: "idle", halted: false, needsYou: false, settled: true };
-  const out = formatStatus({ ...s, orbitBehind: { count: 3, branch: "main" }, mainBehind: { count: 1, branch: "main" } });
+  const out = formatStatus({
+    ...s,
+    orbitBehind: { count: 3, branch: "main" },
+    mainBehind: { count: 1, branch: "main" },
+  });
   expect(out).toContain("Running Orbit is 3 commits behind origin/main");
   expect(out).toContain("Local main is 1 commit behind origin/main");
   expect(formatStatus(s)).not.toContain("behind");
@@ -108,7 +119,9 @@ test("a failed check between two behind ones adds no second notice", async () =>
   await pushTwo(other);
   const notices: string[] = [];
   const w = watchBehind({ cwd: work, dir: work, every: 30, notice: (t) => notices.push(t) });
-  const until = async (done: () => boolean) => { while (!done()) await Bun.sleep(10); };
+  const until = async (done: () => boolean) => {
+    while (!done()) await Bun.sleep(10);
+  };
   await w.ready;
   await g(work, `remote set-url origin ${join(origin, "gone")}`);
   await until(() => !w.latest().main);

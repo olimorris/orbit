@@ -19,11 +19,18 @@ const [command, json] = process.argv.slice(2);
 if (import.meta.main) {
   const o = JSON.parse(json!) as Options;
   if (command === "supervise") {
-    const child = Bun.spawn([process.execPath, import.meta.path, "hold", JSON.stringify({ ...o, supervised: true })], { stdio: ["ignore", "inherit", "inherit"] });
+    const child = Bun.spawn([process.execPath, import.meta.path, "hold", JSON.stringify({ ...o, supervised: true })], {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
     console.log(`child ${child.pid}`);
     await child.exited;
   } else {
-    const places = await Places.open({ home: o.home, repo: o.repo, max: o.max, owner: o.supervised ? process.ppid : process.pid });
+    const places = await Places.open({
+      home: o.home,
+      repo: o.repo,
+      max: o.max,
+      owner: o.supervised ? process.ppid : process.pid,
+    });
     if (command === "hold") {
       await places.refresh();
       // In line too, once the place and the slot are its own.
@@ -33,14 +40,21 @@ if (import.meta.main) {
     }
     if (command === "churn") {
       console.log("churning");
-      for (let n = 0; ; n++) { places.put([`T${n}`]); places.hold([]); if (n % 20 === 0) await Bun.sleep(0); }
+      for (let n = 0; ; n++) {
+        places.put([`T${n}`]);
+        places.hold([]);
+        if (n % 20 === 0) await Bun.sleep(0);
+      }
     }
     if (command === "race") {
       while (!existsSync(o.go!)) await Bun.sleep(1);
       const name = String(process.pid);
       const run = async (kind: "task" | "check", take: () => boolean, give: () => void) => {
         for (let n = 0; n < o.times!; n++) {
-          while (!take()) { await Bun.sleep(1 + Math.random() * 4); await places.refresh(); }
+          while (!take()) {
+            await Bun.sleep(1 + Math.random() * 4);
+            await places.refresh();
+          }
           const mark = join(o.held!, `${kind}-${name}`);
           writeFileSync(mark, "");
           const now = readdirSync(o.held!).filter((f) => f.startsWith(kind)).length;
@@ -51,8 +65,16 @@ if (import.meta.main) {
         }
       };
       await Promise.all([
-        run("task", () => places.take("T1"), () => places.give("T1")),
-        run("check", () => places.takeCheck("c", 1), () => places.giveCheck("c")),
+        run(
+          "task",
+          () => places.take("T1"),
+          () => places.give("T1"),
+        ),
+        run(
+          "check",
+          () => places.takeCheck("c", 1),
+          () => places.giveCheck("c"),
+        ),
       ]);
       places.close();
     }

@@ -55,7 +55,10 @@ test("ctrl+v reads the clipboard for an image, and a message with no image sends
   await t.mockInput.typeText("plain");
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.sent).toEqual([{ text: "[Image 1]", images: [img(1)] }, { text: "plain", images: undefined }]);
+  expect(t.sent).toEqual([
+    { text: "[Image 1]", images: [img(1)] },
+    { text: "plain", images: undefined },
+  ]);
 });
 
 test("a paste that holds text goes in as text, with no clipboard read", async () => {
@@ -108,10 +111,21 @@ async function slowPaste() {
   const model = createModel();
   const sent: { text: string; images?: unknown[] }[] = [];
   let finish = () => {};
-  const t = await testRender(() => (
-    <App model={model} onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })}
-      pasteImage={() => new Promise((resolve) => { finish = () => resolve(img(1)); })} />
-  ), { width: 100, height: 24 });
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onQuit={() => {}}
+        onSubmit={(text, images) => sent.push({ text, images })}
+        pasteImage={() =>
+          new Promise((resolve) => {
+            finish = () => resolve(img(1));
+          })
+        }
+      />
+    ),
+    { width: 100, height: 24 },
+  );
   await t.renderOnce();
   return { sent, finish: () => finish(), ...t };
 }
@@ -140,7 +154,10 @@ test("a paste that finishes after its message was sent is dropped", async () => 
   await t.mockInput.typeText("second");
   t.mockInput.pressEnter();
   await settle(t);
-  expect(t.sent).toEqual([{ text: "first", images: undefined }, { text: "second", images: undefined }]);
+  expect(t.sent).toEqual([
+    { text: "first", images: undefined },
+    { text: "second", images: undefined },
+  ]);
 });
 
 test("pasting over 10 lines puts [Pasted Text #N] in the input, and sending hands the whole text over", async () => {
@@ -293,17 +310,42 @@ test("expanded text that mentions placeholders is sent as pasted, beside real on
 /** A chat over the given past prompts, and what you do in it. */
 async function recalling(prompts: Prompts = memoryPrompts(), queue: ReturnType<typeof img>[] = []) {
   const sent: { text: string; images?: unknown[] }[] = [];
-  const t = await testRender(() => (
-    <App model={createModel({ planning: false })} onQuit={() => {}} onSubmit={(text, images) => sent.push({ text, images })}
-      prompts={prompts} pasteImage={async () => queue.shift()} />
-  ), { width: 100, height: 24 });
+  const t = await testRender(
+    () => (
+      <App
+        model={createModel({ planning: false })}
+        onQuit={() => {}}
+        onSubmit={(text, images) => sent.push({ text, images })}
+        prompts={prompts}
+        pasteImage={async () => queue.shift()}
+      />
+    ),
+    { width: 100, height: 24 },
+  );
   await t.renderOnce();
   const input = () => t.renderer.currentFocusedEditor!;
-  const type = async (text: string) => { await t.mockInput.typeText(text); await settle(t); };
-  const paste = async (text: string) => { await t.mockInput.pasteBracketedText(text); await settle(t); };
-  const press = async (key: "up" | "down" | "left", times = 1) => { for (let i = 0; i < times; i++) { t.mockInput.pressArrow(key); await settle(t); } };
-  const erase = async (text: string) => { for (const _ of text) t.mockInput.pressBackspace(); await settle(t); };
-  const enter = async () => { t.mockInput.pressEnter(); await settle(t); };
+  const type = async (text: string) => {
+    await t.mockInput.typeText(text);
+    await settle(t);
+  };
+  const paste = async (text: string) => {
+    await t.mockInput.pasteBracketedText(text);
+    await settle(t);
+  };
+  const press = async (key: "up" | "down" | "left", times = 1) => {
+    for (let i = 0; i < times; i++) {
+      t.mockInput.pressArrow(key);
+      await settle(t);
+    }
+  };
+  const erase = async (text: string) => {
+    for (const _ of text) t.mockInput.pressBackspace();
+    await settle(t);
+  };
+  const enter = async () => {
+    t.mockInput.pressEnter();
+    await settle(t);
+  };
   return { sent, text: () => input().plainText, last: () => sent.at(-1)?.text, type, paste, press, erase, enter };
 }
 

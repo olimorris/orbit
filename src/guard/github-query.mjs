@@ -21,7 +21,11 @@ async function textOf(request) {
     if (size > MOST_BYTES) return undefined;
     chunks.push(chunk);
   }
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)); } catch { return undefined; }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return undefined;
+  }
 }
 
 /** The names of an object's own keys as they're written, twice for one that's there twice. The text is valid JSON. */
@@ -36,13 +40,16 @@ function keysOf(json) {
 }
 
 /** One piece of a GraphQL document: what's skipped, a string, a name or a sign. */
-const TOKEN = /[\s,]+|#[^\n\r]*|"(?:[^"\\\n\r]|\\(?:["\\/bfnrt]|u[0-9a-f]{4}))*"|[a-z_][a-z0-9_]*|-?[0-9][0-9.e+-]*|\.\.\.|[!$&()[\]{}:=@|]/iy;
+const TOKEN =
+  /[\s,]+|#[^\n\r]*|"(?:[^"\\\n\r]|\\(?:["\\/bfnrt]|u[0-9a-f]{4}))*"|[a-z_][a-z0-9_]*|-?[0-9][0-9.e+-]*|\.\.\.|[!$&()[\]{}:=@|]/iy;
 
 /** Whether every operation in a GraphQL document is a query. */
 export function isQuery(document) {
   // A block string and a control character are where one reader could see text and another a mutation.
   if (document.includes('"""') || /[^\t\n\r\P{Cc}]|[\u2028\u2029\ufeff]/u.test(document)) return false;
-  let depth = 0, queries = 0, /** What the definition that's open began with. */ open;
+  let depth = 0,
+    queries = 0,
+    /** What the definition that's open began with. */ open;
   for (let at = 0; at < document.length; at = TOKEN.lastIndex) {
     TOKEN.lastIndex = at;
     const token = TOKEN.exec(document)?.[0];
@@ -70,7 +77,11 @@ export async function onlyReads(request) {
   if ([...headers.keys()].some((name) => OTHER_METHOD.test(name))) return false;
   const text = await textOf(request);
   let body;
-  try { body = JSON.parse(text); } catch { return false; }
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return false;
+  }
   if (typeof body !== "object" || body === null || Array.isArray(body) || typeof body.query !== "string") return false;
   const keys = keysOf(text);
   return keys.every((k) => KEYS.has(k)) && new Set(keys).size === keys.length && isQuery(body.query);

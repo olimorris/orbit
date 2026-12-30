@@ -18,11 +18,16 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** Cuts long strings, and anything nested too deep, so one line stays readable. */
 export function clip(v: unknown, depth = 0): unknown {
   if (typeof v === "string") return v.length > MAX ? v.slice(0, MAX) + `… (+${v.length - MAX} chars)` : v;
-  if (v === null || typeof v !== "object") return typeof v === "bigint" || typeof v === "function" || typeof v === "symbol" ? String(v) : v;
+  if (v === null || typeof v !== "object")
+    return typeof v === "bigint" || typeof v === "function" || typeof v === "symbol" ? String(v) : v;
   if (depth >= 6) return "[deep]";
   if (v instanceof Error) return { message: clip(v.message, depth + 1), stack: clip(v.stack, depth + 1) };
   if (Array.isArray(v)) return v.slice(0, 50).map((x) => clip(x, depth + 1));
-  return Object.fromEntries(Object.entries(v).slice(0, 50).map(([k, x]) => [k, clip(x, depth + 1)]));
+  return Object.fromEntries(
+    Object.entries(v)
+      .slice(0, 50)
+      .map(([k, x]) => [k, clip(x, depth + 1)]),
+  );
 }
 
 function flush() {
@@ -30,7 +35,12 @@ function flush() {
   if (!path || !buffer.length || writing) return;
   const text = buffer.join("");
   buffer = [];
-  writing = appendFile(path, text).catch(() => {}).finally(() => { writing = undefined; if (buffer.length) schedule(); });
+  writing = appendFile(path, text)
+    .catch(() => {})
+    .finally(() => {
+      writing = undefined;
+      if (buffer.length) schedule();
+    });
 }
 
 function schedule() {
@@ -53,7 +63,13 @@ export function initLog(repo: string, launch: Record<string, unknown>, file = jo
 export function log(src: Src, event: string, data: Record<string, unknown> = {}, task?: string) {
   if (!path) return;
   try {
-    const line = JSON.stringify({ ts: new Date().toISOString(), src, ...(task ? { task } : {}), event, ...(clip(data) as object) });
+    const line = JSON.stringify({
+      ts: new Date().toISOString(),
+      src,
+      ...(task ? { task } : {}),
+      event,
+      ...(clip(data) as object),
+    });
     buffer.push(line + "\n");
     schedule();
   } catch {
@@ -63,13 +79,20 @@ export function log(src: Src, event: string, data: Record<string, unknown> = {},
 
 /** Logs a caught error with its stack. */
 export function logError(src: Src, where: string, e: unknown, task?: string) {
-  log(src, "error", { where, ...(e instanceof Error ? { message: e.message, stack: e.stack } : { message: String(e) }) }, task);
+  log(
+    src,
+    "error",
+    { where, ...(e instanceof Error ? { message: e.message, stack: e.stack } : { message: String(e) }) },
+    task,
+  );
 }
 
 /** Writes what's still buffered, synchronously. For exit, when a timer would never fire. */
 export function flushLog() {
   if (!path || !buffer.length) return;
-  try { appendFileSync(path, buffer.join("")); } catch {}
+  try {
+    appendFileSync(path, buffer.join(""));
+  } catch {}
   buffer = [];
 }
 
@@ -93,8 +116,9 @@ let slowest: { label: string; ms: number } | undefined;
 /** Runs fn and, if it took a while, remembers its label so a stall line can name it. Two clock reads: cheap. */
 export function timed<T>(label: string, fn: () => T): T {
   const t0 = performance.now();
-  try { return fn(); }
-  finally {
+  try {
+    return fn();
+  } finally {
     const ms = performance.now() - t0;
     if (ms >= SLOW_STEP_MS && (!slowest || ms > slowest.ms)) slowest = { label, ms };
   }

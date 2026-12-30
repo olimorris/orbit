@@ -7,7 +7,7 @@ import { ignoreOrbitFiles } from "../tasks/git.ts";
 /** The package manager's run command, from the lockfile. */
 async function runner(repo: string): Promise<string> {
   const has = (f: string) => Bun.file(join(repo, f)).exists();
-  if (await has("bun.lock") || await has("bun.lockb")) return "bun run";
+  if ((await has("bun.lock")) || (await has("bun.lockb"))) return "bun run";
   if (await has("pnpm-lock.yaml")) return "pnpm run";
   if (await has("yarn.lock")) return "yarn";
   return "npm run";
@@ -184,7 +184,16 @@ lifecycles:
 `;
 }
 
-export const configJson = JSON.stringify({ orchestrator: { agent: "claude", model: "opus" }, budget: { tokensPerTask: 2000000, totalTokens: 20000000 }, workers: { max: 3 } }, null, 2) + "\n";
+export const configJson =
+  JSON.stringify(
+    {
+      orchestrator: { agent: "claude", model: "opus" },
+      budget: { tokensPerTask: 2000000, totalTokens: 20000000 },
+      workers: { max: 3 },
+    },
+    null,
+    2,
+  ) + "\n";
 
 const setupFile = (repo: string) => join(repo, ".orbit/state/setup.json");
 
@@ -196,8 +205,12 @@ export function markSetUp(repo: string) {
 
 /** A file's text, or undefined when there's none. */
 const textOf = (path: string) => {
-  try { return readFileSync(path, "utf8"); }
-  catch (e) { if ((e as { code?: string }).code === "ENOENT") return undefined; throw e; }
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as { code?: string }).code === "ENOENT") return undefined;
+    throw e;
+  }
 };
 
 /** A workflow.yaml with done.checks taken out, whether they're listed under it or in [ ]. */
@@ -214,27 +227,51 @@ export function isSetUp(repo: string, home = homedir()): boolean {
   if (config !== undefined && config !== configJson) return true;
   const workflow = textOf(join(repo, ".orbit/workflow.yaml"));
   if (workflow === undefined || workflow === textOf(join(home, ".config/orbit/workflow.yaml"))) return false;
-  return ![workflowYaml, lifecycleYaml, lifecyclesYaml].some((template) => withoutChecks(template([])) === withoutChecks(workflow));
+  return ![workflowYaml, lifecycleYaml, lifecyclesYaml].some(
+    (template) => withoutChecks(template([])) === withoutChecks(workflow),
+  );
 }
 
 /** Writes .orbit/workflow.yaml and .orbit/config.json. Never overwrites without force. lifecycle: writes a lifecycle: list instead of stages:, and lifecycles: writes two named lifecycles. With neither, <home>/.config/orbit/workflow.yaml is copied when it exists. Returns lines to print. */
-export async function init(repo: string, force = false, lifecycle = false, lifecycles = false, home = homedir()): Promise<{ ok: boolean; lines: string[] }> {
+export async function init(
+  repo: string,
+  force = false,
+  lifecycle = false,
+  lifecycles = false,
+  home = homedir(),
+): Promise<{ ok: boolean; lines: string[] }> {
   const personal = Bun.file(join(home, ".config", "orbit", "workflow.yaml"));
   const copied = !lifecycle && !lifecycles && (await personal.exists());
   const checks = copied ? [] : await detectChecks(repo);
-  const files = { "workflow.yaml": copied ? await personal.text() : (lifecycles ? lifecyclesYaml : lifecycle ? lifecycleYaml : workflowYaml)(checks), "config.json": configJson };
+  const files = {
+    "workflow.yaml": copied
+      ? await personal.text()
+      : (lifecycles ? lifecyclesYaml : lifecycle ? lifecycleYaml : workflowYaml)(checks),
+    "config.json": configJson,
+  };
   const existing: string[] = [];
-  for (const name of Object.keys(files)) if (await Bun.file(join(repo, ".orbit", name)).exists()) existing.push(".orbit/" + name);
+  for (const name of Object.keys(files))
+    if (await Bun.file(join(repo, ".orbit", name)).exists()) existing.push(".orbit/" + name);
   if (existing.length && !force) {
-    return { ok: false, lines: [`${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`orbit init${lifecycles ? " --lifecycles" : lifecycle ? " --lifecycle" : ""} --force\` to overwrite.`] };
+    return {
+      ok: false,
+      lines: [
+        `${existing.join(" and ")} already exist${existing.length === 1 ? "s" : ""}. Edit ${existing.length === 1 ? "it" : "them"}, or run \`orbit init${lifecycles ? " --lifecycles" : lifecycle ? " --lifecycle" : ""} --force\` to overwrite.`,
+      ],
+    };
   }
   await mkdir(join(repo, ".orbit"), { recursive: true });
   for (const [name, text] of Object.entries(files)) await Bun.write(join(repo, ".orbit", name), text);
   await ignoreOrbitFiles(repo);
-  return { ok: true, lines: [
-    copied ? "Wrote .orbit/workflow.yaml: a copy of ~/.config/orbit/workflow.yaml." : "Wrote .orbit/workflow.yaml from the built-in template: the lifecycle and its gates.",
-    "Wrote .orbit/config.json: the orchestrator's model and how many workers run at once.",
-    ...(copied || checks.length ? [] : ["No checks found. Add them under `done.checks` in .orbit/workflow.yaml."]),
-    "Commit .orbit/workflow.yaml. .orbit/config.json is yours: Orbit keeps it out of git. Then run `orbit doctor`.",
-  ] };
+  return {
+    ok: true,
+    lines: [
+      copied
+        ? "Wrote .orbit/workflow.yaml: a copy of ~/.config/orbit/workflow.yaml."
+        : "Wrote .orbit/workflow.yaml from the built-in template: the lifecycle and its gates.",
+      "Wrote .orbit/config.json: the orchestrator's model and how many workers run at once.",
+      ...(copied || checks.length ? [] : ["No checks found. Add them under `done.checks` in .orbit/workflow.yaml."]),
+      "Commit .orbit/workflow.yaml. .orbit/config.json is yours: Orbit keeps it out of git. Then run `orbit doctor`.",
+    ],
+  };
 }

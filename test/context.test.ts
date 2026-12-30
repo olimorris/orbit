@@ -6,7 +6,9 @@ import type { StartAgent } from "../src/tasks/engine.ts";
 import { tempDir } from "./temp.ts";
 
 const running: Runtime[] = [];
-afterEach(() => { for (const r of running.splice(0)) r.stop(); });
+afterEach(() => {
+  for (const r of running.splice(0)) r.stop();
+});
 
 /** A runtime whose orchestrator reports each of `sizes` as its context size, if any, then ends its turn. */
 async function start(sizes: number[]) {
@@ -18,7 +20,8 @@ async function start(sizes: number[]) {
       for (const size of sizes) o.onEvent({ kind: "usage", used: 76_000, size });
       o.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() {},
+    close() {},
   });
   const r = await startRuntime({ cwd: dir, demo: false, home: tempDir("orbit-home-"), agents: { orchestrator } });
   running.push(r);
@@ -26,7 +29,8 @@ async function start(sizes: number[]) {
   await r.say("two");
   return r;
 }
-const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "notice" && i.text.includes("context size") ? [i.text] : []));
+const notices = (r: Runtime) =>
+  r.model.state.items.flatMap((i) => (i.kind === "notice" && i.text.includes("context size") ? [i.text] : []));
 const missing = "codex doesn't report its context size, so Orbit can't show how full it is.";
 
 test("the orchestrator's context shows as a whole percent", async () => {

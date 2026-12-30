@@ -6,7 +6,9 @@ import { openPr, plain, taskMessage } from "../src/tasks/git.ts";
 import { tempDir } from "./temp.ts";
 
 const path = process.env.PATH;
-afterEach(() => { process.env.PATH = path; });
+afterEach(() => {
+  process.env.PATH = path;
+});
 
 /** Runs openPr with a fake gh on PATH and a local bare repo as origin; returns the --title gh got. */
 async function titleSent(title: string, format?: typeof plain): Promise<string> {
@@ -19,7 +21,10 @@ async function titleSent(title: string, format?: typeof plain): Promise<string> 
   const bin = join(root, "bin");
   await $`mkdir ${bin}`.quiet();
   const out = join(root, "args.txt");
-  await writeFile(join(bin, "gh"), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${out}"\necho https://example.test/pr/1\n`);
+  await writeFile(
+    join(bin, "gh"),
+    `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${out}"\necho https://example.test/pr/1\n`,
+  );
   await chmod(join(bin, "gh"), 0o755);
   process.env.PATH = `${bin}:${path}`;
   await openPr(work, "main", taskMessage({ id: "T1", title }, format), "body");

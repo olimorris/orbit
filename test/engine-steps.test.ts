@@ -7,7 +7,20 @@ import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, lifecycleOf, type Task } from "../src/tasks/store.ts";
 import { defaultSpecTemplate, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
 import { verdictArgs } from "./fixtures/stage.ts";
-import { setUpEngine, until, offline, serve, tempRepo, fakeAgents, harness, stepHarness, ownFile, noCommitAgents, twoReviewers, approved } from "./fixtures/engine.ts";
+import {
+  setUpEngine,
+  until,
+  offline,
+  serve,
+  tempRepo,
+  fakeAgents,
+  harness,
+  stepHarness,
+  ownFile,
+  noCommitAgents,
+  twoReviewers,
+  approved,
+} from "./fixtures/engine.ts";
 import { tempDir } from "./temp.ts";
 
 setUpEngine();
@@ -15,7 +28,15 @@ setUpEngine();
 test("research and design run first, each with its own model, and hand their results on", async () => {
   const repo = await tempRepo();
   const prompts: { model?: string; text: string }[] = [];
-  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] }, design: { agent: "claude", model: "opus", checks: [] }, implement: { agent: "claude", model: "sonnet" } }, prompts);
+  const h = stepHarness(
+    repo,
+    {
+      research: { agent: "claude", model: "haiku", checks: [] },
+      design: { agent: "claude", model: "opus", checks: [] },
+      implement: { agent: "claude", model: "sonnet" },
+    },
+    prompts,
+  );
   const t = await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => prompts.some((p) => p.text.includes("DESIGN PLAN")));
   expect(prompts.map((p) => p.model).slice(0, 3)).toEqual(["haiku", "opus", "sonnet"]);
@@ -27,7 +48,9 @@ test("research and design run first, each with its own model, and hand their res
 
 test("a stage session's real model name lands on the task, per seat, only when it has one", async () => {
   const base = fakeAgents({ write: ["a.txt"] });
-  const opt = (value: string, name: string) => [{ id: "model", current: value, values: [value], choices: [{ value, name }] }];
+  const opt = (value: string, name: string) => [
+    { id: "model", current: value, values: [value], choices: [{ value, name }] },
+  ];
   // Spec agent and worker name their model. The first reviewer names none.
   const agents: StartAgent = async (o) => {
     const s = await base(o);
@@ -36,7 +59,16 @@ test("a stage session's real model name lands on the task, per seat, only when i
   };
   const tasks = new Map<string, Task>();
   const h = stepHarness(await tempRepo(), {}, [], tasks);
-  const e = new Engine(h.engine["repo"], h.engine["workflow"], h.store, agents, { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: () => {}, notice: () => {} }, { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" }, undefined, offline);
+  const e = new Engine(
+    h.engine["repo"],
+    h.engine["workflow"],
+    h.store,
+    agents,
+    { task: (t) => tasks.set(t.id, t), card: () => {}, feed: () => {}, thread: () => {}, notice: () => {} },
+    { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
+    undefined,
+    offline,
+  );
   serve(e, h.store);
   const t = await e.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => tasks.get(t.id)?.live?.worker !== undefined);
@@ -48,7 +80,15 @@ test("a stage session's real model name lands on the task, per seat, only when i
 /** The instructions every agent of one task started with, through its reviews. */
 async function instructionsWith(adr?: string) {
   const instructions: string[] = [];
-  const h = stepHarness(await tempRepo(), { design: { agent: "claude", checks: [] } }, [], undefined, undefined, adr, instructions);
+  const h = stepHarness(
+    await tempRepo(),
+    { design: { agent: "claude", checks: [] } },
+    [],
+    undefined,
+    undefined,
+    adr,
+    instructions,
+  );
   await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   const reviewers = () => instructions.filter((i) => i.startsWith("You are a reviewer"));
   await until(() => reviewers().length === 2);
@@ -81,7 +121,10 @@ test("with adr unset, the spec, design and review prompts say nothing about ADRs
 test("the loader reads research and design, and leaves them off when absent", async () => {
   const repo = await tempRepo();
   expect((await loadWorkflow(repo)).research).toBeUndefined();
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    research:\n      model: haiku\n      checks: ['true']\n    implement:\n      model: sonnet\n");
+  await Bun.write(
+    join(repo, ".orbit/workflow.yaml"),
+    "stages:\n  build:\n    research:\n      model: haiku\n      checks: ['true']\n    implement:\n      model: sonnet\n",
+  );
   const w = await loadWorkflow(repo);
   expect(w.research).toMatchObject({ model: "haiku", checks: ["true"] });
   expect(w.design).toBeUndefined();
@@ -154,10 +197,14 @@ test("a task waits for spec approval, builds, passes review and tries to open a 
   expect(h.notices).toContain("Approved T1's spec. A worker is starting.");
   await until(() => h.tasks.get("T1")?.worktree === undefined);
   expect(await $`git worktree list`.cwd(repo).text()).not.toContain("worktrees/T1");
-  expect(h.updates.join()).toContain("T1 passed review. The repo has no remote, so the work is on branch orbit/t1-add-a");
+  expect(h.updates.join()).toContain(
+    "T1 passed review. The repo has no remote, so the work is on branch orbit/t1-add-a",
+  );
   expect(await $`git log --oneline ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).toContain("feat: add a");
   // The commit the review judged is saved with the task, so the merge stage can list what came after it.
-  expect((await h.store.load("T1"))!.reviewedHead).toBe((await $`git rev-parse ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).trim());
+  expect((await h.store.load("T1"))!.reviewedHead).toBe(
+    (await $`git rev-parse ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).trim(),
+  );
   expect(await Bun.file(join(repo, ".git/info/exclude")).text()).toContain(".orbit/state/");
 });
 
@@ -175,13 +222,25 @@ test("the spec template: the project's wins over the user's, else the built-in o
 test("the loader reads the spec stage, defaulting to claude with no model", async () => {
   const repo = await tempRepo();
   expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "claude", model: undefined, checks: [] });
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n    model: gpt-6.2\n    checks: ['true']\n    instructions:\n      skills: [grill]\n");
-  expect((await loadWorkflow(repo)).spec).toMatchObject({ agent: "codex", model: "gpt-6.2", checks: ["true"], advance: "approve", instructions: "Use these skills: grill." });
+  await Bun.write(
+    join(repo, ".orbit/workflow.yaml"),
+    "stages:\n  spec:\n    agent: codex\n    model: gpt-6.2\n    checks: ['true']\n    instructions:\n      skills: [grill]\n",
+  );
+  expect((await loadWorkflow(repo)).spec).toMatchObject({
+    agent: "codex",
+    model: "gpt-6.2",
+    checks: ["true"],
+    advance: "approve",
+    instructions: "Use these skills: grill.",
+  });
 });
 
 test("Orbit commits the worker's changes with a message from the task title", async () => {
   const repo = await tempRepo();
-  const h = await approved(repo, noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: ["src/a.ts:1 nit"] })));
+  const h = await approved(
+    repo,
+    noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: ["src/a.ts:1 nit"] })),
+  );
   await h.reach("T1", "done");
   const branch = h.tasks.get("T1")!.branch!;
   expect((await $`git log --format=%s ${branch}`.cwd(repo).text()).split("\n")[0]).toBe("feat: add truncate(s, n)");
@@ -195,8 +254,12 @@ const scoped = { format: "{type}({scope}): {subject}", types: ["feat", "fix"], s
 test("create_task refuses a type or scope the repo doesn't allow, naming the allowed ones, and saves the ones it takes", async () => {
   const repo = await tempRepo();
   const h = harness(repo, fakeAgents({ write: ownFile }), 3, undefined, {}, offline, [], { commits: scoped });
-  await expect(h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], type: "docs" })).rejects.toThrow("Allowed types: feat, fix");
-  await expect(h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], scope: "api" })).rejects.toThrow("Allowed scopes: tui");
+  await expect(h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], type: "docs" })).rejects.toThrow(
+    "Allowed types: feat, fix",
+  );
+  await expect(h.engine.createTask({ title: "a", brief: "x", owned: ["src/T1.ts"], scope: "api" })).rejects.toThrow(
+    "Allowed scopes: tui",
+  );
   const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src/T1.ts"], type: "fix", scope: "tui" });
   expect(t).toMatchObject({ type: "fix", scope: "tui" });
   expect(await new TaskStore(repo).load(t.id)).toMatchObject({ type: "fix", scope: "tui" });
@@ -215,16 +278,30 @@ test("a recreated task keeps the old task's type and scope unless given new ones
 
 test("the commit takes the task's type and scope", async () => {
   const repo = await tempRepo();
-  const h = harness(repo, noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: [] })), 3, undefined, {}, offline, [], { ...twoReviewers, commits: scoped });
+  const h = harness(
+    repo,
+    noCommitAgents(["src/a.ts"], () => verdictArgs("approve", { summary: "fine", findings: [] })),
+    3,
+    undefined,
+    {},
+    offline,
+    [],
+    { ...twoReviewers, commits: scoped },
+  );
   await h.engine.createTask({ title: "Series 3: Add truncate(s, n)", brief: "x", owned: ["src"], scope: "tui" });
   await h.engine.decide(await h.specCard("T1"), "approve");
   await h.reach("T1", "done");
-  expect((await $`git log --format=%s ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).split("\n")[0]).toBe("feat(tui): add truncate(s, n)");
+  expect((await $`git log --format=%s ${h.tasks.get("T1")!.branch!}`.cwd(repo).text()).split("\n")[0]).toBe(
+    "feat(tui): add truncate(s, n)",
+  );
 });
 
 test("a reviewer's model is optional", async () => {
   const repo = await tempRepo();
-  await Bun.write(join(repo, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n  build:\n    implement: {}\n");
+  await Bun.write(
+    join(repo, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: codex\n  build:\n    implement: {}\n",
+  );
   const w = await loadWorkflow(repo);
   expect(w.reviewers).toEqual([{ agent: "codex", model: undefined }]);
   expect(w.implement.model).toBeUndefined();
@@ -243,11 +320,20 @@ test("research notes that can't be saved are said in the task's thread, and the 
   const repo = await tempRepo();
   // A file where the knowledge folder goes, so saving a note fails.
   await Bun.write(join(repo, ".orbit/state/knowledge"), "x");
-  const prompts: { model?: string; text: string }[] = [], thread: string[] = [];
-  const h = stepHarness(repo, { research: { agent: "claude", model: "haiku", checks: [] } }, prompts, new Map(), thread);
+  const prompts: { model?: string; text: string }[] = [],
+    thread: string[] = [];
+  const h = stepHarness(
+    repo,
+    { research: { agent: "claude", model: "haiku", checks: [] } },
+    prompts,
+    new Map(),
+    thread,
+  );
   await h.engine.createTask({ title: "Add a", brief: "Make a", owned: ["a.txt"] });
   await until(() => prompts.some((p) => p.text.includes("You own:")));
-  expect(thread.filter((l) => l.includes("research notes"))).toEqual([expect.stringContaining("T1: Couldn't save the research notes")]);
+  expect(thread.filter((l) => l.includes("research notes"))).toEqual([
+    expect.stringContaining("T1: Couldn't save the research notes"),
+  ]);
 });
 
 // What the dock shows is saved on the task record, so it survives a reload and a restart.
