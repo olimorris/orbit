@@ -842,6 +842,7 @@ test("a click on the rail's PR number opens the PR where the name fills the row"
       <box width={12}>
         <Rail
           groups={model.taskGroups()}
+          helpers={[]}
           tasks={[task]}
           asks={{}}
           showDone={false}

@@ -75,7 +75,7 @@ Start a line with `!` to run it in the repo root. The chat shows the last 20 lin
 
 Ask for something that takes a lot of reading and changes no code, such as "review the architecture" or "find out why the tests are slow". The orchestrator starts a helper for it, and you carry on chatting.
 
-While it works, the chat ends with a line such as `⠋ Architecture review · 3m12s · Read src/runtime.ts`. When it's done, the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
+While it works, the task list has it under Helpers, with how long it has run and a moving dot. With the list hidden, or in a narrow terminal, the chat ends with a line such as `─●── Architecture review · 3m12s` instead. When it's done, the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
 
 - A helper reads your checkout, uncommitted changes included. It can't edit files, commit or start other helpers.
 - On a Mac, a Claude helper runs in [the sandbox](agents.md#sandbox). It can open web pages and GitHub issues, but nothing in `.orbit/`, so it can't read Orbit's log.
@@ -83,7 +83,7 @@ While it works, the chat ends with a line such as `⠋ Architecture review · 3m
 - To stop one, ask in the chat, such as "stop the architecture review". `orbit halt` stops them all.
 - It carries on through `/reload`, and `/restart` waits for it. Quitting Orbit stops it. The orchestrator tells you at the next start, and you can ask again.
 - Its tokens count towards `budget.totalTokens`. Once that's spent, no helper starts.
-- It isn't a task, so it's not in the Tasks tab. What it did is in `.orbit/state/log.jsonl`.
+- It isn't a task, so it has no thread and you can't open it. What it did is in `.orbit/state/log.jsonl`.
 
 Helpers run on your `defaultAgent`. Set [`helper`](configuration.md#settings) in `config.json` to pick another agent, model or effort.
 

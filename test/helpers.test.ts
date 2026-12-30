@@ -234,48 +234,6 @@ test("findings go to a file, and the orchestrator is woken with the title, the s
   expect(next.orchestrator.prompts).toEqual([]);
 });
 
-test("a helper's step is its latest tool call, and only its own line shows it", async () => {
-  const o = await orbit(await repo());
-  await o.ask();
-  await o.ask({ title: "Test audit" });
-  const a = await o.helper(0),
-    b = await o.helper(1);
-  const tool = (h: Fake, id: string, title: string, status?: string) =>
-    h.options.onEvent({ kind: "tool", id, title, status } as AgentEvent);
-  const steps = () => o.r.model.state.helpers.map((h) => h.step);
-  expect(steps()).toEqual([undefined, undefined]);
-  expect(o.r.model.state.helpers.every((h) => !("step" in h))).toBe(true);
-  tool(a, "1", "Read STEP-one");
-  expect(steps()).toEqual(["Read STEP-one", undefined]);
-  // The other helper's calls have IDs of their own.
-  tool(b, "1", "Run STEP-other");
-  expect(steps()).toEqual(["Read STEP-one", "Run STEP-other"]);
-  // A later title replaces the text. An empty one doesn't, and a finished call stays.
-  tool(a, "1", "Read STEP-one.ts");
-  tool(a, "1", "", "completed");
-  expect(steps()[0]).toBe("Read STEP-one.ts");
-  // Calls overlap: an update to the older one changes nothing.
-  tool(a, "2", "Grep STEP-two");
-  tool(a, "1", "Read STEP-late", "completed");
-  expect(steps()[0]).toBe("Grep STEP-two");
-  // A call that starts with no title shows once it has one.
-  tool(a, "3", "");
-  expect(steps()[0]).toBe("Grep STEP-two");
-  tool(a, "3", "Read STEP-three");
-  expect(steps()).toEqual(["Read STEP-three", "Run STEP-other"]);
-  // The reminder writes the record again.
-  a.end();
-  await until(() => a.prompts.length === 2);
-  await callTool(a.options, "submit_findings", done());
-  a.end();
-  await until(() => o.orchestrator.prompts.length);
-  expect(steps()).toEqual(["Run STEP-other"]);
-  expect(o.orchestrator.prompts.join()).not.toContain("STEP");
-  expect(JSON.stringify(o.r.model.state.items)).not.toContain("STEP");
-  expect(records(o.dir)).toHaveLength(2);
-  expect(JSON.stringify(records(o.dir))).not.toContain("STEP");
-});
-
 test("a helper that fails wakes the orchestrator with the title and the reason", async () => {
   const failures: [string, (o: Awaited<ReturnType<typeof orbit>>) => Promise<unknown>][] = [
     ["its turn ended in an error: boom", async (o) => (await o.helper()).end("boom")],

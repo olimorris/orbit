@@ -18,6 +18,7 @@ import { SyntaxStyle, TextAttributes, type MouseEvent, type Renderable, type Tex
 import { useRenderer } from "@opentui/solid";
 import { openInBrowser } from "./browser.ts";
 import { codeInks, codeSyntax, type Ink } from "./diff.tsx";
+import { onStep } from "./dock.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import { noticeShape, type Answer, type ChatItem, type Model, type Task, type ToolSummary } from "./model.ts";
@@ -418,6 +419,63 @@ export function holdToolTick(): () => void {
 }
 /** Whether the shared tool-line tick is running. For tests. */
 export const toolTickRunning = () => toolTimer !== undefined;
+
+/** The cells of a running helper's track. */
+export const HELPER_TRACK = 4;
+const HELPER_STEPS = HELPER_TRACK * 2;
+// One timer moves every running helper's dot. It runs only while a track holds it.
+const [helperTick, setHelperTick] = createSignal(0);
+export { helperTick };
+let helperTimer: ReturnType<typeof setInterval> | undefined;
+/** Where each helper's dot starts, by its ID. The list and the chat can both draw a helper, so its holds are counted. */
+const helperDots = new Map<string, { offset: number; holds: number }>();
+/** Takes a start no other running helper has, so dots don't move as one, and starts the timer if it isn't running. */
+function holdHelperTick(id: string): { offset: number; stop: () => void } {
+  let dot = helperDots.get(id);
+  if (!dot) {
+    const taken = new Set([...helperDots.values()].map((d) => d.offset));
+    const starts = Array.from({ length: HELPER_STEPS }, (_, i) => (i * 3) % HELPER_STEPS);
+    dot = { offset: starts.find((n) => !taken.has(n)) ?? starts[helperDots.size % HELPER_STEPS]!, holds: 0 };
+    helperDots.set(id, dot);
+  }
+  dot.holds++;
+  helperTimer ??= setInterval(() => setHelperTick((n) => (n + 1) % HELPER_STEPS), 180);
+  return {
+    offset: dot.offset,
+    stop: () => {
+      if (--dot.holds <= 0) helperDots.delete(id);
+      if (helperDots.size) return;
+      clearInterval(helperTimer);
+      helperTimer = undefined;
+    },
+  };
+}
+/** Whether the helpers' timer is running. For tests. */
+export const helperTickRunning = () => helperTimer !== undefined;
+
+/** A running helper's track, inside a line of text: a dot goes right in the plan colour, then comes back dim, as if behind. */
+export function HelperTrack(props: { id: string }) {
+  const { offset, stop } = holdHelperTick(props.id);
+  onCleanup(stop);
+  const step = () => (helperTick() + offset) % HELPER_STEPS;
+  const back = () => step() >= HELPER_TRACK;
+  const cell = () => (back() ? HELPER_STEPS - 1 - step() : step());
+  return (
+    <For each={Array.from({ length: HELPER_TRACK }, (_, i) => i)}>
+      {(i) => (
+        <span style={{ fg: i === cell() && !back() ? stageColour.plan : colour.dim }}>{i === cell() ? "●" : "─"}</span>
+      )}
+    </For>
+  );
+}
+
+/** How long a helper has run, kept up to date by the timer its track holds. */
+export function helperTime(helper: () => { at: number }): () => string {
+  return createMemo(() => {
+    helperTick();
+    return onStep(Date.now() - helper().at);
+  });
+}
 
 /** One tool call, one line: time, status (a spinner while it runs), then the tool. */
 function ToolLine(props: { item: ToolRef; width: number; task?: string }) {

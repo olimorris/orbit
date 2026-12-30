@@ -133,8 +133,8 @@ export type State = {
   delegated: string[];
   /** The run's counted tokens, and the run's budget when one is set. Shown in the header. Not saved. */
   run: { tokens: number; budget?: number };
-  /** The orchestrator's helpers still running, oldest first: one line each at the end of the chat. Not saved. */
-  helpers: { id: string; title: string; at: number /** Its latest tool call's title. */; step?: string }[];
+  /** The orchestrator's helpers still running, oldest first, for the rail, or the end of the chat with no rail. Not saved. */
+  helpers: { id: string; title: string; at: number }[];
   /** Orbit is handing over to a new one. Not saved. */
   reloading: boolean;
   /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
@@ -781,7 +781,7 @@ export function createModel(init: Partial<State> = {}) {
     setRun(tokens: number, budget?: number) {
       set("run", { tokens, ...(budget ? { budget } : {}) });
     },
-    /** Matched by ID, so a new step changes a line's text and doesn't redraw the line. */
+    /** Matched by ID, so one starting or ending doesn't redraw the others. */
     setHelpers(running: State["helpers"]) {
       set("helpers", reconcile(running, { key: "id" }));
     },

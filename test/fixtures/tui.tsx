@@ -63,8 +63,8 @@ export const toTasks = async (t: Pick<Setup, "mockInput" | "renderOnce" | "captu
   t.mockInput.pressTab();
   await settle(t);
 };
-/** A frame with the spinners stilled: they turn on a timer, so two captures of the same screen can differ only there. */
-export const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋");
+/** A frame with the spinners and the helpers' dots stilled: they move on a timer, so two captures of the same screen can differ only there. */
+export const still = (f: string) => f.replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "⠋").replace(/─{0,3}●─{0,3}/g, "●───");
 /**
  * Renders until the frame stops changing. One render can leave layout half done (a scroll box measuring its content),
  * which a loaded machine, like CI running files in parallel, catches more often.

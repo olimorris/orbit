@@ -418,7 +418,8 @@ test("clicking Chat or Tasks in the header moves between them", async () => {
 });
 
 test("clicking a task opens it", async () => {
-  const t = await setup(130);
+  // Tall enough that no running task folds away under the demo's helper.
+  const t = await setup(130, 40);
   const row = t
     .captureCharFrame()
     .split("\n")

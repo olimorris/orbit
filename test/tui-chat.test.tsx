@@ -5,7 +5,6 @@ import { renderUntil } from "./poll.ts";
 import { App } from "../src/tui/app.tsx";
 import { createModel, recordReply } from "../src/tui/model.ts";
 import type { Task } from "../src/tui/model.ts";
-import { helperText } from "../src/tui/tools.ts";
 import { namedLine } from "../src/tui/tools.ts";
 import { closeRenders, testRender, setup, toTasks, still, settle, askAgain, chat } from "./fixtures/tui.tsx";
 
@@ -714,62 +713,4 @@ test("notices, records and warnings show the PR number, and only it is underline
   } finally {
     t.renderer.destroy();
   }
-});
-
-test("a helper's line ends with its step, which gives way before the title, and the time stays whole", () => {
-  const line = (step: string | undefined, width: number, title = "Architecture review") =>
-    helperText(title, "3m12s", step, width);
-  expect(line("Read src/runtime.ts", 80)).toBe("Architecture review · 3m12s · Read src/runtime.ts");
-  // A shell call is only its command, on one line.
-  expect(line("Run cd /tmp/x && bun test\n  test/a.test.ts", 80)).toBe(
-    "Architecture review · 3m12s · bun test test/a.test.ts",
-  );
-  for (const none of [undefined, "", "  "]) expect(line(none, 80)).toBe("Architecture review · 3m12s");
-  // At most 40 columns, however wide the terminal is.
-  const long = "Run grep -rn " + "needle ".repeat(20) + "src";
-  const step = line(long, 200).slice("Architecture review · 3m12s · ".length);
-  expect(Bun.stringWidth(step)).toBe(40);
-  expect(step).toMatch(/^grep .*….*src$/);
-  // The head is 27 columns and a separator 3, so 38 leaves the step 8.
-  expect(line(long, 38)).toMatch(/^Architecture review · 3m12s · .*…/);
-  expect(line(long, 37)).toBe("Architecture review · 3m12s");
-  // A short step that fits whole shows in less.
-  expect(line("Run ls", 32)).toBe("Architecture review · 3m12s · ls");
-  expect(line("Run ls", 31)).toBe("Architecture review · 3m12s");
-  expect(line(long, 27)).toBe("Architecture review · 3m12s");
-  expect(line(long, 26)).toBe("Architecture revi… · 3m12s");
-  for (const title of ["Architecture review", "設計レビュー".repeat(4)])
-    for (let w = 12; w < 100; w++) {
-      expect(Bun.stringWidth(line(long, w, title))).toBeLessThanOrEqual(w);
-      expect(line(long, w, title)).toContain(" · 3m12s");
-    }
-});
-
-test("each running helper's line follows its own step, with no separator before the first", async () => {
-  const model = createModel();
-  model.say("Audit it");
-  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
-    width: 100,
-    height: 30,
-  });
-  const at = Date.now() - 3_900_000;
-  const lines = async () => {
-    await settle(t);
-    return still(t.captureCharFrame())
-      .split("\n")
-      .filter((l) => l.includes("1h05m"))
-      .map((l) => l.trim());
-  };
-  model.setHelpers([
-    { id: "a", title: "Review", at },
-    { id: "b", title: "Audit", at },
-  ]);
-  expect(await lines()).toEqual(["⠋ Review · 1h05m", "⠋ Audit · 1h05m"]);
-  model.setHelpers([
-    { id: "a", title: "Review", at, step: "Read src/a.ts" },
-    { id: "b", title: "Audit", at, step: "Run bun test" },
-  ]);
-  expect(await lines()).toEqual(["⠋ Review · 1h05m · Read src/a.ts", "⠋ Audit · 1h05m · bun test"]);
-  model.setHelpers([{ id: "b", title: "Audit", at, step: "Grep needle" }]);
-  expect(await lines()).toEqual(["⠋ Audit · 1h05m · Grep needle"]);
 });

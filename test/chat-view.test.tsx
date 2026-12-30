@@ -35,6 +35,7 @@ async function view(model: ReturnType<typeof createModel>) {
           <ChatView
             ref={(c) => (chat = c)}
             model={model}
+            helpers={[]}
             width={WIDTH}
             height={HEIGHT}
             shown={shown()}

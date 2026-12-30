@@ -73,7 +73,7 @@ export const views: Record<
     scroll?: number;
   }
 > = {
-  // Taller than the rest, for the log block, whose lines wrap, and the two running helpers at its end.
+  // Taller than the rest, for the log block, whose lines wrap, and the running helpers at its end.
   chat: { height: 71 },
   "chat expanded": { setup: (m) => m.toggleTools() },
   tasks: { setup: (m) => m.toggleScreen() },
@@ -95,7 +95,7 @@ export const views: Record<
           "as before?\nI recommend a.\na) now\nb) wait",
       });
       m.say("Something else first");
-      for (let i = 0; i < 60; i++) m.notice("Row " + i);
+      for (let i = 0; i < 80; i++) m.notice("Row " + i);
     },
     press: "\x1b[5~",
   },
@@ -667,9 +667,17 @@ export function viewsAt(widths: number[]) {
           expect(f.match(/│ 14:0\d:\d+ queue: T13 held by/g)).toHaveLength(6);
           expect(f).not.toMatch(/│ 14:0\d:\d+ queue: [^│\n]*…/);
           expect(f).toContain("│ … 6 more lines");
-          // Each running helper is one line at the end: the spinner, its title, its time and its step. A long step is cut, and one with no room goes. A long title is cut, never the time.
-          expect(f).toMatch(/^ {3}[⠀-⣿] Test suite audit · 1h05m · bun test [^│\n]*…[^│\n]*each 5 *(│|$)/m);
-          expect(f).toMatch(/^ {3}[⠀-⣿] Architecture review of Rework [^│\n]*… · 3m1\ds *(│|$)/m);
+          // The running helpers are in the rail, or where there's none, a line each at the end. A long title is cut, never the track or the time.
+          if (width < 126) {
+            expect(f).toMatch(/^ {3}[─●]{4} Test suite audit · 1h05m *$/m);
+            expect(f).toMatch(/^ {3}[─●]{4} Architecture review of Rework [^│\n]*… · 3m1\ds *$/m);
+            expect(f).toMatch(/^ {3}[─●]{4} Why Orbit starts slowly · 1m1\ds *$/m);
+          } else {
+            expect(f).not.toMatch(/^ {3}[─●]{4} /m);
+            expect(f).toMatch(/│ {3}Test suite audit +[─●]{4} *\n[^\n]*│ {3}1h05m *\n/);
+            expect(f).toMatch(/│ {3}Architecture review of[^│\n]*… +[─●]{4} *\n[^\n]*│ {3}3m1\ds *\n/);
+            expect(f).toMatch(/│ {3}Why Orbit starts slowly +[─●]{4} *\n[^\n]*│ {3}1m1\ds *\n/);
+          }
         }
         if (name === "chat expanded") {
           const f = t.captureCharFrame();
