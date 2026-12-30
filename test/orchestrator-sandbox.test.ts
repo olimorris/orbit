@@ -42,7 +42,8 @@ async function orchestrator(repo = newRepo(), opts: Partial<SessionOptions> = {}
   const lines = () => { flushLog(); return readFileSync(file, "utf8").split("\n").filter((l) => l.includes('"session_start"')).map((l) => JSON.parse(l)); };
   await pollUntil(() => lines().length > 0);
   const policy = (existsSync(kept) ? JSON.parse(readFileSync(kept, "utf8")) : undefined) as (Policy & { asks?: true }) | undefined;
-  return { repo, session, events, started: lines().at(-1), policy: policy!, news: () => events.flatMap((e) => (e.kind === "refused" ? e.news ?? [] : [])) };
+  const refusedLines = () => { flushLog(); return readFileSync(file, "utf8").split("\n").filter((l) => l.includes('"sandbox_refused"')).map((l) => JSON.parse(l) as { by?: string; paths?: string[]; news?: Refused[] }); };
+  return { repo, session, events, refusedLines, started: lines().at(-1), policy: policy!, news: () => events.flatMap((e) => (e.kind === "refused" ? e.news ?? [] : [])) };
 }
 
 /** Whether a policy lets a path be written, by srt's own rules: a deny wins, and it covers all that's under it. */
@@ -232,6 +233,42 @@ test("what macOS and srt refused is told once each, with the setting that opens 
   const failed = await r.session.prompt("crash").then(() => "", (e: Error) => e.message);
   expect(failed).toContain("(This session ran inside the sandbox.)");
   expect(failed).not.toContain("refused");
+});
+
+/** What macOS says of one git refused this many files in a repo's .git/objects, and their paths. */
+function objectsRefused(repo: string, count: number, operation: string, by = "git(7)") {
+  const paths = Array.from({ length: count }, (_, n) => `${repo}/.git/objects/${(n % 256).toString(16).padStart(2, "0")}/${n.toString(16).padStart(38, "0")}`);
+  return { paths, lines: paths.map((p) => `Sandbox: ${by} deny(1) ${operation} ${p}`) };
+}
+
+test("a burst of refused writes in one repo's .git/objects is one line, each path is in the log, and what comes after it is still told", async () => {
+  const repo = newRepo(), other = newRepo(), at = temp();
+  const burst = objectsRefused(repo, 620, "file-write-create"), second = objectsRefused(other, 3, "file-write-unlink", "git(8)");
+  // Spread over more than one of the 50 ms batches, with the rest after the 500 that are kept.
+  onMachine("darwin", "installed", { every: 100, reported: [...burst.lines, ...second.lines, `Sandbox: git(9) deny(1) file-write-create ${repo}/.git/config`, `Sandbox: tool(1) deny(1) file-write-create ${at}/a.md`] });
+  const r = await orchestrator(repo);
+  await pollUntil(() => r.news().length >= 4);
+  await Bun.sleep(150);
+  r.session.close();
+  expect(r.news()).toEqual([
+    { what: `a write to \`${repo}/.git/objects\`` }, { what: `a write to \`${other}/.git/objects\``, setting: FOLDERS },
+    { what: `a write to \`${repo}/.git/config\`` }, { what: `a write to \`${at}\``, setting: FOLDERS },
+  ]);
+  const lines = r.refusedLines().filter((l) => l.paths);
+  expect(r.events.filter((e) => e.kind === "refused").length).toBeGreaterThan(1);
+  expect(lines.filter((l) => l.by === "git(7) file-write-create").flatMap((l) => l.paths!)).toEqual(burst.paths);
+  expect(lines.filter((l) => l.by === "git(8) file-write-unlink").flatMap((l) => l.paths!)).toEqual(second.paths);
+});
+
+test("git refused a new time on objects it already has isn't told, and each path is in the log", async () => {
+  const repo = newRepo(), burst = objectsRefused(repo, 150, "file-write-times");
+  onMachine("darwin", "installed", { every: 40, reported: [...burst.lines, `Sandbox: git(9) deny(1) file-write-times ${repo}/.git/config`] });
+  const r = await orchestrator(repo);
+  await pollUntil(() => r.news().length > 0);
+  await Bun.sleep(150);
+  r.session.close();
+  expect(r.news()).toEqual([{ what: `a write to \`${repo}/.git/config\`` }]);
+  expect(r.refusedLines().flatMap((l) => l.paths ?? [])).toEqual(burst.paths);
 });
 
 test("a refused site names the sites setting only when a list of sites is what refused it", async () => {

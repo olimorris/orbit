@@ -696,7 +696,7 @@ The question came up, took both answers and carried the task on (ADR 0077). Live
 
 `orbit serve` ran from a copy of the code whose one change was where it reads the personal config, so the user's own file wasn't touched.
 
-- **A worker's session is refused things it doesn't need,** such as writes to `.git/objects`. So when a check was refused something too, the question names the check's refusal and leaves the session's out.
+- **A worker's session is refused things it doesn't need,** such as writes to `.git/objects` ([T410](#a-burst-of-refused-writes-to-gitobjects-t410-30-dec-2026) has what makes them). So when a check was refused something too, the question names the check's refusal and leaves the session's out.
 - **An Orbit started from a Claude Code session passes that session's variables on.** The worker then tried to write in the other session's folder, and that was in the message. Unset the `CLAUDE*` variables before a live test.
 
 **Not tested:** a config that can't be written, live. Codex and Linux, where a worker has no sandbox.
@@ -1057,6 +1057,51 @@ Live through `orbit serve` on macOS 27.3, from a temp copy of Orbit with a test 
 - **A restart doesn't wait for a turn that a reload handed over.** `orbit restart`, typed while the new runtime was still finishing the last one's turn, logged `drain` with 0 turns and cut the reply off.
 
 Not tested live: a refused socket or port, a refusal that no setting opens, the offer of `reposWithoutSandbox`, an MCP server that won't start, a session outside the sandbox, a hostile name, `/new`, and Codex or Linux.
+
+## A burst of refused writes to `.git/objects` (T410, 30 Dec 2026)
+
+**The cause: Claude Code's own git, in the background.** Around a shell command that may change files, Claude Code takes a snapshot of the repo, so it can show what the command changed (its setting is `bashEditDiffEnabled`). The snapshot is in its temp folder, and reads the repo's `.git/objects` for what's already there. When a file has changed to content git already has, git sets a new time on that object. The sandbox refuses each one.
+
+So it takes a lot of files changing between two commands, as after a pull or a merge.
+
+Versions: macOS 27.3, `srt` 0.0.84, claude-agent-acp 0.120.1, git 2.56.1. The orchestrator was Claude Opus.
+
+### Live, through `orbit serve`
+
+In a scaffolded repo with 150 files, with `log stream` beside it. "Changed" means all 150 were rewritten and staged from outside, so `.git/objects` held the new content.
+
+| Run | Refused writes in `.git/objects` |
+| --- | --- |
+| `grep`, `git status`, `git diff` and `git log`, with nothing changed | None |
+| A small script, with nothing changed | None |
+| Changed, then only `grep`s. The snapshot was forced on with `CLAUDE_CODE_BASH_EDIT_DIFF=1` | None |
+| The same session, then the script | 150 `file-write-times`, by one git process, in 0.2 seconds. The chat had 4 notices |
+| Changed, then two `grep`s and the script, with nothing forced | The same 150, in 5 batches |
+| The same with the fix | The same 150, in 0.5 seconds. Nothing in the chat, and all 150 paths in the log |
+| A script that ran `git prune-packed` and `touch .git/planted`, with the fix | One line for `.git/objects` and one for `.git/planted`. The orchestrator got the same two |
+
+### By hand, in `srt` with `.git` closed
+
+| Command | What it was refused |
+| --- | --- |
+| `git add -A` with an index and objects folder of its own, and the repo's objects to read | 302 `file-write-times` on objects. It exited 0 |
+| `git prune-packed`, `git repack -d` | 269 `file-write-unlink` on objects. Both exited 0 |
+| `git maintenance run`, `git fetch` | One file in `.git/objects` |
+| `git status`, `git stash create`, `git add -A`, `git write-tree`, `git gc` | One lock file, not in `.git/objects` |
+| `git diff HEAD`, `git grep`, `grep -rn` | Nothing |
+
+### What Orbit does
+
+- **A refused `file-write-times` is left out of the chat and the updates.** It's harmless: only the time on an object stays old. Git carried on, and in the live run the snapshot's folder held its own copies. The commands worked.
+- **Any other write there is one line for the repo's `.git/objects`.** It isn't shown to be harmless for every program.
+- **It isn't stopped at the source.** No setting of git's was found that does it for any agent, and Claude Code's own switch would be for one agent.
+- **The log has every path,** with the program and what it tried. Orbit's log keeps 50 items of a list, so a big burst takes several `sandbox_refused` lines.
+
+### Not shown, and not tested
+
+- **That the burst at 18:23:37 was this.** Its log wasn't read, and Orbit didn't keep what kind of write it was. It had the same shape: over 100 objects in half a second. The commands then were said to be plain `grep`s, which set nothing off here. If it was another kind of write, it's now one line.
+- A run with the snapshot turned off, to compare.
+- Codex as the orchestrator, and Linux.
 
 ## Blocking writes to GitHub from inside the sandbox (T391, 30 Dec 2026)
 

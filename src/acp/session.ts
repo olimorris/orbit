@@ -680,6 +680,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       toldRefused = undefined;
       const news = opts.role === "orchestrator" ? box?.refusals?.news() : undefined;
       if (news) {
+        for (const writes of box!.refusals!.objectWrites()) log("acp", "sandbox_refused", { role: opts.role, agent: kind, ...writes }, opts.task);
         if (!news.length) return;
         log("acp", "sandbox_refused", { role: opts.role, agent: kind, news }, opts.task);
         return opts.onEvent({ kind: "refused", note: "", news });

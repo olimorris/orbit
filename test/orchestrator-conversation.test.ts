@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import type { Image, SessionOptions } from "../src/acp/session.ts";
 import { defaultSettings, type Settings } from "../src/config/workflow.ts";
+import { watchRefusals } from "../src/guard/refusals.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { Conversation } from "../src/orchestrator/conversation.ts";
 import { sandboxInstructions, type SandboxState } from "../src/orchestrator/prompts.ts";
@@ -188,6 +189,27 @@ test("what the chat newly says was refused goes to the orchestrator once, with i
   await r.c.ready;
   refused({ ...notes, what: "a write to `~/b`" });
   expect(count(await ask(r, sup, "three"), "~/b")).toBe(1);
+});
+
+test("a burst of refused writes in .git/objects is at most one notice and one update, and names no object file", async () => {
+  const sup = supervisor(), r = await start(repo(), sup), log = join(tempDir("orbit-log-"), "log"), told: string[] = [];
+  // What macOS's log says, in batches 60 ms apart, through the code that reads it. session.ts sends what's new every 50 ms.
+  const lines = Array.from({ length: 160 }, (_, n) => JSON.stringify({ eventMessage: `Sandbox: git(7) deny(1) file-write-create /x/app/.git/objects/ab/${n.toString(16).padStart(38, "0")}` }));
+  writeFileSync(log, `#!/bin/sh\n${[0, 40, 80, 120].map((n) => `cat <<'END'\n${lines.slice(n, n + 40).join("\n")}\nEND\nsleep 0.06`).join("\n")}\n`, { mode: 0o755 });
+  const refusals = watchRefusals({ id: "0".repeat(24), shut: ["/x/app"], opens: { folders: FOLDERS, sockets: "", ports: "" }, log });
+  let batches = 0;
+  while (told.length < lines.length) {
+    await Bun.sleep(50);
+    const wrote = refusals.objectWrites().flatMap((w) => w.paths), news = refusals.news();
+    if (wrote.length) batches++;
+    told.push(...wrote);
+    if (news.length) sup.event({ kind: "refused", note: "", news } as ClientEvent);
+  }
+  refusals.stop();
+  expect(batches).toBeGreaterThan(1);
+  expect(notices(r).filter((t) => t.includes(".git/objects"))).toEqual(["The sandbox refused the orchestrator a write to `/x/app/.git/objects`. No setting opens that."]);
+  const prompt = await ask(r, sup, "one");
+  expect(prompt).toBe(`[Orbit updates]\n- The sandbox refused the orchestrator a write to \`/x/app/.git/objects\`. No setting opens that. ${DATA}\n\none`);
 });
 
 for (const ending of ["reload", "restart"] as const) test(`what was refused before a ${ending} reaches the orchestrator once after it`, async () => {
