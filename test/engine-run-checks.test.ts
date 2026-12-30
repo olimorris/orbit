@@ -20,9 +20,10 @@ setUpEngine();
 /**
  * A task whose one done check records each run in a file outside the worktree, and passes unless the worktree has
  * fail.txt. The worker writes src/a.ts, then does what `turn` says before it hands in, or ends its first turn there when
- * `turn` returns false. Ignores *.log.
+ * `turn` returns false. Its next turn removes fail.txt, and with `fix`, does that and ends there. A repeat is logged
+ * only when a turn ends with no hand-in. cancelledAt: how many runs there had been at each cancel. Ignores *.log.
  */
-async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void | false>, o: { check?: string; wait?: number; agent?: "codex"; cap?: number } = {}) {
+async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => number; release: () => Promise<unknown> }) => Promise<void | false>, o: { check?: string; wait?: number; agent?: "codex"; cap?: number; fix?: (o: StageSessionOptions) => Promise<void> } = {}) {
   const repo = await tempRepo();
   await $`echo '*.log' > .gitignore && mkdir src && echo t > src/tracked.ts && git add . && git commit -qm ignore`.cwd(repo);
   const file = await runsFile();
@@ -31,6 +32,7 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
   const release = () => Bun.write(gate, "");
   const check = o.check ?? `echo run >> ${file}; echo CHECKED; test ! -f src/fail.txt`;
   let turns = 0;
+  const cancelledAt: number[] = [];
   const agents: StartAgent = async (s) => ({
     async prompt() {
       if (s.instructions?.includes("You are a reviewer")) await callTool(s, "submit_verdict", verdictArgs());
@@ -38,12 +40,18 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
         await $`mkdir -p src && echo x >> src/a.ts`.cwd(s.cwd);
         if (!turns++) {
           if (await turn(s as StageSessionOptions, { runs, release }) === false) return s.onEvent({ kind: "done", stopReason: "end_turn" });
-        } else await $`rm -f src/fail.txt`.cwd(s.cwd);
+        } else {
+          await $`rm -f src/fail.txt`.cwd(s.cwd);
+          if (turns === 2 && o.fix) {
+            await o.fix(s as StageSessionOptions);
+            return s.onEvent({ kind: "done", stopReason: "end_turn" });
+          }
+        }
         await callTool(s, "submit_build", { summary: "Done." });
       }
       s.onEvent({ kind: "done", stopReason: "end_turn" });
     },
-    async cancel() {}, close() {},
+    async cancel() { cancelledAt.push(runs()); }, close() {},
   });
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages({ ...defaultWorkflow, spec: { ...defaultWorkflow.spec, advance: "auto" }, implement: { ...defaultWorkflow.implement, ...(o.agent ? { agent: o.agent } : {}) }, done: { ...defaultWorkflow.done, checks: [check.replaceAll("$GATE", gate).replaceAll("$RUNS", file)], checkRetries: 0 } }), store,
@@ -65,7 +73,7 @@ async function ownChecking(turn: (o: StageSessionOptions, h: { runs: () => numbe
     stopLog();
     return (await lines()).filter((l) => l.src === "check");
   };
-  return { built, runs, repeats, note: () => note };
+  return { built, runs, repeats, cancelledAt, note: () => note };
 }
 const reused = (lines: { event: string }[]) => lines.filter((l) => l.event === "reused").length;
 
@@ -220,6 +228,52 @@ test("run_checks again after each finished run, with no edit between, is stopped
   expect(h.runs()).toBe(8);
   expect(await h.repeats()).toMatchObject([{ event: "repeat_stop", title: "orbit: run_checks", count: 8 }]);
   expect(await h.note()).toContain(`ran "orbit: run_checks" 8 times with the same input`);
+});
+
+/** Runs the checks `times` times, each reported as the agent would. change: a shell command run before each. */
+async function rerun(o: StageSessionOptions, times: number, change?: string) {
+  for (let i = 0; i < times; i++) {
+    if (change) await $`sh -c ${change}`.cwd(o.cwd);
+    await callTool(o, "run_checks", {});
+    ended(o);
+  }
+}
+
+test("run_checks after a shell command changed a file each time never counts as repeating", async () => {
+  const h = await ownChecking(async (o) => {
+    await rerun(o, 9, "echo y >> src/a.ts");
+    return false;
+  });
+  await h.built();
+  // The worker's 9, then the hand-in's, since its next turn changes a file.
+  expect(h.runs()).toBe(10);
+  expect(await h.repeats()).toEqual([]);
+});
+
+for (const [times, event, at] of [[4, "repeat_nudge", [7]], [8, "repeat_stop", [7, 11]]] as const) {
+  test(`after a changed file starts the count over, unchanged run_checks reach ${event} at ${times}`, async () => {
+    const h = await ownChecking(async (o) => {
+      await rerun(o, 3);
+      await rerun(o, 1, "echo y >> src/a.ts");
+      await rerun(o, times - 1);
+      return false;
+    });
+    await h.built();
+    expect(await h.repeats()).toMatchObject([{ event, title: "orbit: run_checks", count: times }]);
+    // Counted from the 4th run, the first after the change.
+    expect(h.cancelledAt).toEqual([...at]);
+  });
+}
+
+test("a file changed after a failed hand-in starts the run_checks count over too", async () => {
+  const h = await ownChecking(async (o) => {
+    await $`touch src/fail.txt`.cwd(o.cwd);
+    await rerun(o, 3);
+  }, { fix: (o) => rerun(o, 3) });
+  await h.built();
+  // The worker's 3, the hand-in's, the one on the base commit, the fix round's 3, then its hand-in's.
+  expect(h.runs()).toBe(9);
+  expect(await h.repeats()).toEqual([]);
 });
 
 test("a run_checks after one finished runs the checks afresh", async () => {

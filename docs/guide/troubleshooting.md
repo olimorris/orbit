@@ -10,7 +10,7 @@ If the thread doesn't explain it, run `orbit doctor` to check your setup. `.orbi
 
 **Why.** The agent kept making the same call and changed no file in between. At the 4th identical call, Orbit interrupted it and told it to try something else. At the 8th, Orbit stopped the stage.
 
-**What to do.** Run the call yourself to see what the agent saw. Fix what it was stuck on, then retry. Running tests again after an edit doesn't count, because an edit resets the count.
+**What to do.** Run the call yourself to see what the agent saw. Fix what it was stuck on, then retry. Running tests again after an edit doesn't count, because an edit resets the count. Nor does a worker rerunning Orbit's checks after files changed, whether by an edit, a script or anything else.
 
 ## An agent that hangs or stops
 

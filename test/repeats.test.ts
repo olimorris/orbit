@@ -66,6 +66,21 @@ test("a call that only waited isn't counted, and one that got its answer is", ()
   expect(run(w, 8, checks("completed"))).toEqual([undefined, undefined, undefined, "nudge", undefined, undefined, undefined, "stop"]);
 });
 
+test("a changed file starts only that call's count over, with the call as its first", () => {
+  let changed = false;
+  const w = new RepeatWatch(undefined, (title) => title === "orbit: run_checks" && changed);
+  const checks = () => call("orbit: run_checks", {});
+  run(w, 3, () => call("bun test"));
+  expect(run(w, 7, checks)).not.toContain("stop");
+  changed = true;
+  expect(run(w, 10, checks).filter(Boolean)).toEqual([]);
+  changed = false;
+  // The last of those was the first of the new count.
+  expect(run(w, 7, checks)).toEqual([undefined, undefined, "nudge", undefined, undefined, undefined, "stop"]);
+  // The other tool's count carried on.
+  expect(w.feed(call("bun test"))?.act).toBe("nudge");
+});
+
 test("a failed edit does not reset the counts", () => {
   const w = new RepeatWatch();
   run(w, 3, () => call("bun test"));

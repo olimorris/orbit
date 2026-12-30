@@ -19,6 +19,7 @@ export function stable(v: unknown): string {
  * Counts the identical tool calls one stage session makes (same title, same input). A call ID counts once, when it
  * first completes or fails. A completed edit, delete or move clears every count. In memory, per session.
  * waited: whether the call that just ended only waited on work still going, by its title. Such a call isn't counted.
+ * changed: whether files changed since the last such call, by its title. That starts this call's own count over, at 1.
  */
 export class RepeatWatch {
   private known = new Map<string, { title: string; input?: unknown; toolKind?: string }>();
@@ -26,7 +27,7 @@ export class RepeatWatch {
   private counts = new Map<string, number>();
   private nudged = new Set<string>();
 
-  constructor(private waited: (title: string) => boolean = () => false) {}
+  constructor(private waited: (title: string) => boolean = () => false, private changed: (title: string) => boolean = () => false) {}
 
   /** Takes one event. Returns what Orbit should do about it, when a count reaches a threshold. */
   feed(e: AgentEvent): Repeat | undefined {
@@ -47,6 +48,7 @@ export class RepeatWatch {
     }
     if (!now.title || this.waited(now.title)) return undefined;
     const key = now.input === undefined ? now.title : `${now.title} ${stable(now.input)}`;
+    if (this.changed(now.title)) { this.counts.delete(key); this.nudged.delete(key); }
     const count = (this.counts.get(key) ?? 0) + 1;
     this.counts.set(key, count);
     if (count >= STOP_AT) return { act: "stop", title: now.title, count };
