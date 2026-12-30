@@ -115,7 +115,7 @@ Say you have a notes tool that saves to `~/Notes` and talks to its app through a
 
 All three are optional. Each path is absolute or starts with `~/`, with no wildcard.
 
-You don't have to work out what a tool needs. Use it once, and when the sandbox refuses something the [chat names it and the setting](troubleshooting.md#the-sandbox-refused-the-orchestrator).
+You don't have to work out what a tool needs. Use it once, and when the sandbox refuses something the [chat names it and the setting](troubleshooting.md#the-sandbox-refused-the-orchestrator). The orchestrator is told too, and can offer the change when you need that tool. Pick yes and Orbit writes it, then run `/restart`. You can still edit the file yourself.
 
 - **A script can use whatever you open, too.** That includes one in a hostile repo that the orchestrator runs. It could change your notes, or ask the app for anything the app does.
 - **Open the narrowest folder.** One that holds settings or code can be changed to run something later, outside the sandbox. Never open `~`.

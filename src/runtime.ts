@@ -1,15 +1,15 @@
 import { createModel, recordDecision, recordReply } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { killAgents, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
-import { withDefinition, type AgentKind } from "./acp/agents.ts";
+import { spec as agentSpec, withDefinition, type AgentKind } from "./acp/agents.ts";
 import { sandboxLine } from "./acp/capability.ts";
 import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
 import { checkConfig, loadAddedAgents, loadSettings, skillsFor, loadSpecTemplate, loadWorkflow, pruneTasksAfterDays, sharedLimits, taskLifecycle, UnknownAgentError } from "./config/workflow.ts";
 import { takeOutWorkers } from "./config/change.ts";
-import { isListed } from "./config/without-sandbox.ts";
-import { isSandboxed } from "./guard/sandbox.ts";
+import { isListed, offBy } from "./config/without-sandbox.ts";
+import { checkSandbox, isSandboxed, reachOf } from "./guard/sandbox.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { readFileSync } from "node:fs";
@@ -216,6 +216,15 @@ export async function startRuntime(opts: {
     repo: opts.cwd, home, demo: opts.demo, model, chunks, settings: settings.orchestrator, store, supervisor, inFlight,
     start: (o) => (opts.agents?.orchestrator ?? supervisor?.start ?? startAgent)({ ...withDefinition(o), ...sandboxOptions("orchestrator"), sandboxAllows: settings.orchestrator.sandboxAllows }),
     instructions: orchestratorInstructions,
+    // The same check, with the same inputs, that the session's own start makes.
+    async sandbox() {
+      try {
+        const needs = agentSpec(settings.orchestrator.agent as AgentKind).guard.sandbox;
+        if (!needs) return undefined;
+        const check = await checkSandbox(process.env, withoutSandbox ? offBy("reposWithoutSandbox") : undefined, reachOf(needs, allowedSites));
+        return check.works ? "inside" : check.reason === "platform" ? undefined : "outside";
+      } catch (e) { logError("engine", "check_orchestrator_sandbox", e); return undefined; }
+    },
     link,
     access: (url) => ({
       mcp: url ? [{ name: "orbit", url }, ...commands.servers()] : [],

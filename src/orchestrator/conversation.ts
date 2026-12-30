@@ -1,7 +1,7 @@
 import { limitOf } from "../acp/limits.ts";
 import type { AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import type { AgentRef, Settings } from "../config/workflow.ts";
-import { refusedInChat, untold } from "../guard/refusals.ts";
+import { refusedForOrchestrator, refusedInChat, untold } from "../guard/refusals.ts";
 import { log, logError } from "../log.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "../memory.ts";
 import type { OrchestratorLink } from "../mcp/server.ts";
@@ -14,7 +14,7 @@ import { counted, type IdleWake, type TaskStore } from "../tasks/store.ts";
 import type { coalesce } from "../tui/coalesce.ts";
 import type { Model } from "../tui/model.ts";
 import type { News, Queued, Saved, SavedPick } from "./files.ts";
-import { idleText, messagePrompt, stillOpen, wakeUp } from "./prompts.ts";
+import { idleText, messagePrompt, sandboxInstructions, stillOpen, wakeUp, type SandboxState } from "./prompts.ts";
 import { SavedConversation, type Ending } from "./saved.ts";
 
 type Options = {
@@ -32,8 +32,10 @@ type Options = {
   supervisor?: Pick<SupervisorClient, "attach" | "setMeta"> & { welcome: Pick<SupervisorClient["welcome"], "sessions"> };
   /** Starts the orchestrator's agent. */
   start: StartAgent;
-  /** The session's instructions, less the memory. */
+  /** The session's instructions, less the sandbox and the memory. */
   instructions: string;
+  /** Whether a session started now runs in the sandbox. Asked before each start. It never rejects. */
+  sandbox: () => Promise<SandboxState>;
   /** The session's link to its tools. The demo has none. */
   link?: Pick<OrchestratorLink, "open" | "close">;
   /** What else a session starts with. url: its link. Read at each start: /mcp changes it. */
@@ -130,6 +132,8 @@ export class Conversation {
   private canCompact = false;
   /** The memory the live session was last given (ADR 0038, ADR 0048). Undefined after a compaction, a resume or a reload: it's given again. */
   private memoryGiven?: string;
+  /** What a resumed session still has to be told about the sandbox: it holds what was true when it first started. */
+  private sandboxOwed = "";
 
   // The queue
 
@@ -559,11 +563,13 @@ export class Conversation {
       this.metered = false;
       // A failed prompt is already in the debug log. The turn just ends.
       let ended = false;
-      await this.live.prompt(remind + header + (queued.text ?? where + wakeUp(news.filter((u) => !u.quiet), idle)), queued.images, { command })
+      const sandbox = command || !this.sandboxOwed ? "" : `[Orbit sandbox]\n${this.sandboxOwed}\n\n`;
+      await this.live.prompt(remind + sandbox + header + (queued.text ?? where + wakeUp(news.filter((u) => !u.quiet), idle)), queued.images, { command })
         .then(() => {
           ended = true;
           // Only now: a prompt that failed may not have given it.
           if (memory !== undefined) this.memoryGiven = memory;
+          if (sandbox) this.sandboxOwed = "";
           // A slash command may run no model, so it has no tokens to report.
           return this.metered || command ? undefined : engine.unmetered(this.o.settings.agent, "run");
         }, (e) => this.warnLimit(e));
@@ -673,7 +679,13 @@ export class Conversation {
     } else if (e.kind === "refused") {
       // A session that starts after a restart is refused the same things again, under a chat that has said so.
       const news = shown ? [] : untold(e.news ?? [], model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : [])));
-      if (news.length) this.note(refusedInChat(news), "bad");
+      if (news.length) {
+        this.note(refusedInChat(news), "bad");
+        // A new chat says a thing again, and the news of it from the last one may still be waiting.
+        const fresh = untold(news, this.updates.map((u) => u.text));
+        // Quiet: a program tries things it doesn't need, so a refusal alone isn't worth a turn.
+        if (fresh.length) { this.updates.push({ quiet: true, text: refusedForOrchestrator(fresh) }); this.save(); }
+      }
     } else if (e.kind === "error") {
       chunks.flush();
       if (!shown) this.note("Orchestrator error: " + e.message, "bad");
@@ -686,11 +698,9 @@ export class Conversation {
     const { repo, home, settings, instructions } = this.o;
     this.startError = undefined;
     this.saved.starting();
-    // Read as each session starts, so a preference saved since Orbit launched is in it.
-    const memory = readMemory(repo, home);
     // A link of its own, so the last session's stops working.
     const link = this.o.link?.open();
-    const options: SessionOptions & { meta: SessionMeta } = {
+    const options: Omit<SessionOptions, "instructions"> & { meta: SessionMeta } = {
       meta: { role: "orchestrator", label: "orchestrator", ...(link ? { orchestrator: { token: link.token } } : {}) },
       resume,
       cwd: repo,
@@ -698,7 +708,6 @@ export class Conversation {
       model: settings.model,
       effort: settings.effort,
       role: "orchestrator",
-      instructions: `${instructions}\n\n${memoryInstructions(memory)}`,
       // Read-only on every agent. Claude's hook allows no edit and only reading commands, and Codex's sandbox is read-only. It writes the roadmap through update_roadmap, and never merges, pushes, pulls or commits.
       access: "read-only",
       owned: [],
@@ -708,11 +717,17 @@ export class Conversation {
       ...this.o.access(link?.url),
       onEvent: this.onEvent,
     };
-    return this.o.start(options).then(async (s) => {
+    return this.o.sandbox().then(async (state) => {
+      if (this.stopped) return;
+      const sandbox = sandboxInstructions(state);
+      // Read as each session starts, so a preference saved since Orbit launched is in it.
+      const memory = readMemory(repo, home);
+      const s = await this.o.start({ ...options, instructions: [instructions, sandbox, memoryInstructions(memory)].filter(Boolean).join("\n\n") });
       if (this.stopped) return s.close();
       this.live = s;
-      // A resumed session holds whatever it was given before, so it gets the memory again.
+      // A resumed session holds whatever it was given before, so it gets both again.
       this.memoryGiven = s.resumed ? undefined : memory;
+      this.sandboxOwed = s.resumed ? sandbox : "";
       this.o.sessionChanged();
       await this.saved.started(s as Partial<ClientSession>, resume, this.o.fingerprint());
     }).catch((e) => { if (!this.live) this.o.link?.close(); logError("acp", "start_orchestrator", e); this.startError = String(e); this.note("Couldn't start the orchestrator: " + String(e), "bad"); });
