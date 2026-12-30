@@ -22,6 +22,11 @@ type Run = { done: Promise<Result>; settled: boolean; owed: boolean; result?: Re
 /** Each task's latest run_checks run. */
 export class CheckRuns {
   private latest = new Map<string, Run>();
+  /**
+   * The files each task's last run started with, and whether they changed since a call last got a result. Apart from
+   * latest, so it outlives forget: the same worker can carry on after a hand-in.
+   */
+  private files = new Map<string, { tree: string; changed: boolean }>();
 
   /**
    * stop: aborted to stop every run (Reload.checkSignal). A stopped run rejects with its reason.
@@ -61,6 +66,17 @@ export class CheckRuns {
   }
 
   /**
+   * A run_checks call got its result. Says whether the worktree's files changed between runs since the last call that
+   * did, however they changed. It says so once.
+   */
+  changed(task: string): boolean {
+    const files = this.files.get(task);
+    if (!files?.changed) return false;
+    files.changed = false;
+    return true;
+  }
+
+  /**
    * The latest run's results, when it passed and the worktree's files are still as it found them. It waits for a run in
    * flight first, so two never run in one worktree. A run a reload stopped is thrown on as Paused.
    */
@@ -89,6 +105,8 @@ export class CheckRuns {
     const run = { settled: false, owed: false } as Run;
     run.done = (async () => {
       const tree = await git.worktreeTree(worktree);
+      const was = this.files.get(task);
+      this.files.set(task, { tree, changed: !!was && (was.changed || was.tree !== tree) });
       const build = await this.build?.(task);
       const ran: CheckResult[] = [];
       for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what), build)) });
