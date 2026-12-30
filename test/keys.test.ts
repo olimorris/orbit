@@ -33,8 +33,8 @@ test("two changes to one key both go back, and a default brought back can clash 
   expect(both.problems).toHaveLength(2);
   expect(both.problems[0]).toContain("openCost");
   expect(both.problems[1]).toContain("openWalkthrough");
-  // openWalkthrough takes switchLifecycle's s, which moved to d, which is taken: switchLifecycle goes back to s, so openWalkthrough does.
-  const chain = readKeys({ openWalkthrough: "s", switchLifecycle: "d" });
+  // openWalkthrough takes switchLifecycle's s, which moved to l, which is taken: switchLifecycle goes back to s, so openWalkthrough does.
+  const chain = readKeys({ openWalkthrough: "s", switchLifecycle: "l" });
   expect(chain.own).toEqual({});
   expect(chain.problems).toHaveLength(2);
 });

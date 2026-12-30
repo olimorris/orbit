@@ -29,7 +29,7 @@ async function setup(height: number) {
   /** The whole list, from the top, with nothing missing, blank or out of order. */
   const check = async () => {
     const want = titles.flatMap(([name, title]) =>
-      groups[name].length ? ["", `${title}  ${groups[name].length}${name === "finished" ? " · d to hide" : ""}`, ...groups[name].flatMap((x) => [x.id, "  Title " + x.id])] : []).slice(1);
+      groups[name].length ? ["", `${title}  ${groups[name].length}${name === "finished" ? " · ctrl+g to hide" : ""}`, ...groups[name].flatMap((x) => [x.id, "  Title " + x.id])] : []).slice(1);
     const got = (await frame()).slice(0, want.length).map((l) => l.match(/^\S (T\d+)/)?.[1] ?? l);
     expect(got).toEqual(want);
   };
@@ -59,7 +59,7 @@ test("a list taller than the panel keeps its lines and scrolls to the selected t
   const done = Array.from({ length: 12 }, (_, i) => "T" + (i + 1));
   t.move({ waiting: ["T30"], queued: ["T31"], finished: done });
   // The top of the list shows whole: no blank header, no skipped row.
-  const top = ["◆ Needs you  1", "◆ T30                     ━◆○○", "  Title T30", "", "Queued  1", "◌ T31                     ━◌○○", "  Title T31", "", "Done  12 · d to hide", "✓ T1                      ━✓○○", "  Title T1", "✓ T2                      ━✓○○", "  Title T2"];
+  const top = ["◆ Needs you  1", "◆ T30                     ━◆○○", "  Title T30", "", "Queued  1", "◌ T31                     ━◌○○", "  Title T31", "", "Done  12 · ctrl+g to hide", "✓ T1                      ━✓○○", "  Title T1", "✓ T2                      ━✓○○", "  Title T2"];
   expect((await t.frame()).slice(0, 13)).toEqual(top);
 
   t.select("T12");

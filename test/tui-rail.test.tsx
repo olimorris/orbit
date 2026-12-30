@@ -13,7 +13,8 @@ import { foldSpans, toolLine } from "../src/tui/tools.ts";
 import { stageLine } from "../src/tui/panel.tsx";
 import { markLinks } from "../src/tui/tools.ts";
 import { setIcons } from "../src/tui/icons.ts";
-import { Rail } from "../src/tui/panel.tsx";
+import { Rail, RAIL_MIN_COLUMNS } from "../src/tui/panel.tsx";
+import { setKeys } from "../src/tui/keys.ts";
 import { stageColour } from "../src/tui/theme.ts";
 import { closeRenders, darkTerminal, testRender, setup, type Setup, toTasks, settle, headerOf, railApp } from "./fixtures/tui.tsx";
 
@@ -27,7 +28,7 @@ test("the rail groups tasks, each with a cell per stage", async () => {
   // Groups in order: Needs you, Running, Done folded to its count.
   expect(rail.indexOf("◆ Needs you  3")).toBeGreaterThan(-1);
   expect(rail.indexOf("◆ Needs you")).toBeLessThan(rail.indexOf("Running  4"));
-  expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · d to show"));
+  expect(rail.indexOf("Running  4")).toBeLessThan(rail.indexOf("Done  1 · ctrl+g to show"));
   expect(rail).toContain("Queued  1");
   // T3 is in review and needs you. T6 is blocked in build. T7 is being drafted in spec.
   expect(rail).toMatch(/◆ T3 +━━◆○ *\n  ACP session wrapper/);
@@ -209,41 +210,98 @@ const doneSetup = async () => {
   model.toggleScreen();
   const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, { width: 130, height: 30 });
   await t.renderOnce();
-  const press = async (key: string) => { t.mockInput.pressKey(key); await settle(t); };
+  const press = async (key: string, mods?: { ctrl?: boolean }) => { t.mockInput.pressKey(key, mods); await settle(t); };
   return { model, press, ...t };
 };
 
-test("done and dropped tasks fold into their header, and d shows and folds them", async () => {
+test("done and dropped tasks fold into their header, and ctrl+g shows and folds them", async () => {
   const t = await doneSetup();
-  expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+  expect(t.captureCharFrame()).toContain("Done  2 · ctrl+g to show");
   expect(t.captureCharFrame()).not.toContain("Task T1");
   expect(t.captureCharFrame()).not.toContain("Task T4");
-  await t.press("d");
-  expect(t.captureCharFrame()).toContain("Done  2 · d to hide");
+  await t.press("g", { ctrl: true });
+  expect(t.captureCharFrame()).toContain("Done  2 · ctrl+g to hide");
   expect(t.captureCharFrame()).toContain("Task T1");
   expect(t.captureCharFrame()).toContain("Task T4");
-  await t.press("d");
-  expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+  await t.press("g", { ctrl: true });
+  expect(t.captureCharFrame()).toContain("Done  2 · ctrl+g to show");
   expect(t.captureCharFrame()).not.toContain("Task T1");
-});
-
-test("d in a reply types a d", async () => {
-  const t = await doneSetup();
-  await t.press("i");
+  // d no longer does it.
   await t.press("d");
   expect(t.model.state.showDone).toBe(false);
-  expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+});
+
+test("ctrl+g in a reply or the chat input shows done tasks, and leaves the text and cursor", async () => {
+  const t = await doneSetup();
+  const editor = () => t.renderer.currentFocusedEditor!;
+  for (const open of ["reply", "chat"] as const) {
+    if (open === "reply") await t.press("i");
+    else { t.model.openTab("chat"); t.model.setFocus("input"); await settle(t); }
+    await t.press("h");
+    await t.press("i");
+    t.mockInput.pressArrow("left");
+    await settle(t);
+    const shown = t.model.state.showDone;
+    await t.press("g", { ctrl: true });
+    expect(t.model.state.showDone).toBe(!shown);
+    expect([editor().plainText, editor().cursorOffset]).toEqual(["hi", 1]);
+    editor().setText("");
+    if (open === "reply") { t.mockInput.pressEscape(); await Bun.sleep(50); await settle(t); }
+  }
+});
+
+test("a click anywhere on the Done heading's line shows and folds the done tasks, and a reply stays typed into", async () => {
+  const t = await doneSetup();
+  const click = async (column: (line: string) => number) => {
+    const rows = t.captureCharFrame().split("\n");
+    const y = rows.findIndex((l) => l.includes("Done  2"));
+    await t.mockMouse.click(column(rows[y]!), y);
+    await settle(t);
+  };
+  await t.press("i");
+  await t.press("h");
+  await click((l) => l.indexOf("Done  2"));
+  expect(t.captureCharFrame()).toContain("Task T1");
+  await t.press("i");
+  expect(t.renderer.currentFocusedEditor!.plainText).toBe("hi");
+  // The line's last column, past the hint.
+  await click((l) => l.length - 2);
+  expect(t.captureCharFrame()).not.toContain("Task T1");
+  t.renderer.currentFocusedEditor!.setText("");
+  t.mockInput.pressEscape();
+  await Bun.sleep(50);
+  await settle(t);
+  // The full-width list.
+  t.resize(RAIL_MIN_COLUMNS - 1, 30);
+  t.model.list();
+  await settle(t);
+  await click((l) => l.length - 2);
+  expect(t.captureCharFrame()).toContain("Task T1");
+});
+
+test("a toggleDone key that types works where you're not typing, and types in an input", async () => {
+  setKeys({ toggleDone: "d" });
+  try {
+    const t = await doneSetup();
+    expect(t.captureCharFrame()).toContain("Done  2 · d to show");
+    await t.press("d");
+    expect(t.model.state.showDone).toBe(true);
+    await t.press("i");
+    await t.press("d");
+    expect(t.model.state.showDone).toBe(true);
+    expect(t.renderer.currentFocusedEditor!.plainText).toBe("d");
+  } finally { setKeys(); }
 });
 
 test("j and k skip folded tasks, and a folded open thread stays open", async () => {
   const t = await doneSetup();
   for (const key of ["j", "j", "j"]) await t.press(key);
   expect(t.model.state.thread).toBe("T3");
-  await t.press("d");
+  await t.press("g", { ctrl: true });
   await t.press("j");
   await t.press("j");
   expect(t.model.state.thread).toBe("T4");
-  await t.press("d");
+  await t.press("g", { ctrl: true });
   expect(t.model.state.thread).toBe("T4");
   expect(t.captureCharFrame()).toContain("T4 task T4");
   // Tab away and back keeps it.

@@ -52,7 +52,7 @@ for (const width of [126, 130, 170]) {
     expect(rail).toMatch(new RegExp(`\\+ ${36 - queuedRows} more T`));
     // Every row has its title on line 2. T8's prefix is on its ID line.
     expect(rail).toMatch(/T8 +Lifecycles 5 +\S+\s*\n\s*Rework the/);
-    expect(rail).toMatch(/Done {2}13 · d to show/);
+    expect(rail).toMatch(/Done {2}13 · ctrl\+g to show/);
     expect(rail).toContain("waits on T16");
   });
 }

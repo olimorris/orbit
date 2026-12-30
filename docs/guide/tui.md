@@ -35,7 +35,7 @@ Orbit needs at least 60 columns and 16 rows. In a smaller terminal it keeps runn
 
 ## The task list beside the chat
 
-The list groups every task under Needs you, Running, Queued and Done. Click a task to open its thread. `d` shows the done ones, from the Tasks tab.
+The list groups every task under Needs you, Running, Queued and Done. Click a task to open its thread. `ctrl+g` or a click on the Done heading shows the done ones.
 
 `ctrl+r` shows or hides the list, and so does a click on `◧` in the header.
 
