@@ -1011,7 +1011,7 @@ T125. The same medium task and checks, five runs. Plain Claude Code got the shel
 - **The markdown grammar tags headings by level** (`markup.heading.1` to `.6`), and `SyntaxStyle` doesn't fall back to `markup.heading`. A style for `markup.heading` alone leaves every heading plain. `createMarkdownStyle` in `src/tui/lines.tsx` sets all six.
 - **The markdown renderer puts a blank line between a heading and the list under it.** The spec's sections draw their own headings (`SpecProse`), so they sit like the criteria, owned paths and checks.
 - **A copy skips a selected text that gives nothing**, so a blank row drawn as its own empty `<text>` is lost from it. Draw rows that copy together as one `<text>` joined with newlines.
-- **A drag can't start on a `selectable={false}` element.** For something a drag may start on but that shouldn't be copied, like `CodeBlock`'s gutter, keep it selectable and make its `getSelectedText` return `""`.
+- **A drag can't start on a `selectable={false}` element.** For something a drag may start on but that shouldn't be copied, like the gutter of `DiffLine` in `src/tui/diff.tsx`, keep it selectable and make its `getSelectedText` return `""`.
 - `@opentui/solid` needs `solid-js` 1.9, not 2.x.
 - `bunfig.toml`'s preload only applies when Bun runs from the repo, so `src/cli.ts` imports `@opentui/solid/preload` itself before loading the TUI.
 - A full scrollbox won't shrink below its content unless it has `minHeight={0}`. Without it, it pushes siblings like the input out of view.

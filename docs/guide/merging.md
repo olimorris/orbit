@@ -101,7 +101,7 @@ What to try
 - **Not re-reviewed** has the findings of reviewers who wanted changes, when the PR got past them.
 - **Messages to the worker** has what you told the worker directly, at `hands-on`.
 - **Commits since review** has your PR's commits that no reviewer saw. It says `None on record.` when there was no review.
-- **Checks** says `None read by the gate.` when Orbit held the PR without judging them.
+- **Checks** says `None read by the gate.` when Orbit held the PR without judging its checks, such as with `maxRisk: none`, or when the PR has no checks. With a [review bot](#review-bot) set, the PR's checks are listed even with `maxRisk: none`.
 - **Review bot** comes after Checks when you've set one.
 
 Reply in the thread to have the orchestrator send the task back. The worker gets its note, the work is reviewed again unless it has used up its reviews, and Orbit updates the open PR.

@@ -52,7 +52,7 @@ The spec is in Needs you while the orchestrator reads it, so you can answer firs
 
 At `hands-off`, a stopped task goes to the orchestrator first too. That's a blocked task, reviewers who still want changes or checks that still fail. It deals with a routine one and asks you about the rest. If it does neither, the task comes to you. Until then it isn't in Needs you.
 
-Each decision is one short line in the chat, such as `The orchestrator sent T96 back. A worker is starting.` The task's thread and `orbit summary` have it in full under `Decided for you`, with the reason.
+Each decision is one short line in the chat, such as `The orchestrator sent T96 back. A worker is starting.` The task's thread and `orbit summary` have it in full under `Decided for you`, with the reason. A [quiet thread](tasks-and-threads.md) hides that line, so it doesn't show why a task went back. Press `f` to see it.
 
 ## What interrupts you
 
