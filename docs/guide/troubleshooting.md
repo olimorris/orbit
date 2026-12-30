@@ -171,6 +171,7 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 
 - an agent name Orbit doesn't know, in any role. That includes [one you added](agents.md#add-another-agent) whose entry was [skipped](#config-entries-orbit-skips)
 - a `lifecycle:`, `lifecycles:` or `workflows:` block that breaks a rule, or `lifecycle:` or `lifecycles:` next to `stages:` or `merge:`
+- an `advance` under `stages.spec` that isn't `auto`, `approve` or `delegate`
 - a `useBriefForSmallTasks` under `stages.spec` that isn't `true` or `false`
 - a bad `commits`, `proof`, `autonomy` or `budget`
 - some [old names](#a-setting-has-a-new-name)
@@ -210,7 +211,7 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 | `editor` | `$EDITOR` |
 | `orchestrator.editableFolders` | The folders that are written in full |
 | [An old name](#a-setting-has-a-new-name) | The default, unless the new name is set too |
-| `workers.max` | The default |
+| `workers.max` | The default. A bad value in the repo's file doesn't count when your personal one sets a valid value |
 | `workers.maxAcrossRepos` | No shared limit |
 | `workers.maxAcrossReposWhenQuiet` | No extra tasks |
 | `holdNewWorkWhenMachineBusy` | Off |

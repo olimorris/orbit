@@ -144,6 +144,17 @@ test("a bad workers.max in either config file gives the default of 3 and is repo
   expect(await skipped()).toEqual([]);
 });
 
+test("a bad stages.spec.advance stops Orbit launching", async () => {
+  const [repo, home] = await Promise.all([temp(), temp()]);
+  const lifecycle = async (spec: object) => {
+    await Bun.write(join(repo, ".orbit/workflow.yaml"), JSON.stringify({ stages: { spec } }));
+    return (await checkConfig(repo, home)).lifecycle.map((p) => p.message);
+  };
+  for (const bad of ["never", "", "Auto", true, 0, ["auto"], {}])
+    expect(await lifecycle({ advance: bad }), JSON.stringify(bad)).toEqual(['.orbit/workflow.yaml: stage "spec": advance must be auto, approve or delegate.']);
+  for (const fine of [{}, { advance: null }, { advance: "auto" }, { advance: "approve" }, { advance: "delegate" }]) expect(await lifecycle(fine)).toEqual([]);
+});
+
 for (const key of ["maxAcrossRepos", "maxAcrossReposWhenQuiet"] as const) {
   test(`workers.${key} is read from your own config only, and a bad value counts as unset and is reported`, async () => {
     const [repo, home] = await Promise.all([temp(), temp()]);
