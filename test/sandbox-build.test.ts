@@ -188,7 +188,8 @@ test("a check gets no login of GitHub's or an agent's, and a check outside the s
   setEnv({ ...Object.fromEntries(names.map((n) => [n, "secret"])), MY_OWN: "kept" });
   const print = `echo "$MY_OWN \${SRT_DEBUG-none} $(env | grep -c =secret) $TMPDIR"`;
   expect((await check(s, print)).output).toBe(`kept none 0 ${s.tmp}\n`);
-  expect((await check(s, print, build(s, { off: true }))).output).toBe(`kept none ${names.length} ${process.env.TMPDIR}\n`);
+  // Linux often has no TMPDIR, and then the check has none either.
+  expect((await check(s, print, build(s, { off: true }))).output).toBe(`kept none ${names.length} ${process.env.TMPDIR ?? ""}\n`);
   expect((await s.logged("run")).sandbox).toEqual({ on: false, why: "this repo is in reposWithoutWorkerSandbox in ~/.config/orbit/config.json" });
   // The guide lists every one.
   const guide = readFileSync(new URL("../docs/guide/agents.md", import.meta.url), "utf8");
