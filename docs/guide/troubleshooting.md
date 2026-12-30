@@ -62,7 +62,7 @@ These are about [an agent you added](agents.md#add-another-agent) to `addedAgent
 
 **Why.** The problem came from outside the task. The line starts with `Network error`, `Agent error` or `GitHub error`. Orbit runs the stage again after 30 seconds, then 60, then 120. These tries don't use up the task's fix rounds, reviews or send-backs.
 
-**What to do.** Wait. If the last try fails too, the task blocks and its message ends with `Orbit tried again 3 times before blocking.` Check your connection, `gh auth status` and the agent's service, then retry.
+**What to do.** Wait. If the last try fails too, the task blocks and its message includes `Orbit tried again 3 times before blocking.`, then says what to do. Check your connection, `gh auth status` and the agent's service, then retry.
 
 Orbit doesn't do this for the task's own failures, such as failed checks, a merge conflict or a spent budget. An error in the middle of a review isn't waited out either: the reviewer gets one more try straight away.
 
