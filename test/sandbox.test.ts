@@ -10,7 +10,7 @@ import { sandboxLine } from "../src/acp/capability.ts";
 import type { SandboxNeeds } from "../src/guard/guard.ts";
 import * as off from "../src/config/without-sandbox.ts";
 import { checkSandbox, policyFor, removeSandboxes, sandboxed } from "../src/guard/sandbox.ts";
-import { globToRegex } from "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
+import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { fakeSrt, onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
