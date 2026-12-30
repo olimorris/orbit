@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentKinds, agentLabel, effortOption, isAgent, roleRefusal, spec } from "../acp/agents.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
@@ -58,6 +58,7 @@ import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
+import { timeStep } from "../starting.ts";
 import { HOLD_MS, waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
 import { limitOf } from "../acp/limits.ts";
 import {
@@ -520,6 +521,8 @@ const TURN = "turn.json";
 const RECHECK = "recheck";
 /** The task file with a run_checks the next Orbit has a use for (CheckRuns.toHandOn), from a config change's reload until the next Orbit has read it. */
 const CHECKS_RAN = "checks-ran.json";
+/** What a finished task's worktree was kept for: a hash of its uncommitted changes. The clear-up leaves it alone while they're the same. */
+const WORKTREE_KEPT = "worktree-kept";
 /** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
 const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
@@ -567,6 +570,8 @@ export class Engine {
   private resumed = false;
   /** Tasks created before that. Their steps are under way here, so restore() must not take them for ones the last run left. */
   private created = new Set<string>();
+  /** The tasks that had finished before this run, for sweep(). One that finishes during it is cleared up as it does. */
+  private finishedBefore?: Set<string>;
   /** Tasks whose step stopped at its next prompt while draining, and retries that came due then. undrain() carries them on. */
   private paused = new Set<string>();
   private retryHeld = new Map<string, Stage>();
@@ -4987,20 +4992,23 @@ export class Engine {
   async resume(live: LiveSession[] = []) {
     const resuming = (this.resuming = Promise.withResolvers<void>());
     try {
-      await this.restore(live);
+      await timeStep("restore", () => this.restore(live));
     } finally {
       this.resuming = undefined;
       resuming.resolve();
     }
     // Not waited for: a live session can take a while to switch. The worker or reviewer starts no session until it's done.
     void this.applyAnswered();
-    await this.pump();
+    await timeStep("first_queue", () => this.pump());
   }
 
   /** resume()'s work, with the queue held. It must not wait for pump(). */
   private async restore(live: LiveSession[]) {
     /** The tasks the last run left. Any can be created while this runs. */
     const saved = async () => (await this.store.list()).filter((t) => !this.created.has(t.id));
+    this.finishedBefore = new Set(
+      (await saved()).filter((t) => t.status === "done" || t.status === "dropped").map((t) => t.id),
+    );
     const planned = this.store.planQuestion();
     if (planned) this.on.plan?.(planned);
     // Before anything reads what a task's next turn is owed. One that has ended is owed nothing.
@@ -5106,7 +5114,6 @@ export class Engine {
       ...open.map((t) => `${t.id} is ${t.status} at ${t.stage}`),
     ];
     if (left.length) this.on.update?.(`Picked up from the last run: ${left.join("; ")}.`);
-    await this.sweep();
     // A message to a worker that no prompt carried before Orbit closed. One on a task that goes on to work goes in its next prompt.
     for (const t of await saved()) {
       if (
@@ -5961,7 +5968,7 @@ export class Engine {
         this.taskDone(task);
         if (await synced) this.on.reload?.();
         // Only a merged task's branch goes, not a dropped or left-open one's.
-        await this.cleanUp(task, false, true);
+        await this.cleanUp(task, true);
         // Not waited for, and not work a reload knows of: it can take a minute.
         void this.dropTrackingRef(task).catch((e) => logError("engine", "tracking_ref_failed", e, task.id));
       },
@@ -6136,13 +6143,54 @@ export class Engine {
     this.reviewers.close(taskId);
   }
 
-  /** Removes worktrees left by tasks that finished before this run, such as from an older Orbit. */
-  async sweep() {
-    for (const t of await this.store.list()) {
-      if (t.status !== "done" && t.status !== "dropped") continue;
-      if (t.worktree) await this.cleanUp(t, true);
-      else this.removeTmp(t.id);
+  /**
+   * Removes the worktrees and temp folders left by tasks that finished before this run. It goes on behind everything
+   * else, so a reload doesn't count it as work to wait for, and it stops once Orbit is reloading, restarting or quitting.
+   * Returns how many worktrees went and how many are still there.
+   */
+  async sweep(): Promise<{ removed: number; kept: number }> {
+    const count = { removed: 0, kept: 0 };
+    const stopping = () => this.reload.draining || this.reload.closing;
+    for (const { id } of await this.store.list()) {
+      if (this.finishedBefore && !this.finishedBefore.has(id)) continue;
+      // Read again, since the ones before it can take a while.
+      const t = await this.store.load(id);
+      if (t?.status !== "done" && t?.status !== "dropped") continue;
+      if (stopping()) break;
+      this.removeTmp(id);
+      if (!t.worktree) continue;
+      try {
+        const kept = await this.store.read(id, WORKTREE_KEPT);
+        const same = !!kept && kept === (await this.uncommitted(t.worktree));
+        if (stopping()) break;
+        count[!same && (await this.removeWorktree(t, t.worktree, true)) ? "removed" : "kept"]++;
+      } catch (e) {
+        logError("engine", "clear_worktree", e, id);
+      }
     }
+    return count;
+  }
+
+  /** A hash of what's uncommitted there. Undefined with nothing, or when the folder can't be read. */
+  private uncommitted(worktree: string): Promise<string | undefined> {
+    return git.uncommitted(worktree).catch(() => undefined);
+  }
+
+  /**
+   * Removes a finished task's worktree, unless it has uncommitted changes. What those are is recorded beside the task, so
+   * later starts leave it alone until they change. It isn't in task.json, whose age tells auto-prune when the task goes.
+   */
+  private async removeWorktree(task: Task, worktree: string, aside = false): Promise<boolean> {
+    // The folder can be gone already, as when Orbit quit before it could note that.
+    if ((await git.removeWorktree(this.repo, worktree, { aside })) || !existsSync(worktree)) {
+      await this.change(task, { worktree: undefined });
+      await this.store.remove(task.id, WORKTREE_KEPT);
+      return true;
+    }
+    const changes = await this.uncommitted(worktree);
+    if (changes) await this.store.write(task.id, WORKTREE_KEPT, changes);
+    log("engine", "worktree_kept", { why: changes ? "uncommitted changes" : "git refused", worktree }, task.id);
+    return false;
   }
 
   /** Nothing waits for it, since a big folder takes many seconds. One that can't be deleted is only logged. */
@@ -6152,8 +6200,8 @@ export class Engine {
       .catch((e) => log("engine", "tmp_kept", { why: String(e instanceof Error ? e.message : e) }, id));
   }
 
-  /** A task that's done or dropped no longer needs its worktree. quiet: a kept one is only logged, as at startup. */
-  private async cleanUp(task: Task, quiet = false, merged = false) {
+  /** A task that's done or dropped no longer needs its worktree. */
+  private async cleanUp(task: Task, merged = false) {
     this.finish(task.id);
     this.checkRuns.forget(task.id);
     this.forgetRetries(task.id);
@@ -6163,23 +6211,18 @@ export class Engine {
     this.removeTmp(task.id);
     // The next task starts after the branch is gone, so none builds on a branch about to be deleted.
     try {
-      await this.removeWork(task, quiet, merged);
+      await this.removeWork(task, merged);
     } finally {
       void this.pump();
     }
   }
 
-  private async removeWork(task: Task, quiet: boolean, merged: boolean) {
-    if (task.worktree) {
-      if (await git.removeWorktree(this.repo, task.worktree)) await this.change(task, { worktree: undefined });
-      else {
-        log("engine", "worktree_kept", { why: "uncommitted changes", worktree: task.worktree }, task.id);
-        if (!quiet)
-          this.on.notice(
-            `Kept ${task.id}'s worktree, because it has uncommitted changes: ${task.worktree}. Save what you need, then run \`git worktree remove --force ${task.worktree}\`.`,
-          );
-      }
-    }
+  private async removeWork(task: Task, merged: boolean) {
+    const { worktree } = task;
+    if (worktree && !(await this.removeWorktree(task, worktree)))
+      this.on.notice(
+        `Kept ${task.id}'s worktree, because it has uncommitted changes: ${worktree}. Save what you need, then run \`git worktree remove --force ${worktree}\`.`,
+      );
     // Only a merged task's local branch goes. Git won't delete one a kept worktree has checked out, which is only logged.
     if (!merged || !task.branch) return;
     const r = await git.deleteBranch(this.repo, task.branch);

@@ -51,7 +51,7 @@ Under `NO_COLOR` every glyph still says its state.
 | `◆` | Needs you |
 | `■` | Blocked |
 | `▸` | Working, still, in the stage's colour |
-| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading`, the orchestrator thinking, and a running tool call, on its row or the fold line. One shared timer. The track cell keeps `▸` |
+| `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Something is running: a running task's leading mark on the rail, the header's `reloading` and `restoring tasks`, the orchestrator starting or thinking, and a running tool call, on its row or the fold line. One shared timer. The track cell keeps `▸` |
 | `─●──` | A running helper's track: a dot moves along four dim `─`, right in the plan colour, then back dim, as if behind. 8 steps, about 180ms each, on a timer that runs only while a helper does. Each helper's dot is at a different step |
 | `◌` | Queued |
 | `✓` | Merged, done, passed |
@@ -106,8 +106,19 @@ One line. Left: the tabs, Chat, Tasks and Orbit, with the count of tasks that ne
 - `◧` is the rail's tap target, on Chat and Tasks from 96 to 125 columns. It's one cell, dim, with no key name: `?` is where keys are listed. A left click on it, or on the space either side, does what `ctrl+r` does and takes no focus. Orbit has no rail, so it isn't shown there.
 
 - Run state: no running or queued count. The rail shows what's running and queued. A stopping state sits before the tokens when both fit: `◆ supervisor out of date · 1.2M tokens`. Tokens: `1.2M / 5M tokens`, or `1.2M tokens` with no run budget.
-- A state that stops work sits before the tokens, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.totalTokens`), `⠋ reloading` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, halted, budget spent, out of date.
+- A state that stops work sits before the tokens, with its glyph and colour: `■ halted` (red), `■ budget spent` (red, tokens at or over `budget.totalTokens`), `⠋ reloading` and `⠋ restoring tasks` (plan colour), `◆ supervisor out of date` (yellow). Tokens stay beside it. If more than one is true, the order is reloading, restoring tasks, halted, budget spent, out of date.
+- `⠋ restoring tasks` shows on a slow start only (see Starting).
 - It never wraps. When room runs out it drops the tokens first, then the stopping state goes short (`■ spent`, `◆ restart`), then it shows nothing. The tabs, `Tasks ◆ N` among them, `◧` where it applies and `? keys` always show.
+
+### Starting
+
+The screen draws before Orbit is ready, so it says what it's still waiting for. There are two labels, and no other start-up words.
+
+- `⠋ starting claude` is at the right end of the input's rule until the orchestrator is ready, in place of the agent, model and tokens. In a short rule the agent goes first, then the word. Once you've sent a message, the rule goes back to its usual text and the chat's spinner reads `starting` in place of `thinking`.
+- `⠋ restoring tasks` is the header's run state until tasks are restored.
+- **The 500ms rule.** A label shows only if its step is still running 500ms after the first draw, and then stays for at least 500ms. So a quick start says nothing, and no label flickers. `starting` moving from the rule to the chat is one showing.
+- After a reload, the 500ms count from when the old picture is lifted, so neither label shows over it.
+- `starting` is for start-up only. `/new`, `/model` and `/resume` don't show it.
 
 ### Rail
 
@@ -400,7 +411,7 @@ One line above the input. Only the keys that work right now. In a repo with `lif
 
 ### Input
 
-- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It never shows a running count. It drops the adapter and model first, then the context part. Tokens stay. The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker, and `comment on T3` while you type a note about a line.
+- The rule above it says who you're writing to and their context use. Its status gets the chat column less 4 columns, and less the reply label. It never shows a running count. It drops the adapter and model first, then the context part. Tokens stay. While the orchestrator starts, its status is `⠋ starting claude` (see Starting). The reply label is never cut. It reads `reply to T3`, or `reply to T3's worker` where the key row says the worker, and `comment on T3` while you type a note about a line.
 - While the input starts with `!`, the rule and all its labels are the Needs you colour.
 - What you type grows to 6 lines, then scrolls inside itself.
 - `↑` on the first line and `↓` on the last go through past prompts. A recalled `/` command doesn't open the `/` list until it's edited, so the arrows carry on through the prompts. A recalled `[Pasted Text #N]` stands for its full text. A recalled `[Image N]` is only text, and so is the placeholder in an old prompt whose paste wasn't saved.

@@ -565,3 +565,77 @@ test("sweep deletes temp folders left by finished tasks", async () => {
   await h.engine.sweep();
   expect(existsSync(dir)).toBe(false);
 });
+
+/** A finished task whose worktree is dirty, swept by one Orbit after another. tries: how often git was asked to remove it. */
+async function keptWorktree() {
+  const repo = await tempRepo();
+  const remove = spyOn(git, "removeWorktree");
+  onTestFinished(() => remove.mockRestore());
+  const task = await finishedTask(repo, harness(repo, fakeAgents({ write: [] })), 9, "done", true);
+  const sweep = () => harness(repo, fakeAgents({ write: [] })).engine.sweep();
+  return { repo, worktree: task.worktree!, sweep, tries: () => remove.mock.calls.length };
+}
+
+test("a worktree kept for its uncommitted changes isn't tried again while they're the same, and task.json is left alone", async () => {
+  const k = await keptWorktree();
+  const taskFile = join(k.repo, ".orbit/state/tasks/T9/task.json");
+  const saved = statSync(taskFile).mtimeMs;
+  expect(await k.sweep()).toEqual({ removed: 0, kept: 1 });
+  expect(await k.sweep()).toEqual({ removed: 0, kept: 1 });
+  expect(k.tries()).toBe(1);
+  expect(existsSync(join(k.repo, ".orbit/state/tasks/T9/worktree-kept"))).toBe(true);
+  expect(statSync(taskFile).mtimeMs).toBe(saved);
+  // The same file with something else in it is a different change, but it's still not committed.
+  await Bun.write(join(k.worktree, "left.txt"), "y");
+  expect(await k.sweep()).toEqual({ removed: 0, kept: 1 });
+  expect(k.tries()).toBe(2);
+  expect(await Bun.file(join(k.worktree, "left.txt")).text()).toBe("y");
+});
+
+for (const [how, settle] of [
+  ["deleted", (w: string) => $`rm left.txt`.cwd(w).quiet()],
+  ["committed", (w: string) => $`git add -A && git commit -qm left`.cwd(w).quiet()],
+] as const)
+  test(`a kept worktree goes on the next start once its changes are ${how}`, async () => {
+    const k = await keptWorktree();
+    await k.sweep();
+    await settle(k.worktree);
+    expect(await k.sweep()).toEqual({ removed: 1, kept: 0 });
+    expect(existsSync(k.worktree)).toBe(false);
+    expect(existsSync(join(k.repo, ".orbit/state/tasks/T9/worktree-kept"))).toBe(false);
+  });
+
+test("the clear-up starts no more removals once Orbit is reloading or stopping, and a reload doesn't wait for it", async () => {
+  for (const end of ["handOver", "closeAll"] as const) {
+    const repo = await tempRepo();
+    const h = harness(repo, fakeAgents({ write: [] }));
+    await finishedTask(repo, h, 8, "done");
+    await finishedTask(repo, h, 9, "done");
+    const gate = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    const asked: string[] = [];
+    const remove = spyOn(git, "removeWorktree").mockImplementation(async (_, path) => {
+      asked.push(path);
+      first.resolve();
+      await gate.promise;
+      return true;
+    });
+    const sweeping = h.engine.sweep();
+    await first.promise;
+    await h.engine[end]();
+    gate.resolve();
+    await sweeping;
+    remove.mockRestore();
+    expect(asked).toHaveLength(1);
+  }
+});
+
+test("the clear-up removes outside the queue that adding a worktree waits in", async () => {
+  const repo = await tempRepo();
+  const h = harness(repo, fakeAgents({ write: [] }));
+  await finishedTask(repo, h, 9, "done");
+  const remove = spyOn(git, "removeWorktree");
+  await h.engine.sweep();
+  expect(remove.mock.calls.map((c) => c[2])).toEqual([{ aside: true }]);
+  remove.mockRestore();
+});

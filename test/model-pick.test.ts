@@ -120,7 +120,7 @@ async function setup(
       }),
   });
   live.push(rt);
-  await rt.ready;
+  await Promise.all([rt.ready, rt.restored]);
   // Not the skills installed on this machine, which Codex can't be kept to.
   rt.engine.skillRules = () => [];
   rt.engine.modelRules = () => [];

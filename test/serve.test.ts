@@ -1,5 +1,5 @@
 import { TaskStore } from "../src/tasks/store.ts";
-import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test, type Mock } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
@@ -517,11 +517,16 @@ test("a task created while Orbit is still restoring at start-up gets one spec tu
     spy.mockRestore();
   });
   const g = gated();
-  const s = await serve(dir, { agents: { start: g.agent, orchestrator: echoes } });
-  running.push(s);
-  expect((await task(s)).id).toBe("T2");
+  const serving = serve(dir, { agents: { start: g.agent, orchestrator: echoes } });
+  const starts = (runtime.startRuntime as unknown as Mock<typeof startRuntime>).mock.results;
+  const rt = await (starts.at(-1)!.value as ReturnType<typeof startRuntime>);
+  expect((await rt.engine.createTask({ title: "Add a", brief: "Make a", owned: ["src/a.ts"] })).id).toBe("T2");
   await until(() => g.ends.length === 1);
+  // It takes no command until then.
+  expect((await remote(dir, "status", [])).code).toBe(1);
   hold.resolve();
+  const s = await serving;
+  running.push(s);
   await restored.promise;
   await until(() => g.ends.length === 2);
   // One turn each. A second one for T2 would count here.

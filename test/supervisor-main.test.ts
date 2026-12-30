@@ -662,3 +662,19 @@ test("a reload after a supervisor file changed says to restart, in the chat and 
     expect((await remote(dir, "chat", [])).out).toContain("notice: " + notice);
   }
 });
+
+test("a child that exits with 0 before it's ready has quit, and one that exits with an error is started again", async () => {
+  const dir = await tempRepo();
+  const run = (script: string) =>
+    supervise({
+      repo: dir,
+      args: ["serve"],
+      tty: false,
+      retryMs: 10,
+      start: agents().start,
+      command: ["sh", "-c", script],
+    });
+  expect(await run("exit 0")).toBe(0);
+  expect(await run("if [ -e tried ]; then exit 0; fi; touch tried; exit 3")).toBe(0);
+  expect(existsSync(join(dir, "tried"))).toBe(true);
+});

@@ -286,6 +286,13 @@ export function ruleStatus(room: number, tokens: number, agent = "", context?: n
   return fits ?? parts(false, false);
 }
 
+/** The rule's right end while the orchestrator starts: `⠋ starting claude`, or as much of it as the rule has room for. */
+export function startingStatus(room: number, spinner: string, agent: string): string {
+  return (
+    [`${spinner} starting ${agent}`, `${spinner} starting`, spinner].find((p) => Bun.stringWidth(p) + 2 <= room) ?? ""
+  );
+}
+
 /** A tab: its label on a band when it's the one you're on. A click switches to it. count, when there is one, shows after the needs-you icon. */
 export function Tab(props: { label: string; active: boolean; count?: number; onClick: () => void }) {
   const bg = () => (props.active ? (colour.band ?? colour.faint) : undefined);
@@ -2531,7 +2538,8 @@ export function App(props: AppProps) {
   // One timer turns the spinner in the header while tasks are working.
   const [spin, setSpin] = createSignal(0);
   const spinTimer = setInterval(() => {
-    if (counts().running || s.reloading || s.screen === "orbit") setSpin((n) => (n + 1) % spinnerFrames.length);
+    if (counts().running || s.reloading || s.restoring || s.starting || s.screen === "orbit")
+      setSpin((n) => (n + 1) % spinnerFrames.length);
   }, 80);
   onCleanup(() => clearInterval(spinTimer));
   // The rule's left end says where a reply goes: a thread's, or on the chat the open plan question. The status shrinks to leave it room.
@@ -2549,13 +2557,13 @@ export function App(props: AppProps) {
             )
           : "";
   // Past one line, the rule says how many lines the input has.
-  const status = () =>
-    ruleStatus(
-      chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0),
-      s.tokens,
-      s.agent ?? props.agent,
-      s.context,
-    );
+  // Until the orchestrator is ready the rule says so. Once you've sent something, the chat's own spinner does.
+  const status = () => {
+    const room = chatWidth() - 4 - (replyLabel() ? replyLabel().length + 4 : 0);
+    return s.starting && !s.busy
+      ? startingStatus(room, spinnerFrames[spin()]!, s.starting)
+      : ruleStatus(room, s.tokens, s.agent ?? props.agent, s.context);
+  };
   /** The header's right end: the run state, the run's tokens, and ? keys. It takes what room the tabs leave. */
   const tabsWidth = () =>
     Bun.stringWidth(" Chat ") +
@@ -2573,6 +2581,7 @@ export function App(props: AppProps) {
       budget: s.run.budget,
       halted: s.halted,
       reloading: s.reloading,
+      restoring: s.restoring,
       outOfDate: s.outOfDate,
       spinner: spinnerFrames[spin()]!,
     }),

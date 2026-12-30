@@ -1,8 +1,9 @@
 // The real TUI under the real supervisor, with a fake orchestrator, for the tests that record what a reload writes to the
 // terminal. Run as a process of its own: bun reload-app.ts <repo>. While the repo has a file named broken, a new child
 // fails to start. While it has one named slow, a new child takes a second longer. restart has it ask for a full restart, and
-// old has it start as it would under a supervisor from before this one could look after a screen.
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+// old has it start as it would under a supervisor from before this one could look after a screen. hold and fail are held-restore.ts's.
+// While it has one named late, the orchestrator's session doesn't start.
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,11 @@ import { supervise } from "../../src/supervisor/main.ts";
 const repo = process.argv[2]!;
 let replies = 0;
 /** Answers each message with a reply long enough to scroll. Code and a table take OpenTUI a few frames to lay out. */
-const start = async (options: SessionOptions) => ({
+const start = async (options: SessionOptions) => {
+  while (existsSync(join(repo, "late"))) await Bun.sleep(10);
+  return session(options);
+};
+const session = (options: SessionOptions) => ({
   sessionId: "acp-1",
   resumed: !!options.resume,
   async prompt() {
@@ -60,7 +65,17 @@ const code = await supervise({
   start: start as never,
   tty: true,
   env,
-  command: ["sh", "-c", child, process.execPath, "--preload", file("../no-npm.ts"), file("../../src/cli.ts")],
+  command: [
+    "sh",
+    "-c",
+    child,
+    process.execPath,
+    "--preload",
+    file("../no-npm.ts"),
+    "--preload",
+    file("held-restore.ts"),
+    file("../../src/cli.ts"),
+  ],
 });
 console.log(`\nSUPERVISOR EXIT ${code}`);
 process.exit(code);

@@ -137,6 +137,10 @@ export type State = {
   helpers: { id: string; title: string; at: number }[];
   /** Orbit is handing over to a new one. Not saved. */
   reloading: boolean;
+  /** The last run's tasks are slow to come back. Not saved. */
+  restoring: boolean;
+  /** The orchestrator's agent, like "claude", while it's slow to start with Orbit. Not saved. */
+  starting?: string;
   /** The supervisor runs files that have since changed, so only a restart loads them. Not saved. */
   outOfDate: boolean;
   /** In a narrow terminal, the Tasks tab shows the list, not a thread. Not saved. */
@@ -330,6 +334,7 @@ export function createModel(init: Partial<State> = {}) {
     run: { tokens: 0 },
     helpers: [],
     reloading: false,
+    restoring: false,
     outOfDate: false,
     listed: false,
     commands: [],
@@ -801,6 +806,12 @@ export function createModel(init: Partial<State> = {}) {
     },
     setReloading(b: boolean) {
       set("reloading", b);
+    },
+    setRestoring(b: boolean) {
+      set("restoring", b);
+    },
+    setStarting(agent: string | undefined) {
+      set("starting", agent);
     },
     setOutOfDate(b: boolean) {
       set("outOfDate", b);

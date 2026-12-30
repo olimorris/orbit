@@ -14,8 +14,9 @@ import { filePrompts } from "./prompts.ts";
 import { fileColours } from "./theme.ts";
 import { fileRail } from "./rail.ts";
 import { programStatus, statusReporter } from "./status.ts";
-import { startRuntime } from "../runtime.ts";
+import { startRuntime, type Runtime } from "../runtime.ts";
 import { log, logError } from "../log.ts";
+import { logStep, showWhileSlow } from "../starting.ts";
 import { autonomyOf } from "../config/autonomy.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -40,6 +41,7 @@ import { createParsers } from "./parsers.ts";
 import { holdPicture, keptScreen, pictureOf, saveView, takeView, type Picture, type Place } from "./handover.ts";
 import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
 import { RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
+import { writeTerminal } from "../supervisor/screen.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
 import type { DemoState } from "./demo.ts";
 import { haltCommand } from "../commands/halt.ts";
@@ -83,7 +85,7 @@ export function handleRenderErrors(renderer: Pick<CliRenderer, "on" | "requestRe
 /** What /restart does, with its parts passed in so a test can drive it. */
 export function restarter(d: {
   demo: boolean;
-  rt: Pick<Awaited<ReturnType<typeof startRuntime>>, "restart" | "cancelRestart">;
+  rt: Pick<Runtime, "restart" | "cancelRestart"> & Partial<Pick<Runtime, "restoring">>;
   notice: (text: string) => void;
   isReloading: () => boolean;
   /** Resolves once no editor has the screen. */
@@ -91,9 +93,23 @@ export function restarter(d: {
   saveDraft: () => void;
   quit: (code: number) => Promise<void>;
 }) {
+  /** One asked for while tasks are restored, until it goes ahead. */
+  let waiting: object | undefined;
   return async (cancel: boolean) => {
     if (d.demo) return d.notice("The demo can't restart.");
+    if (cancel && waiting) {
+      waiting = undefined;
+      return d.notice("Restart cancelled. Work carries on.");
+    }
     if (cancel) return void d.rt.cancelRestart();
+    const wait = d.rt.restoring?.();
+    if (wait) {
+      const mine = (waiting = {});
+      await wait;
+      // Cancelled, or asked for again since.
+      if (waiting !== mine) return;
+      waiting = undefined;
+    }
     if (d.isReloading()) return d.notice("Orbit is reloading, so it won't restart.");
     log("tui", "restart");
     const asked = d.rt.restart();
@@ -121,6 +137,8 @@ export async function run(opts: {
     process.exit(1);
   });
   const { model } = rt;
+  // The old picture stays up until the new screen can match it. Any other start draws now, and tasks come back behind it.
+  if (rt.reloaded) await rt.restored;
   // Taken on every start, and used only after a reload, so a fresh start never opens where an old one was.
   const saved = opts.demo ? undefined : takeView(opts.cwd);
   const back = rt.reloaded ? saved : undefined;
@@ -218,8 +236,13 @@ export async function run(opts: {
   // One terminal notification for each new stop. Only the TUI writes them. Raw bytes go straight to stdout, in one small write.
   if (!opts.demo && tuiNotify()) {
     const notify = createNotifier(writes.bytes);
-    createRoot(() =>
-      createEffect(() => notify({ waiting: model.waiting(), tasks: model.state.tasks, plan: model.state.plan })),
+    // Once the asks the last run left are back, since they aren't new.
+    void rt.restored.then(
+      () =>
+        createRoot(() =>
+          createEffect(() => notify({ waiting: model.waiting(), tasks: model.state.tasks, plan: model.state.plan })),
+        ),
+      () => {},
     );
   }
   let quitting = false;
@@ -229,6 +252,12 @@ export async function run(opts: {
     quitting = true;
     // You can quit after a restart has committed and before it exits, so the exit code says which this is.
     rt.stop({ restarts: code === RESTART_EXIT });
+    await close();
+    // The supervisor starts a new Orbit on RELOAD_EXIT, and stops its agents on any other. RESTART_EXIT asks to start in full.
+    process.exit(code);
+  };
+  /** Leaves the screen and puts the terminal back. */
+  const close = async () => {
     await editor.stop();
     await clipboard.dispose().catch(() => {});
     try {
@@ -238,9 +267,15 @@ export async function run(opts: {
     // Wait for the terminal reset to reach the terminal, so it isn't left in raw mode with the mouse on.
     await renderer.closed.catch(() => {});
     kept?.leave();
-    // The supervisor starts a new Orbit on RELOAD_EXIT, and stops its agents on any other. RESTART_EXIT asks to start in full.
-    process.exit(code);
   };
+  // A start that failed, so the supervisor keeps the agents and offers to try again. The runtime isn't stopped: that would close them.
+  rt.restored.catch(async (e) => {
+    if (quitting) return;
+    quitting = true;
+    await close();
+    writeTerminal(`${e instanceof Error ? (e.stack ?? e.message) : e}\n`, 2);
+    process.exit(1);
+  });
   let readDraft: (() => Draft | undefined) | undefined;
   let readPlace: (() => Place) | undefined;
   /** The newest frame, noted from the moment a reload is ready to hand over. */
@@ -342,6 +377,16 @@ export async function run(opts: {
   void placed?.then((held) => {
     log("tui", "reload_drawn", { ...held, kept: !!kept });
     process.stdin.resume();
+  });
+  renderer.once(CliRenderEvents.FRAME, () => {
+    logStep("first_draw", process.uptime() * 1000);
+    const label = () => {
+      showWhileSlow(rt.restored, (on) => model.setRestoring(on));
+      showWhileSlow(rt.ready, (on) => model.setStarting(on ? rt.orchestratorAgent() : undefined));
+    };
+    // After a reload the first frames are the old picture, so nothing new shows until it's lifted.
+    if (placed) void placed.then(label);
+    else label();
   });
   await render(
     () => (

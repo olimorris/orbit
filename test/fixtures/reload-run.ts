@@ -22,8 +22,8 @@ export function hasPty(): boolean {
   }
 }
 
-/** Orbit in a terminal of its own, on a fresh repo. `view` is a saved place that's there before it starts. */
-export function runOrbit(view?: object) {
+/** Orbit in a terminal of its own, on a fresh repo. `view` is a saved place that's there before it starts. before: puts files in the repo first. */
+export function runOrbit(view?: object, before?: (repo: string) => void) {
   const repo = realpathSync(tempDir("rs-"));
   const git = Bun.spawnSync(
     [
@@ -39,6 +39,7 @@ export function runOrbit(view?: object) {
     mkdirSync(join(repo, ".orbit/state"));
     writeFileSync(viewFile, JSON.stringify(view));
   }
+  before?.(repo);
   const screen = terminal(COLUMNS, ROWS);
   /** Every write, with when it came. */
   const writes: { at: number; bytes: string }[] = [];

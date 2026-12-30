@@ -263,7 +263,8 @@ export async function supervise(opts: {
       }
       if (quitting) return code === RELOAD_EXIT ? 0 : code;
       if (code === RELOAD_EXIT) continue;
-      if (ready) return code;
+      // A start that fails exits with an error, so this is a quit from a screen that was up before the child was ready.
+      if (ready || code === 0) return code;
       console.error(
         `\nOrbit didn't start (exit ${code}). The error is above. Your agents are still running.\n${tty ? "Press Enter to try again, or Ctrl+C to quit." : `Trying again in ${retryMs / 1000} seconds.`}`,
       );
