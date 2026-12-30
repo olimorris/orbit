@@ -1,5 +1,5 @@
 // Orbit's question when the sandbox stops a task: turn it off for this repo's workers?
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
@@ -7,14 +7,11 @@ import type { Autonomy } from "../src/config/autonomy.ts";
 import type { Card, StartAgent } from "../src/tasks/engine.ts";
 import type { Task } from "../src/tasks/store.ts";
 import { seenRefused } from "../src/guard/refusals.ts";
-import { setUpEngine, until as untilSoon, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
-import { onMachine } from "./fixtures/srt.ts";
+import { setUpEngine, until, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
+import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { callTool } from "./fixtures/stage.ts";
 
 setUpEngine();
-// A checks stop takes up to six sandboxed runs, one after another. Beside the whole suite they pass the usual 25 seconds.
-setDefaultTimeout(120_000);
-const until = (f: () => boolean) => untilSoon(f, 90_000);
 
 const REFUSED = "Sandbox: sh(1) deny(1) file-write-create /elsewhere/x";
 const YES = "Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.";
@@ -22,7 +19,7 @@ const YES = "Yes runs this repo's workers and checks without the sandbox. Review
 type Options = {
   /** What the worker reports in its first turns, in place of a hand-in. `more` is each turn's own setup. */
   says?: { reason: string; stoppedBySandbox?: boolean }; turns?: number; /** Turns that hand in before it. */ skip?: number; inTurn?: (o: SessionOptions) => void;
-  /** The task's fix rounds are spent before its first turn, so its checks run once. */
+  /** The task's fix rounds are spent before its first turn, so one failure stops it. */
   lastRound?: boolean;
   check?: string; level?: Autonomy; takeOut?: (() => void) | null; repo?: string; verdict?: "approve" | "changes";
 };
@@ -58,6 +55,7 @@ const insideFails = (runs: string) => `echo "\${ORBIT_SANDBOX:+in}" >> ${runs}; 
 
 test("a worker that says the sandbox stopped it asks, and a yes gives it a turn outside with its work kept", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM });
   await h.add();
   const card = await h.card("sandbox");
@@ -81,6 +79,7 @@ test("a worker that says the sandbox stopped it asks, and a yes gives it a turn 
 
 test("what Orbit saw the sandbox refuse the worker is stated as fact, beside its claim", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM, inTurn: (o) => o.onEvent({ kind: "refused", note: "The sandbox may be why this failed: it refused a write to dist/a.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload." }) });
   await h.add();
   expect((await h.card("sandbox")).summary).toBe(`${YES}\nThe sandbox refused the worker a write to dist/a.js. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`);
@@ -94,6 +93,7 @@ test("what was refused is read back from a message that first says why GitHub is
 
 test("a claim after a failed check cites what the sandbox refused the check, not what the agent tried by itself", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   const h = await setUp({ says: CLAIM, check: insideFails(await runsFile()), inTurn: (o) => o.onEvent({ kind: "refused", note: "The sandbox may be why this failed: it refused a write to /noise. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload." }), skip: 1 });
   await h.add();
   expect((await h.card("sandbox")).summary).toBe(`${YES}\nThe sandbox refused the checks a write to /elsewhere/x. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`);
@@ -117,6 +117,7 @@ test("a worker that doesn't say so, whatever its reason, gets the usual message,
 
 test("a no leaves the setting alone and shows the usual message with its own choices, and no other task asks", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM, turns: 3 });
   await h.add();
   await h.engine.decide((await h.card("sandbox")).id, "reject");
@@ -137,6 +138,7 @@ test("a no leaves the setting alone and shows the usual message with its own cho
 
 test("while one task asks, another the sandbox stops gets its usual message", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM, turns: 2 });
   await h.add("One");
   await h.add("Two", "lib");
@@ -144,13 +146,27 @@ test("while one task asks, another the sandbox stops gets its usual message", as
   expect(h.cards.filter((c) => c.id.includes("-sandbox-"))).toHaveLength(1);
 });
 
-test("checks that still fail after the sandbox refused them something ask, and a yes runs them again outside with no fix round", async () => {
+const CHECKS_ASK = `${YES}\nThe checks still fail, and the sandbox refused them a write to /elsewhere/x.`;
+
+test("checks the sandbox refused something get their fix rounds first, and ask once those are spent", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   const runs = await runsFile(), h = await setUp({ check: insideFails(runs) });
   await h.add();
-  const card = await h.card("sandbox");
-  expect(card.summary).toBe(`${YES}\nThe checks still fail, and the sandbox refused them a write to /elsewhere/x.`);
+  expect((await h.card("sandbox")).summary).toBe(CHECKS_ASK);
   expect(await h.store.load("T1")).toMatchObject({ status: "needs-you", stage: "build", note: "Checks still fail after 2 rounds", rounds: 2 });
+  // The first turn and 2 fix rounds.
+  expect(h.prompts).toHaveLength(3);
+  expect(new Set(readFileSync(runs, "utf8").trim().split("\n"))).toEqual(new Set(["in"]));
+});
+
+test("checks that still fail after the sandbox refused them something ask, and a yes runs them again outside with no fix round", async () => {
+  onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
+  const runs = await runsFile(), h = await setUp({ check: insideFails(runs), lastRound: true });
+  await h.add();
+  const card = await h.card("sandbox");
+  expect(card.summary).toBe(CHECKS_ASK);
   const turns = h.prompts.length, inside = readFileSync(runs, "utf8").trim().split("\n");
   expect(new Set(inside)).toEqual(new Set(["in"]));
   await h.engine.decide(card.id, "approve");
@@ -162,6 +178,7 @@ test("checks that still fail after the sandbox refused them something ask, and a
 
 test("a no to a checks stop shows its whole message, with its own choices", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   const h = await setUp({ check: "echo 'the real failure'; exit 1", lastRound: true });
   await h.add();
   await h.engine.decide((await h.card("sandbox")).id, "reject");
@@ -173,6 +190,7 @@ test("a no to a checks stop shows its whole message, with its own choices", asyn
 
 test("checks that fail with nothing seen refused never ask, even when their output reads like a refusal", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ check: "echo 'EPERM: operation not permitted'; exit 1", lastRound: true });
   await h.add();
   await h.card("review");
@@ -181,6 +199,7 @@ test("checks that fail with nothing seen refused never ask, even when their outp
 
 test("an error between a refused check and its fix round isn't put down to the sandbox", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   const h = await setUp({ check: insideFails(await runsFile()) });
   // The checks have failed and the sandbox refused them something. The fix round then never gets its turn.
   const engine = h.engine as unknown as { failedInSandbox: Map<string, string[]>; handoff: (...a: unknown[]) => Promise<unknown> };
@@ -195,6 +214,7 @@ test("an error between a refused check and its fix round isn't put down to the s
 
 test("checks that still fail after a report stage's fix rounds ask too, though they stop with an error", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   const h = await setUp();
   const engine = h.engine as unknown as { failedInSandbox: Map<string, string[]>; handoff: (...a: unknown[]) => Promise<unknown> };
   const handoff = engine.handoff.bind(h.engine);
@@ -205,6 +225,7 @@ test("checks that still fail after a report stage's fix rounds ask too, though t
 
 test("at hands-off it goes straight to the user, and wakes no orchestrator", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM, level: "hands-off" });
   await h.add();
   await h.card("sandbox");
@@ -217,6 +238,7 @@ test("at hands-off it goes straight to the user, and wakes no orchestrator", asy
 
 test("an orchestrator's move closes the question with no answer, and a later task can ask", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM, turns: 2 });
   await h.add();
   const card = await h.card("sandbox");
@@ -238,6 +260,7 @@ test("an orchestrator's move closes the question with no answer, and a later tas
 
 test("a restart shows the question again, and a yes then still carries on", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const h = await setUp({ says: CLAIM });
   await h.add();
   const first = await h.card("sandbox");
@@ -257,6 +280,7 @@ test("a restart shows the question again, and a yes then still carries on", asyn
 
 test("a worker stopped in a fix round gets the same findings again after a restart and a yes, with no round counted", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const check = "test ! -f src/a.ts || test $(wc -l < src/a.ts) -ge 2";
   // Its first turn builds, and its second, the fix round, is blocked.
   const h = await setUp({ check });
@@ -280,6 +304,7 @@ test("a worker stopped in a fix round gets the same findings again after a resta
 
 test("a setting that can't be saved says why, and the task stays stopped with its question", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   let fails = true;
   const h = await setUp({ says: CLAIM, takeOut: () => { if (fails) throw new Error("EACCES: permission denied"); } });
   await h.add();

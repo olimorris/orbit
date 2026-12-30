@@ -1,17 +1,14 @@
 // The engine with a sandbox that works (a fake srt): which checks run in it, and what the user and the worker are told.
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
-import { setUpEngine, until as untilSoon, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
-import { onMachine } from "./fixtures/srt.ts";
+import { setUpEngine, until, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
+import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { callTool } from "./fixtures/stage.ts";
 
 setUpEngine();
-// Each check starts a sandbox, one after another. Beside the whole suite they pass the usual 25 seconds.
-setDefaultTimeout(120_000);
-const until = (f: () => boolean) => untilSoon(f, 90_000);
 
 const REFUSED = "Sandbox: sh(1) deny(1) file-write-create /elsewhere/x";
 const WHY = "The sandbox may be why this failed: it refused a write to /elsewhere/x. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`";
@@ -34,6 +31,7 @@ const marks = (runs: string) => readFileSync(runs, "utf8").trim().split("\n").ma
 
 test("run_checks, the checks after a hand-in and the ones on the base commit all run inside the sandbox", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const runs = await runsFile();
   // Fails on the branch until the worker's second turn, and passes on the base.
   let asked = 0;
@@ -47,6 +45,7 @@ test("run_checks, the checks after a hand-in and the ones on the base commit all
 
 test("a check the sandbox refused something says so once in the thread, and to the worker", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   let reply = "";
   const r = await run("test $(cat src/a.ts 2>/dev/null | wc -l) -ge 2", { inWorker: async (o) => { reply ||= (await callTool(o, "run_checks", {})).text; } });
   await until(() => r.tasks.get("T1")?.status === "done");
@@ -57,6 +56,7 @@ test("a check the sandbox refused something says so once in the thread, and to t
 
 test("a check that fails on the base because of the sandbox makes no task to fix the base", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
   const r = await run("exit 1");
   await until(() => r.thread.some((l) => l.includes("Orbit created no task to fix the base")));
   await until(() => r.tasks.get("T1")?.status === "needs-you");
@@ -66,12 +66,14 @@ test("a check that fails on the base because of the sandbox makes no task to fix
 
 test("a check that fails on the base with nothing refused does make a task to fix the base", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const r = await run("exit 1");
   await until(() => r.tasks.get("T2")?.mainFix === true);
 });
 
 test("an owned path the sandbox can't open is said in the thread and to the worker, before it starts", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const r = await run("true", { owned: ["src", ".vscode/", "pkg/.mcp.json"] });
   await until(() => r.tasks.get("T1")?.status === "done");
   expect(r.told[0]).toContain("The sandbox never opens .vscode, pkg/.mcp.json, so the worker can't write there, though the task owns it. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`");
@@ -97,6 +99,7 @@ test("with the repo in reposWithoutWorkerSandbox, or where the sandbox can't run
 
 test("a check may write what the task owns and may also edit, and its temp folder", async () => {
   onMachine("darwin", "installed");
+  skipSandboxWaits();
   const kept = join(await runsFile(), "..", "policy.json"), before = process.env.FAKE_SRT_KEEP;
   process.env.FAKE_SRT_KEEP = kept;
   try {
