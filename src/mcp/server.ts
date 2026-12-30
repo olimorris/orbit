@@ -259,7 +259,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "update_config",
-      description: `Change one of Orbit's config files after the user says yes. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Send one of the two, not both. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or after /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. The question stays open until the user answers it: a message that names no option leaves it and the change waiting. Call close_question to give the change up. One plan question is open at a time.`,
+      description: `Change one of Orbit's config files after the user says yes. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Send one of the two, not both. Orbit checks it the way it loads config: a file that doesn't parse, or one that names an unknown agent or breaks the lifecycle, autonomy or budget rules, is refused and the result says why. A good change opens a plan question in the chat with the diff and yes/no options, and returns at once. Orbit writes the file only if the user picks yes, and tells you in the answer turn whether it takes effect now or Orbit will reload by itself to apply it. That reload is automatic, so never tell the user to type /reload. Use it when the user asks for a config change, instead of handing over a snippet. It can write only ${CONFIG_FILES.join(", ")}. Read the file first, change only what was asked and keep the rest. The question stays open until the user answers it: a message that names no option leaves it and the change waiting. Call close_question to give the change up. One plan question is open at a time.`,
       properties: {
         file: { type: "string", enum: [...CONFIG_FILES], description: "The file to change" },
         content: { type: "string", description: "The whole new content of the file, for a new one" },
@@ -308,7 +308,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       async run(args) {
         const q = engine.closePlan(String(args.reason ?? ""));
         // An empty answer is never a yes, so this only clears what was waiting.
-        const changed = settlePending(store.repo, q.id, "", home);
+        const changed = settlePending(store.repo, q.id, "", home)?.text;
         return `Closed the plan question.${changed ? ` ${changed}` : ""}`;
       },
     },

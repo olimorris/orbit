@@ -125,7 +125,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     command: () => editorCommand(), hint: (t) => model.setHint(t),
     refuse: () => (opts.demo ? "The demo has no files to open" : reloading ? "Orbit is reloading. Try again once it's back." : rt.restartCommitted ? "Orbit is restarting. Try again once it's back." : undefined),
     onBack: () => writes.back(),
-    onIdle: () => gate.changed(),
+    onIdle: () => userChanged(),
   });
   const report = statusReporter((s) => { log("tui", "program_status", { ...s }); writes.status(s); });
   createRoot(() => createEffect(() => report(programStatus({
@@ -188,6 +188,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     process.exit(RELOAD_EXIT);
   };
   const gate = reloadGate({ hasText: () => !!readDraft?.(), held: () => editor.busy, notice: (t) => model.notice(t), start: () => void reload() });
+  const userChanged = () => { gate.changed(); rt.userChanged(); };
   /** /reload: start again on the code on disk. Agents keep working, and the new Orbit picks up their turns. */
   const reload = async () => {
     if (reloading || opts.demo) { if (opts.demo) model.notice("The demo can't reload."); return; }
@@ -226,6 +227,7 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     void quit();
   });
   rt.onReload(() => gate.request());
+  rt.onConfigReload({ start: () => void reload(), userWait: gate.wait });
 
   const placed = back && holdPicture(renderer, back.picture);
   void placed?.then((held) => {
@@ -240,12 +242,12 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
       place={back?.place}
       placed={placed}
       onPlaceReader={(read) => (readPlace = read)}
-      onDraftChange={() => gate.changed()}
+      onDraftChange={userChanged}
       onQuit={() => void quit()}
       onCommand={(name, args) => void command(name, args)}
       agent={rt.orchestratorName}
       onChangeModel={(taskId) => void rt.changeModelCommand(taskId)}
-      onOpenEditor={(task, at) => void editor.open(task, at)}
+      onOpenEditor={(task, at) => { void editor.open(task, at); rt.userChanged(); }}
       onPick={(pick) => void rt.pickModel(pick)}
       onResume={(acp) => rt.resumeSession(acp)}
       // The demo writes nothing, so its prompts last only while it runs.

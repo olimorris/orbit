@@ -19,7 +19,7 @@ import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
 import { Engine } from "./tasks/engine.ts";
 import { wrapSession } from "./tasks/live.ts";
-import { Reload } from "./tasks/reload.ts";
+import { ConfigReload, Reload, type ReloadFront } from "./tasks/reload.ts";
 import { Helpers } from "./helpers/helpers.ts";
 import { chatCommands } from "./orchestrator/commands.ts";
 import { Conversation, type OnHeld } from "./orchestrator/conversation.ts";
@@ -170,6 +170,8 @@ export async function startRuntime(opts: {
   home?: string;
   /** How often to look for a halt, a budget reset and a raised budget.totalTokens. Tests look sooner. */
   watchMs?: number;
+  /** How long after a confirmed config change Orbit reloads. Only tests set it. */
+  reloadQuietMs?: number;
   /** The supervisor that keeps agents running across a reload (ADR 0019). Without one, they stop with Orbit. */
   /** Reads the config options another agent offers, for the /model picker. Tests pass a fake. */
   probe?: (agent: AgentKind) => Promise<Probed>;
@@ -199,6 +201,8 @@ export async function startRuntime(opts: {
   const store = new TaskStore(opts.cwd);
   // Every unit of work in flight, the orchestrator's turns included, so a reload without a supervisor waits for them.
   const inFlight = new Reload();
+  /** The reload Orbit owes after a confirmed config change. */
+  const configReload = new ConfigReload(inFlight, { quietMs: opts.reloadQuietMs });
   /** The live session's name for its model when the agent gives one, else the config's. */
   const showAgent = (live = true, force = false) => {
     const name = live ? liveModelName(settings.orchestrator.agent, conversation.session?.options) : undefined;
@@ -446,7 +450,7 @@ export async function startRuntime(opts: {
   const orchestratorName = agentName(settings.orchestrator);
   const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
-  const messages = userMessages({ repo: opts.cwd, home, demo: opts.demo, model, chunks, conversation, engine, setupPrompt, autonomy: autonomyNow, note });
+  const messages = userMessages({ repo: opts.cwd, home, demo: opts.demo, model, chunks, conversation, engine, setupPrompt, autonomy: autonomyNow, configReload: (what) => configReload.request(what), note });
   const models = modelCommands({ repo: opts.cwd, demo: opts.demo, model, conversation, engine, settings: settings.orchestrator, agentMcp: commands.agentMcp, probe: opts.probe, showAgent, note });
 
   /** A decision on a message. Without a screen, userDecide does what the keys do around it. */
@@ -473,6 +477,10 @@ export async function startRuntime(opts: {
     behind: () => behind?.latest() ?? {},
     /** Sets what runs when a merge changes Orbit's own source: the same path as /reload. */
     onReload(fn: () => void) { reloader = fn; if (reloadWanted) fn(); },
+    /** Sets how a confirmed config change reloads Orbit, once running checks have finished and the user isn't typing. */
+    onConfigReload(front: ReloadFront) { configReload.attach(front); },
+    /** The input changed, or an editor closed: a reload that waits for the user looks again. */
+    userChanged() { configReload.userChanged(); },
     say: messages.say,
     /** Text still on its way goes above the question, so it lands before the question settles. */
     dismissQuestion() { chunks.flush(); messages.dismissQuestion(); },
@@ -513,6 +521,8 @@ export async function startRuntime(opts: {
      */
     async reload() {
       if (!conversation.reloadBegins()) return;
+      // It applies any config change too, so no other reload follows.
+      configReload.end();
       model.setReloading(true);
       log("engine", "reload_requested");
       if (supervisor) {
@@ -558,6 +568,8 @@ export async function startRuntime(opts: {
       if (wait === "restarting") return { already: true };
       if (wait === "reloading") return { refused: "Orbit is reloading." };
       log("engine", "restart_requested");
+      // The restart applies any config change. The drain lets go of the checks a reload held.
+      configReload.restartBegins();
       const drained = engine.drain();
       const n = inFlight.count("turn");
       if (n) note(`Restarting once ${n} agent${n === 1 ? "" : "s"} finish${n === 1 ? "es its" : " their"} turn${n === 1 ? "" : "s"}. Nothing new starts.`);
@@ -577,6 +589,7 @@ export async function startRuntime(opts: {
       if (!conversation.cancelRestart()) return false;
       void engine.undrain().catch((e) => logError("engine", "undrain", e));
       helpers?.carryOn();
+      configReload.restartCancelled();
       return true;
     },
     /**
@@ -586,6 +599,7 @@ export async function startRuntime(opts: {
     stop(how: { restarts?: boolean } = {}) {
       const handsOver = conversation.stop(how) === "reload" && !!supervisor;
       chunks.flush();
+      configReload.end();
       clearInterval(watcher);
       stopStalls();
       behind?.stop();

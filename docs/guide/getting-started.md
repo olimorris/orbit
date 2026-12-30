@@ -73,7 +73,7 @@ Next, ask for something bigger. The orchestrator splits it into tasks and keeps 
 2. It asks what it couldn't work out, one question at a time.
 3. It suggests a config, with a reason for each choice. Push back until you're happy with it.
 4. It shows each file as a diff. Orbit writes the file only when you pick yes.
-5. It says what takes effect now and what needs `/reload`. Commit `workflow.yaml` yourself.
+5. It says what takes effect now. If the rest needs a reload, Orbit [reloads by itself](updating.md#after-a-config-change). Commit `workflow.yaml` yourself.
 
 It may suggest a Claude Code [plugin](skills-and-tools.md#plugins). The whole plugin loads, hooks included, so it goes on only if you agree.
 

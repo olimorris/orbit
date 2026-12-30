@@ -2,6 +2,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Image } from "../acp/session.ts";
 import { log } from "../log.ts";
+import { RELOAD_QUIET_MS } from "../tasks/reload.ts";
+
+export { RELOAD_QUIET_MS };
 
 /** What's typed in the input and not sent: the text as typed, with what its placeholders stand for. */
 export type Draft = {
@@ -68,12 +71,9 @@ function draftFrom(saved: unknown): Draft | undefined {
 
 export const RELOAD_WAITING = "Orbit will reload on new code once you've left the input empty for 10 seconds.";
 
-/** How long the input must sit empty and unchanged before an automatic reload goes. */
-export const RELOAD_QUIET_MS = 10_000;
-
 /**
- * An automatic reload waits until the input is empty and no edit, send or clear has happened for a quiet spell, and says so once.
- * The user's own /reload doesn't use it. hasText says what the input holds now. start runs the reload.
+ * The reload after a merge changed Orbit's own source waits until the input is empty and no edit, send or clear has happened for a quiet spell, and says so once.
+ * The user's own /reload doesn't use it. The one after a confirmed config change (ConfigReload) only asks it wait(). hasText says what the input holds now. start runs the reload.
  * held: an editor has the screen, so it waits for changed(), which the editor's end calls.
  * quietMs, now and timers can be swapped in tests.
  */
@@ -91,18 +91,21 @@ export function reloadGate(opts: {
   let lastChange = Number.NEGATIVE_INFINITY;
   let timer: unknown;
   const stop = () => { if (timer !== undefined) clearTimer(timer); timer = undefined; };
+  /** How long until the input has been empty and unchanged for the quiet spell, or Infinity while it holds text or an editor has the screen. */
+  const wait = () => (opts.held?.() || opts.hasText() ? Infinity : Math.max(lastChange + quiet - now(), 0));
   const check = () => {
     stop();
     if (!pending || opts.held?.()) return;
-    const left = lastChange + quiet - now();
-    if (!opts.hasText() && left <= 0) {
+    const left = wait();
+    if (left <= 0) {
       pending = false; noticed = false;
       return opts.start();
     }
     if (!noticed) { noticed = true; opts.notice(RELOAD_WAITING); }
-    if (!opts.hasText()) timer = setTimer(() => { timer = undefined; check(); }, Math.max(left, 0));
+    if (left < Infinity) timer = setTimer(() => { timer = undefined; check(); }, left);
   };
   return {
+    wait,
     /** The engine asked for a reload. */
     request() { pending = true; check(); },
     /** The input changed (sent, cleared or edited), or an editor closed. Starts the quiet spell again. */

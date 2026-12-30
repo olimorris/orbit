@@ -8,6 +8,7 @@ import { restarter } from "../src/tui/run.tsx";
 import { RESTART_EXIT } from "../src/reload.ts";
 import { RELOAD_QUIET_MS, RELOAD_WAITING, reloadGate, saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
 import { createModel } from "../src/tui/model.ts";
+import { ConfigReload, Reload } from "../src/tasks/reload.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => { const t = await render(...args); open.push(t); return t; };
@@ -300,4 +301,44 @@ test("a cancelled /restart wait neither saves the draft nor exits", async () => 
   });
   await restart(false);
   expect(exits).toEqual([]);
+});
+
+test("a config change's reload waits for an empty, quiet input and a closed editor, adds no line, and holds no checks meanwhile", async () => {
+  const clock = fakeClock();
+  const model = createModel();
+  const work = new Reload();
+  const own = new ConfigReload(work, clock.opts);
+  let read: () => Draft | undefined = () => undefined;
+  let editing = false;
+  let reloads = 0;
+  const lines: string[] = [];
+  const gate = reloadGate({ ...clock.opts, hasText: () => !!read(), held: () => editing, notice: (t) => lines.push(t), start: () => {} });
+  own.attach({ start: () => { reloads++; }, userWait: gate.wait });
+  const changed = () => { gate.changed(); own.userChanged(); };
+  const t = await testRender(() => (
+    <App model={model} onDraftReader={(r) => (read = r)} onDraftChange={changed} onQuit={() => {}} onSubmit={() => own.request("it")} />
+  ), { width: 160, height: 24, exitOnCtrlC: false });
+  await t.renderOnce();
+  // A typed yes: the text it was isn't something the reload waits for, so checks are held from the start.
+  await t.mockInput.typeText("yes");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(!!work.released).toBe(true);
+  await t.mockInput.typeText("half a thought");
+  await settle(t);
+  expect(!!work.released).toBe(false);
+  clock.advance(RELOAD_QUIET_MS * 5);
+  expect(reloads).toBe(0);
+  t.mockInput.pressCtrlC();
+  await settle(t);
+  editing = true;
+  clock.advance(RELOAD_QUIET_MS * 5);
+  expect([reloads, !!work.released]).toEqual([0, false]);
+  editing = false;
+  changed();
+  clock.advance(RELOAD_QUIET_MS - 1);
+  expect(reloads).toBe(0);
+  clock.advance(1);
+  expect(reloads).toBe(1);
+  expect(lines).toEqual([]);
 });

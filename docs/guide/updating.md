@@ -1,10 +1,12 @@
 # Updating
 
-Type `/reload` in the chat after you change the config. Type `/restart` after you upgrade Orbit.
+Type `/reload` in the chat after you edit a config file yourself. Type `/restart` after you upgrade Orbit.
+
+A config change you say yes to in the chat needs neither: Orbit [reloads by itself](#after-a-config-change).
 
 | | `/reload` | `/restart` |
 | --- | --- | --- |
-| Use it for | New config, or new Orbit code while agents are busy | An upgrade, or when Orbit asks for one |
+| Use it for | Config you edited yourself, or new Orbit code while agents are busy | An upgrade, or when Orbit asks for one |
 | Running agents | Keep working | Finish their turns first |
 | How long it takes | Seconds | Until the last turn ends |
 | Your unsent message | Stays | Stays |
@@ -29,7 +31,18 @@ You can keep typing. What you type during a reload shows once Orbit is back, in 
 
 Some settings don't need it, such as budgets. See [When a change takes effect](configuration.md#when-a-change-takes-effect).
 
-After a reload, the chat may ask for one more step:
+### After a config change
+
+When you say yes to a config change that needs a reload, Orbit reloads by itself. The chat names the tasks whose checks it waits for.
+
+- It comes about 10 seconds after your yes. Say yes to another change in that time, or while it still waits, and one reload applies them all.
+- A task's checks that have started run to the end. No others start until the reload is done. If your open Orbits [share a limit](configuration.md#one-limit-for-every-open-orbit), those checks still take turns with the other repos' checks, so the wait can be longer.
+- It waits while you have unsent text or an editor open, and for 10 seconds after. Checks start as usual meanwhile.
+- `/reload` goes at once instead, and stops running checks. `/restart` applies the change too.
+
+### After any reload
+
+The chat may ask for one more step:
 
 - **`Reloaded. The supervisor changed too`**, in red, means part of Orbit is still on the old code. Type `/restart`.
 - **`The orchestrator's prompt or tools changed`** means your conversation still has the old ones. Type `/new` when you're ready for a fresh one.

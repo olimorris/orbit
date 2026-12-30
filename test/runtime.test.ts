@@ -1364,7 +1364,7 @@ test("a pending config change survives a reload, and a yes writes it with the re
   void r.say("a");
   await until(() => next.prompts.length === 1);
   expect(readFileSync(configAt(dir, WORKFLOW), "utf8")).toBe("done:\n  checkRetries: 3\n");
-  expect(next.prompts[0]).toContain("It takes effect after /reload or a restart.");
+  expect(next.prompts[0]).toContain("[Orbit] Orbit wrote .orbit/workflow.yaml. Orbit will reload by itself to apply it.\n");
 });
 
 test("update_config's diff fence is longer than any backtick run in the diff, so a fence in the file can't close it", async () => {

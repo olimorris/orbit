@@ -139,7 +139,7 @@ test("orbit config shows each added agent and its source, and a change counts af
     label: "agent my-agent", source: MINE,
     value: "my-agent acp · sites api.example.com, *.example.org · folders ~/.local/share/my-agent, /var/my-agent · local ports",
   });
-  expect(takesEffect(MINE, "{}", JSON.stringify({ addedAgents: [good] }))).toBe("It takes effect after /reload or a restart.");
+  expect(takesEffect(MINE, "{}", JSON.stringify({ addedAgents: [good] }))).toEqual({ text: "", reload: "it" });
 });
 
 // The sandbox

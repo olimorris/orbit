@@ -12,6 +12,7 @@ import { log } from "../log.ts";
 import { HOLD_MS, type Machine, type Short } from "../machine.ts";
 import { parseNumstat, type Change } from "../merge/gate.ts";
 import type { Places } from "./places.ts";
+import type { CheckSet } from "./reload.ts";
 
 /** Awaits a git or gh command and logs it with its exit code. A command that throws is logged, then still throws. */
 async function logged<T extends { exitCode: number; stderr?: unknown }>(cwd: string, cmd: string, p: PromiseLike<T>): Promise<T> {
@@ -531,23 +532,38 @@ export const CHECK_MINUTES = 15;
  * Aborting `stop` kills a running check's process group and drops a waiting one, and no check given it starts after.
  * Each call rejects with the signal's reason, so a stopped check is never read as a result.
  *
+ * `set` is the set of checks it's part of. While that's held, a check that hasn't started leaves the line, gives back any
+ * slot it has, and asks again once it's let go.
+ *
  * With `build`, it runs inside the sandbox where that works, and as it always has where it doesn't (ADR 0075). One that
  * fails inside is never run again outside.
  */
-export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal, onWait?: OnWait, build?: CheckBuild): Promise<CheckRun> {
-  stop?.throwIfAborted();
-  const give = await takeSlot(cwd, command, task, stop);
+export async function runCheck(cwd: string, command: string, task?: string, minutes = CHECK_MINUTES, stop?: AbortSignal, onWait?: OnWait, build?: CheckBuild, set?: CheckSet): Promise<CheckRun> {
+  for (;;) {
+    await set?.open(stop);
+    const held = set?.held;
+    const wait = stop && held ? AbortSignal.any([stop, held]) : stop ?? held;
+    try { return await inSlot(cwd, command, task, minutes, stop, wait, onWait, build, set); }
+    catch (e) { if (stop?.aborted || !held?.aborted || e !== held.reason) throw e; }
+  }
+}
+
+/** Takes a slot and runs the check. Aborting `wait` drops it while it waits. Aborting `stop` also kills it once it runs. */
+async function inSlot(cwd: string, command: string, task: string | undefined, minutes: number, stop?: AbortSignal, wait?: AbortSignal, onWait?: OnWait, build?: CheckBuild, set?: CheckSet): Promise<CheckRun> {
+  wait?.throwIfAborted();
+  const give = await takeSlot(cwd, command, task, wait);
   try {
     // It can be stopped between getting its slot and getting here.
-    stop?.throwIfAborted();
+    wait?.throwIfAborted();
     const before = quits;
-    if (machine) await machineRoom(machine, cwd, command, task, stop, onWait);
+    if (machine) await machineRoom(machine, cwd, command, task, wait, onWait);
     const sandbox = quits === before && build ? await checkSandbox(process.env, build.off ? offBy("reposWithoutWorkerSandbox") : undefined) : undefined;
     if (quits !== before) {
       give();
       return await new Promise<never>(() => {});
     }
-    stop?.throwIfAborted();
+    wait?.throwIfAborted();
+    set?.start();
     return await spawnCheck(cwd, command, task, minutes, stop, build, sandbox);
   } finally {
     give();

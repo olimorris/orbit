@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Paused, Reload } from "../src/tasks/reload.ts";
+import { ConfigReload, Paused, Reload, RELOAD_QUIET_MS } from "../src/tasks/reload.ts";
 
 /** Whether the promise has settled, a few ticks on. */
 async function settled(p: Promise<unknown>): Promise<boolean> {
@@ -162,4 +162,104 @@ test("resume ends a drain, so work starts again, and does nothing after a handov
   void r.handOver();
   expect(r.resume()).toBe(false);
   expect(r.handingOver).toBe(true);
+});
+
+/** A reload owed by a config change, on a clock the test moves. user: how long the user holds it up. */
+function owed() {
+  let t = 1_000_000;
+  let timer: { at: number; fn: () => void } | undefined;
+  const r = new Reload();
+  const state = { user: 0, starts: 0 };
+  const own = new ConfigReload(r, { now: () => t, setTimer: (fn, ms) => (timer = { at: t + ms, fn }), clearTimer: () => { timer = undefined; } });
+  own.attach({ start: () => { state.starts++; }, userWait: () => state.user });
+  const pass = (ms: number) => {
+    t += ms;
+    if (timer && timer.at <= t) { const { fn } = timer; timer = undefined; fn(); }
+  };
+  const run = (id: string) => { const set = r.checkSet(id); set.start(); return set; };
+  return { r, own, state, pass, run, held: () => !!r.released, waits: () => !!timer };
+}
+
+test("with nothing running, a config change reloads after a quiet spell, and a second change within it starts the spell again", () => {
+  const t = owed();
+  expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it.");
+  t.pass(RELOAD_QUIET_MS - 1);
+  t.own.request("the rest");
+  t.pass(RELOAD_QUIET_MS - 1);
+  expect(t.state.starts).toBe(0);
+  t.pass(1);
+  expect(t.state.starts).toBe(1);
+  t.pass(RELOAD_QUIET_MS * 3);
+  expect([t.state.starts, t.waits()]).toEqual([1, false]);
+});
+
+test("the reload waits for every set that has started and holds the rest, and a change meanwhile joins it", async () => {
+  const t = owed();
+  const [a, b, c] = [t.run("T3"), t.run("T4"), t.run("T5")];
+  const later = t.r.checkSet("T6");
+  expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it, once T3's, T4's and T5's checks finish.");
+  expect(await settled(later.open())).toBe(false);
+  // One that has started carries on to its next command.
+  expect(await settled(a.open())).toBe(true);
+  t.pass(RELOAD_QUIET_MS * 5);
+  a.end(); b.end();
+  expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it, once T5's checks finish.");
+  t.pass(RELOAD_QUIET_MS);
+  expect(t.state.starts).toBe(0);
+  c.end();
+  expect(t.state.starts).toBe(1);
+  // The handover stops the held one, with no failure.
+  const open = later.open(t.r.checkSignal).catch((e) => e);
+  void t.r.handOver();
+  expect(await open).toBeInstanceOf(Paused);
+});
+
+test("checks aren't held while the reload waits for the user", () => {
+  const t = owed();
+  t.own.request("it");
+  expect(t.held()).toBe(true);
+  // Unsent text, or an open editor.
+  t.state.user = Infinity;
+  t.own.userChanged();
+  expect(t.held()).toBe(false);
+  t.pass(RELOAD_QUIET_MS * 5);
+  const set = t.run("T1");
+  // Cleared: the quiet spell is the user's too.
+  t.state.user = RELOAD_QUIET_MS;
+  t.own.userChanged();
+  expect([t.held(), t.state.starts]).toEqual([false, 0]);
+  t.state.user = 0;
+  t.pass(RELOAD_QUIET_MS);
+  expect([t.held(), t.state.starts]).toEqual([true, 0]);
+  set.end();
+  expect(t.state.starts).toBe(1);
+});
+
+test("a restart takes over from the owed reload, and a cancelled one gives it back", () => {
+  const t = owed();
+  const set = t.run("T1");
+  t.own.request("it");
+  t.own.restartBegins();
+  void t.r.drain();
+  expect(t.held()).toBe(false);
+  set.end();
+  t.pass(RELOAD_QUIET_MS * 2);
+  expect(t.state.starts).toBe(0);
+  expect(t.own.request("the rest")).toBe("The restart that's waiting will apply the rest.");
+  t.r.resume();
+  t.own.restartCancelled();
+  expect(t.held()).toBe(true);
+  t.pass(RELOAD_QUIET_MS);
+  expect(t.state.starts).toBe(1);
+});
+
+test("once Orbit reloads another way, nothing more is owed", () => {
+  const t = owed();
+  const set = t.run("T1");
+  t.own.request("it");
+  t.own.end();
+  set.end();
+  t.own.request("it");
+  t.pass(RELOAD_QUIET_MS * 2);
+  expect(t.state.starts).toBe(0);
 });

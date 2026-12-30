@@ -1,11 +1,13 @@
 import { TaskStore } from "../src/tasks/store.ts";
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
+import { YES, savePendingChange, type ConfigFile } from "../src/config/change.ts";
+import { savePendingFiles } from "../src/config/files.ts";
 import { flushLog } from "../src/log.ts";
 import * as runtime from "../src/runtime.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";
@@ -572,4 +574,99 @@ test("a restart lets the running say print its answer, and one behind it return 
   await s.stopped;
   expect(s.restarted()).toBe(true);
   expect(prompts).toHaveLength(1);
+});
+
+/** A serve with a config change waiting on the user's answer. answer gives it, and resolves to what the orchestrator was sent. */
+async function proposed(content: string, o: { file?: ConfigFile; quietMs?: number; dir?: string; start?: StartAgent } = {}) {
+  const dir = o.dir ?? await tempRepo();
+  const sup = supervisor([], [], { id: "acp-1" });
+  const s = await serve(dir, { agents: { start: o.start ?? drafts }, supervisor: sup.client as SupervisorClient, reloadQuietMs: o.quietMs ?? 100 });
+  running.push(s);
+  const propose = (text: string, file: ConfigFile = o.file ?? ".orbit/config.json") => {
+    s.runtime.engine.askPlan("Change the config?", [YES, "No, leave it"]);
+    savePendingChange(dir, { file, content: text, question: s.runtime.model.state.plan!.id });
+  };
+  propose(content);
+  const answer = async (text = YES) => {
+    const n = sup.prompts.length;
+    void s.runtime.say(text);
+    await until(() => sup.prompts.length > n);
+    return sup.prompts[n]!;
+  };
+  return { dir, s, sup, propose, answer };
+}
+const MODEL = JSON.stringify({ orchestrator: { agent: "claude", model: "haiku" } });
+const OWED = "Orbit wrote .orbit/config.json. Orbit will reload by itself to apply it.";
+
+test("a yes to a config change reloads orbit serve by itself, with a turn still running, and the next one runs with it", async () => {
+  const t = await proposed(MODEL);
+  expect(t.s.runtime.orchestratorName).not.toContain("haiku");
+  expect(await t.answer()).toContain(`[Orbit] ${OWED}\n`);
+  expect(said(t.s, OWED)).toBe(1);
+  await t.s.stopped;
+  expect(t.s.reloaded()).toBe(true);
+  const next = await serve(t.dir, { supervisor: supervisor([], [], { id: "acp-1" }).client as SupervisorClient });
+  running.push(next);
+  expect([next.runtime.reloaded, next.runtime.orchestratorName.includes("haiku")]).toEqual([true, true]);
+});
+
+for (const [what, content, line] of [
+  ["only part of it needs one", JSON.stringify({ autonomy: "hands-off", roadmap: "docs/next.md" }), "autonomy takes effect now. Orbit will reload by itself to apply the rest."],
+  ["a skills entry names the orchestrator", JSON.stringify({ skills: [{ name: "pdf", roles: ["orchestrator"] }] }), "Orbit will reload by itself to apply the orchestrator's part of skills."],
+] as const) test(`a config change reloads orbit serve when ${what}`, async () => {
+  const t = await proposed(content);
+  expect(await t.answer()).toContain(line);
+  await t.s.stopped;
+  expect(t.s.reloaded()).toBe(true);
+});
+
+test("nothing reloads by itself after a no, a dismissal, a failed write, a hand edit, files outside the repo or a change that needs no reload", async () => {
+  const t = await proposed(MODEL, { quietMs: 50 });
+  const config = join(t.dir, ".orbit/config.json");
+  expect(await t.answer("b")).toContain("Orbit left .orbit/config.json as it was.");
+  t.propose(MODEL);
+  t.s.runtime.dismissQuestion();
+  for (const content of [{ autonomy: "hands-off" }, { autonomy: "hands-off", skills: [{ name: "pdf", roles: ["worker"] }] }]) {
+    t.propose(JSON.stringify(content));
+    t.sup.end();
+    expect(await t.answer()).not.toContain("reload");
+  }
+  await Bun.write(config, MODEL);
+  t.s.runtime.engine.askPlan("Write this file?", [YES, "No, leave it"]);
+  savePendingFiles(t.dir, { files: [{ path: join(t.dir, "../x"), real: join(t.dir, "../x"), before: null, content: "x" }], question: t.s.runtime.model.state.plan!.id });
+  t.sup.end();
+  expect(await t.answer()).not.toContain("reload");
+  // A folder is where the file would go.
+  mkdirSync(join(t.dir, ".orbit/workflow.yaml"), { recursive: true });
+  t.propose("done:\n  checkRetries: 3\n", ".orbit/workflow.yaml");
+  t.sup.end();
+  expect(await t.answer()).toContain("Orbit couldn't write .orbit/workflow.yaml");
+  await Bun.sleep(400);
+  expect([t.s.reloaded(), said(t.s, "reload by itself")]).toEqual([false, 0]);
+});
+
+test("orbit reload while a config change's reload is owed goes at once, and is the only one", async () => {
+  const t = await proposed(MODEL, { quietMs: 60_000 });
+  const reload = spyOn(t.s.runtime, "reload");
+  await t.answer();
+  expect((await remote(t.dir, "reload", [])).code).toBe(0);
+  await t.s.stopped;
+  expect([t.s.reloaded(), reload.mock.calls.length]).toEqual([true, 1]);
+});
+
+test("a restart takes over from an owed reload, says so to a later yes, and gives it back when it's cancelled", async () => {
+  const g = gated();
+  const t = await proposed(MODEL, { quietMs: 400, start: g.agent });
+  await task(t.s);
+  await until(() => g.ends.length === 1);
+  await t.answer();
+  await remote(t.dir, "restart", []);
+  t.propose(JSON.stringify({ orchestrator: { agent: "claude", model: "opus" } }));
+  void t.s.runtime.say(YES);
+  await until(() => said(t.s, "Orbit wrote .orbit/config.json. The restart that's waiting will apply it.") === 1);
+  await Bun.sleep(800);
+  expect([t.s.reloaded(), t.s.restarted()]).toEqual([false, false]);
+  await remote(t.dir, "restart", ["--cancel"]);
+  await t.s.stopped;
+  expect([t.s.reloaded(), t.s.restarted()]).toEqual([true, false]);
 });

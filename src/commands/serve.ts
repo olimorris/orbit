@@ -86,7 +86,7 @@ const fail = (error: string, code = 400) => Response.json({ error }, { status: c
  * Runs Orbit with no screen, for an agent to drive over a unix socket (orbit say, status, decide and the rest).
  * Throws when another serve is running in the repo.
  */
-export async function serve(repo: string, opts: { agents?: { start?: StartAgent; orchestrator?: StartAgent }; supervisor?: SupervisorClient } = {}) {
+export async function serve(repo: string, opts: { agents?: { start?: StartAgent; orchestrator?: StartAgent }; supervisor?: SupervisorClient; /** Only tests set it. */ reloadQuietMs?: number } = {}) {
   const { socket, info } = serveFiles(repo);
   const other = runningServe(repo);
   if (other !== undefined && other !== process.pid) throw new Error(`An orbit serve is already running in this repo (pid ${other}). Stop it with: orbit stop`);
@@ -95,7 +95,7 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   // A socket left by a serve that died would make the new one fail to bind.
   rmSync(socket, { force: true });
 
-  const rt = await startRuntime({ cwd: repo, demo: false, agents: opts.agents, supervisor: opts.supervisor });
+  const rt = await startRuntime({ cwd: repo, demo: false, agents: opts.agents, supervisor: opts.supervisor, reloadQuietMs: opts.reloadQuietMs });
   const { model } = rt;
   // Each orchestrator turn a command started, by ID, so the client can come back for its answer.
   const turns = new Map<string, Promise<TurnState>>();
@@ -244,5 +244,6 @@ export async function serve(repo: string, opts: { agents?: { start?: StartAgent;
   process.on("exit", cleanup);
   // Last, so the server and its files exist for stop() to take down.
   rt.onReload(reload);
+  rt.onConfigReload({ start: reload });
   return { socket, runtime: rt, stop, stopped, exists: () => existsSync(socket), reloaded: () => reloaded, restarted: () => restarted };
 }

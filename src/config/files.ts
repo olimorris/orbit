@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { inFull, linkedFrom, realPath } from "../guard/paths.ts";
-import { changeProblem, fenced, isYes, newContent, NO, replaceFile, savePending, settleChange, unifiedDiff, utf8, YES } from "./change.ts";
+import { changeProblem, fenced, isYes, newContent, NO, replaceFile, savePending, settleChange, unifiedDiff, utf8, YES, type Settled } from "./change.ts";
 import { editableFolders } from "./workflow.ts";
 
 /**
@@ -200,8 +200,10 @@ export function settleFiles(repo: string, question: string, answer: string, home
   return `Orbit wrote ${names.join(", ")}.`;
 }
 
-/** Settles whatever waits on the plan question: a config change or files outside the repo. Same answers and result as each. */
-export function settlePending(repo: string, question: string, answer: string, home = homedir()): string | undefined {
-  const said = [settleChange(repo, question, answer, home), settleFiles(repo, question, answer, home)].filter((s) => s !== undefined);
-  return said.length ? said.join(" ") : undefined;
+/** Settles whatever waits on the plan question: a config change or files outside the repo. Same answers and result as settleChange. Files never need a reload. */
+export function settlePending(repo: string, question: string, answer: string, home = homedir()): Settled | undefined {
+  const change = settleChange(repo, question, answer, home);
+  const files = settleFiles(repo, question, answer, home);
+  if (!change || files === undefined) return change ?? (files === undefined ? undefined : { text: files });
+  return { ...change, text: `${change.text} ${files}` };
 }

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type LiveEvent, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { ConfigReload } from "../src/tasks/reload.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { GuardError } from "../src/acp/session.ts";
 import { push } from "../src/tasks/git.ts";
@@ -88,7 +89,7 @@ async function tempRepo() {
   return dir;
 }
 
-function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge, limits: { workers: number; startOverlappingTasks?: boolean } = { workers: 3 }) {
+function engineOn(repo: string, start: StartAgent, workflow: Partial<Workflow> = {}, prs: Forge = forge, limits: { workers: number; startOverlappingTasks?: boolean; checkSlots?: number } = { workers: 3 }) {
   const cards: Card[] = [];
   const tasks = new Map<string, Task>();
   const feed: string[] = [];
@@ -572,6 +573,108 @@ for (const [real, then] of [[1, "reminded"], [4, "nudged"], [8, "stopped"]] as c
     expect(worker.prompts[1]).toContain(then === "nudged" ? "same tool call" : "You ended without calling submit_build.");
   });
 }
+
+/** Two workers with their files written, one check slot, and a reload owed by a config change. ran: each command's runs, as "<worktree> <command>". */
+async function owedReload(checks: (log: string, go: string) => string[]) {
+  const repo = await tempRepo();
+  const dir = await mkdtemp(join(tmpdir(), "orbit-sets-"));
+  const [ranFile, go] = [join(dir, "ran"), join(dir, "go")];
+  const ran = () => (existsSync(ranFile) ? readFileSync(ranFile, "utf8").trim().split("\n") : []);
+  const workflow: Partial<Workflow> = { done: { checks: checks(ranFile, go), criteria: [], docsToKeepCurrent: [] } };
+  const sup = supervisor(specsOnly);
+  const limits = { workers: 3, checkSlots: 1 };
+  const old = engineOn(repo, sup.start, workflow, forge, limits);
+  for (const f of ["a.txt", "b.txt"]) await old.engine.createTask({ title: `Add ${f}`, brief: `Make ${f}`, owned: [f] });
+  const worker = (id: string) => sup.held.find((h) => h.meta.role === "implement" && h.meta.task === id && !h.closed);
+  await until(() => !!worker("T1")?.running && !!worker("T2")?.running);
+  for (const [id, f] of [["T1", "a.txt"], ["T2", "b.txt"]] as const) await Bun.write(join(worker(id)!.o.cwd, f), "x\n");
+  const handIn = async (id: string) => { await callTool(worker(id)!.o, "submit_build", { summary: "Done." }); sup.end(worker(id)!); };
+  const own = new ConfigReload(old.engine.reload, { quietMs: 0 });
+  /** The old engine's handover, once the reload starts. */
+  let handed: Promise<void> | undefined;
+  own.attach({ start: () => { own.end(); handed = old.engine.handOver(); } });
+  const carryOn = async (config = workflow) => {
+    await handed;
+    await old.engine.park();
+    const next = engineOn(repo, sup.start, config, forge, limits);
+    await next.engine.resume(sup.live(next.engine));
+    return next;
+  };
+  return { sup, old, worker, ran, own, handIn, carryOn, started: () => !!handed, release: () => writeFileSync(go, "") };
+}
+const lineOf = (log: string, name: string) => `echo "$(basename "$PWD") ${name}" >> ${log}`;
+const twoChecks = (log: string, go: string) => [`${lineOf(log, "one")}; while [ ! -f ${go} ]; do sleep 0.05; done`, lineOf(log, "two")];
+
+for (const how of ["a hand-in", "run_checks"] as const) test(`a config change's reload waits for the whole of ${how}'s set, and holds another task's set that's in line for the only slot`, async () => {
+  const t = await owedReload(twoChecks);
+  const call = how === "run_checks" ? callTool(t.worker("T1")!.o, "run_checks", {}) : void (await t.handIn("T1"));
+  await until(() => t.ran().length === 1);
+  await t.handIn("T2");
+  await Bun.sleep(300);
+  expect(t.own.request("it")).toBe("Orbit will reload by itself to apply it, once T1's checks finish.");
+  // One that asks now is held too, with a place in no line.
+  await Bun.sleep(300);
+  expect([t.started(), t.ran()]).toEqual([false, ["T1 one"]]);
+  t.release();
+  await until(t.started);
+  expect(t.ran()).toEqual(["T1 one", "T1 two"]);
+  const next = await t.carryOn();
+  if (call) expect((await call).text).toContain("passed");
+  await until(() => t.ran().length === 4);
+  await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T2"));
+  expect(t.ran()).toEqual(["T1 one", "T1 two", "T2 one", "T2 two"]);
+  // The held set was no failure, and neither worker was asked again.
+  const held = (await next.store.load("T2"))!;
+  expect([held.rounds, held.failure]).toEqual([undefined, undefined]);
+  expect([t.worker("T1")!.prompts.length, t.worker("T2")!.prompts.length]).toEqual([1, 1]);
+  if (!call) return;
+  // The hand-in after it reuses the run the reload waited for.
+  await t.handIn("T1");
+  await until(() => t.sup.held.some((h) => h.meta.role === "review" && h.meta.task === "T1"));
+  expect(t.ran()).toHaveLength(4);
+});
+
+test("a run_checks that passed before a config change's reload doesn't stand for checks the change replaced", async () => {
+  const t = await owedReload(twoChecks);
+  t.release();
+  expect((await callTool(t.worker("T1")!.o, "run_checks", {})).text).toContain("passed");
+  t.own.request("it");
+  await until(t.started);
+  const log = join(await mkdtemp(join(tmpdir(), "orbit-sets-")), "ran");
+  await t.carryOn({ done: { checks: [lineOf(log, "new")], criteria: [], docsToKeepCurrent: [] } });
+  await t.handIn("T1");
+  await until(() => existsSync(log));
+  expect(readFileSync(log, "utf8")).toBe("T1 new\n");
+});
+
+test("a failed check's rerun and its run on the base are part of the set, and its fix prompt goes out after the reload with no check run again", async () => {
+  // It fails where a.txt is, so it passes on the base.
+  const t = await owedReload((log, go) => [`${lineOf(log, "one")}; while [ ! -f ${go} ]; do sleep 0.05; done; test ! -f a.txt`]);
+  await t.handIn("T1");
+  await until(() => t.ran().length === 1);
+  t.own.request("it");
+  await t.handIn("T2");
+  t.release();
+  await until(t.started);
+  expect(t.ran()).toEqual(["T1 one", "T1 one", "T1-base one"]);
+  const next = await t.carryOn();
+  await until(() => t.worker("T1")!.prompts.length === 2);
+  expect(t.worker("T1")!.prompts[1]).toContain("Orbit's checks failed");
+  await until(() => t.ran().length === 4);
+  expect(t.ran()[3]).toBe("T2 one");
+  expect((await next.store.load("T1"))!.rounds).toBe(1);
+});
+
+test("held checks run in the same Orbit once they're let go", async () => {
+  const t = await owedReload(twoChecks);
+  t.release();
+  t.old.engine.reload.holdChecks(true);
+  await t.handIn("T1");
+  await Bun.sleep(300);
+  expect(t.ran()).toEqual([]);
+  t.old.engine.reload.holdChecks(false);
+  await until(() => t.ran().length === 2);
+});
 
 test("a small task's brief check stopped by a handover is run again, with no spec agent", async () => {
   const repo = await tempRepo();
