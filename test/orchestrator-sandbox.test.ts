@@ -209,7 +209,7 @@ test("what macOS and srt refused is told once each, with the setting that opens 
   const denied = (what: string) => `Sandbox: tool(1) deny(1) ${what}`;
   onMachine("darwin", "installed", { reported: [
     `file-write-create ${at}/notes/a.md`, `file-write-create ${at}/notes/b.md`, `network-outbound ${at}/app.sock`, `network-bind ${at}/own.sock`, "network-outbound remote:*:5432", "network-outbound remote:*:5432", "network-bind local:*:3000",
-    `file-write-create ${repo}/planted`, `network-outbound ${repo}/.orbit/state/orbit.sock`,
+    `file-write-create ${repo}/planted`, `network-outbound ${repo}/.orbit/state/orbit.sock`, "network-outbound /private/tmp/orbit-AbC123/s", "network-outbound /nowhere/app/.orbit/state/orbit.sock",
     // Claude's own (it looks for plugins on GitHub as it starts), git's, npm's, Python's and the system's.
     `file-write-create ${AGENTS.claude.guard.sandbox!.worksWithout!.paths[0]}.json.lock`, `file-write-create ${homedir()}/Library/Caches/claude-cli-nodejs/a`, `file-write-create ${repo}/.git/index.lock`, `network-outbound ${repo}/.git/fsmonitor--daemon.ipc`,
     `file-write-create ${homedir()}/.npm/_logs/a.log`, `file-write-create ${at}/__pycache__/notes.cpython-314.pyc.1`, "network-outbound /private/var/run/mDNSResponder", "network-outbound /private/var/run/syslog", "network-outbound", "network-bind local:*:0", `file-write-create ${homedir()}/Library/Caches/com.apple.python/a.pyc`, "file-write-create /dev/tty", "mach-lookup com.apple.trustd.agent",
@@ -217,14 +217,14 @@ test("what macOS and srt refused is told once each, with the setting that opens 
   const site = (host: string) => `[SandboxDebug] Connection blocked to ${host}`;
   const says = [site("localhost:8080"), site("10.0.0.9:443"), site("downloads.claude.ai:443"), 'SandboxDebug', '[SandboxDebug] SOCKS CONNECT to "db.example.com":5432 refused (refuseOpaqueTunnels)', site("github.com:443")].join("\n");
   const r = await orchestrator(repo, { env: { FAKE_SRT_SAYS: says } });
-  await pollUntil(() => r.news().length >= 10);
+  await pollUntil(() => r.news().length >= 12);
   await Bun.sleep(150);
   const only = "if it's on this Mac";
   const expected: Refused[] = [
     { what: `a write to \`${at}/notes\``, setting: FOLDERS }, { what: `the socket \`${at}/app.sock\``, setting: SOCKETS }, { what: `the socket \`${at}/own.sock\``, setting: SOCKETS },
     { what: "a connection to port `5432`", setting: PORTS, only }, { what: "a connection to port `8080`", setting: PORTS, only },
     // Nothing opens these.
-    { what: "a server on port `3000`" }, { what: `a write to \`${repo}/planted\`` }, { what: `the socket \`${repo}/.orbit/state/orbit.sock\`` }, { what: "the site `10.0.0.9`" }, { what: "the site `db.example.com:5432`" },
+    { what: "a server on port `3000`" }, { what: `a write to \`${repo}/planted\`` }, { what: `the socket \`${repo}/.orbit/state/orbit.sock\`` }, { what: "the socket `/private/tmp/orbit-AbC123/s`" }, { what: "the socket `/nowhere/app/.orbit/state/orbit.sock`" }, { what: "the site `10.0.0.9`" }, { what: "the site `db.example.com:5432`" },
   ];
   const byWhat = (all: Refused[]) => [...all].sort((a, b) => a.what.localeCompare(b.what));
   expect(byWhat(r.news())).toEqual(byWhat(expected));

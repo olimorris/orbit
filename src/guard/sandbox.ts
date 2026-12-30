@@ -9,7 +9,7 @@ import { CLOSED, isDenied, READ_ONLY, reachesGitHub, refusedAll, TRIED_SITES, TR
 import type { Lock, SandboxNeeds } from "./guard.ts";
 import { ownedPolicy, type Exactly } from "./owned-policy.ts";
 import { inFull, linkedFrom, realPath } from "./paths.ts";
-import { MARK, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
+import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
 
 /**
  * Anthropic's sandbox runtime (`srt`) around every agent that only reads (ADRs 0069, 0070 and 0074), the orchestrator included
@@ -130,8 +130,6 @@ function sshKeys(): Exactly[] {
 }
 
 const holds = (folder: string, path: string) => path === folder || path.startsWith(folder.replace(/\/$/, "") + "/");
-/** What `orbit serve` listens on, in any repo, and the supervisor. Either takes answers as if from the user. */
-const ORBIT_SOCKET = /\/\.orbit\/state\/orbit\.sock$|^\/private\/tmp\/orbit-[^/]+\/s$/i;
 
 /** A socket's real path. Bun's own `realpath` can't open one that something listens on, so only its folder goes through that. */
 function realSocket(path: string, links = 0): string {

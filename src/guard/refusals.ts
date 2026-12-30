@@ -101,6 +101,8 @@ const NOT_MISSED = /\/mise\/tracked-configs\/|\/go\/telemetry\/|\/(?:\.pytest_ca
 const NOT_MISSED_IN_CHAT = /\/\.git\/(?:.*\/)?(?:index\.lock|fsmonitor--daemon)|\/\.npm\/_logs(?:\/|$)|\/__pycache__(?:\/|$)|\/Library\/Caches\/com\.apple\.python\//;
 /** Looking up a site's address by itself, and the system's log. srt's proxy looks addresses up. */
 const SYSTEM_SOCKETS = /^\/private\/var\/run\/(?:mDNSResponder|syslog)$/;
+/** What `orbit serve` listens on, in any repo, and the supervisor. Either takes answers as if from the user, so no setting opens one. */
+export const ORBIT_SOCKET = /\/\.orbit\/state\/orbit\.sock$|^\/private\/tmp\/orbit-[^/]+\/s$/i;
 const SHARED = ["/private/tmp", "/private/var/tmp"];
 const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){0,3}|\[?::1\]?)$/i;
 
@@ -141,7 +143,7 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
       // macOS leaves out which machine a connection is for.
       const [, n] = /^remote:.*:(\d+)$/.exec(what) ?? [];
       if (n) port(n);
-      else if (what.startsWith("/")) { if (!SYSTEM_SOCKETS.test(what)) tell(`the socket \`${home(what)}\``, isShut(what) ? undefined : opens!.sockets); }
+      else if (what.startsWith("/")) { if (!SYSTEM_SOCKETS.test(what)) tell(`the socket \`${home(what)}\``, isShut(what) || ORBIT_SOCKET.test(what) ? undefined : opens!.sockets); }
       // Go's programs, gh included, try port 0 as they start, to see what the network can do.
       else if (operation === "network-bind") { const own = /:(\d+)$/.exec(what)?.[1]; if (own && own !== "0") tell(`a server on port \`${own}\``); }
     }
