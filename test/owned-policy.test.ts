@@ -1,9 +1,9 @@
 // A task's owned paths as the sandbox reads them, against isOwned. srt's own pattern reader says what it would allow.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { globToRegex } from "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
-import { DANGEROUS_FILES, getDangerousDirectories } from "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js";
-import { wrapCommandWithSandboxMacOS } from "../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/macos-sandbox-utils.js";
+import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
+import { DANGEROUS_FILES, getDangerousDirectories } from "@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js";
+import { wrapCommandWithSandboxMacOS } from "@anthropic-ai/sandbox-runtime/dist/sandbox/macos-sandbox-utils.js";
 import { testGlobs } from "../src/config/autonomy.ts";
 // @ts-expect-error A node preload in plain JavaScript, with no types.
 import { withFolders } from "../src/guard/new-folders.mjs";
