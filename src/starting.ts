@@ -132,9 +132,12 @@ export function onceRestored(o: {
         .waiting()
         .filter((m) => m.taskId === taskId)
         .at(-1);
-      if (about && isQuestion(about)) {
-        // It stays open until its answer goes, since that's how the reply finds its way to the orchestrator.
-        if (isAgain(about.id, text)) return { to: "orchestrator", sent: false, text: "" };
+      // The saved task has its question before the restore posts it again.
+      const asked = !!model.state.tasks.find((t) => t.id === taskId)?.question;
+      if (asked || (about && isQuestion(about))) {
+        // It stays open until its answer goes, since that's how the reply finds its way to the orchestrator. By task, as
+        // the question can be posted between two presses.
+        if (isAgain(taskId, text)) return { to: "orchestrator", sent: false, text: "" };
       } else if (!images?.length) {
         // In the thread at once, as you'd expect of what you typed. Images can still be refused, so those wait.
         const told: Message | undefined = record();

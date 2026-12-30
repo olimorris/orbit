@@ -142,8 +142,10 @@ const question = "Which one?\na) red\nb) blue";
 const task = (id: string, more: Partial<Task>): Task =>
   ({ id, title: `Task ${id}`, stage: "review", status: "needs-you", owned: ["a.txt"], ...more }) as Task;
 
-/** An Orbit under a supervisor whose restore has put the asks back but doesn't end until open() or fail(). */
-async function held(o: { reloaded?: boolean; slowOrchestrator?: boolean; olderSupervisor?: boolean } = {}) {
+/** An Orbit under a supervisor whose restore has put the asks back but doesn't end until open() or fail(). unposted: it hasn't put them back yet either. */
+async function held(
+  o: { reloaded?: boolean; slowOrchestrator?: boolean; olderSupervisor?: boolean; unposted?: boolean } = {},
+) {
   const dir = realpathSync(tempDir("orbit-start-"));
   await $`git init -q -b main . && git config user.email a@b.c && git config user.name a`.cwd(dir).quiet();
   const store = new TaskStore(dir);
@@ -156,9 +158,10 @@ async function held(o: { reloaded?: boolean; slowOrchestrator?: boolean; olderSu
   const real = engine.restore;
   const posted = Promise.withResolvers<void>();
   const spy = spyOn(engine, "restore").mockImplementation(async function (this: unknown, live) {
-    await real.call(this as never, live);
+    if (!o.unposted) await real.call(this as never, live);
     posted.resolve();
     await gate.promise;
+    if (o.unposted) await real.call(this as never, live);
   });
   onTestFinished(() => spy.mockRestore());
   const events: string[] = [];
@@ -278,6 +281,27 @@ describe("while tasks are restored", () => {
     await o.open();
     await until(() => o.sup.prompts.length === 1);
     expect(o.events).toEqual(["ready", "questionAnswered T2"]);
+    o.sup.end();
+    await o.rt.idle();
+    expect(o.sup.prompts).toHaveLength(1);
+  });
+
+  test("an answer given before the restore has posted the task's question again still closes it, once", async () => {
+    const o = await held({ unposted: true });
+    await o.rt.ready;
+    expect(o.ask("T2")).toBeUndefined();
+    void o.rt.userReply("T2", "a");
+    void o.rt.userReply("T2", "a");
+    await Bun.sleep(20);
+    expect(o.events).toEqual([]);
+    await o.open();
+    await until(() => o.sup.prompts.length === 1);
+    expect(o.events).toEqual(["ready", "questionAnswered T2"]);
+    expect(o.ask("T2")).toBeUndefined();
+    expect(o.rt.model.state.messages.find((m) => m.taskId === "T2")?.answer).toMatchObject({
+      kind: "reply",
+      text: "a",
+    });
     o.sup.end();
     await o.rt.idle();
     expect(o.sup.prompts).toHaveLength(1);
