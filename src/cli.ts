@@ -223,6 +223,10 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
 const relaunched = !!process.env.ORBIT_RELAUNCHED;
 delete process.env.ORBIT_RESTARTS;
 delete process.env.ORBIT_RELAUNCHED;
+// Whether the supervisor looks after a screen left up across a reload, and whether one is up now (ADR 0078). One from before that says neither.
+const screen = { keeps: !!process.env.ORBIT_SCREEN, kept: process.env.ORBIT_SCREEN === "kept", tty: process.env.ORBIT_TTY };
+delete process.env.ORBIT_SCREEN;
+delete process.env.ORBIT_TTY;
 
 /** Connects to the supervisor. Exits when the two can't talk, so Orbit starts again in full. */
 async function joinSupervisor(path: string) {
@@ -278,7 +282,7 @@ if (cmd === undefined || cmd === "--demo") {
     const state = demoStates.find((s) => words.includes(s));
     const unknown = words.find((w) => w !== "heavy" && !(demoStates as readonly string[]).includes(w));
     if (unknown) { console.error(`Unknown demo: ${unknown}. Use heavy, ${demoStates.join(", ")}.`); process.exit(1); }
-    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: words.includes("heavy"), state, supervisor, relaunched });
+    await run({ cwd: process.cwd(), demo: cmd === "--demo", heavy: words.includes("heavy"), state, supervisor, relaunched, screen: supervisor ? screen : undefined });
   } catch (e) {
     failed(e);
   }

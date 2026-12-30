@@ -43,6 +43,10 @@ export type ClientMessage =
   | { kind: "mcp.reply"; id: string; message?: unknown }
   /** Deliver no more MCP calls to me. */
   | { kind: "reloading" }
+  /** The TUI has the terminal, and puts it back when it quits. Sent only to a supervisor that set ORBIT_SCREEN. */
+  | { kind: "screen.taken" }
+  /** The TUI has stopped with its screen still up, for the next one to draw over. End me and start it. */
+  | { kind: "screen.left" }
   /** Close every session and exit. */
   | (Request & { kind: "stop" });
 

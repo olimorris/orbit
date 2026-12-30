@@ -1375,6 +1375,16 @@ Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `du
 - Bun ignores `process.title` on macOS: `ps` still shows `bun`. A symlink to bun shows `bun` too. Only a hard link or copy named `orbit` changes the name, so `bin/orbit` execs one (6 Dec 2026).
 - OpenTUI has no public way to write raw bytes: its native session writes frames straight to stdout. Orbit's notifications (OSC 9, OSC 777, BEL in src/notify.ts) go out with one `process.stdout.write` of a few dozen bytes, which lands between frame writes in practice. If one ever splits a frame's escape, move it behind a renderer API.
 
+- **What a reload does to the terminal (T400, OpenTUI 0.9.13, recorded in a pseudo-terminal).**
+  - `destroy()` leaves the alternate screen even with `clearOnShutdown: false`, and so does OpenTUI's `exit` listener. A process has to be killed for its screen to stay up.
+  - `process.exit` in Bun puts the terminal's settings back to those it started with, so echo comes back. `SIGKILL` leaves them raw. A process started on a raw terminal takes raw as normal, and leaves it raw however cleanly it quits.
+  - `createCliRenderer` enters the alternate screen, which clears it even when it's already up. `screenMode: "main-screen"` doesn't, but it writes a screen's worth of newlines first. Put the cursor at the top before it, or they scroll the screen.
+  - In that mode OpenTUI doesn't probe for the terminal's explicit character widths, so it doesn't use them after a reload. Only kitty has them.
+  - Each start pushes a kitty keyboard mode. Leaving the screen has to pop them all, not one.
+  - After `process.stdin.pause()`, later keys stay in the terminal for the next process that reads it. Keys sent every 7 ms across a reload came through whole and in order.
+- **A renderable's `onSizeChange` fires only once it's drawn.** One off screen in a scrollbox has its real `height` after the layout, but no event says so. A thread's folds read it after the next frame, or the thread would be short until you scrolled past them.
+- **A scrollbox with `stickyScroll` follows its end until something calls `scrollTo`,** and a call that moves nothing counts. So a new box meant to stay at the top still needs one.
+
 ## Pasted images
 
 - A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Orbit reads the clipboard itself (`src/tui/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.

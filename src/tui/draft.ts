@@ -12,6 +12,8 @@ export type Draft = {
   imageNumbers?: number[];
   /** By the N in [Pasted Text #N]. */
   longPastes: string[];
+  /** The message a line comment's note put aside, when this is the note. */
+  beside?: Draft;
 };
 
 const draftFile = (repo: string) => join(repo, ".orbit/state/draft.json");
@@ -39,23 +41,29 @@ export function takeDraft(repo: string): Draft | undefined {
   }
   try { rmSync(path, { force: true }); } catch {}
   try {
-    const d = JSON.parse(raw) as Partial<Draft>;
-    if (typeof d.text !== "string" || !d.text) return undefined;
-    const ok = (i: unknown): i is Image => !!i && typeof (i as Image).data === "string" && typeof (i as Image).mimeType === "string";
-    const rawImages = Array.isArray(d.images) ? d.images : [];
-    const rawNums = Array.isArray(d.imageNumbers) && d.imageNumbers.length === rawImages.length ? d.imageNumbers : rawImages.map((_, i) => i + 1);
-    const images: Image[] = [];
-    const imageNumbers: number[] = [];
-    rawImages.forEach((i, at) => {
-      const n = rawNums[at];
-      if (ok(i) && typeof n === "number" && Number.isInteger(n) && n > 0) { images.push(i); imageNumbers.push(n); }
-    });
-    const longPastes = Array.isArray(d.longPastes) ? d.longPastes.filter((p): p is string => typeof p === "string") : [];
-    return { text: d.text, cursor: typeof d.cursor === "number" ? d.cursor : d.text.length, images, imageNumbers, longPastes };
+    return draftFrom(JSON.parse(raw));
   } catch (e) {
     log("tui", "draft_unread", { error: String(e) });
     return undefined;
   }
+}
+
+/** A saved draft, less anything in it that isn't right. */
+function draftFrom(saved: unknown): Draft | undefined {
+  const d = (saved ?? {}) as Partial<Draft>;
+  if (typeof d.text !== "string" || !d.text) return undefined;
+  const ok = (i: unknown): i is Image => !!i && typeof (i as Image).data === "string" && typeof (i as Image).mimeType === "string";
+  const rawImages = Array.isArray(d.images) ? d.images : [];
+  const rawNums = Array.isArray(d.imageNumbers) && d.imageNumbers.length === rawImages.length ? d.imageNumbers : rawImages.map((_, i) => i + 1);
+  const images: Image[] = [];
+  const imageNumbers: number[] = [];
+  rawImages.forEach((i, at) => {
+    const n = rawNums[at];
+    if (ok(i) && typeof n === "number" && Number.isInteger(n) && n > 0) { images.push(i); imageNumbers.push(n); }
+  });
+  const longPastes = Array.isArray(d.longPastes) ? d.longPastes.filter((p): p is string => typeof p === "string") : [];
+  const beside = d.beside ? draftFrom(d.beside) : undefined;
+  return { text: d.text, cursor: typeof d.cursor === "number" ? d.cursor : d.text.length, images, imageNumbers, longPastes, ...(beside ? { beside } : {}) };
 }
 
 export const RELOAD_WAITING = "Orbit will reload on new code once you've left the input empty for 10 seconds.";

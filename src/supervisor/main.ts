@@ -10,6 +10,7 @@ import { flushLog, initLog, log, logError } from "../log.ts";
 import { claimRepo, RELOAD_EXIT, RESTART_EXIT, takeReloaded } from "../reload.ts";
 import { watchFiles } from "./files.ts";
 import { serveSupervisorMcp } from "./mcp.ts";
+import { openTerminal, SCREEN_ENV, TTY_ENV, writeTerminal } from "./screen.ts";
 import { sessionStore, type Connection } from "./sessions.ts";
 import { PROTOCOL, receiver, sender, type ClientMessage, type SessionInfo, type SupervisorMessage } from "./wire.ts";
 
@@ -43,6 +44,8 @@ export async function supervise(opts: {
   delete process.env.ORBIT_RESTARTS;
   delete process.env.ORBIT_RELAUNCHED;
   delete process.env.ORBIT_SUPERVISED;
+  // Noted before a child changes it. orbit serve draws nothing.
+  const terminal = tty && args[0] !== "serve" ? openTerminal() : undefined;
 
   // Hashed first, as near as can be to when these files were loaded.
   const changed = watchFiles(opts.source ?? fileURLToPath(new URL("../../", import.meta.url)));
@@ -63,6 +66,13 @@ export async function supervise(opts: {
   let client: { closed: Promise<void>; drop(): void } | undefined;
   /** Whether the running child has said it's ready. */
   let ready = false;
+  /**
+   * Whose job the screen is. "none": no child has drawn yet. "child": the running one, which puts the terminal back
+   * itself. "ours": a child left it up for the next one.
+   */
+  const screen: { holder: "none" | "child" | "ours" } = { holder: "none" };
+  /** The child that left the screen up and wants to be replaced. */
+  let left: unknown;
 
   const listener = Bun.listen<Peer>({
     unix: socketPath,
@@ -95,6 +105,14 @@ export async function supervise(opts: {
           // The MCP listener's messages are handled here. Everything else is the session store's.
           if (welcomed && m.kind === "ready") { ready = true; return mcp.ready(); }
           if (welcomed && m.kind === "reloading") return mcp.reloading();
+          if (welcomed && m.kind === "screen.taken") { screen.holder = "child"; return; }
+          if (welcomed && m.kind === "screen.left") {
+            screen.holder = "ours";
+            left = child;
+            // Killed outright: a process that exits by itself has Bun turn the terminal's echo back on.
+            child?.kill("SIGKILL");
+            return;
+          }
           if (welcomed && m.kind === "mcp.reply") return mcp.reply(m.id, m.message);
           if (welcomed && (m.kind === "mcp.open" || m.kind === "mcp.close")) {
             mcp[m.kind === "mcp.open" ? "open" : "close"](m.path);
@@ -161,22 +179,54 @@ export async function supervise(opts: {
     if (code !== 0) quitting = true;
   };
 
+  /** The child started on a terminal that was already raw, so that's how it leaves it. */
+  let startedRaw = false;
+  /** Puts the terminal back, unless the last child did. */
+  const giveBack = () => {
+    if (screen.holder === "ours") terminal?.restore();
+    else if (startedRaw) terminal?.cook();
+    screen.holder = "none";
+    startedRaw = false;
+  };
+
   try {
     for (;;) {
       ready = false;
+      const kept = screen.holder === "ours";
+      startedRaw = kept;
       child = Bun.spawn(command, {
         cwd: repo,
-        env: { ...process.env, ...opts.env, ORBIT_SUPERVISOR: socketPath, ORBIT_SUPERVISOR_PID: String(process.pid), ...(relaunched && { ORBIT_RELAUNCHED: "1" }) },
-        stdio: ["inherit", "inherit", "inherit"],
+        env: {
+          ...process.env, ...opts.env, ORBIT_SUPERVISOR: socketPath, ORBIT_SUPERVISOR_PID: String(process.pid), ...(relaunched && { ORBIT_RELAUNCHED: "1" }),
+          ...(terminal && { [SCREEN_ENV]: kept ? "kept" : "keeps" }), ...(kept && { [TTY_ENV]: terminal!.settings }),
+        },
+        // Over a screen that's still up, an error is held until the terminal is back to normal.
+        stdio: ["inherit", "inherit", kept ? "pipe" : "inherit"],
       });
-      log("engine", "supervisor_child", { pid: child.pid });
+      log("engine", "supervisor_child", { pid: child.pid, ...(kept && { screen: "kept" }) });
+      const said: Uint8Array[] = [];
+      const errors = kept ? (async () => {
+        for await (const chunk of child!.stderr as ReadableStream<Uint8Array>) screen.holder === "child" ? writeTerminal(chunk, 2) : said.push(chunk);
+      })().catch(() => {}) : undefined;
       const code = await child.exited;
+      const killed = !!child.signalCode;
+      const handedOver = left === child;
       child = undefined;
       // Let what it sent last arrive, then forget it, so the next child can connect.
       const last = client;
       if (last) await Promise.race([last.closed, Bun.sleep(500)]);
       last?.drop();
-      log("engine", "supervisor_child_exit", { code, ready });
+      log("engine", "supervisor_child_exit", { code, ready, ...(handedOver && { screen: "left" }) });
+      if (handedOver && !quitting) continue;
+      // Killed, it had no chance to put the terminal back.
+      if (screen.holder === "child" && killed) screen.holder = "ours";
+      giveBack();
+      if (errors) {
+        // What it started may still hold the pipe.
+        await Promise.race([errors, Bun.sleep(500)]);
+        for (const chunk of said) writeTerminal(chunk, 2);
+      }
+      if (handedOver) return 0;
       if (code === RESTART_EXIT) {
         if (!restarts) console.error("Start Orbit again to carry on.");
         return code;
@@ -190,6 +240,7 @@ export async function supervise(opts: {
     }
   } finally {
     clearInterval(halt);
+    giveBack();
     for (const signal of SIGNALS) process.off(signal, onSignal);
     client?.drop();
     closeSessions();

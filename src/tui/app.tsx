@@ -7,6 +7,7 @@ import { runShell } from "./shell.ts";
 import { log, timed } from "../log.ts";
 import type { Image } from "../acp/session.ts";
 import type { Draft } from "./draft.ts";
+import type { Place as ViewPlace, Scroll } from "./handover.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { overlayId, type OverlayId } from "./overlays.ts";
 import { answered, answeredInFull, applyColours, COLOUR_GAP_MS, COLOUR_TRIES, colour, stageColour, type ColourStore, type TerminalColours } from "./theme.ts";
@@ -89,6 +90,12 @@ export type AppProps = {
   draft?: Draft;
   /** Gets a reader for the draft now, once the input exists. */
   onDraftReader?: (read: () => Draft | undefined) => void;
+  /** Where the last Orbit was, after a reload. The model has the rest of it already. */
+  place?: ViewPlace;
+  /** Resolves once the screen has settled there. */
+  placed?: Promise<unknown>;
+  /** Gets a reader for where you are now. */
+  onPlaceReader?: (read: () => ViewPlace) => void;
   /** The input changed: sent, cleared or edited. */
   onDraftChange?: () => void;
 };
@@ -849,21 +856,32 @@ export function App(props: AppProps) {
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
     // While a comment's note is typed, an empty one leaves the draft it put aside.
-    props.onDraftReader?.(() => (beside?.text && !input?.plainText ? { text: beside.text, cursor: beside.text.length, images: [...beside.pasted.values()], imageNumbers: [...beside.pasted.keys()], longPastes: [...beside.longPastes] } : input?.plainText ? { text: input.plainText, cursor: input.cursorOffset, images: [...pasted.values()], imageNumbers: [...pasted.keys()], longPastes: [...longPastes] } : undefined));
+    props.onDraftReader?.(() => {
+      const aside: Draft | undefined = beside?.text ? { text: beside.text, cursor: beside.text.length, images: [...beside.pasted.values()], imageNumbers: [...beside.pasted.keys()], longPastes: [...beside.longPastes] } : undefined;
+      if (!input?.plainText) return aside;
+      return { text: input.plainText, cursor: input.cursorOffset, images: [...pasted.values()], imageNumbers: [...pasted.keys()], longPastes: [...longPastes], ...(aside ? { beside: aside } : {}) };
+    });
+    const imagesOf = (d: Draft) => {
+      const nums = d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
+      m.reachImage(Math.max(0, ...nums));
+      return new Map(d.images.map((img, i) => [nums[i]!, img]));
+    };
     const d = props.draft;
     if (d && input) {
       input.setText(d.text);
-      const nums = d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
-      pasted = new Map(d.images.map((img, i) => [nums[i]!, img]));
-      m.reachImage(Math.max(0, ...nums));
+      pasted = imagesOf(d);
       longPastes = [...d.longPastes];
-      input.cursorOffset = Math.min(d.cursor, d.text.length);
+      // The cursor counts columns, and a wide character has two.
+      input.cursorOffset = Math.min(d.cursor, input.editBuffer.stringIndexToCellOffset(d.text.length));
+      if (d.beside && s.comment?.typing) beside = { text: d.beside.text, pasted: imagesOf(d.beside), longPastes: [...d.beside.longPastes] };
       measureInput();
     }
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
     // The reply can be late or missing, so the last colours the terminal gave stand in. A launch asks again until the
     // terminal has answered in full or the tries run out.
     let last = props.colours?.load();
+    // The same terminal as before the reload, so the first frame has its colours already.
+    if (last && props.place) applyColours(undefined, last, renderer.themeMode);
     let triesLeft = COLOUR_TRIES - 1;
     /** The mode the terminal last switched to. */
     let switched: "light" | "dark" | undefined;
@@ -914,6 +932,36 @@ export function App(props: AppProps) {
   const under = () => (s.screen === "orbit" ? s.orbitFrom : s.screen);
   /** Under 60 columns or 16 rows nothing fits, so the screen says so. The app keeps running under it. */
   const tooSmall = () => dims().width < MIN_COLUMNS || dims().height < MIN_ROWS;
+  /** Where a scrollbox is, for the next Orbit. Hidden, it has no height to say. */
+  const scrollOf = (box?: ScrollBoxRenderable): Scroll | undefined => {
+    if (!box || box.isDestroyed || !box.viewport.height) return undefined;
+    return box.scrollTop + box.viewport.height >= box.scrollHeight ? "end" : { top: box.scrollTop };
+  };
+  /**
+   * Scrolls a box to where the last Orbit had it, and keeps it there while its text is laid out, until `placed`. From then
+   * on it's you who scrolls.
+   */
+  let placing = !!props.place;
+  const startAt = (box: ScrollBoxRenderable | undefined, at?: Scroll) => {
+    if (!box || !at || at === "end") return;
+    const put = () => {
+      if (!placing || box.isDestroyed) return;
+      if (box.scrollTop !== at.top) box.scrollTo(at.top);
+      box.afterLayout(put);
+    };
+    put();
+  };
+  onMount(() => {
+    props.onPlaceReader?.(() => ({
+      chat: chat?.place(), thread: scrollOf(threadScroll), walkthrough: s.walkOpen ? scrollOf(walkScroll) : undefined,
+      ...(asked() ? { pick: { at: pickAt(), own: own() } } : {}), ...(typingNote() && !input?.plainText ? { noteEmpty: true as const } : {}),
+    }));
+    const from = props.place;
+    if (!from) return;
+    startAt(threadScroll, from.thread);
+    startAt(walkScroll, from.walkthrough);
+    void (props.placed ?? Bun.sleep(300)).then(() => { placing = false; });
+  });
   /** The chat is on screen, not under another tab or the too-small screen. */
   const chatShown = createMemo(() => s.screen === "chat" && !tooSmall());
   // Every task is done and Done is folded: nothing in the list to pick.
@@ -1018,7 +1066,13 @@ export function App(props: AppProps) {
   const askingPlan = () => (asked()?.where === "chat" ? asked()!.key : undefined);
   const [pickAt, setPickAt] = createSignal(0);
   const [own, setOwn] = createSignal("");
-  createEffect(on(() => asked()?.key, () => { const a = asked(); setPickAt(a ? startRow(a.asked) : 0); setOwn(""); }));
+  createEffect(on(() => asked()?.key, () => {
+    const a = asked();
+    // The question that was open before a reload is asked again with a new ID, so it can't be told by that.
+    const from = placing ? props.place?.pick : undefined;
+    setPickAt(!a ? 0 : from ? Math.min(from.at, a.asked.rows.length + (a.where === "chat" ? 1 : 0)) : startRow(a.asked));
+    setOwn((a && from?.own) ?? "");
+  }));
   /** The picker takes keys: not while a view covers the dock or you pick a spec's line, and in the chat only with the input empty and focused. */
   const pickLive = () => {
     const a = asked();
@@ -1767,7 +1821,7 @@ export function App(props: AppProps) {
               </Show>
             </Show>
           </Show>
-            <ChatView ref={(el) => (chat = el)} model={m} width={linesWidth()} height={dims().height} shown={chatShown()} visible={under() === "chat"}
+            <ChatView ref={(el) => (chat = el)} model={m} width={linesWidth()} height={dims().height} shown={chatShown()} visible={under() === "chat"} startAt={props.place?.chat}
               rowsUnder={rowsUnder()} asking={askingPlan()} pick={pickView()} fold={newestFold()} onTyping={() => m.setFocus("input")} />
           </box>
           <Show when={queued()}>

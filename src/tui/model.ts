@@ -1,5 +1,5 @@
 import { batch } from "solid-js";
-import { createStore, produce, reconcile } from "solid-js/store";
+import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { log } from "../log.ts";
 import type { Stage } from "./theme.ts";
 import type { Task } from "../tasks/store.ts";
@@ -172,6 +172,11 @@ export type State = {
   since: Record<string, number>;
 };
 
+/** What's saved of the model for a reload: the tab, task and views you have open, and the figures only an agent's next report would bring back. */
+const KEPT = ["screen", "thread", "focus", "replying", "selectedTask", "showTools", "quiet", "showDone", "breakdown", "highlight", "opened", "walkOpen", "comment", "orbitFrom", "leadOpen", "listed", "since", "tokens", "context", "replies", "run", "commands"] as const satisfies (keyof State)[];
+/** quietInConfig is what tui.threads said when that Orbit started, so a change to it is seen. */
+export type SavedState = Partial<Pick<State, (typeof KEPT)[number]>> & { quietInConfig?: boolean };
+
 /** What the chat says about an answer, in the past tense, by the label of the key you pressed. */
 export const past: Record<string, string> = { approve: "approved", reject: "rejected", dismiss: "dismissed", retry: "retried", drop: "dropped", "open PR anyway": "opening the PR anyway", stop: "stopped", yes: "chose to turn the sandbox off", no: "chose to keep the sandbox on" };
 
@@ -312,6 +317,8 @@ export function createModel(init: Partial<State> = {}) {
   let leftOut = 0;
   /** Told after the chat's items change. Set by the app that owns the files. */
   let changed: (() => void) | undefined;
+  /** What tui.threads said as Orbit started. f changes only the state. */
+  let quietInConfig: boolean | undefined;
   const fillTimes = () => { while (itemAt.length < state.items.length) itemAt.push(Date.now()); };
   const touched = (i: number) => { fillTimes(); itemAt[i] = Date.now(); changed?.(); };
   /** The open plan question's index, which is always the last, or -1 when none is open. */
@@ -395,6 +402,29 @@ export function createModel(init: Partial<State> = {}) {
     onChat(fn: () => void) { changed = fn; },
     /** The chat to save across a reload: its items, and the turn counter they were numbered by. */
     chat(): SavedChat { return { items: state.items, turn, images }; },
+    /** What to save for the next Orbit on a reload. */
+    view(): SavedState { return { ...Object.fromEntries(KEPT.map((k) => [k, unwrap(state)[k]])), quietInConfig }; },
+    /** Puts back what view() gave the last Orbit. What an agent has reported since then wins, as does a changed tui.threads, and a task that's gone isn't opened. */
+    loadView(v: SavedState) {
+      const has = (id?: string | null) => !!id && state.tasks.some((t) => t.id === id);
+      batch(() => {
+        const { tokens, context, replies, run, commands, leadOpen: _, quietInConfig: was, ...rest } = v;
+        if (was !== quietInConfig) delete rest.quiet;
+        for (const [k, value] of Object.entries(rest)) if (value !== undefined) set(k as "quiet", value as boolean);
+        if (!has(state.thread)) set({ thread: null, replying: false, breakdown: false, walkOpen: false, comment: null, highlight: undefined });
+        if (!has(state.selectedTask)) set("selectedTask", null);
+        // An open ask is posted again with a new ID, so its lead is found by its task.
+        const ask = v.leadOpen && state.thread ? latest(state.thread) : undefined;
+        if (ask) set("leadOpen", ask.id);
+        if (!state.run.tokens && run) set("run", run);
+        if (!state.commands.length && commands) set("commands", commands);
+        // Another conversation than the one on screen then has figures of its own.
+        if (!state.items.length) return;
+        if (!state.tokens && tokens) set("tokens", tokens);
+        if (state.context === undefined && context !== undefined) set("context", context);
+        for (const [turn, n] of Object.entries(replies ?? {})) set("replies", Number(turn), (now) => (now ?? 0) + n);
+      });
+    },
     /** The number for the next pasted image. */
     nextImage() { images++; changed?.(); return images; },
     /** A restored draft holds image n: the next one comes after it. */
@@ -637,8 +667,10 @@ export function createModel(init: Partial<State> = {}) {
     toggleTools() { set("showTools", !state.showTools); },
     /** f: switch threads between quiet and full. */
     toggleQuiet() { set("quiet", !state.quiet); },
-    /** Opens threads quiet or full, from the personal config. */
+    /** Shows threads quiet or full. */
     setQuiet(quiet: boolean) { set("quiet", quiet); },
+    /** Opens threads quiet or full, from the personal config. */
+    configureQuiet(quiet: boolean) { quietInConfig = quiet; set("quiet", quiet); },
     /** d: show or fold the done and dropped tasks in the Tasks list. The open thread stays open. */
     toggleDone() { set("showDone", !state.showDone); },
     /**
