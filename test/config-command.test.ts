@@ -1,3 +1,4 @@
+import { takesEffect as effectOf } from "../src/config/change.ts";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -371,7 +372,7 @@ test("settleChange writes the change for a typed yes in any case, and declines a
     try {
       savePendingChange(dir, { file: ".orbit/config.json", content: '{"x":1}\n', question: "q1" });
       const said = settleChange(dir, "q1", answer, join(dir, "home"));
-      expect(said).toContain(writes ? "Orbit wrote" : "left");
+      expect(said!.text).toContain(writes ? "Orbit wrote" : "left");
       expect(await Bun.file(join(dir, ".orbit/config.json")).exists()).toBe(writes);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
@@ -390,7 +391,7 @@ test("settleChange writes through a symlinked config file and keeps the link", a
     const link = join(dir, ".orbit/config.json");
     symlinkSync(target, link);
     savePendingChange(dir, { file: ".orbit/config.json", content: '{"x":1}\n', question: "q1" });
-    expect(settleChange(dir, "q1", YES, join(dir, "home"))).toContain("Orbit wrote");
+    expect(settleChange(dir, "q1", YES, join(dir, "home"))!.text).toContain("Orbit wrote");
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(readlinkSync(link)).toBe(target);
     expect(readFileSync(target, "utf8")).toBe('{"x":1}\n');
@@ -412,13 +413,17 @@ test("unifiedDiff puts all removed lines of a run before its added lines", () =>
 
 const MINE = "~/.config/orbit/config.json", TEAM = ".orbit/config.json";
 const NEXT_SESSION = "when the next stage agent session starts.";
-const AFTER_RELOAD = "after /reload or a restart.";
+/** When a change takes effect: the line's words, then the part that needs a reload in brackets. */
+const takesEffect = (...args: Parameters<typeof effectOf>) => {
+  const { text, reload } = effectOf(...args);
+  return [text, reload && `[reload: ${reload}]`].filter(Boolean).join(" ");
+};
+const RELOAD = "[reload: it]";
 
 test("takesEffect says orchestrator.editableFolders counts now, in the personal file alone", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
   const own = (orchestrator: unknown, rest: object = {}) => JSON.stringify({ orchestrator, ...rest });
   const folders = { editableFolders: ["~/demos"] };
-  const mixed = `orchestrator.editableFolders takes effect now. The rest takes effect ${AFTER_RELOAD}`;
+  const mixed = "orchestrator.editableFolders takes effect now. [reload: the rest]";
   // Only the folders changed: added, edited, removed, with or without other settings beside them.
   expect(takesEffect(MINE, undefined, own(folders))).toStartWith("It takes effect now");
   expect(takesEffect(MINE, own({ agent: "claude" }), own({ ...folders, agent: "claude" }))).toStartWith("It takes effect now");
@@ -428,34 +433,31 @@ test("takesEffect says orchestrator.editableFolders counts now, in the personal 
   expect(takesEffect(MINE, own({ effort: "low" }), own({ ...folders, effort: "high" }))).toBe(mixed);
   expect(takesEffect(MINE, undefined, own(folders, { roadmap: "x.md" }))).toBe(mixed);
   // Only other orchestrator settings changed.
-  expect(takesEffect(MINE, own(folders), own({ ...folders, effort: "high" }))).toBe(`It takes effect ${AFTER_RELOAD}`);
-  expect(takesEffect(MINE, own({ effort: "high" }), "{}")).toBe(`It takes effect ${AFTER_RELOAD}`);
-  expect(takesEffect(MINE, undefined, own("claude"))).toBe(`It takes effect ${AFTER_RELOAD}`);
+  expect(takesEffect(MINE, own(folders), own({ ...folders, effort: "high" }))).toBe(RELOAD);
+  expect(takesEffect(MINE, own({ effort: "high" }), "{}")).toBe(RELOAD);
+  expect(takesEffect(MINE, undefined, own("claude"))).toBe(RELOAD);
   // The repo's file never counts for it.
-  expect(takesEffect(TEAM, undefined, own(folders))).toBe(`It takes effect ${AFTER_RELOAD}`);
+  expect(takesEffect(TEAM, undefined, own(folders))).toBe(RELOAD);
 });
 
 test("takesEffect needs no reload for moving writeFolders to its new name", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
   expect(takesEffect(MINE, '{"writeFolders":["~/demos"]}', '{"orchestrator":{"editableFolders":["~/demos"]}}')).toStartWith("It takes effect now");
 });
 
 test("takesEffect says skills, modelSkills and plugins count from the next stage agent session, in either config.json", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
   const values = { skills: [{ name: "pdf", roles: ["worker"] }], modelSkills: [{ agent: "claude", model: "haiku", skills: ["pdf"] }], plugins: [{ name: "house@team" }] };
   for (const file of [MINE, TEAM] as const) for (const [key, value] of Object.entries(values)) {
     expect(takesEffect(file, undefined, JSON.stringify({ [key]: value }))).toBe(`It takes effect ${NEXT_SESSION}`);
     expect(takesEffect(file, JSON.stringify({ [key]: value }), "{}")).toBe(`It takes effect ${NEXT_SESSION}`);
   }
   // Orbit never reads them from workflow.yaml.
-  expect(takesEffect(".orbit/workflow.yaml", undefined, "skills: [{ name: pdf }]\n")).toBe(`It takes effect ${AFTER_RELOAD}`);
+  expect(takesEffect(".orbit/workflow.yaml", undefined, "skills: [{ name: pdf }]\n")).toBe(RELOAD);
 });
 
 test("takesEffect says the orchestrator's part of skills needs a reload when an entry naming it is added, edited or removed", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
   const skills = (...list: unknown[]) => JSON.stringify({ skills: list });
   const worker = { name: "tdd", roles: ["worker"] }, own = { name: "pdf", roles: ["orchestrator"] };
-  const both = `It takes effect ${NEXT_SESSION} The orchestrator's part of skills takes effect ${AFTER_RELOAD}`;
+  const both = `It takes effect ${NEXT_SESSION} [reload: the orchestrator's part of skills]`;
   for (const file of [MINE, TEAM] as const) {
     expect(takesEffect(file, skills(worker), skills(worker, own))).toBe(both);
     expect(takesEffect(file, skills(own), skills({ ...own, roles: ["orchestrator", "spec"] }))).toBe(both);
@@ -470,21 +472,19 @@ test("takesEffect says the orchestrator's part of skills needs a reload when an 
 });
 
 test("takesEffect says editor counts now, in the personal file alone", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
   const after = '{"editor":"nvim"}';
   expect(takesEffect(MINE, undefined, after)).toStartWith("It takes effect now");
-  expect(takesEffect(TEAM, undefined, after)).toBe(`It takes effect ${AFTER_RELOAD}`);
+  expect(takesEffect(TEAM, undefined, after)).toBe(RELOAD);
 });
 
 test("takesEffect names each timing of a mixed change", async () => {
-  const { takesEffect } = await import("../src/config/change.ts");
   const change = (c: object) => takesEffect(MINE, undefined, JSON.stringify(c));
   const own = [{ name: "pdf", roles: ["orchestrator"] }];
   expect(change({ editor: "nvim", modelSkills: [] })).toBe(`editor takes effect now. modelSkills takes effect ${NEXT_SESSION}`);
-  expect(change({ skills: [], plugins: [], roadmap: "x.md" })).toBe(`skills and plugins take effect ${NEXT_SESSION} The rest takes effect ${AFTER_RELOAD}`);
-  expect(change({ editor: "nvim", keepAwake: false })).toBe(`editor takes effect now. The rest takes effect ${AFTER_RELOAD}`);
+  expect(change({ skills: [], plugins: [], roadmap: "x.md" })).toBe(`skills and plugins take effect ${NEXT_SESSION} [reload: the rest]`);
+  expect(change({ editor: "nvim", keepAwake: false })).toBe(`editor takes effect now. [reload: the rest]`);
   expect(change({ budget: { totalTokens: 1 }, autonomy: "hands-on", skills: own, roadmap: "x.md" })).toBe(
-    `budget and autonomy take effect now. skills takes effect ${NEXT_SESSION} The orchestrator's part of skills takes effect ${AFTER_RELOAD} The rest takes effect ${AFTER_RELOAD}`);
+    `budget and autonomy take effect now. skills takes effect ${NEXT_SESSION} [reload: the orchestrator's part of skills and the rest]`);
 });
 
 test("unifiedDiff shows every changed line of texts too long to compare line by line", () => {

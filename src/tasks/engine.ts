@@ -21,7 +21,7 @@ import { limitOf } from "../acp/limits.ts";
 import { addAddedPaths, addedPathList, addedPathsNote, addWaiver, parseAddedPaths, parseOwnedPaths, parseWaivers, waiverList, checkSpec } from "./spec.ts";
 import { Moves, type Holds, limitedNote, runIsIdle, slotless, MAX_ROUNDS, APPROVAL, allows, cardId, parseCardId, type Approval, type CardKind } from "./moves.ts";
 import { HoldNotice } from "./hold-notice.ts";
-import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult } from "./checks.ts";
+import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./checks.ts";
 import { combine, trim, verdictText, checksText, latestVerdicts, saveWorkerSkills, stageFile, VERDICTS, workerSkills, workerSkillsText, type StageReview, type Verdict } from "./review.ts";
 import { FallbackFailed, putPick, RETRY_OR_CHANGE, ReviewerSeats, sameRun, saveLimitHit, type Outcome, type ReviewerSeat, type Round, type RunsNow, type SeatSession } from "./reviewer-seat.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
@@ -41,7 +41,7 @@ import { isProtected } from "../merge/gate.ts";
 import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
-import { Paused, Reload } from "./reload.ts";
+import { Paused, Reload, type CheckSet } from "./reload.ts";
 import { wrapSession, type Job, type LiveEvent, type LiveSession, type ReviewFlow, type SeatRecord, type SpecFlow, type SpecReply, type StageSession, type StageSessionOptions, type StepFlow, type TurnRecord, type WorkerFlow } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
 import { takePrDescription, templateLine } from "./pr-template.ts";
@@ -262,6 +262,8 @@ function notSynced(reason: SkipReason, base: string): string {
 const TURN = "turn.json";
 /** The task's file that says its next build only runs the checks. It holds the title of the stop. */
 const RECHECK = "recheck";
+/** The task file with a run_checks the next Orbit has a use for (CheckRuns.toHandOn), from a config change's reload until the next Orbit has read it. */
+const CHECKS_RAN = "checks-ran.json";
 /** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
 const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
@@ -373,6 +375,8 @@ export class Engine {
   private readonly reviewers: ReviewerSeats;
   /** Each task's latest run_checks, which a hand-in with no change since reuses. */
   private readonly checkRuns: CheckRuns;
+  /** The set of checks each flow is in, by the flow's own copy of its task: a flow that replaces another has one of its own. */
+  private checkSets = new Map<Task, CheckSet>();
   /** Each task's last hand-in, as the turn record to put back if a handover stops its checks (owed). */
   private handedIn = new Map<string, { seat: string; turn: TurnRecord }>();
   /** The handover in progress or done. A stopped run_checks is answered once it resolves. */
@@ -451,7 +455,7 @@ export class Engine {
       return () => { bases(); states?.(); };
     };
     this.unwatch = this.watchHeld();
-    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal, (id, what) => this.showCheckWait(id, what), (id) => this.checkBuild(id));
+    this.checkRuns = new CheckRuns(limits.checkMinutes, this.reload.checkSignal, (id, what) => this.showCheckWait(id, what), (id) => this.checkBuild(id), (id) => this.reload.checkSet(id));
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) => this.store.patchState(grant.task, (s) => { const turn = s.seats?.[grant.session]?.turn; if (turn) turn.got = got; });
@@ -3102,9 +3106,22 @@ export class Engine {
 
   /** Every check the engine runs. A handover stops it with Paused. */
   private async runCheck(task: Task, cwd: string, cmd: string): Promise<CheckRun> {
-    const run = await git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal, (what) => this.showCheckWait(task.id, what, task), await this.checkBuild(task.id));
+    const run = await this.inCheckSet(task, async () =>
+      git.runCheck(cwd, cmd, task.id, this.limits.checkMinutes, this.reload.checkSignal, (what) => this.showCheckWait(task.id, what, task), await this.checkBuild(task.id), this.checkSets.get(task)));
     this.sayRefused(task, cmd, run);
     return run;
+  }
+
+  /** Every check run in here is one set, which a reload after a config change waits for whole. One inside another is part of it. */
+  private async inCheckSet<T>(task: Task, checks: () => Promise<T>): Promise<T> {
+    if (this.checkSets.has(task)) return checks();
+    const set = this.reload.checkSet(task.id);
+    this.checkSets.set(task, set);
+    try { return await checks(); }
+    finally {
+      this.checkSets.delete(task);
+      set.end();
+    }
   }
 
   /** What a task's checks may write inside the sandbox: all that its worker may. */
@@ -3154,12 +3171,12 @@ export class Engine {
   }
 
   /**
-   * Runs the checks the task's last hand-in owes. A handover that stops them puts that turn's record back, so the next
+   * Runs the checks the task's last hand-in owes, as one set. A handover that stops them puts that turn's record back, so the next
    * Orbit keeps the session and runs them again without a prompt.
    */
   private async owed<T>(task: Task, checks: () => Promise<T>): Promise<T> {
     const handedIn = this.handedIn.get(task.id);
-    try { return await checks(); }
+    try { return await this.inCheckSet(task, checks); }
     catch (e) {
       if (handedIn && this.reload.handedOver(e) && !this.stoodDown(task)) this.store.patchState(task.id, (s) => { const seat = s.seats?.[handedIn.seat]; if (seat) seat.turn = handedIn.turn; });
       throw e;
@@ -3170,7 +3187,7 @@ export class Engine {
   private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
     const ran: CheckResult[] = [];
     this.failedInSandbox.delete(task.id);
-    for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) });
+    await this.inCheckSet(task, async () => { for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) }); });
     for (const r of ran) this.noteRefused(task, r);
     await this.saveFailure(task, ran);
     return ran.filter((r) => !r.ok).map(checkText);
@@ -3268,14 +3285,16 @@ export class Engine {
     const stage = this.buildStageOf(task);
     // You asked for the checks to run again, so an earlier run_checks doesn't count.
     this.checkRuns.forget(task.id);
-    const problems = await this.check(task, [], undefined, this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks);
-    if ((await this.store.load(task.id))?.status === "dropped") return;
-    if (!problems.length) {
+    const problems = await this.inCheckSet(task, async () => {
+      const found = await this.check(task, [], undefined, this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks);
+      if ((await this.store.load(task.id))?.status === "dropped") return undefined;
+      if (found.length) return found;
       // Every check passed this time, so the reviewers hear of none as excused.
       await this.store.write(task.id, BROKEN, "[]");
       await this.commitRound(task);
-      problems.push(...(await this.proveTests(task)));
-    }
+      return this.proveTests(task);
+    });
+    if (!problems) return;
     await this.store.write(task.id, RECHECK, "");
     if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
     // A stop after review fixes goes back to review. One in a build stage moves on from it.
@@ -3464,6 +3483,7 @@ export class Engine {
     }
     // An Orbit that quit while a check waited for the machine left its note. pump() replaces a queued task's.
     for (const t of await saved()) if (t.status !== "queued" && waitedFor(t.note)) await this.change(t, { note: undefined });
+    await this.restoreChecks();
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Their agents are already running, so they take their slots whatever the limit.
     for (const { task } of rejoining.values()) if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
@@ -3562,6 +3582,19 @@ export class Engine {
     if (!this.reload.draining && !this.reload.closing) {
       this.unwatch();
       this.unwatch = this.watchHeld();
+    }
+  }
+
+  /** Takes back the run_checks results a config change's reload handed on. One for other checks than the config names now doesn't count. */
+  private async restoreChecks() {
+    for (const { id } of await this.store.list()) {
+      const saved = await this.store.read(id, CHECKS_RAN);
+      if (!saved) continue;
+      await this.store.remove(id, CHECKS_RAN);
+      try {
+        const result = JSON.parse(saved) as HandedOn;
+        if (Bun.deepEquals(result.ran.map((r) => r.cmd), this.workflow.done.checks)) this.checkRuns.restore(id, result);
+      } catch (e) { logError("engine", "restore_checks", e, id); }
     }
   }
 
@@ -4347,8 +4380,11 @@ export class Engine {
     this.stopWatchingMemory();
     this.stopWatchingQuiet();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
+    // Checks are held only for a config change's reload. It mustn't make a hand-in or a run_checks call run again what it waited for.
+    const ran = this.reload.released ? this.checkRuns.toHandOn() : [];
     const done = this.reload.handOver();
     this.moves.keepTokens();
+    for (const [id, result] of ran) await this.store.write(id, CHECKS_RAN, JSON.stringify(result)).catch((e) => logError("engine", "keep_checks", e, id));
     await done;
     await this.mergeStage.idle();
     // Hooks the merge queued.

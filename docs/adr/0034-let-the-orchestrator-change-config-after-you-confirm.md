@@ -3,7 +3,7 @@ date: 2026-12-21
 topics: ["orchestrator", "config", "permissions"]
 paths: ["src/config/change.ts", "src/mcp/server.ts", "src/runtime.ts", "src/orchestrator/**"]
 amends: [14, 22, 24]
-amended_by: [42]
+amended_by: [42, 79]
 ---
 # Let the orchestrator change config after you confirm
 
@@ -12,6 +12,8 @@ amended_by: [42]
 Makes one exception to "the orchestrator never writes files" in [ADR 0022](0022-let-users-define-the-lifecycle.md) and AGENTS.md. The rest stands.
 
 [ADR 0042](0042-replace-part-of-a-file.md) adds `replacements`, so the tool no longer has to be sent the whole file.
+
+[ADR 0079](0079-reload-by-itself-after-a-confirmed-config-change.md) reloads Orbit by itself when the change needs it, so the line no longer names `/reload`.
 
 ## Context
 

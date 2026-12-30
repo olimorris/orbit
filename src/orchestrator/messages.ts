@@ -25,6 +25,8 @@ type Options = {
   setupPrompt: string;
   /** The autonomy level, read from the config each time. */
   autonomy: () => Autonomy;
+  /** A written config change needs a reload: Orbit will do it by itself. what: the part it applies. Returns the line that says so. */
+  configReload: (what: string) => string;
   note: (text: string, tone?: Parameters<Model["notice"]>[1]) => void;
 };
 
@@ -44,7 +46,8 @@ export function userMessages(o: Options) {
     log("tui", "plan_answer", { message: about.id });
     if (!demo) engine.planAnswered();
     // A config change or files outside the repo that the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
-    const changed = demo ? undefined : settlePending(repo, about.id, text, home);
+    const settled = demo ? undefined : settlePending(repo, about.id, text, home);
+    const changed = settled && [settled.text, ...(settled.reload ? [o.configReload(settled.reload)] : [])].join(" ");
     if (changed) note(changed);
     return conversation.answer(`[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`, { images, typed, onHeld });
   };

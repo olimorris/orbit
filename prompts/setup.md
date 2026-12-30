@@ -89,6 +89,6 @@ If they say no to a file, ask what to change. Don't propose the same file again 
 
 End by saying, in a few lines:
 
-- What takes effect now, and what needs `/reload` or a restart. Orbit's line in each answer tells you which.
+- What takes effect now, and what Orbit will reload by itself to apply. Orbit's line in each answer tells you which. They don't type `/reload`.
 - That `.orbit/workflow.yaml` is theirs to commit, if it changed. Their team gets it from git.
 - That they can run `/setup` again to rethink the config.

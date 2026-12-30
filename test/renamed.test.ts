@@ -161,7 +161,7 @@ test("update_config lists a name that warns in its question, and refuses one tha
 test("moving a value to its new name takes effect when the new name does", () => {
   const list = [{ agent: "claude", model: "haiku", skills: ["pdf"] }];
   for (const file of [TEAM, MINE] as const)
-    expect(takesEffect(file, JSON.stringify({ models: list }), JSON.stringify({ modelSkills: list }))).toBe("It takes effect when the next stage agent session starts.");
+    expect(takesEffect(file, JSON.stringify({ models: list }), JSON.stringify({ modelSkills: list }))).toEqual({ text: "It takes effect when the next stage agent session starts." });
 });
 
 test("a task saved before the renames still follows smallTasks, required and cooldown in its stages", async () => {

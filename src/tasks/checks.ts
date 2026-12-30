@@ -1,8 +1,8 @@
 // The done checks a worker runs with run_checks (ADR 0023). Kept in memory, so a reload forgets them,
-// and stops a run still going.
+// and stops a run still going. Only the reload after a config change hands on the ones still of use (ADR 0079).
 
 import * as git from "./git.ts";
-import { Paused } from "./reload.ts";
+import { Paused, type CheckSet } from "./reload.ts";
 import type { Short } from "../machine.ts";
 
 /**
@@ -14,7 +14,10 @@ export const RUN_CHECKS_WAIT_MS = 30 * 60_000;
 export type CheckResult = { cmd: string } & git.CheckRun;
 
 /** tree: the worktree's files as the run started. */
-type Result = { tree: string; ran: CheckResult[] };
+export type Result = { tree: string; ran: CheckResult[] };
+
+/** A run the next Orbit takes over. owed: no call has had its result yet. */
+export type HandedOn = Result & { owed: boolean };
 
 /** result: set once the run ends without an error. owed: the last call on it ended with no result, so the next one gets it. */
 type Run = { done: Promise<Result>; settled: boolean; owed: boolean; result?: Result };
@@ -39,8 +42,9 @@ export class CheckRuns {
    * stop: aborted to stop every run (Reload.checkSignal). A stopped run rejects with its reason.
    * onWait: told when a task's check waits for the machine, and when that ends (git.runCheck).
    * build: what the task's checks may write, for the sandbox.
+   * set: registers a run as one set of checks, so a reload after a config change waits for the whole of it.
    */
-  constructor(private minutes?: number, private stop?: AbortSignal, private onWait?: (task: string, what: Short | undefined) => Promise<void>, private build?: (task: string) => Promise<git.CheckBuild | undefined>) {}
+  constructor(private minutes?: number, private stop?: AbortSignal, private onWait?: (task: string, what: Short | undefined) => Promise<void>, private build?: (task: string) => Promise<git.CheckBuild | undefined>, private set?: (task: string) => CheckSet) {}
 
   /**
    * Waits up to `wait` ms for the task's run in flight, starting one if there's none. Returns its results, or undefined
@@ -115,6 +119,16 @@ export class CheckRuns {
     this.calls.delete(task);
   }
 
+  /** Each task's latest run that the next Orbit has a use for: it passed, so a hand-in can reuse it, or its result is still owed to a call. */
+  toHandOn(): [task: string, run: HandedOn][] {
+    return [...this.latest].flatMap(([task, { result, owed }]) => (result && (owed || result.ran.every((r) => r.ok)) ? [[task, { ...result, owed }] as [string, HandedOn]] : []));
+  }
+
+  /** Puts back a run the last Orbit handed on. The next run_checks call gets its result if it's owed, and starts a new run if not. */
+  restore(task: string, { owed, ...result }: HandedOn) {
+    this.latest.set(task, { done: Promise.resolve(result), settled: true, owed, result });
+  }
+
   /** The run a call waits on: the one in flight, one whose result nobody got, or a new one. */
   private async current(task: string, worktree: string, commands: string[]): Promise<Run> {
     const last = this.latest.get(task);
@@ -130,15 +144,16 @@ export class CheckRuns {
 
   private start(task: string, worktree: string, commands: string[]): Run {
     const run = { settled: false, owed: false } as Run;
+    const set = this.set?.(task);
     run.done = (async () => {
       const tree = await git.worktreeTree(worktree);
       const was = this.files.get(task);
       this.files.set(task, { tree, changed: !!was && (was.changed || was.tree !== tree) });
       const build = await this.build?.(task);
       const ran: CheckResult[] = [];
-      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what), build)) });
+      for (const cmd of commands) ran.push({ cmd, ...(await git.runCheck(worktree, cmd, task, this.minutes, this.stop, async (what) => this.onWait?.(task, what), build, set)) });
       return (run.result = { tree, ran });
-    })().finally(() => { run.settled = true; });
+    })().finally(() => { run.settled = true; set?.end(); });
     // A call that stopped waiting leaves nobody to hear a failure.
     run.done.catch(() => {});
     return run;

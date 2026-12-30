@@ -257,8 +257,11 @@ test("a bad or missing value outside the table doesn't show its file as the sour
 test("takesEffect follows the table's timing for every setting", () => {
   for (const name of settingNames) {
     const { files, changeCounts } = SETTINGS[name] as Setting<unknown>;
-    for (const layer of files)
-      expect(takesEffect(FILES[layer] as ConfigFile, undefined, JSON.stringify(only(name, good[name][0]))), name).toStartWith(changeCounts === "now" ? "It takes effect now" : "It takes effect after /reload");
+    for (const layer of files) {
+      const { text, reload } = takesEffect(FILES[layer] as ConfigFile, undefined, JSON.stringify(only(name, good[name][0])));
+      if (changeCounts === "now") expect(text, name).toStartWith("It takes effect now");
+      expect(reload, name).toBe(changeCounts === "now" ? undefined : "it");
+    }
   }
   expect(settingNames.filter((name) => SETTINGS[name].changeCounts === "now")).toEqual(["orchestrator.editableFolders", "editor"]);
 });

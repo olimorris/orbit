@@ -25,16 +25,22 @@ Look up a setting here: what it takes, its default and the page that explains it
 
 ## When a change takes effect
 
+**A change you said yes to in the chat.** You type nothing. If it needs a reload, Orbit reloads by itself about 10 seconds later, once running checks have finished. The chat says so: `Orbit wrote .orbit/workflow.yaml. Orbit will reload by itself to apply it, once T3's checks finish.` See [Reload](updating.md#after-a-config-change).
+
+**A file you edited yourself.** Orbit doesn't watch the files. Type `/reload` when the table says a change needs one.
+
+**Your personal file.** Only the Orbit you said yes in reloads. Type `/reload` in each other open Orbit.
+
 | Setting | A change counts |
 | --- | --- |
 | `budget`, `orchestrator.editableFolders` | Now |
 | `editor` | The next time you press the key |
 | `skills`, `modelSkills`, `plugins` | When the next stage agent session starts. An open session keeps what it has |
-| `skills` entries that name `orchestrator` | After `/reload` or a restart, in the orchestrator's next session. `/new` starts one |
-| `autonomy` | Partly now. Who gets a stopped task and where your reply in a thread goes change at once. The [switches the level fills](autonomy.md) change after `/reload` or a restart: `advance`, the merge limits, `foundIssues`, `reviewNits` and `owned.alsoEditable` |
-| `addedAgents` | After `/reload` or a restart. A session that's already open keeps the sites and folders it started with |
-| `reposWithoutWorkerSandbox` | At once when you say yes to [Orbit's question](agents.md#turn-it-off-for-a-repo), for each new worker session and check. After `/reload` or a restart when you edit the file |
-| Everything else | After `/reload` or a restart |
+| `skills` entries that name `orchestrator` | After a reload or restart, in the orchestrator's next session. `/new` starts one |
+| `autonomy` | Partly now. Who gets a stopped task and where your reply in a thread goes change at once. The [switches the level fills](autonomy.md) change after a reload or restart: `advance`, the merge limits, `foundIssues`, `reviewNits` and `owned.alsoEditable` |
+| `addedAgents` | After a reload or restart. A session that's already open keeps the sites and folders it started with |
+| `reposWithoutWorkerSandbox` | At once when you say yes to [Orbit's question](agents.md#turn-it-off-for-a-repo), for each new worker session and check. After a reload or restart when you edit the file |
+| Everything else | After a reload or restart |
 
 A task keeps the stages it started with, so a change to them reaches only new tasks. See [How a task moves](lifecycles.md#how-a-task-moves).
 

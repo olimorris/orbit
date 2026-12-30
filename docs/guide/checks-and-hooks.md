@@ -38,7 +38,7 @@ Two cases are simpler:
 
 ## Check limits
 
-These go in either `config.json`, and your personal file wins. A change takes effect after `/reload`.
+These go in either `config.json`, and your personal file wins. A change you say yes to in the chat takes effect [by itself](updating.md#after-a-config-change). After you edit the file, type `/reload`.
 
 | Setting | What it does | Default |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Each open Orbit has its own slots. With [`workers.maxAcrossRepos`](configuration
 
 With [`holdNewWorkWhenMachineBusy`](configuration.md#hold-new-work-while-the-machine-is-busy) on, a check whose turn has come also waits while your machine is short of CPU or memory, for 5 minutes at most. That wait doesn't count towards `checks.timeoutMinutes`.
 
-A `/reload` stops running checks, and the new Orbit runs them again from the start. `/restart` waits for them to finish.
+A `/reload` you type stops running checks, and the new Orbit runs them again from the start. The reload after a [config change you said yes to](updating.md#after-a-config-change) lets a task's running checks finish first, and holds the ones that haven't started. `/restart` waits for checks to finish.
 
 ## Red-green proof
 

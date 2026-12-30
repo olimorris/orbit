@@ -96,7 +96,7 @@ The **Orchestrator**'s question to the **User** about the plan, with no **Task**
 _Avoid_: **Task question** (that's about a stopped task)
 
 **Config change**:
-A change to one of the three config files that the **Orchestrator** proposes with `update_config`. It's a plan question with a diff, and Orbit's code writes the file only when the **User** picks yes.
+A change to one of the three config files that the **Orchestrator** proposes with `update_config`. It's a plan question with a diff, and Orbit's code writes the file only when the **User** picks yes. One that needs a **Reload** gets it by itself.
 
 **Outside write**:
 Files outside the repo that the **Orchestrator** proposes with `write_files`. It's one plan question with a diff per file, and Orbit's code writes them all only when the **User** picks yes. It has no **Task**, branch or PR. Each file must be inside an **Editable folder**.
@@ -177,6 +177,10 @@ _Avoid_: urgent, high priority
 One more turn for a **Worker** to fix failed checks or review findings. A **Task**'s rounds are capped for its whole life, send-backs included.
 _Avoid_: iteration, retry (a retry is the **User**'s)
 
+**Check set**:
+The checks a reload after a **Config change** never splits: one `run_checks` call's commands, or all the checks one hand-in gets, with their reruns, base runs and proof. One that has started a command runs to its end. One that hasn't is **held**, and the next Orbit runs it.
+_Avoid_: batch, suite
+
 **Red-green proof**:
 Code's check that a **Task**'s new and changed tests test the change (`proof:` in `workflow.yaml`). Each test file must fail for a real reason on the task's base commit with only the test files applied, and pass on the branch, 3 runs each. Mixed runs, or a failure that is a syntax error, no collected test or a timeout, fail it. A commit type listed in `proof.exemptCommitTypes` skips it. The result is saved as `proof.json`, and the **Merge gate** holds a PR it doesn't cover.
 _Avoid_: test proof, mutation check
@@ -186,7 +190,7 @@ The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it
 _Avoid_: max rounds
 
 **Reload**:
-Starting the **Reloadable part** again on the code on disk, with `/reload`. **Agents** keep running in the **Supervisor**, and working **Tasks** carry on in the new part.
+Starting the **Reloadable part** again on the code and config on disk. The **User** types `/reload`, or Orbit does it by itself after a confirmed **Config change** or a merge that changed its own source. **Agents** keep running in the **Supervisor**, and working **Tasks** carry on in the new part.
 _Avoid_: restart (that loses nothing only by luck), hot reload
 
 **Supervisor**:
