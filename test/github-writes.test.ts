@@ -201,7 +201,7 @@ test("doctor's line and the chat's warning say why GitHub is shut, for any site,
   list.mockReturnValue(["example.com"]);
   expect(await sandboxLine([...helper], false, false)).toMatchObject({ ok: true });
   expect(await sandboxLine([{ role: "reviewer", agent: "claude" }])).toMatchObject({ ok: true });
-}, 30_000);
+}, 120_000);
 
 test("an added agent whose sites name GitHub starts with it shut when the block fails, and is told why, not to list the site", async () => {
   onMachine("darwin", "installed");

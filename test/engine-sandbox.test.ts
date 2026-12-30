@@ -1,14 +1,17 @@
 // The engine with a sandbox that works (a fake srt): which checks run in it, and what the user and the worker are told.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
-import { setUpEngine, until, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
+import { setUpEngine, until as untilSoon, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { callTool } from "./fixtures/stage.ts";
 
 setUpEngine();
+// Each check starts a sandbox, one after another. Beside the whole suite they pass the usual 25 seconds.
+setDefaultTimeout(120_000);
+const until = (f: () => boolean) => untilSoon(f, 90_000);
 
 const REFUSED = "Sandbox: sh(1) deny(1) file-write-create /elsewhere/x";
 const WHY = "The sandbox may be why this failed: it refused a write to /elsewhere/x. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`";
