@@ -229,20 +229,21 @@ test("a task's skills are saved, so a new Orbit's sessions get them, and so does
   expect((await next.store.load(copy.id))!.skills).toEqual([{ name: "pdf", roles: ["worker"] }, { name: "code-review", roles: ["reviewer", "worker"] }]);
 });
 
-test("every stage session on a model with an entry gets its skills on top of the rest, and one on another model gets nothing new", async () => {
-  const repo = await skilledRepo("pdf", "house", "magic");
+/** What each role's session started with, in a task run with every stage on this model. Only haiku has an entry for Claude. */
+async function seenOn(model: string) {
   const { seen, agents } = recorded();
-  const run = async (model: string) => {
-    seen.clear();
-    const ref = { agent: "claude" as const, model };
-    const h = harness(repo, agents, 3, undefined, { ...ref, instructions: "Use these skills: grill." }, offline, [], { implement: ref, reviewers: [ref] });
-    h.engine.skillRules = () => [{ name: "house" }];
-    h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["magic", "house"] }, { agent: "codex", model: "opus", skills: ["other"] }];
-    const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }] });
-    await h.engine.decide(await h.specCard(t.id), "approve");
-    await h.reach(t.id, "done");
-  };
-  await run("haiku");
+  const ref = { agent: "claude" as const, model };
+  const h = harness(await skilledRepo("pdf", "house", "magic"), agents, 3, undefined, { ...ref, instructions: "Use these skills: grill." }, offline, [], { implement: ref, reviewers: [ref] });
+  h.engine.skillRules = () => [{ name: "house" }];
+  h.engine.modelRules = () => [{ agent: "claude", model: "haiku", skills: ["magic", "house"] }, { agent: "codex", model: "opus", skills: ["other"] }];
+  const t = await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"], skills: [{ name: "pdf" }] });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "done");
+  return seen;
+}
+
+test("every stage session on a model with an entry gets its skills on top of the rest", async () => {
+  const seen = await seenOn("haiku");
   expect(seen.get("spec")!.skills).toEqual(["house", "grill", "magic"]);
   expect(seen.get("implement")!.skills).toEqual(["house", "pdf", "magic"]);
   expect(seen.get("review")!.skills).toEqual(["house", "magic"]);
@@ -251,8 +252,10 @@ test("every stage session on a model with an entry gets its skills on top of the
     expect(s.instructions).toContain("aren't always needed");
   }
   expect(seen.get("implement")!.instructions).toContain("Use these skills: pdf.");
+});
 
-  await run("opus");
+test("a stage session on a model with no entry gets nothing new", async () => {
+  const seen = await seenOn("opus");
   expect(seen.get("spec")!.skills).toEqual(["house", "grill"]);
   expect(seen.get("implement")!.skills).toEqual(["house", "pdf"]);
   expect(seen.get("review")).toEqual({ skills: ["house"], instructions: "You are a reviewer" });
