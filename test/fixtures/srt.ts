@@ -6,6 +6,9 @@ import { machine } from "../../src/guard/sandbox.ts";
 
 const SRT = "@anthropic-ai/sandbox-runtime", VERSION = "0.0.84";
 
+/** A file of the real srt. It's found by the package's name, because a task's worktree has no node_modules of its own. */
+export const realSrt = (file: string) => Bun.resolveSync(`${SRT}/${file}`, import.meta.dir);
+
 /** Writes the fake srt as the npm package lays it out, in a node_modules folder. */
 export function fakeSrt(modules: string, version = VERSION) {
   const dir = join(modules, SRT);
@@ -14,7 +17,7 @@ export function fakeSrt(modules: string, version = VERSION) {
   // It holds the callback for sites that no list names, when it's given one. The rest is the real srt's.
   writeFileSync(join(dir, "dist/index.js"), "export const SandboxManager = { initialize: async (_config, ask) => ask };\n");
   mkdirSync(join(dir, "dist/sandbox"), { recursive: true });
-  for (const f of ["address", "parent-proxy", "resolved-address-guard", "tls-terminate-proxy"]) writeFileSync(join(dir, `dist/sandbox/${f}.js`), `export * from ${JSON.stringify(join(import.meta.dir, "../../node_modules", SRT, `dist/sandbox/${f}.js`))};\n`);
+  for (const f of ["address", "parent-proxy", "resolved-address-guard", "tls-terminate-proxy"]) writeFileSync(join(dir, `dist/sandbox/${f}.js`), `export * from ${JSON.stringify(realSrt(`dist/sandbox/${f}.js`))};\n`);
   writeFileSync(join(dir, "dist/cli.js"), `import { SandboxManager } from "./index.js";\nglobalThis.askSite = await SandboxManager.initialize({});\nawait import(${JSON.stringify(join(import.meta.dir, "fake-srt.ts"))});\n`);
   return dir;
 }
