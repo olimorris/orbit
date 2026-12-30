@@ -21,7 +21,7 @@ import { localIn, scratchRepo, taskTmpOf } from "./scratch.ts";
  *
  * No role may run `orbit sandbox setup` or `undo`, which change the system with sudo (ADR 0071). Nor may any answer Orbit's
  * question about turning the sandbox off with `orbit decide`, or run `orbit say`, which can answer a plan question as the
- * user (ADR 0078). Both work in a test repo in the session's own temp folder.
+ * user (ADR 0080). Both work in a test repo in the session's own temp folder.
  *
  * It still can't see: a script file such as `python3 tool.py` or `bun run x` that writes, aliases already in the user's git config, scripts or hook files that push, other `-c` keys that
  * run a command (core.sshCommand, core.pager), or variables set in an earlier Bash call.

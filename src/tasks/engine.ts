@@ -2483,7 +2483,7 @@ export class Engine {
     }) };
   }
 
-  // A model the user names in the chat (ADR 0078)
+  // A model the user names in the chat (ADR 0080)
 
   /** The pick the user is being asked about, or has said yes to and Orbit is still applying, for this task. With a key, only that worker's or reviewer's. */
   private askedPick(id: string, key?: string): PendingPick | undefined {

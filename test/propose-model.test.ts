@@ -1,4 +1,4 @@
-// A model the user names in the chat, for one worker or reviewer of a task (ADR 0078): what's asked, what's refused, what waits and what a yes does.
+// A model the user names in the chat, for one worker or reviewer of a task (ADR 0080): what's asked, what's refused, what waits and what a yes does.
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";

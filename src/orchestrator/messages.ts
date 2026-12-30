@@ -47,7 +47,7 @@ export function userMessages(o: Options) {
     if (!demo) engine.planAnswered();
     // A config change or files outside the repo that the orchestrator proposed: only a yes writes it. The chat and the orchestrator hear what Orbit did.
     const wrote = demo ? undefined : settlePending(repo, about.id, text, home);
-    // So is a model you named for a task (ADR 0078). A yes is waited for, as a live session can take a while to switch.
+    // So is a model you named for a task (ADR 0080). A yes is waited for, as a live session can take a while to switch.
     const picked = demo ? undefined : engine.settlePick(about.id, text);
     const settled = wrote && [wrote.text, ...(wrote.reload ? [o.configReload(wrote.reload)] : [])].join(" ");
     const changed = settled ?? (typeof picked === "object" ? await picked : picked);
