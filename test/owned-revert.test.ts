@@ -1,8 +1,6 @@
 import { afterAll, expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -14,6 +12,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import { briefOf, callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { tempDir } from "./temp.ts";
 
 // A worker that changes files outside its owned paths, the way a real agent might. Orbit puts them back after the turn.
 skipOriginCheck();
@@ -26,7 +25,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 
 /** A repo whose main holds README.md, docs/guide.md, config/app.json and src/seed.ts. */
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q -b main && git config user.email t@t && git config user.name t && echo hi > README.md && mkdir -p docs config src && echo guide > docs/guide.md && echo '{}' > config/app.json && echo seed > src/seed.ts && git add . && git commit -qm init`.cwd(dir);
   return dir;
 }
@@ -44,7 +43,7 @@ type Run = {
 /** Runs one task that owns src to its end or its block, and returns what a test needs to look at. */
 async function run(opts: Run) {
   const repo = await tempRepo();
-  const log = join(await mkdtemp(join(tmpdir(), "orbit-log-")), "log.jsonl");
+  const log = join(tempDir("orbit-log-"), "log.jsonl");
   initLog(repo, {}, log);
   onTestFinished(() => stopLog());
   const prompts: string[] = [];
@@ -162,7 +161,7 @@ test("owned.alsoEditable keeps a matching file and owns it, while a file outside
 });
 
 test("hands-off, with no owned.alsoEditable written, keeps test/x.test.ts and README.md and owns them", async () => {
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   const was = process.env.HOME;
   process.env.HOME = home;
   onTestFinished(() => { process.env.HOME = was; });

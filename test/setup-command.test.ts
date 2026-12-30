@@ -1,8 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { skillFolders, type SessionOptions } from "../src/acp/session.ts";
 import { configJson, init, isSetUp, lifecycleYaml, lifecyclesYaml, markSetUp, workflowYaml } from "../src/commands/init.ts";
@@ -13,13 +11,14 @@ import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { supervisor, until } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
 const running: { stop(): unknown }[] = [];
 afterEach(async () => { for (const r of running.splice(0)) await r.stop(); });
 
-const temp = () => mkdtemp(join(tmpdir(), "orbit-setup-cmd-"));
+const temp = () => tempDir("orbit-setup-");
 async function repo() {
   const dir = await temp();
   await $`git init -q -b main`.cwd(dir);

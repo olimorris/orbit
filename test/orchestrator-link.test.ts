@@ -1,8 +1,5 @@
 // Only the orchestrator's own session can call its tools (ADR 0066).
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { serveMcp } from "../src/mcp/server.ts";
 import { startRuntime } from "../src/runtime.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
@@ -11,12 +8,13 @@ import { Stages } from "../src/tasks/stages.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { supervisor, until } from "./fixtures/orchestrator.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function serve() {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-link-"));
+  const repo = tempDir("orbit-link-");
   const stages = new Stages();
   const mcp = serveMcp({ stages } as unknown as Engine, new TaskStore(repo));
   servers.push(mcp);
@@ -62,7 +60,7 @@ test("only the open token reaches the tools: a wrong, replaced or closed one, or
 });
 
 test("/new gives the new session its own link, kept in its meta, and shuts the old one", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-link-"));
+  const dir = tempDir("orbit-link-");
   await initRepo(dir);
   const sup = supervisor();
   // No MCP listener in this supervisor, so the runtime serves its own.

@@ -1,9 +1,9 @@
 import { $ } from "bun";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Exec } from "../src/commands/doctor.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
+import { tempDir } from "./temp.ts";
 
 /** For doctor: gh and claude answer from here, so it never reaches GitHub or Anthropic. Git runs for real. */
 export const offline: Exec = async (cmd, cwd) => {
@@ -28,7 +28,7 @@ export async function fromSeed(name: string, dirs: string[], make: (...seeds: st
   let made = seeds.get(name);
   if (!made) {
     seeds.set(name, made = (async () => {
-      const at = dirs.map(() => mkdtempSync(join(tmpdir(), "orbit-seed-")));
+      const at = dirs.map(() => tempDir("orbit-seed-"));
       await make(...at);
       return at;
     })());

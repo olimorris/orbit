@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { checkPlugins, isPluginSkill } from "../src/acp/plugins.ts";
 import { decidePermission, killAgents, startAgent, type AgentEvent, type AgentSession, type SessionOptions } from "../src/acp/session.ts";
 import { checkConfig, loadPluginRules, loadSettings, pluginsFor, pluginSkillRefusal, type PluginRule } from "../src/config/workflow.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
+import { tempDir } from "./temp.ts";
 
 type Shelf = ReturnType<typeof pluginShelf>;
 const undo: (() => void)[] = [];
@@ -24,7 +24,7 @@ const tools = (s: Shelf) => s.add("tools@m", { ".claude-plugin/plugin.json": { n
 const fake = ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname];
 async function start(opts: Partial<SessionOptions> = {}) {
   const events: AgentEvent[] = [];
-  const cwd = mkdtempSync(join(tmpdir(), "orbit-plugins-wt-"));
+  const cwd = tempDir("orbit-plugins-wt-");
   const session = await startAgent({ cwd, command: fake, onEvent: (e) => events.push(e), ...opts });
   open.push(session);
   /** Sends one prompt and returns the text it's answered with. */
@@ -65,7 +65,7 @@ test("no plugins runs nothing, and a Claude Code that doesn't answer fails every
 
 test("a plugin has to be installed where the session runs", async () => {
   const s = shelf();
-  const repo = mkdtempSync(join(tmpdir(), "orbit-plugins-repo-"));
+  const repo = tempDir("orbit-plugins-repo-");
   const worktree = join(repo, ".orbit/state/worktrees/T1");
   mkdirSync(worktree, { recursive: true });
   s.add("here@m", {}, { projectPath: repo });
@@ -193,7 +193,7 @@ test("a plugin's hook gets nothing past the guard, by approving a call or by rew
 
 test("the check on a rewritten call fails closed, and leaves other tools alone", () => {
   const options = [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }];
-  const real = realpathSync(mkdtempSync(join(tmpdir(), "orbit-plugins-real-")));
+  const real = realpathSync(tempDir("orbit-plugins-real-"));
   const link = real + "-link";
   symlinkSync(real, link);
   const answer = (toolCall: object, more: { owned?: string[] }) => (decidePermission({ subject: { type: "tool_call", toolCall }, options }, false, { role: "agent", cwd: link, ...more }).outcome as { optionId: string }).optionId;
@@ -215,7 +215,7 @@ test("the check on a rewritten call fails closed, and leaves other tools alone",
 
 test("the check lets a worker use git in its own scratch repo, as the hook does", () => {
   const options = [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }];
-  const tmp = realpathSync(mkdtempSync("/tmp/orbit-0a1b2c3d-T1"));
+  const tmp = realpathSync(tempDir("/tmp/orbit-0a1b2c3d-T1"));
   undo.push(() => rmSync(tmp, { recursive: true, force: true }));
   Bun.spawnSync(["git", "init", "-q", join(tmp, "t")]);
   const before = process.env.TMPDIR;
@@ -227,7 +227,7 @@ test("the check lets a worker use git in its own scratch repo, as the hook does"
 
 /** A repo and a home with these two config files. */
 async function configs(team: object, mine: object = {}) {
-  const repo = mkdtempSync(join(tmpdir(), "orbit-plugins-cfg-")), home = join(repo, "home");
+  const repo = tempDir("orbit-plugins-cfg-"), home = join(repo, "home");
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify(team));
   await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify(mine));
   return { repo, home };

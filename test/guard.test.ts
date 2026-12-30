@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { decidePermission } from "../src/acp/session.ts";
+import { tempDir } from "./temp.ts";
 
 const agent = (c: string) => forbiddenCommand(c, "agent", "/repo/wt");
 const boss = (c: string) => forbiddenCommand(c, "orchestrator", "/repo");
@@ -134,7 +135,7 @@ test("the default globs match common test layouts and no source files", () => {
 
 // A scratch repo for a live test: in the worker's task temp folder, with a local bare origin beside it.
 const made: string[] = [];
-const taskDir = () => { const d = mkdtempSync("/tmp/orbit-abcdef12-t"); made.push(d); return d; };
+const taskDir = () => { const d = tempDir("/tmp/orbit-abcdef12-t"); made.push(d); return d; };
 const sh = (cwd: string, ...a: string[]) => Bun.spawnSync(a, { cwd, stdout: "pipe", stderr: "pipe" });
 const scratch = (tmp: string, remote?: string) => {
   const repo = join(tmp, "t");
@@ -164,7 +165,7 @@ test("a worker may run any git in a scratch repo in its own temp folder with loc
 
 test("a worker stays blocked in its worktree, with a URL or outside remote, in another task's folder or without TMPDIR", () => {
   const tmp = taskDir(), other = taskDir();
-  const outside = mkdtempSync("/tmp/not-orbit-"); made.push(outside);
+  const outside = tempDir("/tmp/not-orbit-"); made.push(outside);
   const local = scratch(tmp, join(tmp, "o.git"));
   withTmp(tmp, () => {
     expect(worker("git push origin main", "/repo/wt")).toContain("blocked");
@@ -189,7 +190,7 @@ test("a worker stays blocked in its worktree, with a URL or outside remote, in a
 test("in a scratch repo, commit messages and refspecs pass but outside paths, cd and GIT_ variables don't", () => {
   const tmp = taskDir();
   const repo = scratch(tmp, join(tmp, "t.origin.git"));
-  const outside = mkdtempSync("/tmp/not-orbit-"); made.push(outside);
+  const outside = tempDir("/tmp/not-orbit-"); made.push(outside);
   withTmp(tmp, () => {
     for (const c of ['git commit -m "fix: thing"', "git push origin HEAD:main", "git push origin HEAD:refs/heads/feature/x", "git show main:README.md", "git add src/a.ts && git commit -m x"])
       expect(worker(c, repo)).toBeUndefined();
@@ -324,7 +325,7 @@ test("Antigravity's hook folder is outside the repo, named at random, and leaves
 });
 
 test("Antigravity's hook answers deny when its script is missing, crashes, says nothing or can't record the call", () => {
-  const dir = mkdtempSync("/tmp/orbit-hook test'");
+  const dir = tempDir("/tmp/orbit-hook test'");
   try {
     const read = callOf("read_file", { Path: "/w/a.ts" });
     const evidence = join(dir, "e.jsonl");

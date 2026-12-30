@@ -1,8 +1,7 @@
-import { afterAll, setDefaultTimeout, spyOn } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
-import * as git from "../src/tasks/git.ts";
+import { afterAll, setDefaultTimeout } from "bun:test";
 import { stopFullRun } from "./full-run-stop.ts";
 import { quickGit } from "./repo.ts";
+import { endTemp, startTemp } from "./temp.ts";
 import "./no-npm.ts";
 
 stopFullRun();
@@ -14,16 +13,5 @@ quickGit();
 // runs or agent starts in a row should be split, not given longer.
 setDefaultTimeout(120_000);
 
-// A test that leaves a task unfinished leaves its scratch folder in /tmp. Only the folders this process created are
-// deleted, since a real Orbit or another test process may have its own there.
-const made = new Set<string>();
-const { makeTaskTmp, taskTmp } = git;
-spyOn(git, "makeTaskTmp").mockImplementation((repo, id) => {
-  const fresh = !existsSync(taskTmp(repo, id));
-  const dir = makeTaskTmp(repo, id);
-  if (fresh) made.add(dir);
-  return dir;
-});
-afterAll(() => {
-  for (const dir of made) rmSync(dir, { recursive: true, force: true });
-});
+startTemp();
+afterAll(endTemp);

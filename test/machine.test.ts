@@ -1,11 +1,11 @@
 // The machine's readings, and when it's short of memory or CPU (ADR 0061).
 import { expect, onTestFinished, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { Machine, systemReadings, unreadable, waitedFor, waitNote, type MemoryReading } from "../src/machine.ts";
 import { fakeMachine } from "./fixtures/machine.ts";
+import { tempDir } from "./temp.ts";
 
 test("CPU is short from 90% over 15 seconds, and has room again only at 70%", async () => {
   const { machine, is, pass } = fakeMachine({ cpu: 0.2 });
@@ -74,7 +74,7 @@ test("with no readings yet there's room, and the first ones are judged by what t
 });
 
 test("a reading that fails or hangs counts as room and is logged once, and the other one still counts", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-machine-"));
+  const dir = tempDir("orbit-machine-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   onTestFinished(() => stopLog());

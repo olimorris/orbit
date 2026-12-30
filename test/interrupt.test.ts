@@ -1,7 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { status } from "../src/commands/serve.ts";
 import type { Autonomy } from "../src/config/autonomy.ts";
@@ -13,12 +11,13 @@ import { startRuntime } from "../src/runtime.ts";
 import { programStatus } from "../src/tui/status.ts";
 import { createModel } from "../src/tui/model.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
 /** A Moves at a level, with everything it reports kept. */
 async function setup(level: Autonomy) {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-interrupt-"));
+  const repo = tempDir("orbit-interrupt-");
   const store = new TaskStore(repo);
   const cards: Card[] = [];
   const notices: string[] = [];
@@ -228,10 +227,10 @@ const running: { stop(): Promise<void> }[] = [];
 afterEach(async () => { for (const s of running.splice(0)) await s.stop(); });
 
 test("status().needsYou counts a held PR only once nothing is running, and the level is read from the config each time", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-interrupt-serve-"));
+  const dir = tempDir("orbit-interrupt-serve-");
   await $`git init -q -b main`.cwd(dir);
   // A home of its own, so the machine's personal config can't set the level.
-  const home = await mkdtemp(join(tmpdir(), "orbit-interrupt-home-"));
+  const home = tempDir("orbit-interrupt-home-");
   const runtime = await startRuntime({ cwd: dir, demo: false, home, agents: { start: idle, orchestrator: idle } });
   running.push({ stop: async () => runtime.stop() });
   const s = { runtime };
@@ -260,13 +259,13 @@ test("status().needsYou counts a held PR only once nothing is running, and the l
 });
 
 test("at hands-off a task over its token budget posts its blocked card at once, and the engine wakes the orchestrator without the decide line", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-interrupt-budget-"));
+  const dir = tempDir("orbit-interrupt-budget-");
   await $`git init -q -b main`.cwd(dir);
   await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ autonomy: "hands-off", budget: { tokensPerTask: 1000 } }));
   const store = new TaskStore(dir);
   await store.save({ id: "T1", title: "Old", stage: "build", status: "queued", owned: ["a"], tokens: { implement: { input: 5000, output: 0, cacheRead: 0 } } });
   await store.write("T1", "spec.md", "# Old");
-  const rt = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "orbit-interrupt-home-")), agents: { start: idle, orchestrator: idle } });
+  const rt = await startRuntime({ cwd: dir, demo: false, home: tempDir("orbit-interrupt-home-"), agents: { start: idle, orchestrator: idle } });
   try {
     await rt.engine.pump();
     expect(rt.model.waiting().map((m) => cardKind(m.id))).toEqual(["blocked"]);

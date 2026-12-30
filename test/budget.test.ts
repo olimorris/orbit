@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 
 /** A repo whose run has counted 18.2M of a 10M budget: 18M by a task and 200k by the orchestrator. */
 async function spentRepo() {
-  const repo = mkdtempSync(join(tmpdir(), "orbit-budget-"));
+  const repo = tempDir("orbit-budget-");
   await initRepo(repo);
   await Bun.write(join(repo, ".orbit/config.json"), JSON.stringify({ budget: { totalTokens: 10_000_000 } }));
   const store = new TaskStore(repo);
@@ -56,7 +56,7 @@ test("a running Orbit starts the queued task after orbit budget reset", async ()
   const idle = { async cancel() {}, close() {} };
   const start: StartAgent = async () => { started++; return { ...idle, prompt: () => new Promise<void>(() => {}) }; };
   const orchestrator: StartAgent = async () => ({ ...idle, async prompt() {} });
-  const r = await startRuntime({ cwd: repo, demo: false, home: mkdtempSync(join(tmpdir(), "orbit-home-")), agents: { start, orchestrator } });
+  const r = await startRuntime({ cwd: repo, demo: false, home: tempDir("orbit-home-"), agents: { start, orchestrator } });
   try {
     await r.engine.pump();
     expect(started).toBe(0);

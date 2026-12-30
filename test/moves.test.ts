@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type Listener } from "../src/tasks/engine.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
@@ -9,10 +7,11 @@ import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { addWaiver } from "../src/tasks/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { tempDir } from "./temp.ts";
 
 /** A Moves on a fresh repo, with everything it reports kept. */
 async function setup(forge: Partial<Forge> = {}) {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-moves-"));
+  const repo = tempDir("orbit-moves-");
   const store = new TaskStore(repo);
   const cards: Card[] = [];
   const notices: string[] = [];

@@ -1,12 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stopLog } from "../src/log.ts";
 import { changesIn, createEditor, editorArgs, NO_EDITOR, quickfixScript, READ_ONLY, runsBeside, terminalWrites } from "../src/tui/editor.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
 afterEach(() => stopLog());
 
@@ -14,7 +13,7 @@ const ODD = `né "w" it's x.txt`;
 
 /** A worktree whose task changed files in a commit and since: changed, deleted, new, oddly named, linked and untracked ones. */
 async function worktree() {
-  const root = realpathSync(await mkdtemp(join(tmpdir(), "orbit-ed-")));
+  const root = realpathSync(tempDir("orbit-ed-"));
   const wt = join(root, "wt");
   mkdirSync(wt);
   const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
@@ -168,7 +167,8 @@ test.skipIf(!Bun.which("nvim"))("the quickfix script loads in Neovim, where :cne
   const steps = join(root, "steps.vim");
   writeFileSync(steps, entries.flatMap((_, i) => [...(i ? ["silent cnext"] : []), step]).join("\n") + "\nqa!\n");
   all.splice(all.indexOf("--"), 0, "-S", steps);
-  const p = Bun.spawnSync(all);
+  // Neovim leaves a folder of its own in TMPDIR.
+  const p = Bun.spawnSync(all, { env: { ...process.env, TMPDIR: root } });
   expect(p.stdout.toString().split("\n").filter((l) => l.startsWith("it's|"))).toEqual(entries.map((e) => `it's|${entries.length}|${e.path}|${e.line}|true`));
   expect(existsSync(script)).toBe(false);
 });

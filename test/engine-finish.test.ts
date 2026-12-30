@@ -11,6 +11,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import { specMarkdown } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { setUpEngine, until, offline, tempRepo, fakeAgents, harness, logged, ownFile } from "./fixtures/engine.ts";
+import { tempDir } from "./temp.ts";
 
 setUpEngine();
 
@@ -108,7 +109,7 @@ test("a merged task whose branch can't be deleted logs branch_kept, sends no not
 
 /** A bare origin that has orbit/t9 and orbit/shots, and a tracking ref here for each, plus one for a branch already gone. */
 async function withOrigin(repo: string) {
-  const remote = `${repo}.origin.git`;
+  const remote = tempDir("orbit-origin-");
   await $`git branch -f orbit/shots HEAD && git clone -q --bare ${repo} ${remote} && git remote add origin ${remote} && git branch -D orbit/shots`.cwd(repo).quiet();
   for (const b of ["orbit/t9", "orbit/shots", "orbit/stale"]) await $`git update-ref ${"refs/remotes/origin/" + b} HEAD`.cwd(repo).quiet();
   return { remote, drop: () => $`git update-ref -d refs/heads/orbit/t9`.cwd(remote).quiet() };

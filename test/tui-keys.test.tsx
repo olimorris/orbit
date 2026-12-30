@@ -1,8 +1,6 @@
 // The keys: the ? list, quitting, what the input takes, and tui.keys, the user's own keys by action name.
-import { mkdtemp } from "node:fs/promises";
 import { setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import type { StartAgent } from "../src/tasks/engine.ts";
@@ -12,6 +10,7 @@ import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { foldSpans } from "../src/tui/tools.ts";
 import { closeRenders, testRender, setup, toTasks, still, settle, pasting, img, openQuestion, landOnSpec, highlightThread, longChat, withKeys } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 
@@ -260,12 +259,12 @@ test("? types once the input has text", async () => {
 test("the rule's tokens are the latest context reading, not the run's total", async () => {
   const { startRuntime } = await import("../src/runtime.ts");
   const { TaskStore } = await import("../src/tasks/store.ts");
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q -b main`.cwd(dir);
   new TaskStore(dir).addOrchestratorTokens({ input: 900_000, output: 0, cacheRead: 0, cacheWrite: 0 });
   let emit!: Parameters<StartAgent>[0]["onEvent"];
   const orchestrator: StartAgent = async (o) => { emit = o.onEvent; return { async prompt() {}, async cancel() {}, close() {} }; };
-  const r = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "orbit-home-")), agents: { orchestrator } });
+  const r = await startRuntime({ cwd: dir, demo: false, home: tempDir("orbit-home-"), agents: { orchestrator } });
   try {
     const t = await testRender(() => <App model={r.model} onSubmit={() => {}} onQuit={() => {}} />, { width: 100, height: 16 });
     const rule = async () => { await t.renderOnce(); return ruleOf(t.captureCharFrame()); };

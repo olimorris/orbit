@@ -1,7 +1,6 @@
 // The queue and checks of an engine on a machine that's short of memory or CPU (holdNewWorkWhenMachineBusy, ADR 0061).
 import { expect, onTestFinished, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { halt, lift } from "../src/halt/state.ts";
@@ -20,10 +19,11 @@ import { skipOriginCheck } from "./fixtures/origin.ts";
 import { callTool } from "./fixtures/stage.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
-const temp = () => mkdtempSync(join(tmpdir(), "orbit-em-"));
+const temp = () => tempDir("orbit-em-");
 const MEMORY = "Waiting for memory.", CPU = "Waiting for CPU.";
 const queued = (i: number): Task => ({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`] });
 

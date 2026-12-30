@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { tempDir } from "./temp.ts";
 
 test("the orchestrator's tokens add up on disk, and a missing or unreadable file counts as zero", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   expect(await store.orchestratorTokens()).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
   store.addOrchestratorTokens({ input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }); store.addOrchestratorTokens({ input: 10, output: 20, cacheRead: 30, cacheWrite: 40 });
@@ -19,7 +19,7 @@ test("the orchestrator's tokens add up on disk, and a missing or unreadable file
 
 // The TUI asks for the run's tokens every 2 seconds. Only a task.json that changed is read again, and every change counts.
 test("lifetimeTokens follows each save, a new task and a removed one", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-store-"));
+  const repo = tempDir("orbit-store-");
   const store = new TaskStore(repo);
   const tokens = (input: number) => ({ implement: { input, output: 0, cacheRead: 0, cacheWrite: 0 } });
   const base = { title: "a", stage: "build" as const, status: "working" as const, owned: [] };
@@ -33,7 +33,7 @@ test("lifetimeTokens follows each save, a new task and a removed one", async () 
 });
 
 test("a task saved when build was called implement reads as build, with no count or model lost", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-store-"));
+  const repo = tempDir("orbit-store-");
   const store = new TaskStore(repo);
   const file = join(repo, ".orbit/state/tasks/T1/task.json");
   const n = (x: number) => ({ input: x, output: x * 2, cacheRead: x * 3, cacheWrite: x * 4 });
@@ -55,7 +55,7 @@ test("a task saved when build was called implement reads as build, with no count
 });
 
 test("a PR's checks are kept in their own file, so a save of an older copy of the task can't bring an earlier reading back", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   await store.save({ id: "T1", title: "a", stage: "merge", status: "working", owned: [] } as Task);
   expect(store.patchPrChecks("T1", (c) => { c.sha = "a"; c.counts = { passed: 0, failed: 0, total: 2 }; })).toBe(true);
@@ -78,7 +78,7 @@ test("a PR's checks are kept in their own file, so a save of an older copy of th
 });
 
 test("a change is applied to the task on disk, so tokens kept meanwhile stay", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-store-"));
+  const repo = tempDir("orbit-store-");
   const store = new TaskStore(repo);
   const tokens = (input: number) => ({ build: { input, output: 0, cacheRead: 0, cacheWrite: 0 } });
   const task: Task = { id: "T1", title: "a", stage: "build", status: "working", owned: [], tokens: tokens(1) };

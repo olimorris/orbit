@@ -2,8 +2,6 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { remote } from "../src/commands/remote.ts";
@@ -21,6 +19,7 @@ import { colour } from "../src/tui/theme.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -65,7 +64,7 @@ function agents(hold: string[] = []) {
 }
 
 async function setup(o: { workflow?: Workflow; hold?: string[]; /** Runs before each agent's session opens. */ starting?: () => Promise<void> } = {}) {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   await initRepo(repo);
   const store = new TaskStore(repo);
   const model = createModel();
@@ -254,7 +253,7 @@ test("a repo without lifecycles: refuses a switch", async () => {
 });
 
 test("orbit lifecycle switches over the socket, prints what it did, and is in --help", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   await initRepo(repo);
   const fake = agents(["FEATURE", "BUGFIX", "CHORE"]);
   const s = await serve(repo, { agents: { start: fake.start, orchestrator: async () => ({ async prompt() {}, async cancel() {}, close() {} }) } });

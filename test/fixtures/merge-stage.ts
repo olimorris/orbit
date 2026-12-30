@@ -1,8 +1,7 @@
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
 import { afterAll } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
 import type { Card, Listener } from "../../src/tasks/engine.ts";
@@ -14,9 +13,10 @@ import { MergeStage, type MergeDeps, type MergeWork } from "../../src/merge/stag
 import { Reload } from "../../src/tasks/reload.ts";
 import { saveShots } from "../../src/tasks/shots.ts";
 import { fromSeed, initWithOrigin } from "../repo.ts";
+import { tempDir } from "../temp.ts";
 
 const dirs: string[] = [];
-const tmp = async (name: string) => { const d = await mkdtemp(join(tmpdir(), name)); dirs.push(d); return d; };
+const tmp = async (name: string) => { const d = tempDir(name); dirs.push(d); return d; };
 
 export const PR = "https://example.test/pr/1";
 
@@ -146,7 +146,7 @@ export async function setup(o: Setup = {}) {
 
 /** Puts a PNG with a sidecar in the task's shots folder, as the engine does at a build's hand-in. */
 export async function handedShots(h: Awaited<ReturnType<typeof setup>>) {
-  const from = await mkdtemp(join(tmpdir(), "orbit-png-"));
+  const from = tempDir("orbit-png-");
   dirs.push(from);
   await Bun.write(join(from, "a.png"), "png");
   await Bun.write(join(from, "a.png.json"), JSON.stringify({ name: "thread folded", size: "130x36" }));

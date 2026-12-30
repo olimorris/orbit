@@ -1,7 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
@@ -12,11 +11,12 @@ import { buildWalkthrough, changeOf, parseRef, parseSteps, pickLines, takeWalkth
 import { withStages } from "./fixtures/lifecycle.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
+import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];
 afterAll(async () => { for (const s of servers) s.stop(); for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-walk-")); dirs.push(d); return d; };
+const tmp = async () => { const d = tempDir("orbit-walk-"); dirs.push(d); return d; };
 const sh = (cwd: string, script: string) => $`sh -ec ${script}`.cwd(cwd).quiet().text();
 const save = (message: string) => `git add -A && git commit -qm ${message}`;
 

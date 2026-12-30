@@ -1,9 +1,9 @@
 // Drives reload-app.ts in a pseudo-terminal, and keeps everything it writes.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { terminal } from "./terminal.ts";
+import { tempDir } from "../temp.ts";
 
 const COLUMNS = 100, ROWS = 30;
 /** Local modes in termios, which macOS and Linux number differently. */
@@ -20,7 +20,7 @@ export function hasPty(): boolean {
 
 /** Orbit in a terminal of its own, on a fresh repo. `view` is a saved place that's there before it starts. */
 export function runOrbit(view?: object) {
-  const repo = realpathSync(mkdtempSync(join(tmpdir(), "rs-")));
+  const repo = realpathSync(tempDir("rs-"));
   const git = Bun.spawnSync(["sh", "-c", "git init -q -b main . && git config user.email a@b.c && git config user.name a && mkdir .orbit && git commit -q --allow-empty -m x"], { cwd: repo });
   if (git.exitCode !== 0) throw new Error(git.stderr.toString());
   const viewFile = join(repo, ".orbit/state/view.json");
@@ -30,7 +30,8 @@ export function runOrbit(view?: object) {
   const writes: { at: number; bytes: string }[] = [];
   const decoder = new TextDecoder();
   const child = Bun.spawn([process.execPath, fileURLToPath(new URL("reload-app.ts", import.meta.url)), repo], {
-    env: { ...process.env, TERM: "xterm-256color" },
+    // It makes a folder of its own there, and never deletes it.
+    env: { ...process.env, TERM: "xterm-256color", TMPDIR: tempDir("rt-") },
     terminal: {
       cols: COLUMNS, rows: ROWS,
       data(_, chunk) {

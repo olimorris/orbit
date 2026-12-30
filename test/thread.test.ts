@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { taskStatus, type Message, type ThreadEvent } from "../src/tasks/thread.ts";
@@ -8,6 +6,7 @@ import { pathRuns, stageDivider, threadItems, type SpecItem, type ThreadItem } f
 import { setIcons } from "../src/tui/icons.ts";
 import { diffSpec, parseSpec, specLabel } from "../src/tui/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
+import { tempDir } from "./temp.ts";
 
 /** The thread's writes are fire-and-forget: this waits until n events are saved for the task, not a fixed time. */
 const savedThreads = async (store: TaskStore, id: string, n: number) => {
@@ -16,7 +15,7 @@ const savedThreads = async (store: TaskStore, id: string, n: number) => {
 };
 
 test("a thread's events are saved to thread.jsonl and read back into a new model, answers included", async () => {
-  const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
+  const store = new TaskStore(tempDir("orbit-thread-"));
   const first = createModel();
   first.onThread((id, e) => void store.thread(id, e));
   first.addThread("T1", { kind: "brief", text: "Do a." });
@@ -35,7 +34,7 @@ test("a thread's events are saved to thread.jsonl and read back into a new model
 });
 
 test("a brief's skills are saved with it, and read back into the same line", async () => {
-  const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
+  const store = new TaskStore(tempDir("orbit-thread-"));
   const first = createModel();
   first.onThread((id, e) => void store.thread(id, e));
   first.addThread("T1", { kind: "brief", text: "Do a.", skills: [{ name: "pdf", roles: ["worker"] }, { name: "code-review", roles: ["reviewer"] }] });
@@ -51,7 +50,7 @@ test("a brief's skills are saved with it, and read back into the same line", asy
 });
 
 test("a reply is saved as your words, and the message comes back still waiting", async () => {
-  const store = new TaskStore(await mkdtemp(join(tmpdir(), "orbit-thread-")));
+  const store = new TaskStore(tempDir("orbit-thread-"));
   const first = createModel();
   first.onThread((id, e) => void store.thread(id, e));
   const card = { id: "T1-spec-1", taskId: "T1", stage: "spec" as const, from: "Spec agent", title: "T1 a - approve the spec", summary: "spec" };

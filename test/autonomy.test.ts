@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { autonomyLevels, autonomyOf, testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems } from "../src/config/lifecycle.ts";
@@ -8,8 +7,9 @@ import { checkConfig, defaultSettings, defaultWorkflow, loadSettings, loadWorkfl
 import { doctor } from "../src/commands/doctor.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
+import { tempDir } from "./temp.ts";
 
-const temp = () => mkdtemp("/tmp/ra-");
+const temp = () => tempDir("/tmp/ra-");
 async function load(files: { workflow?: string; team?: object; mine?: object } = {}) {
   const repo = await temp(), home = await temp();
   await $`git init -q -b main`.cwd(repo);

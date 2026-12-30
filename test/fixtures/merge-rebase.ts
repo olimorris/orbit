@@ -1,8 +1,6 @@
 // What the held PR tests share: two tasks held at merge, where merging one makes the other conflict.
 import { afterAll, setDefaultTimeout } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../../src/tasks/engine.ts";
 import { UsageLimitError } from "../../src/acp/limits.ts";
@@ -14,9 +12,10 @@ import { serveMcp } from "../../src/mcp/server.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./stage.ts";
 import { withStages } from "./lifecycle.ts";
 import { initWithOrigin } from "../repo.ts";
+import { tempDir } from "../temp.ts";
 
 const servers: { stop(): void }[] = [];
-export const tmp = () => mkdtemp(join(tmpdir(), "orbit-mr-"));
+export const tmp = () => tempDir("orbit-mr-");
 export const until = async (f: () => boolean, ms = 45_000) => {
   const end = Date.now() + ms;
   while (!f()) { if (Date.now() > end) throw new Error("timed out waiting"); await Bun.sleep(20); }

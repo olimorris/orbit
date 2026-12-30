@@ -1,8 +1,6 @@
 // A task's lifecycle in a repo with lifecycles: (ADR 0025).
 import { afterAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatStatus } from "../src/commands/remote.ts";
 import { status } from "../src/commands/serve.ts";
@@ -15,6 +13,7 @@ import { createModel } from "../src/tui/model.ts";
 import { callTool } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -34,7 +33,7 @@ const named: Workflow = {
 const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {}), async cancel() {}, close() {} });
 
 async function setup(workflow: Workflow = named) {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   await initRepo(repo);
   const store = new TaskStore(repo);
   const engineOn = (w: Workflow) => new Engine(repo, w, store, hangs, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} },
@@ -129,7 +128,7 @@ test("list_tasks and orbit status show the task's lifecycle name", async () => {
 
 test("the orchestrator's prompt lists the lifecycles only in a repo that has them", async () => {
   const text = await Bun.file(new URL("../prompts/orchestrator.md", import.meta.url)).text();
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const withNames = await fillOrchestratorPrompt(text, repo, named, defaultSettings);
   expect(withNames).toContain("## Lifecycles");
   expect(withNames).toContain("`create_task`'s `lifecycle`");

@@ -1,9 +1,6 @@
 // Agents whose turns run until a test ends them, and an engine on them. For the tests that change a worker's or reviewer's model.
 import { afterAll, expect } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Engine, type Card, type LiveSession, type OpenAgent, type StageSessionOptions, type StartAgent } from "../../src/tasks/engine.ts";
 import { TaskStore, reviewerKey, workerKey, type Task } from "../../src/tasks/store.ts";
 import type { PlanQuestion } from "../../src/tasks/thread.ts";
@@ -16,6 +13,7 @@ import type { SessionMeta } from "../../src/supervisor/wire.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./stage.ts";
 import { withStages } from "./lifecycle.ts";
 import { initRepo } from "../repo.ts";
+import { tempDir } from "../temp.ts";
 
 export const until = async (f: () => unknown, ms = 10_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(10); expect(f()).toBeTruthy(); };
 const servers: { stop(): void }[] = [];
@@ -69,7 +67,7 @@ export function agents(mode: Mode = "all") {
 }
 
 export async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   return dir;
 }

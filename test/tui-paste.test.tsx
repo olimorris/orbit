@@ -1,12 +1,11 @@
 // Pasting images and long text.
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
 import { closeRenders, darkTerminal, testRender, settle, pasting, img } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
@@ -309,7 +308,7 @@ async function recalling(prompts: Prompts = memoryPrompts(), queue: ReturnType<t
 }
 
 test("a recalled prompt brings back each long paste in its own place, in the same session and from disk", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const repo = tempDir("prompts-");
   const [a, b] = [longText("a"), longText("b")];
   const c = await recalling(filePrompts(repo));
   await c.type("see ");
@@ -421,7 +420,7 @@ test("down past the newest prompt puts back the draft with its own long pastes a
 });
 
 test("a long paste deleted before sending isn't saved", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const repo = tempDir("prompts-");
   const file = () => Bun.file(join(repo, ".orbit/state/prompts.jsonl")).text();
   const c = await recalling(filePrompts(repo));
   await c.type("hi");
@@ -441,7 +440,7 @@ test("a long paste deleted before sending isn't saved", async () => {
 });
 
 test("a deleted long paste stays deleted when you type its placeholder yourself, when first sent and when recalled", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "prompts-"));
+  const repo = tempDir("prompts-");
   const [a, b] = [longText("a"), longText("b")];
   const words = "[Pasted Text #1]";
   const c = await recalling(filePrompts(repo));

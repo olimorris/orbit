@@ -2,8 +2,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { mkdirSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSettings, defaultWorkflow } from "../src/config/workflow.ts";
 import { agentsRule, contributingRule, findContributing } from "../src/contributing.ts";
@@ -15,6 +13,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -26,7 +25,7 @@ const refuse = async () => { throw new Error("The tests' forge is offline."); };
 const offline: Forge = { open: refuse, view: refuse, required: refuse, merge: refuse, close: refuse };
 
 async function folder(files: string[]) {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-contrib-"));
+  const dir = tempDir("orbit-contrib-");
   for (const f of files) await Bun.write(join(dir, f), TEXT);
   return dir;
 }

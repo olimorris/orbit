@@ -1,8 +1,6 @@
 // Several review stages, or none (ADR 0022). Each test sets its own list.
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type StartAgent } from "../src/tasks/engine.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
@@ -12,6 +10,7 @@ import { callTool } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { setUpEngine, until, offline, tempRepo, fakeAgents, harness } from "./fixtures/engine.ts";
 import { initBare } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 setUpEngine();
 
@@ -28,7 +27,7 @@ async function reviews(stages: LifecycleStage[], says: Record<string, Said[]> = 
   const merged: string[] = [];
   let forge = offline;
   if (o.remote) {
-    const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
+    const remote = tempDir("orbit-remote-");
     await initBare(remote);
     await githubOrigin(repo, remote);
     await $`git push -q origin main`.cwd(repo).quiet();

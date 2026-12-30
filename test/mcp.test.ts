@@ -1,8 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
@@ -13,6 +12,7 @@ import { parseWaivers } from "../src/tasks/spec.ts";
 import { projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -20,7 +20,7 @@ const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 async function setup() {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   // Git's background maintenance would still be changing .git while a test deletes it.
   await $`git init -q -b main && git config maintenance.auto false && git config user.email t@t && git config user.name t && echo hi > README.md && git add . && git commit -qm init`.cwd(repo);
   const store = new TaskStore(repo);

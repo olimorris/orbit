@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { haltCommand } from "../src/commands/halt.ts";
 import { halt, haltFile, haltRefusal, lift, loadHalt } from "../src/halt/state.ts";
+import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
-const repo = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-halt-")); dirs.push(d); return d; };
+const repo = async () => { const d = tempDir("orbit-halt-"); dirs.push(d); return d; };
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
 
 test("nothing is halted until orbit halt writes halt.json", async () => {

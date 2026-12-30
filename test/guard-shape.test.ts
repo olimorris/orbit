@@ -1,6 +1,6 @@
 // The shape of a guard fits an agent Orbit doesn't have yet. Each test gives Gemini, a v1 agent, a made-up guard.
 import { afterEach, expect, onTestFinished, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS, roleRefusal } from "../src/acp/agents.ts";
@@ -10,6 +10,7 @@ import type { Guard, Lock } from "../src/guard/guard.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
 const entry = AGENTS.gemini as { guard: Guard };
 const real = entry.guard;
@@ -22,7 +23,7 @@ const guardWith = (lock: () => Lock, more: Partial<Guard> = {}) => {
 
 /** The v1 fake, started by a shell that records its pid, one variable and its arguments. */
 async function recorded() {
-  const file = join(await mkdtemp(join(tmpdir(), "orbit-guard-")), "started");
+  const file = join(tempDir("orbit-guard-"), "started");
   const command = ["sh", "-c", 'echo "$$ $MADE_UP $*" > "$0"; exec bun "$@"', file, new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname];
   const read = async () => { const [pid, env, , ...args] = (await Bun.file(file).text()).trim().split(" "); return { pid: Number(pid), env, args }; };
   return { command, read };
@@ -57,7 +58,7 @@ test("a review-only guard holds every session read-only, and refuses any other r
 });
 
 test("a mode made for each session is taken before the model, and logged as the proof", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   onTestFinished(stopLog);
@@ -111,7 +112,7 @@ test("the oldest version its guard takes starts, and so does a newer one", async
 
 test("doctor reads what keeps the agent in bounds, its login and its oldest version from the guard", async () => {
   guardWith(() => ({}), { oldestVersion: "1.0.129" });
-  const dir = await mkdtemp(join(tmpdir(), "orbit-bin-"));
+  const dir = tempDir("orbit-bin-");
   await Bun.write(join(dir, "gemini"), "#!/bin/sh\n");
   await Bun.$`chmod +x ${join(dir, "gemini")}`.quiet();
   const check = (version: string) => checkAgent("gemini", { exec: async () => ({ ok: true, out: `${version}\n` }), repo: dir, used: true, path: dir });
@@ -127,7 +128,7 @@ test("doctor reads what keeps the agent in bounds, its login and its oldest vers
 
 test("what a guard says its agent needs in the sandbox reaches the policy, and a guard that says nothing isn't sandboxed", async () => {
   onMachine("darwin", "installed");
-  const repo = await realpath(await mkdtemp(join(tmpdir(), "orbit-repo-")));
+  const repo = await realpath(tempDir("orbit-repo-"));
   onTestFinished(() => rm(repo, { recursive: true, force: true }));
   const cwd = join(repo, ".orbit/state/worktrees/T1"), kept = join(repo, "policy.json"), saved = join(repo, "saved"), record = join(repo, "lock/record");
   await mkdir(cwd, { recursive: true });

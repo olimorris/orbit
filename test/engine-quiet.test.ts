@@ -1,7 +1,6 @@
 // Tasks an engine starts past its limits while the machine is quiet (workers.maxAcrossReposWhenQuiet, ADR 0062).
 import { expect, onTestFinished, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import { halt } from "../src/halt/state.ts";
@@ -18,10 +17,11 @@ import { fakeMachine, type FakeMachine } from "./fixtures/machine.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
-const temp = () => mkdtempSync(join(tmpdir(), "orbit-eq-"));
+const temp = () => tempDir("orbit-eq-");
 const queued = (i: number, over: Partial<Task> = {}): Task => ({ id: `T${i}`, title: `Add ${i}`, stage: "build", status: "queued", owned: [`${i}.txt`], ...over });
 
 async function repoWith(...tasks: Task[]) {

@@ -1,14 +1,14 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PluginExec } from "../../src/acp/plugins.ts";
+import { tempDir } from "../temp.ts";
 
 /** One plugin as `claude plugin list --json` gives it. */
 export type Entry = { id: string; scope?: string; projectPath?: string; installPath?: string; readFromFolder?: string; notes?: string[] };
 
 /** A folder of made-up plugins. add writes one's files, given as { path: text or JSON }, and returns its list entry. */
 export function pluginShelf() {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-plugins-"));
+  const dir = tempDir("orbit-plugins-");
   const list: Entry[] = [];
   const write = (file: string, body: unknown) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body)); };
   const add = (id: string, files: Record<string, unknown> = {}, more: Partial<Entry> = {}) => {

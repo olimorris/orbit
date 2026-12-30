@@ -1,8 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -15,13 +14,14 @@ import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initRepo, initWithOrigin } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); for (const s of servers) s.stop(); });
 const servers: { stop(): void }[] = [];
-const tmp = async (name = "orbit-shots-") => { const d = await mkdtemp(join(tmpdir(), name)); dirs.push(d); return d; };
+const tmp = async (name = "orbit-shots-") => { const d = tempDir(name); dirs.push(d); return d; };
 const until = async (f: () => boolean) => { const end = Date.now() + 25_000; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 /** A PNG on disk with a sidecar, as `bun run shot --name ... --out ...` leaves them. */

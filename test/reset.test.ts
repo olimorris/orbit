@@ -2,17 +2,17 @@ import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { pidFile } from "../src/reload.ts";
 import { prune, prunePlan } from "../src/commands/prune.ts";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, isEmpty, reset, resetPlan, runningOrbit } from "../src/commands/reset.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 
 /** A repo after a run: a task worktree on its branch, task state, the run's files and knowledge notes. */
 async function usedRepo() {
-  const repo = mkdtempSync(join(tmpdir(), "orbit-reset-"));
+  const repo = tempDir("orbit-reset-");
   await initRepo(repo);
   await $`git worktree add -q -b orbit/t1-add-a .orbit/state/worktrees/T1`.cwd(repo).quiet();
   await $`git branch orbit/t2-old && git branch keep-me && git branch orbit/tweaks`.cwd(repo).quiet();
@@ -72,7 +72,7 @@ test("a leftover pid file after a crash, dead or garbled, doesn't stop reset or 
     const repo = await usedRepo();
     writeFileSync(pidFile(repo), content);
     expect(runningOrbit(repo)).toBeUndefined();
-    const bare = mkdtempSync(join(tmpdir(), "orbit-reset-"));
+    const bare = tempDir("orbit-reset-");
     await $`git init -q -b main`.cwd(bare).quiet();
     mkdirSync(join(bare, ".orbit/state"), { recursive: true });
     writeFileSync(pidFile(bare), content);

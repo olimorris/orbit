@@ -1,6 +1,5 @@
 // What a reload keeps: the tab, the thread, the scroll and the half-typed message, from one Orbit to the next (ADR 0078).
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, setSystemTime, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
@@ -9,13 +8,14 @@ import { holdPicture, pictureOf, saveView, takeView, type Picture, type Place } 
 import { loadDemo } from "../src/tui/demo.ts";
 import { createModel } from "../src/tui/model.ts";
 import { closeRenders, darkTerminal, settle, still, testRender } from "./fixtures/tui.tsx";
+import { tempDir } from "./temp.ts";
 
 closeRenders();
 darkTerminal();
 
 type Model = ReturnType<typeof createModel>;
 const FILLED = new Date(Date.now() - 60_000);
-const repoDir = () => mkdtempSync(join(tmpdir(), "view-"));
+const repoDir = () => tempDir("view-");
 
 /** The app wired as run.tsx wires it. `fill` stands for what the runtime puts in the model on every start. */
 async function start(repo: string, fill: (m: Model) => void, reloaded = false, size = { width: 100, height: 30 }) {

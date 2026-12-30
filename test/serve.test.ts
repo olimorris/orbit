@@ -1,8 +1,6 @@
 import { TaskStore } from "../src/tasks/store.ts";
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
@@ -16,12 +14,13 @@ import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { supervisor } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
 // serve takes no home, and your own config would add its warnings to the chat.
 const { startRuntime } = runtime;
-const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+const home = tempDir("orbit-home-");
 spyOn(runtime, "startRuntime").mockImplementation((o) => startRuntime({ home, ...o }));
 
 // A spec agent that drafts "SPEC", a spec agent that never finishes, and an orchestrator that echoes.
@@ -30,7 +29,7 @@ const hangs: StartAgent = async () => ({ prompt: () => new Promise<void>(() => {
 const echoes: StartAgent = async (o) => ({ async prompt(text: string) { o.onEvent({ kind: "text", text: "echo:" + text }); o.onEvent({ kind: "usage", used: 1000, size: 200000 }); o.onEvent({ kind: "done", stopReason: "end_turn" }); }, async cancel() {}, close() {} });
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   return dir;
 }

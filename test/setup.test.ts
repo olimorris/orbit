@@ -1,8 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -15,6 +13,7 @@ import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -24,7 +23,7 @@ afterAll(() => { for (const s of servers) s.stop(); });
 const until = async (f: () => boolean) => { const end = Date.now() + 15_000; while (!f() && Date.now() < end) await Bun.sleep(25); expect(f()).toBe(true); };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-setup-"));
+  const dir = tempDir("orbit-setup-");
   await initRepo(dir);
   return dir;
 }

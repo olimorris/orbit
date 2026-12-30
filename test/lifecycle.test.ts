@@ -1,8 +1,6 @@
 // The engine walking a task's stage list (ADR 0022). Most tests set their own list. One loads a written lifecycle: from workflow.yaml.
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
@@ -13,6 +11,7 @@ import type { Forge } from "../src/merge/forge.ts";
 import { callTool, ownedFrom, rpc, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { githubOrigin, skipOriginCheck } from "./fixtures/origin.ts";
 import { initBare, initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const servers: { stop(): void }[] = [];
@@ -22,7 +21,7 @@ const offline = async (): Promise<never> => { throw new Error("offline"); };
 const forge: Forge = { open: offline, view: offline, required: offline, merge: offline, close: offline };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   return dir;
 }
@@ -294,7 +293,7 @@ const written = `lifecycle:
 
 test("a written lifecycle: runs one task from spec to the merge gate", async () => {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await initBare(origin);
   await githubOrigin(repo, origin);
   await $`git push -q origin main`.cwd(repo).quiet();
@@ -344,7 +343,7 @@ test("a written lifecycle: runs one task from spec to the merge gate", async () 
 
 test("lifecycles: loads each name's when and stages, and the default one fills the workflow", async () => {
   const repo = await tempRepo();
-  const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const home = tempDir("orbit-home-");
   await Bun.write(join(repo, ".orbit/workflow.yaml"), `defaultLifecycle: bugfix
 lifecycles:
   feature:
@@ -403,7 +402,7 @@ lifecycles:
 
 test("two lifecycles run end to end: a task with no name gets the default, and each merges on its own policy", async () => {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await initBare(origin);
   await githubOrigin(repo, origin);
   await $`git ${"push"} -q origin main`.cwd(repo).quiet();

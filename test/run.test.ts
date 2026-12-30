@@ -1,8 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { mkdtemp, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { runCommand, type Run } from "../src/commands/run.ts";
@@ -12,6 +11,7 @@ import type { Forge, PrInfo } from "../src/merge/forge.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { callTool, rpc, verdictArgs } from "./fixtures/stage.ts";
+import { tempDir } from "./temp.ts";
 
 afterEach(() => stopLog());
 
@@ -35,7 +35,7 @@ const WORKFLOW = `workflows:
 
 /** A checkout whose origin has PR #7: one commit on top of main, at refs/pull/7/head. */
 async function setup(workflow = WORKFLOW, config: object = {}) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "orbit-")));
+  const root = await realpath(tempDir());
   const origin = join(root, "origin.git"), repo = join(root, "repo"), home = join(root, "home");
   await $`git init -q --bare -b main ${origin}`.quiet();
   await $`git init -q -b main ${repo}`.quiet();

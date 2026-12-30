@@ -2,8 +2,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import type { AgentSession, OfferedOption, Probed, SessionOptions } from "../src/acp/session.ts";
@@ -12,6 +11,7 @@ import { modelRows } from "../src/tui/picker.ts";
 import { TaskStore, reviewerKey, workerKey, type Task } from "../src/tasks/store.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";
+import { tempDir } from "./temp.ts";
 
 type Runtime = Awaited<ReturnType<typeof startRuntime>>;
 const live: Runtime[] = [];
@@ -47,7 +47,7 @@ function fake(fixed = false) {
 }
 
 async function setup(opts: { fixed?: boolean; supervisor?: Parameters<typeof startRuntime>[0]["supervisor"]; dir?: string; probe?: (k: AgentKind) => Promise<Probed> } = {}) {
-  const dir = opts.dir ?? await mkdtemp(join(tmpdir(), "orbit-pick-"));
+  const dir = opts.dir ?? tempDir("orbit-pick-");
   if (!opts.dir) {
     await $`git init -q -b main`.cwd(dir);
     await mkdir(join(dir, ".orbit"));
@@ -166,7 +166,7 @@ test("the same agent starts fresh when it can't switch in the session, or settin
   expect(fixed.notices()).toContain("The orchestrator now runs sonnet at medium effort. It started a fresh conversation to switch.");
 
   // A session whose setOption rejects.
-  const dir = await mkdtemp(join(tmpdir(), "orbit-pick-"));
+  const dir = tempDir("orbit-pick-");
   await $`git init -q -b main`.cwd(dir);
   const started: SessionOptions[] = [];
   const rt = await startRuntime({ cwd: dir, demo: false, home: dir, agents: { orchestrator: async (o) => {
@@ -340,7 +340,7 @@ test("changeModel says so in one line when nothing on the task is open, and a re
 });
 
 test("the demo opens a task's picker with sample agents, and refuses to apply a pick", async () => {
-  const demo = await startRuntime({ cwd: await mkdtemp(join(tmpdir(), "orbit-pick-")), demo: true });
+  const demo = await startRuntime({ cwd: tempDir("orbit-pick-"), demo: true });
   live.push(demo);
   const open = demo.model.state.tasks.find((x) => x.status !== "done" && x.status !== "dropped")!;
   await demo.changeModelCommand(open.id);
@@ -353,7 +353,7 @@ test("the demo opens a task's picker with sample agents, and refuses to apply a 
 });
 
 test("an agent the user added is in a task's picker, for its reviewer and not its worker", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-pick-"));
+  const dir = tempDir("orbit-pick-");
   await $`git init -q -b main`.cwd(dir);
   await Bun.write(join(dir, ".config/orbit/config.json"), JSON.stringify({ addedAgents: [{ name: "my-agent", command: ["my-agent"] }] }));
   const offered: Probed = { images: false, options: [{ id: "model", category: "model", current: "m1", values: ["m1"] }, { id: "think", category: "thought_level", current: "low", values: ["low", "high"] }] };

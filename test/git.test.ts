@@ -1,8 +1,8 @@
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, rm, stat, writeFile } from "node:fs/promises";
 import * as fs from "node:fs/promises";
-import { getPriority, platform, tmpdir } from "node:os";
+import { getPriority, platform } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { chmodSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { initLog, stopLog } from "../src/log.ts";
@@ -12,12 +12,11 @@ import { makeTaskTmp, removeTaskTmp } from "../src/tasks/git.ts";
 import { pollUntil } from "./poll.ts";
 import { midOperation, restoreStash, stashTracked, worktreeTree } from "../src/tasks/git.ts";
 import { initBare, initRepo, initWithOrigin } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 // Every test works in a repo made under the temp dir, never in Orbit's own.
-const dirs: string[] = [];
 async function repo(commit = true) {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
-  dirs.push(dir);
+  const dir = tempDir("orbit-git-");
   if (commit) await initRepo(dir);
   else await $`git init -q -b main && git config user.email t@t && git config user.name t`.cwd(dir).quiet();
   return dir;
@@ -69,8 +68,7 @@ test("commitMessage in the plain format is the title unchanged", () => {
 test("a task whose branch name is taken, here or on origin, gets the next free one", async () => {
   const origin = await repo();
   await $`git branch orbit/t1-task-a`.cwd(origin).quiet();
-  const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
-  dirs.push(dir);
+  const dir = tempDir("orbit-git-");
   await $`git clone -q ${origin} ${dir} && git -C ${dir} config user.email t@t && git -C ${dir} config user.name t`.quiet();
   // An old run's branch: on origin only.
   expect((await addWorktree(dir, "T1", "Task A")).branch).toBe("orbit/t1-task-a-2");
@@ -80,8 +78,7 @@ test("a task whose branch name is taken, here or on origin, gets the next free o
 
 test("tasks starting and finishing at once in one repo each get their own worktree and branch", async () => {
   const origin = await repo();
-  const dir = await mkdtemp(join(tmpdir(), "orbit-git-"));
-  dirs.push(dir);
+  const dir = tempDir("orbit-git-");
   await $`git clone -q ${origin} ${dir}`.quiet();
   const ids = Array.from({ length: 8 }, (_, i) => `T${i + 1}`);
   const made = await Promise.all(ids.map((id) => addWorktree(dir, id, "Task")));
@@ -234,8 +231,7 @@ test("headAndDirty lists a conflicted file while a rebase is stopped, with the c
 
 test("remoteHead gives origin's commit, nothing for a branch it lacks, and undefined with no remote or an unreachable one", async () => {
   expect(await remoteHead(await repo(), "main")).toBeUndefined();
-  const dir = await mkdtemp(join(tmpdir(), "orbit-git-")), origin = await mkdtemp(join(tmpdir(), "orbit-git-"));
-  dirs.push(dir, origin);
+  const dir = tempDir("orbit-git-"), origin = tempDir("orbit-git-");
   await initWithOrigin(dir, origin);
   expect(await remoteHead(dir, "main")).toBe((await headSha(dir))!);
   expect(await remoteHead(dir, "other")).toBe("");
@@ -452,8 +448,7 @@ test("deleting a tracking ref removes that one only, and one already gone is fin
 test("a new task starts from the base branch on origin, and the local branch and checkout stay put", async () => {
   const dir = await repo();
   const local = (await headSha(dir))!;
-  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
-  dirs.push(remote);
+  const remote = tempDir("orbit-remote-");
   await $`git branch -m trunk && git clone -q --bare ${dir} ${remote} && git remote add origin ${remote}`.cwd(dir).quiet();
   // Someone else's merge: origin moves on, and this repo hasn't fetched it.
   const ahead = (await $`git -c user.name=t -c user.email=t@t commit-tree -p trunk -m ahead ${"trunk^{tree}"}`.cwd(remote).text()).trim();
@@ -531,16 +526,14 @@ test("midOperation sees a merge you haven't finished", async () => {
 
 test("openPr pushes the branch and returns the PR url gh prints", async () => {
   const dir = await repo();
-  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
-  dirs.push(remote);
+  const remote = tempDir("orbit-remote-");
   await initBare(remote);
   expect(await hasRemote(dir)).toBe(false);
   await $`git remote add origin ${remote}`.cwd(dir).quiet();
   expect(await hasRemote(dir)).toBe(true);
   const w = await addWorktree(dir, "T1", "A");
   // A stand-in gh that records its arguments and prints a PR url.
-  const bin = await mkdtemp(join(tmpdir(), "orbit-gh-"));
-  dirs.push(bin);
+  const bin = tempDir("orbit-gh-");
   await writeFile(join(bin, "gh"), '#!/bin/sh\necho "$@" > "$0.args"\necho https://example.test/pr/1\n');
   await chmod(join(bin, "gh"), 0o755);
   process.env.PATH = bin + ":" + path;
@@ -553,8 +546,7 @@ test("openPr pushes the branch and returns the PR url gh prints", async () => {
 
 /** A stand-in gh that records each call, and refuses --draft with the given words. */
 async function ghRefusing(words: string) {
-  const bin = await mkdtemp(join(tmpdir(), "orbit-gh-"));
-  dirs.push(bin);
+  const bin = tempDir("orbit-gh-");
   await writeFile(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "$0.args"\ncase "$*" in *--draft*) echo "${words}" >&2; exit 1;; esac\necho https://example.test/pr/2\n`);
   await chmod(join(bin, "gh"), 0o755);
   process.env.PATH = `${bin}:${path}`;
@@ -563,8 +555,7 @@ async function ghRefusing(words: string) {
 
 async function pushable() {
   const dir = await repo();
-  const remote = await mkdtemp(join(tmpdir(), "orbit-remote-"));
-  dirs.push(remote);
+  const remote = tempDir("orbit-remote-");
   await initBare(remote);
   await $`git remote add origin ${remote}`.cwd(dir).quiet();
   return dir;
@@ -593,8 +584,7 @@ test("openPr throws any other gh failure without a second try", async () => {
 test("the default branch comes from origin/HEAD or gh when origin can't be asked, and is never guessed", async () => {
   const dir = await repo();
   await $`git remote add origin ${join(dir, "nowhere")}`.cwd(dir).quiet();
-  const bin = await mkdtemp(join(tmpdir(), "orbit-gh-"));
-  dirs.push(bin);
+  const bin = tempDir("orbit-gh-");
   const gh = async (script: string) => { await writeFile(join(bin, "gh"), `#!/bin/sh\n${script}\n`); await chmod(join(bin, "gh"), 0o755); };
   process.env.PATH = `${bin}:${path}`;
   await gh("exit 1");
@@ -639,9 +629,8 @@ test("worktreeTree counts untracked and edited files, not ignored ones or commit
 });
 
 test("a local origin counts only in a task temp folder, and only when it points inside that folder", async () => {
-  const tmp = await mkdtemp("/tmp/orbit-abcdef12-t");
-  const elsewhere = await mkdtemp("/tmp/not-orbit-");
-  dirs.push(tmp, elsewhere);
+  const tmp = tempDir("/tmp/orbit-abcdef12-t");
+  const elsewhere = tempDir("/tmp/not-orbit-");
   const dir = join(tmp, "t");
   await $`mkdir ${dir} && cd ${dir} && git init -q -b main && git remote add origin ${join(tmp, "t.origin.git")}`.cwd(tmp).quiet();
   expect(await originProblem(dir)).toBeUndefined();

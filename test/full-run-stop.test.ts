@@ -9,7 +9,7 @@ import { initRepo } from "./repo.ts";
 const real = join(import.meta.dir, "..");
 const COPIED = [
   "package.json", "bunfig.toml", "bun.lock", "scripts/test-changed.ts", "test/preload.ts", "test/full-run-stop.ts",
-  "test/solid.ts", "test/repo.ts", "test/no-npm.ts", "test/fixtures/origin.ts",
+  "test/solid.ts", "test/repo.ts", "test/no-npm.ts", "test/temp.ts", "test/fixtures/origin.ts",
 ];
 let top: string, task: string, outside: string;
 

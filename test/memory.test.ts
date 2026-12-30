@@ -1,13 +1,12 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { lstatSync, readFileSync, readdirSync, symlinkSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { changeMemory, memoryPath, memoryUpdate, projectMemoryPath, readMemory } from "../src/memory.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
-const tmp = () => mkdtemp(join(tmpdir(), "orbit-memory-"));
+const tmp = () => tempDir("orbit-memory-");
 const file = (home: string) => readFileSync(memoryPath(home), "utf8");
 /** A change to the global level, in a home of its own. */
 const global = (c: { add?: string; remove?: string }, home: string) => changeMemory({ ...c, level: "global" }, join(home, "repo"), home);

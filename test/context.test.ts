@@ -1,17 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
+import { tempDir } from "./temp.ts";
 
 const running: Runtime[] = [];
 afterEach(() => { for (const r of running.splice(0)) r.stop(); });
 
 /** A runtime whose orchestrator reports each of `sizes` as its context size, if any, then ends its turn. */
 async function start(sizes: number[]) {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q -b main`.cwd(dir);
   await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex", model: "x" } }));
   const orchestrator: StartAgent = async (o) => ({
@@ -21,7 +20,7 @@ async function start(sizes: number[]) {
     },
     async cancel() {}, close() {},
   });
-  const r = await startRuntime({ cwd: dir, demo: false, home: await mkdtemp(join(tmpdir(), "orbit-home-")), agents: { orchestrator } });
+  const r = await startRuntime({ cwd: dir, demo: false, home: tempDir("orbit-home-"), agents: { orchestrator } });
   running.push(r);
   await r.say("one");
   await r.say("two");

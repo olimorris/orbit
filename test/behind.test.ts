@@ -1,15 +1,15 @@
 import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as gitLib from "../src/tasks/git.ts";
 import { checkBehind, runningCommit, watchBehind } from "../src/behind.ts";
 import { pollUntil as until } from "./poll.ts";
 import { formatStatus } from "../src/commands/remote.ts";
 import type { Status } from "../src/commands/serve.ts";
+import { tempDir } from "./temp.ts";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "orbit-behind-"));
+const tmp = () => tempDir("orbit-behind-");
 const g = (cwd: string, cmd: string) => $`sh -c ${"git " + cmd}`.cwd(cwd).quiet().text();
 // Plumbing, so the temp repos need no identity config.
 const commit = async (cwd: string, name: string) => {

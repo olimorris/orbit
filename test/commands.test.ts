@@ -1,7 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { init } from "../src/commands/init.ts";
@@ -11,13 +9,14 @@ import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import * as gitModule from "../src/tasks/git.ts";
 import { offline } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 async function temp() {
-  return mkdtemp(join(tmpdir(), "orbit-home-"));
+  return tempDir("orbit-home-");
 }
 
 async function repo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, "package.json"), JSON.stringify({ scripts: { test: "x", typecheck: "y", build: "z" } }));
   await Bun.write(join(dir, "bun.lock"), "");
@@ -29,7 +28,7 @@ test("init keeps config.json out of git, and works outside a git repo", async ()
   expect((await init(dir, false, false, false, await temp())).lines.join("\n")).not.toContain("Commit both");
   expect((await $`git status --porcelain`.cwd(dir).text())).not.toContain("config.json");
   expect(await Bun.file(join(dir, ".git/info/exclude")).text()).toContain(".orbit/config.json");
-  const plain = await mkdtemp(join(tmpdir(), "orbit-plain-"));
+  const plain = tempDir("orbit-plain-");
   expect((await init(plain, false, false, false, await temp())).ok).toBe(true);
   expect(await Bun.file(join(plain, ".orbit/config.json")).exists()).toBe(true);
 });
@@ -119,7 +118,7 @@ test("doctor warns when GitHub's required checks can't be read, and says what th
   // live-test scratch repo and skips this check for. This test is about a GitHub origin, so it isn't one.
   const scratch = spyOn(gitModule, "scratchOrigin").mockResolvedValue(false);
   // origin's default branch is trunk, while the checkout is on another.
-  const bare = await mkdtemp(join(tmpdir(), "orbit-remote-"));
+  const bare = tempDir("orbit-remote-");
   await $`git init -q --bare -b trunk`.cwd(bare).quiet();
   await $`git checkout -qb mine && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`.cwd(dir).quiet();
   await githubOrigin(dir, bare);
@@ -167,7 +166,7 @@ test("doctor says per agent whether it takes pasted images, and a missing capabi
 
 const loggedOut: Exec = async (cmd, cwd) => (cmd[0] === "claude" ? { ok: false, out: "" } : offline(cmd, cwd));
 const doctorWith = async (files: Record<string, string>, exec: Exec = offline) => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const dir = await repo(), home = tempDir("orbit-home-");
   for (const [path, text] of Object.entries(files)) await Bun.write(join(dir, path), text);
   return doctor(dir, { required: async () => ["ci"] }, undefined, exec, home);
 };
@@ -216,7 +215,7 @@ test("doctor checks required checks for a merge policy under stages", async () =
 });
 
 test("orbit and orbit serve refuse an unknown agent with one line, before any supervisor", async () => {
-  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  const dir = await repo(), home = tempDir("orbit-home-");
   await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "aider" } }));
   const cli = join(import.meta.dir, "../src/cli.ts");
   for (const args of [[], ["serve"]]) {
@@ -267,7 +266,7 @@ test("orbit init --lifecycles won't overwrite without --force, and --help lists 
 });
 
 test("config prints a sample commit message, and doctor names a bad commits: line", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await $`git init -q`.cwd(dir);
   await Bun.write(join(dir, ".orbit/workflow.yaml"), "commits:\n  format: '{type}({scope}): {subject}'\n  scopes: [tui]\n");
   const shown = await configReport(dir, join(dir, "home"));

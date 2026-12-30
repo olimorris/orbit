@@ -1,17 +1,16 @@
 // What a reload says when the supervisor's own files changed (ADR 0019).
 import { expect, test } from "bun:test";
 import { appendFileSync, cpSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { watchFiles } from "../src/supervisor/files.ts";
+import { tempDir } from "./temp.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 /** A copy of Orbit's own source, to edit. */
 async function copy() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-src-"));
+  const dir = tempDir("orbit-src-");
   for (const path of ["src", "package.json", "bun.lock"]) cpSync(join(root, path), join(dir, path), { recursive: true });
   return dir;
 }

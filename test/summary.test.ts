@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { gather, renderSummary, reviewOrder, short, type Ready } from "../src/commands/summary.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { recordMerge } from "../src/merge/record.ts";
+import { tempDir } from "./temp.ts";
 
 const task = (id: string, extra: Partial<Task> = {}): Task => ({ id, title: `Task ${id}`, stage: "review", status: "done", owned: [], pr: `https://x/pull/${id.slice(1)}`, ...extra });
 const ready = (id: string, risk: Ready["risk"], size: number, extra: Partial<Ready> = {}): Ready => ({ task: task(id), risk, size, ...extra });
@@ -58,7 +56,7 @@ test("no colour unless asked, and an empty run still reads", () => {
 });
 
 test("gather sorts saved tasks into ready, blocked, waiting and running, and skips dropped", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   await store.save(task("T1"));
   await store.write("T1", "review.json", JSON.stringify([{ reviewer: "a", verdict: "approve", risk: "medium", summary: "", findings: [] }]));
@@ -74,7 +72,7 @@ test("gather sorts saved tasks into ready, blocked, waiting and running, and ski
 });
 
 test("a PR Orbit merged is listed as merged, not as one to review", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   await store.save(task("T1"));
   await store.save(task("T2"));
@@ -105,7 +103,7 @@ test("the summary lists decisions made for you, and leaves the heading out when 
 });
 
 test("gather reads saved decided events back", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   await store.save(task("T1", { status: "working", stage: "build", pr: undefined }));
   await store.event("T1", { type: "choice", move: "waive", text: "x" });

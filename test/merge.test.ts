@@ -1,8 +1,7 @@
 import { existsSync } from "node:fs";
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { attemptMerge, type AttemptInput } from "../src/merge/deliver.ts";
 import type { Forge, PrState, PrView } from "../src/merge/forge.ts";
@@ -19,13 +18,14 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initWithOrigin } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => { for (const s of servers) s.stop(); });
 
 const dirs: string[] = [];
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-merge-")); dirs.push(d); return d; };
+const tmp = async () => { const d = tempDir("orbit-merge-"); dirs.push(d); return d; };
 
 /** A forge that records what Orbit asks of it. */
 function fakeForge(view: Partial<PrView> = {}, o: { mergeError?: string; views?: PrView[] } = {}) {

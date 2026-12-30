@@ -1548,6 +1548,35 @@ Run through `orbit serve` in a scaffolded repo, with Claude in every role and An
 - Make a test repo with `initRepo`, `initBare`, `initWithOrigin` or `fromSeed` from `test/repo.ts`. They run git once per file, then copy.
 - The TUI keeps the terminal's palette between tests in a file. Some tests in the old `tui.test.tsx` only passed because an earlier one had set a dark background. A test that needs it calls `darkTerminal()`.
 
+### Folders the tests left behind (T405, 30 Dec 2026)
+
+Make a temp folder in a test with `tempDir("orbit-x-")` from `test/temp.ts`. It's deleted when the file ends, whether its tests pass or fail. For a short path or an exact name, give the start of a full path: `tempDir("/tmp/rc-")`.
+
+`test/preload.ts` gives each test file a `TMPDIR` of its own. When the file ends, any folder in it that `tempDir` didn't make fails the run, by name, and is deleted. So does a folder a test made with `mkdtemp` straight in `/tmp`. Another process's folders are never looked at.
+
+One full run used to leave about 2,850 folders. What left them:
+
+| Folder | Left by | Each run |
+|---|---|---|
+| `rc-*` | `test/workflow.test.ts` never deleted them | 354 |
+| `ra-*` | `test/autonomy.test.ts` never deleted them | 120 |
+| `not-orbit-*`, `orbit-abcdef12-t*` | `test/git.test.ts` put its folders in a list that nothing deleted. The doctor and guard tests cleaned up | 1 each |
+| `orbit-<hash>-T<n>` | `test/engine-places.test.ts` runs engines in processes of their own, where the preload's spy can't see. Each run left 9 for T1, 9 for T2 and 6 for T3, and `/tmp` held them in that ratio hour after hour | 24 |
+| The rest, in the system temp folder | About 90 files and fixtures with no clean-up | about 2,350 |
+
+- **The system temp folder was the worse one.** On the user's Mac it held 506,481 entries, against 126,003 in `/tmp`.
+- **Bun starts slowly beside that many.** A one-line script took 13.3 seconds to run from a folder in the system temp folder, and 0.1 seconds from the worktree. The machine was busy with other test runs.
+- **Listing `/tmp`** took 14.6 seconds with 126,003 entries. After most of it was cleared, 13,684 took 0.3 seconds.
+- **`Bun.spawn` with no `env` passes on the environment the process started with**, not `process.env` as it is now. `$` and `node:child_process` pass on the current one. So the preload gives `Bun.spawn` the new `TMPDIR` itself.
+- **A deleted folder can come back.** An engine that a test didn't wait for goes on saving its task, and makes the folder again. The clean-up tries for a second, then fails the run. Stop what the test started, as `test/fixtures/queue.ts` does for a merge waiting on checks.
+- **The extra folder makes paths 4 characters longer.** Orbit refuses a socket path over 100 characters, and a Mac's temp path is long. So a repo that runs `orbit serve` needs a short name.
+- **A killed run cleans up nothing.** After a `kill -9` or a time limit, its folders stay.
+
+Orbit itself can leave folders too. `src/` wasn't changed for this:
+
+- `orbit-hook-*`: Orbit deletes an Antigravity session's hook folder when the agent exits. If Orbit quits first, it stays. A script that started a session with the fake agent, then called `process.exit(0)`, left one. The user's temp folder held 26.
+- `orbit-<hash>-T<n>.old-<uuid>`: a task's folder is renamed, then deleted without waiting. Quitting in between leaves it until that task's folder is next deleted. `/tmp` held a few.
+
 ### Tests and the enclosing repo
 
 - `bun test` used to abort a stopped rebase in the worktree it ran in (T14, T26). Two `overrule` tests (now in `test/engine-review.test.ts` and `test/mcp.test.ts`) saved a task with no `worktree`. The overrule opens the PR in the background, so `Engine.merge` ran git with `cwd: undefined`. Bun's `.cwd(undefined)` means the process cwd. There it fetched from origin, ran `git rebase --abort`, tried a rebase of its own, then restored dirty files. Both tests passed.

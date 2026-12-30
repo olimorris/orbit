@@ -1,13 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { FILLED, findTemplate, headings, linkOrbit, placeReview, placeShots, sameBody, takePrDescription, templateLine, unusable } from "../src/tasks/pr-template.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
+import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-template-")); dirs.push(d); return d; };
+const tmp = async () => { const d = tempDir("orbit-template-"); dirs.push(d); return d; };
 
 test("the template is found in .github, then the root, then docs, in any letter case", async () => {
   const dir = await tmp();

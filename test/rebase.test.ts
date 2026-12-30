@@ -1,8 +1,7 @@
 // The worker-resolved rebase on its own: a temp repo with an origin, a scripted worker, and fake checks. No engine.
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import * as git from "../src/tasks/git.ts";
 import { isOwned } from "../src/guard/owned.ts";
@@ -11,10 +10,11 @@ import { Moves } from "../src/tasks/moves.ts";
 import { Rebase, type RebaseRejoin, type RebaseTurn } from "../src/tasks/rebase.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { fromSeed, initBare } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "orbit-rebase-")); dirs.push(d); return d; };
+const tmp = async () => { const d = tempDir("orbit-rebase-"); dirs.push(d); return d; };
 
 /** A handover pausing the work, as the engine's Paused is. */
 class Handover extends Error {}

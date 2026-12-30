@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { init } from "../src/commands/init.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { checksText } from "../src/tasks/review.ts";
+import { tempDir } from "./temp.ts";
 
-const temp = () => mkdtemp(join(tmpdir(), "orbit-repo-"));
+const temp = () => tempDir("orbit-repo-");
 
 async function instructions(files: Record<string, string> = {}) {
   const repo = await temp(), home = await temp();

@@ -1,8 +1,6 @@
 // A model the user names in the chat, for one worker or reviewer of a task (ADR 0080): what's asked, what's refused, what waits and what a yes does.
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { roleRefusal, useAddedAgents } from "../src/acp/agents.ts";
 import { agentOffers } from "../src/orchestrator/models.ts";
@@ -18,6 +16,7 @@ import { agent, supervisor, orchestratorSession } from "./fixtures/orchestrator.
 import { until as untilHeld, two } from "./fixtures/merge-rebase.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 const running: Runtime[] = [];
@@ -359,7 +358,7 @@ test("a worker that a merge conflict needs waits at merge for the answer, then t
 // Through the chat, as the user answers it.
 
 async function chatting(autonomy: string, sup?: ReturnType<typeof supervisor>, dir?: string) {
-  const at = dir ?? (await mkdtemp(join(tmpdir(), "orbit-propose-")));
+  const at = dir ?? (tempDir("orbit-propose-"));
   if (!dir) {
     await initRepo(at);
     mkdirSync(join(at, ".orbit"), { recursive: true });

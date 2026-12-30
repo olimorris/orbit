@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { heldText, tryText, mergeGate, parseMerge, parseNumstat, reasonText, defaultMerge, type GateInput, type Reason } from "../src/merge/gate.ts";
+import { tempDir } from "./temp.ts";
 
 const ok = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}): GateInput => ({
   merge: { ...defaultMerge, maxRisk: "medium", ...merge }, risk: "low", reviewed: true, required: ["ci"], checks: [{ name: "ci", state: "pass" }],
@@ -149,15 +150,12 @@ test("an unreadable ruleset is put down to permissions or the plan, with merge.r
 
 test("a held PR comes back with the checks the gate saw, for the dock", async () => {
   const { attemptMerge } = await import("../src/merge/deliver.ts");
-  const { mkdtemp } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
   const checks = [{ name: "ci", state: "fail" as const }, { name: "lint", state: "pass" as const }];
   const forge = {
     async open() { return "pr"; }, async view() { return { state: "OPEN", sha: "s", base: "main", checks }; },
     async required() { return ["ci"]; }, async merge() { return undefined; }, async close() { return undefined; },
   };
-  const repo = await mkdtemp(join(tmpdir(), "orbit-gate-"));
+  const repo = tempDir("orbit-gate-");
   const r = await attemptMerge({ repo, task: "T1", pr: "pr", merge: { ...defaultMerge, maxRisk: "medium" }, forge, risk: "low", reviewed: true, changes: async () => [], runStart: 0, wait: { total: 0, every: 1 } });
   expect(r).toMatchObject({ merged: false, checks, reasons: [{ why: "failed-checks", checks: ["ci"] }] });
 });

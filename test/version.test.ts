@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { $ } from "bun";
-import { cp, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp } from "node:fs/promises";
 import { join } from "node:path";
+import { tempDir } from "./temp.ts";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 const root = join(import.meta.dir, "..");
@@ -10,7 +10,7 @@ const root = join(import.meta.dir, "..");
 test("-v and --version print version and commit, from outside any repo", async () => {
   const version = (await Bun.file(join(root, "package.json")).json()).version;
   const commit = (await $`git rev-parse --short HEAD`.cwd(root).text()).trim();
-  const dir = await mkdtemp(join(tmpdir(), "orbit-v-"));
+  const dir = tempDir("orbit-v-");
   for (const f of ["-v", "--version"]) {
     const r = await $`bun ${cli} ${f}`.cwd(dir).quiet();
     expect(r.exitCode).toBe(0);
@@ -20,7 +20,7 @@ test("-v and --version print version and commit, from outside any repo", async (
 
 test("an npm install inside another git repo prints no commit", async () => {
   const version = (await Bun.file(join(root, "package.json")).json()).version;
-  const repo = await mkdtemp(join(tmpdir(), "orbit-v-repo-"));
+  const repo = tempDir("orbit-v-repo-");
   const installed = join(repo, "node_modules/@olimorris/orbit");
   await cp(join(root, "src"), join(installed, "src"), { recursive: true });
   await cp(join(root, "package.json"), join(installed, "package.json"));

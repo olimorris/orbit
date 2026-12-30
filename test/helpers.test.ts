@@ -2,8 +2,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, SessionOptions } from "../src/acp/session.ts";
 import { status } from "../src/commands/serve.ts";
@@ -15,6 +13,7 @@ import { Helpers, type HelperDeps, type HelperNews } from "../src/helpers/helper
 import { Reload } from "../src/tasks/reload.ts";
 import { callTool, rpc } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import { tempDir } from "./temp.ts";
 
 skipOriginCheck();
 
@@ -48,7 +47,7 @@ function fakes() {
 }
 
 async function repo(config: object = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-help-"));
+  const dir = tempDir("orbit-help-");
   await $`git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init`.cwd(dir);
   mkdirSync(join(dir, ".orbit"));
   writeFileSync(join(dir, ".orbit/config.json"), JSON.stringify(config));

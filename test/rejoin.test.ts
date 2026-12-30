@@ -1,9 +1,7 @@
 // An engine picking up stage sessions that outlived a reload (ADR 0019), with a fake supervisor holding them.
 import { afterAll, expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
-import { mkdtemp } from "node:fs/promises";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, type Card, type LiveEvent, type LiveSession, type StageSessionOptions, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -21,6 +19,7 @@ import { fakeMachine } from "./fixtures/machine.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 // These tests' repos have no GitHub origin, so nothing can reach GitHub.
 skipOriginCheck();
@@ -84,7 +83,7 @@ function supervisor(auto: (h: Held, text: string) => Promise<boolean>) {
 const GITHUB = "https://github.com/o/r.git";
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
   await $`git remote add origin ${GITHUB} && git config url.${join(dir, ".git")}.insteadOf ${GITHUB}`.cwd(dir);
@@ -386,7 +385,7 @@ test("sessions no step can use are closed, and a parked task without one carries
  * unless \x60fail\x60 was written first.
  */
 async function gated() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-gate-"));
+  const dir = tempDir("orbit-gate-");
   const [started, go, fail] = [join(dir, "runs"), join(dir, "go"), join(dir, "fail")];
   const runs = () => (existsSync(started) ? readFileSync(started, "utf8").trim().split("\n").map(Number) : []);
   return {
@@ -581,7 +580,7 @@ for (const [real, then] of [[1, "reminded"], [4, "nudged"], [8, "stopped"]] as c
 /** Two workers with their files written, one check slot, and a reload owed by a config change. ran: each command's runs, as "<worktree> <command>". */
 async function owedReload(checks: (log: string, go: string) => string[], more: (repo: string) => Promise<Partial<Limits>> = async () => ({})) {
   const repo = await tempRepo();
-  const dir = await mkdtemp(join(tmpdir(), "orbit-sets-"));
+  const dir = tempDir("orbit-sets-");
   const [ranFile, go] = [join(dir, "ran"), join(dir, "go")];
   const ran = () => (existsSync(ranFile) ? readFileSync(ranFile, "utf8").trim().split("\n") : []);
   const workflow: Partial<Workflow> = { done: { checks: checks(ranFile, go), criteria: [], docsToKeepCurrent: [] } };
@@ -645,7 +644,7 @@ for (const what of ["the machine", "a slot another Orbit has"] as const) test(`a
   let free = async () => { await m.roomy(); };
   const t = await owedReload(twoChecks, async (repo) => {
     if (what === "the machine") return { machine: m.machine };
-    const home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+    const home = tempDir("orbit-home-");
     const [other, places] = [await Places.open({ home, repo: "/other", max: 5 }), await Places.open({ home, repo, max: 5 })];
     onTestFinished(() => { other.close(); places.close(); setCheckSlots(1); });
     expect(other.takeCheck("theirs", 1)).toBe(true);
@@ -710,7 +709,7 @@ test("a run_checks that passed before a config change's reload doesn't stand for
   expect((await callTool(t.worker("T1")!.o, "run_checks", {})).text).toContain("passed");
   t.own.request("it");
   await until(t.started);
-  const log = join(await mkdtemp(join(tmpdir(), "orbit-sets-")), "ran");
+  const log = join(tempDir("orbit-sets-"), "ran");
   await t.carryOn({ done: { checks: [lineOf(log, "new")], criteria: [], docsToKeepCurrent: [] } });
   await t.handIn("T1");
   await until(() => existsSync(log));
@@ -784,7 +783,7 @@ test("a spec agent's stopped check runs again in its session, with no new prompt
 test("a worker resolving a rebase conflict: the merge picks up where the rebase stopped", async () => {
   const repo = await tempRepo();
   // A plain repo as origin, so the other change is just a commit there.
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
   await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   const sup = supervisor(async (h, text) => {
@@ -825,7 +824,7 @@ test("a handover stops the checks after a rebase, and they run again before the 
   check.release();
   const workflow = checksOf(check.command);
   // A plain repo as origin, so the other change is just a commit there.
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
   await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   const sup = supervisor(async (h, text) => {
@@ -864,7 +863,7 @@ test("a handover stops the checks after a rebase, and they run again before the 
 
 test("a send-back's rebase whose checks a handover stopped still updates the open PR's branch and is reviewed afresh", async () => {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
   await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   const check = await gated();
@@ -915,7 +914,7 @@ test("a send-back's rebase whose checks a handover stopped still updates the ope
 
 test("a retried review fix whose rebase checks a handover stopped is judged by a new reviewer", async () => {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
   await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   const check = await gated();
@@ -1266,7 +1265,7 @@ test("a note carried through a stage's approval reaches the worker after a reloa
 /** T1 sent back with NOTE, in a rebase whose conflict its worker is resolving: main changed the same file while T1 was blocked. */
 async function sentBackInConflict() {
   const repo = await tempRepo();
-  const origin = await mkdtemp(join(tmpdir(), "orbit-origin-"));
+  const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
   await $`git config --unset url.${join(repo, ".git")}.insteadOf && git config url.${origin}.insteadOf ${GITHUB}`.cwd(repo);
   let first = true;

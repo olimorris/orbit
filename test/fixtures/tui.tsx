@@ -1,9 +1,8 @@
 // What the tests that draw the app share: the app on the demo's tasks, ways to wait for the screen, and threads and chats to open.
-import { mkdtemp, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { setFallbackLifecycle } from "../../src/tui/stages.ts";
 import { defaultWorkflow } from "../../src/config/workflow.ts";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RGBA, TreeSitterClient } from "@opentui/core";
 import { afterAll, afterEach, beforeAll, expect, onTestFinished } from "bun:test";
@@ -17,6 +16,7 @@ import { loadDemo } from "../../src/tui/demo.ts";
 import type { RailChoice } from "../../src/tui/rail.ts";
 import { colour, setColour, useMode } from "../../src/tui/theme.ts";
 import { setKeys, type Keys as UserKeys } from "../../src/tui/keys.ts";
+import { tempDir } from "../temp.ts";
 
 // Every test renderer is closed after its test, so they don't pile up listeners.
 export const open: { renderer: { destroy(): void } }[] = [];
@@ -151,7 +151,7 @@ export async function fakeDownloads(status = 200) {
   const assets = join(import.meta.resolve("@opentui/core").replace("file://", ""), "../assets/javascript");
   const wasm = await readFile(join(assets, "tree-sitter-javascript.wasm")), query = await readFile(join(assets, "highlights.scm"));
   const sum = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-  const root = await mkdtemp(join(tmpdir(), "orbit-parsers-"));
+  const root = tempDir("orbit-parsers-");
   const client = new TreeSitterClient({ dataPath: join(root, "data") });
   const gate = Promise.withResolvers<void>();
   const urls: string[] = [];

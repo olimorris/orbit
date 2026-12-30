@@ -2,8 +2,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { $ } from "bun";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionOptions } from "../src/acp/session.ts";
@@ -18,6 +16,7 @@ import { Places } from "../src/tasks/places.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { rpc, specMarkdown } from "./fixtures/stage.ts";
 import { initRepo } from "./repo.ts";
+import { tempDir } from "./temp.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 /** The child is a process of its own, so the preload's block on npm doesn't reach it. */
@@ -25,7 +24,7 @@ const noNpm = fileURLToPath(new URL("no-npm.ts", import.meta.url));
 const until = async (f: () => unknown, ms = 20_000) => { const end = Date.now() + ms; while (!(await f()) && Date.now() < end) await Bun.sleep(25); expect(!!(await f())).toBe(true); };
 
 async function tempRepo() {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-"));
+  const dir = tempDir();
   await initRepo(dir);
   // Tasks need an origin on GitHub. git rewrites this one to a local folder, so nothing leaves the machine.
   await $`git remote add origin https://github.com/o/r.git && git config url.${join(dir, ".git")}.insteadOf https://github.com/o/r.git`.cwd(dir);
@@ -362,7 +361,7 @@ test("only an orbit that nothing will restart says to start it again, and its ch
 });
 
 test("bin/orbit tells only the Orbit it starts again that it was relaunched", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-bin-"));
+  const dir = tempDir("orbit-bin-");
   mkdirSync(join(dir, "bin"));
   mkdirSync(join(dir, "src"));
   cpSync(fileURLToPath(new URL("../bin/orbit", import.meta.url)), join(dir, "bin/orbit"));
@@ -426,7 +425,7 @@ test("an orbit that only inherited the supervisor's variables doesn't join it", 
 
 test("a reload after a supervisor file changed says to restart, in the chat and in status", async () => {
   // A copy to hash and edit. The code that runs is still this checkout's.
-  const source = await mkdtemp(join(tmpdir(), "orbit-src-"));
+  const source = tempDir("orbit-src-");
   for (const path of ["src", "package.json", "bun.lock"]) cpSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(source, path), { recursive: true });
   const { dir } = await serve(source);
   const notice = "Reloaded. The supervisor changed too (src/acp/session.ts). Run /restart to use it.";

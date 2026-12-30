@@ -39,6 +39,8 @@ In an Orbit task, run the tests that cover the code you changed, by name. Then r
 - In a task's worktree, under `.orbit/state/worktrees/`, a run that names no test file stops at once and says what to run instead.
 - If a task's spec asks for a full run, turn the stop off: `ORBIT_ALLOW_FULL_TEST_RUN=1 bun run test`.
 
+Make a temp folder in a test with `tempDir` from `test/temp.ts`, which deletes it when the file ends. A run fails if its tests leave a folder behind, and names it.
+
 CI runs three kinds of job on each PR (`.github/workflows/ci.yml`):
 
 - `static` runs the typecheck and `python3 docs/adr/adr.py check`.

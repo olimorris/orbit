@@ -1,5 +1,4 @@
 import { afterEach, expect, onTestFinished, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/tasks/engine.ts";
@@ -15,6 +14,7 @@ import { decidePermission, GuardError, headlessEnv, isChecksCall, keepsAgentMcp,
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { pollUntil } from "./poll.ts";
+import { tempDir } from "./temp.ts";
 
 const fake = ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname];
 const open: AgentSession[] = [];
@@ -22,7 +22,7 @@ afterEach(() => { for (const s of open.splice(0)) s.close(); killAgents(); });
 
 async function start(opts: Partial<SessionOptions> = {}) {
   const events: AgentEvent[] = [];
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const cwd = tempDir("orbit-session-");
   const session = await startAgent({ cwd, command: fake, onEvent: (e) => events.push(e), ...opts });
   open.push(session);
   const text = () => events.flatMap((e) => (e.kind === "text" ? [e.text] : [])).join("");
@@ -38,7 +38,7 @@ test("headless agents don't get the terminal's identity", () => {
 
 test("a tool call's ACP kind and locations ride on the tool event, only when the update has them", async () => {
   // Wrap the fake agent so its Read update says it is an edit with two locations, one with a line and an empty one on the next update.
-  const dir = await mkdtemp(join(tmpdir(), "orbit-wrap-"));
+  const dir = tempDir("orbit-wrap-");
   const wrapper = join(dir, "wrap.ts");
   const agent = JSON.stringify(fake[1]);
   await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
@@ -57,7 +57,7 @@ await import(${agent});
 });
 
 test("a tool call's rawInput rides on the tool event as input, only when the update has it", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-wrap-"));
+  const dir = tempDir("orbit-wrap-");
   const wrapper = join(dir, "wrap.ts");
   const agent = JSON.stringify(fake[1]);
   await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
@@ -75,7 +75,7 @@ await import(${agent});
 
 test("a skill is on the tool event once its call completes, and never on a failed call or from an agent that can't limit skills", async () => {
   // t1 goes as Claude's adapter sends it: "Load skill", then the name, then completed with no title. t2 names a skill and fails.
-  const dir = await mkdtemp(join(tmpdir(), "orbit-wrap-"));
+  const dir = tempDir("orbit-wrap-");
   const wrapper = join(dir, "wrap.ts");
   await Bun.write(wrapper, `const w = process.stdout.write.bind(process.stdout);
 process.stdout.write = ((c: any, ...r: any[]) => {
@@ -227,7 +227,7 @@ test("every agent gets its model through the model config option, and one the ag
     await until(() => text().includes("env"));
     expect(JSON.parse(text()).model).toBe("fake-large");
   }
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const cwd = tempDir("orbit-session-");
   const error = await startAgent({ cwd, command: fake, model: "gpt-x", onEvent: () => {} }).then(() => "", (e: Error) => e.message);
   expect(error).toContain('doesn\'t offer the model "gpt-x"');
   expect(error).toContain("fake-small, fake-large");
@@ -289,7 +289,7 @@ test("isChecksCall knows run_checks by its whole title", () => {
 
 test("a Claude session passes its instructions, settings and MCP servers to the adapter through _meta", async () => {
   // A lean session (the default) turns off the user's plugins, other MCP servers and claude.ai connectors.
-  const home = await mkdtemp(join(tmpdir(), "orbit-claude-"));
+  const home = tempDir("orbit-claude-");
   await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true, "b@m": false } }));
   const before = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = home;
@@ -358,7 +358,7 @@ test("a Claude session sends the skills its role is given, and drops Skill when 
 });
 
 test("a skill is found in the user's folder or the repo's, by its folder or its SKILL.md name", async () => {
-  const user = await mkdtemp(join(tmpdir(), "orbit-user-")), repo = await mkdtemp(join(tmpdir(), "orbit-repo-"));
+  const user = tempDir("orbit-user-"), repo = tempDir("orbit-repo-");
   await Bun.write(join(user, "skills/pdf/SKILL.md"), "Reads PDFs");
   await Bun.write(join(repo, ".claude/skills/review/SKILL.md"), '---\ndescription: x\nname: "code-review"\n---\nname: body\n');
   await Bun.write(join(repo, ".claude/skills/other/SKILL.md"), "---\ndescription: x\n---\nname: body\n");
@@ -390,7 +390,7 @@ test("a session on an agent without _meta sends no tool list", async () => {
 });
 
 test("agentMcp keeps the agent's own MCP servers and connectors, with plugins still off and Orbit's servers passed", async () => {
-  const home = await mkdtemp(join(tmpdir(), "orbit-claude-"));
+  const home = tempDir("orbit-claude-");
   await Bun.write(join(home, "settings.json"), JSON.stringify({ enabledPlugins: { "a@m": true } }));
   const before = { dir: process.env.CLAUDE_CONFIG_DIR, connectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS };
   process.env.CLAUDE_CONFIG_DIR = home;
@@ -505,7 +505,7 @@ test("closing mid-prompt rejects the prompt and stops the agent", async () => {
 });
 
 test("a session reaches Orbit's stage tools over HTTP at the URL it got in session/new, and only its own", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
@@ -544,7 +544,7 @@ test("a read-only session may call Orbit's own tools, and nothing else that isn'
 });
 
 test("a read-only session may call every tool the orchestrator is served", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const repo = tempDir("orbit-session-");
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
@@ -584,7 +584,7 @@ const codexModes = { FAKE_MODES: "agent,read-only,workspace-write" };
 test("a Codex session's access sets its mode option, and one with no mode option never starts", async () => {
   expect(await configOf({ agent: "codex", access: "read-only", env: codexModes })).toEqual([{ configId: "mode", value: "read-only" }]);
   expect(await configOf({ agent: "codex", access: "workspace-write", model: "fake-large", env: codexModes })).toEqual([{ configId: "mode", value: "workspace-write" }, { configId: "model", value: "fake-large" }]);
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const cwd = tempDir("orbit-session-");
   const fails = (opts: Partial<SessionOptions>) => startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(() => "", (e: Error) => e.message);
   expect(await fails({ agent: "codex", access: "read-only", env: { FAKE_MODES: "" } })).toContain("no mode option");
   const wrong = await fails({ agent: "codex", access: "read-only", env: { FAKE_MODES: "agent,agent-full-access" } });
@@ -599,7 +599,7 @@ test("a Claude session ignores access: its hook keeps it in bounds, and a missin
 test("effort goes through effort for Claude and reasoning_effort for Codex, and a value the agent doesn't offer fails the start", async () => {
   expect(await configOf({ agent: "claude", effort: "high", env: { FAKE_EFFORT_ID: "effort" } })).toEqual([{ configId: "effort", value: "high" }]);
   expect(await configOf({ agent: "codex", effort: "high", access: "read-only", env: { ...codexModes, FAKE_EFFORT_ID: "reasoning_effort" } })).toEqual([{ configId: "mode", value: "read-only" }, { configId: "reasoning_effort", value: "high" }]);
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const cwd = tempDir("orbit-session-");
   const fails = (opts: Partial<SessionOptions>) => startAgent({ cwd, command: fake, onEvent: () => {}, ...opts }).then(() => "", (e: Error) => e.message);
   const bad = await fails({ agent: "codex", effort: "ultra", env: { FAKE_EFFORT_ID: "reasoning_effort", FAKE_EFFORTS: "low,high" } });
   expect(bad).toContain('doesn\'t offer the effort "ultra"');
@@ -698,7 +698,7 @@ test("HTTP and stdio MCP servers both reach the agent's session", async () => {
 const events_of = async (path: string) => (await Bun.file(path).text().catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
 
 test("an agent that never answers initialize fails the start within the start timeout, and its process is killed", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const dir = tempDir("orbit-session-");
   const marker = join(dir, "pid");
   const wrapped = ["sh", "-c", `echo $$ > ${marker}; exec "$@"`, "sh", ...fake];
   const began = Date.now();
@@ -727,7 +727,7 @@ test("a turn that keeps getting updates isn't stopped, even past the stall limit
 });
 
 test("a crashing agent's stderr goes in the connection-closed error and the log", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   const { session } = await start({ task: "T-stderr" });
@@ -741,7 +741,7 @@ test("a crashing agent's stderr goes in the connection-closed error and the log"
 });
 
 test("a failed start, from startAgent and from probeAgent, carries the stderr tail", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const dir = tempDir("orbit-session-");
   const env = { FAKE_DIE_INIT: "no login found" };
   const a = await startAgent({ cwd: dir, command: fake, env, onEvent: () => {} }).then(() => undefined, (e: Error) => e);
   expect(a?.message).toContain("no login found");
@@ -752,7 +752,7 @@ test("a failed start, from startAgent and from probeAgent, carries the stderr ta
 test("an agent without the MCP transport a server needs refuses to start, naming the transport and the server", async () => {
   const http = { name: "orbit", url: "http://127.0.0.1:1/mcp" };
   const stdio = { name: "files", command: "bun" };
-  const dir = await mkdtemp(join(tmpdir(), "orbit-session-"));
+  const dir = tempDir("orbit-session-");
   const tryStart = (FAKE_MCP: string, mcp: SessionOptions["mcp"]) => startAgent({ cwd: dir, command: fake, env: { FAKE_MCP }, mcp, onEvent: () => {} }).then((s) => { open.push(s); return undefined; }, (e: Error) => e);
   const noHttp = await tryStart("stdio", [http]);
   expect(noHttp?.message).toContain("http");
@@ -794,7 +794,7 @@ test("refusal, max_tokens and max_turn_requests fail the turn naming the reason,
 
 test("an agent whose registry entry has no guard never starts: no process is spawned and the error names the agent", async () => {
   // Gemini has neither a hook nor a sandbox mode. The command would write a marker file if it ran.
-  const dir = await mkdtemp(join(tmpdir(), "orbit-noguard-"));
+  const dir = tempDir("orbit-noguard-");
   const marker = join(dir, "ran");
   const err = await start({ agent: "gemini", access: "workspace-write", owned: ["a.ts"], command: ["touch", marker] }).then(() => "", (e: Error) => e.message);
   expect(err).toContain("Gemini can't be kept in bounds");
@@ -814,7 +814,7 @@ test("probeAgent speaks ACP v1 to an agent whose registry entry says protocol 1"
 });
 
 test("a saved session ID is resumed with the current options, and the session says so", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   const { session, events, text, until } = await start({ resume: "s7", task: "T-resume", role: "worker", model: "fake-large", mcp: [{ name: "orbit", url: "http://127.0.0.1:1/stage/new" }] });
@@ -832,7 +832,7 @@ test("a saved session ID is resumed with the current options, and the session sa
 });
 
 test("the log says whether each session is read-only, and false for a Claude session that isn't", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   onTestFinished(stopLog);
@@ -887,7 +887,7 @@ test("setting an option the agent doesn't offer throws, and the session's option
 });
 
 test("the commands log event holds every name, past the log's 50-item cut", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   const file = join(dir, "log.jsonl");
   initLog(dir, {}, file);
   const names = Array.from({ length: 130 }, (_, i) => `skill-${i}`);
@@ -979,7 +979,7 @@ test("v1: HTTP and stdio MCP servers reach the agent, and an HTTP one it can't t
 });
 
 test("v1: the agent hands in through Orbit's own MCP server", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "orbit-"));
+  const repo = tempDir();
   const store = new TaskStore(repo);
   const engine = new Engine(repo, withStages(defaultWorkflow), store, async () => { throw new Error("none"); }, { task: () => {}, card: () => {}, feed: () => {}, notice: () => {} }, { worker: "", reviewer: "" });
   const mcp = serveMcp(engine, store);
@@ -1110,15 +1110,15 @@ const startAgy = (opts: Partial<SessionOptions> = {}) => start({ agent: "antigra
 const failsAgy = (opts: Partial<SessionOptions>) => startAgy(opts).then(() => "", (e: Error) => e.message);
 /** Starts it with a command that records the pid and arguments the process got. */
 const recorded = async () => {
-  const file = join(await mkdtemp(join(tmpdir(), "orbit-args-")), "args");
+  const file = join(tempDir("orbit-args-"), "args");
   return { command: ["sh", "-c", 'echo "$$ $*" > "$0"; exec bun "$@"', file, fakeV1[1]!], read: async () => { const [pid, ...args] = (await Bun.file(file).text()).trim().split(" "); return { pid: Number(pid), args }; }, ran: () => Bun.file(file).exists() };
 };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test("antigravity: the session starts once its hook has refused a write, and the check isn't part of the review", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   initLog(dir, {}, join(dir, "log.jsonl"));
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-wt-"));
+  const cwd = tempDir("orbit-wt-");
   const { command, read } = await recorded();
   const { session, events, text } = await startAgy({ cwd, command, instructions: "RULES", task: "T-proof" });
   // Only the tokens the check spent reach the caller, so a budget counts them.
@@ -1186,7 +1186,7 @@ test("antigravity: with no proof the start fails, says so and stops the process"
 });
 
 test("antigravity: a line in the hook's evidence that isn't JSON fails the start like a missing proof", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orbit-log-"));
+  const dir = tempDir("orbit-log-");
   initLog(dir, {}, join(dir, "log.jsonl"));
   onTestFinished(stopLog);
   const { command, read } = await recorded();

@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Knowledge } from "../src/knowledge.ts";
 import { createRouter, createServer, OrchestratorLink } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { Engine } from "../src/tasks/engine.ts";
 import { Stages } from "../src/tasks/stages.ts";
+import { tempDir } from "./temp.ts";
 
-const fresh = async () => { const repo = await mkdtemp(join(tmpdir(), "orbit-")); return { repo, k: new Knowledge(repo) }; };
+const fresh = async () => { const repo = tempDir(); return { repo, k: new Knowledge(repo) }; };
 
 test("a note is a markdown file that can be listed, searched and read", async () => {
   const { repo, k } = await fresh();

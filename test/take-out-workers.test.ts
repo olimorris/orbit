@@ -1,13 +1,13 @@
 // Adding a repo to reposWithoutWorkerSandbox after a yes: nothing else in the personal config changes.
 import { expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { takeOutWorkers } from "../src/config/change.ts";
 import { listedNow } from "../src/config/without-sandbox.ts";
+import { tempDir } from "./temp.ts";
 
 const setUp = (text?: string) => {
-  const home = mkdtempSync(join(tmpdir(), "orbit-home-")), repo = realpathSync(mkdtempSync(join(tmpdir(), "orbit-repo-")));
+  const home = tempDir("orbit-home-"), repo = realpathSync(tempDir("orbit-repo-"));
   const file = join(home, ".config/orbit/config.json");
   mkdirSync(join(file, ".."), { recursive: true });
   if (text !== undefined) writeFileSync(file, text);
