@@ -56,7 +56,7 @@ stages:
 
 On a Mac, these run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime):
 
-- Claude in every role but the orchestrator
+- Claude in every role, the orchestrator included
 - Antigravity as a reviewer
 - [an agent you added](#add-another-agent)
 - every check Orbit runs for a task, whichever agent wrote the code
@@ -65,8 +65,8 @@ macOS itself then stops them, and any script they set off, from writing where th
 
 It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
-- **The orchestrator** isn't in it.
 - **Codex** isn't in it. It has its own sandbox mode. The checks on a Codex worker's code are in it.
+- **Your own tools and MCP servers** are in it when an agent starts them. For the orchestrator's, you can [open what they need](#open-more-for-the-orchestrators-tools).
 - **Your hooks** aren't in it, `worktreeSetup` included. Nor are the checks in [`orbit run`](named-workflows.md).
 - **On Linux** nothing is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put anything in it.
 
@@ -76,19 +76,53 @@ If it can't run, Claude and Antigravity carry on with their own guard, checks ru
 
 ### Limit the sites agents can reach
 
-Spec, research, design and helper agents can open any web page and read GitHub, and so can any script they set off. None of them can [change anything on GitHub](how-it-works.md#the-sandbox). To limit them, list the sites in your personal `config.json`, then run `/reload`:
+The orchestrator and the spec, research, design and helper agents can open any web page and read GitHub, and so can any script they set off. None of them can [change anything on GitHub](how-it-works.md#the-sandbox). To limit them, list the sites in your personal `config.json`, then run `/restart`. `/reload` is enough for every agent but the orchestrator, whose session carries on through it:
 
 ```json
-{ "allowedSitesForSpecReportAndHelperAgents": ["docs.example.com", "*.python.org"] }
+{ "allowedSitesForAllButWorkersAndReviewers": ["docs.example.com", "*.python.org"] }
 ```
 
 - `*.python.org` is every site under `python.org`, and not `python.org` itself. A bare `*` isn't allowed.
 - An empty list allows only the sites the agent itself needs. Claude can still search the web, because Anthropic runs the search.
 - **`gh` doesn't work** once there's a list, even with `api.github.com` on it. It needs macOS's certificate check, which would open a way round the list.
 - **Some pages may fail to load** once there's a list, even from a site on it. The sandbox can cut off the end of a page.
-- "Report" covers research, design and any other stage of [kind `report`](lifecycles.md#your-own-lifecycle).
+- It also covers any other stage of [kind `report`](lifecycles.md#your-own-lifecycle).
 
 The list doesn't change reviewers or workers. Reviewers reach only the sites their agent needs, because they read code that nobody has checked yet. Workers reach [a few more](#what-workers-and-checks-can-use).
+
+### Open more for the orchestrator's tools
+
+A tool or MCP server that the orchestrator starts is in the sandbox with it. It can read your files and open web pages. It can't save a file, talk to a running app or reach a server on your Mac until you open that.
+
+Say you have a notes tool that saves to `~/Notes` and talks to its app through a Unix socket. Open both in your personal `config.json`, then run `/restart`:
+
+```json
+{
+  "orchestrator": {
+    "sandboxAllows": {
+      "writableFolders": ["~/Notes"],
+      "unixSockets": ["~/Library/Application Support/notes/app.sock"]
+    }
+  }
+}
+```
+
+| Key | What it opens |
+| --- | --- |
+| `writableFolders` | Folders it can write, and everything in them |
+| `unixSockets` | Unix sockets it can use. Name each socket, not the folder it's in |
+| `localPorts` | Ports on this Mac it can connect to, such as `[5432]` for a database |
+
+All three are optional. Each path is absolute or starts with `~/`, with no wildcard.
+
+You don't have to work out what a tool needs. Use it once, and when the sandbox refuses something the [chat names it and the setting](troubleshooting.md#the-sandbox-refused-the-orchestrator).
+
+- **A script can use whatever you open, too.** That includes one in a hostile repo that the orchestrator runs. It could change your notes, or ask the app for anything the app does.
+- **Open the narrowest folder.** One that holds settings or code can be changed to run something later, outside the sandbox. Never open `~`.
+- **Some things stay shut,** even when you open a folder that holds them: the repo, `.orbit/`, `~/.config/orbit` and Orbit's own socket.
+- **It's for the orchestrator only.** No other agent gets it, and a repo's own `config.json` can't set it.
+- **A change counts in the orchestrator's next session.** Run `/restart`, which keeps the chat, or `/reload` and then `/new`.
+- **Some tools can't be opened this way.** One that opens an app, or controls it with AppleScript, doesn't work in the sandbox.
 
 ### What workers and checks can use
 
@@ -145,7 +179,9 @@ There are two lists, and neither changes what the other covers:
 | Setting | What runs outside the sandbox there |
 | --- | --- |
 | `reposWithoutWorkerSandbox` | Workers and checks. Workers have only their own guard. Checks can do anything you can |
-| `reposWithoutSandbox` | Every other role that's sandboxed: spec, research and design agents, helpers and reviewers. Claude and Antigravity have only their own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none |
+| `reposWithoutSandbox` | Every other role that's sandboxed: the orchestrator, spec, research and design agents, helpers and reviewers. Claude and Antigravity have only their own guard. [An agent you added](#add-another-agent) doesn't start there, because it has none |
+
+For the orchestrator, a change to `reposWithoutSandbox` counts after `/restart`, or `/reload` and then `/new`.
 
 A repo's own files can't turn it off.
 

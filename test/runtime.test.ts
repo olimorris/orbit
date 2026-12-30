@@ -1839,7 +1839,7 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   const dir = await repo();
   onMachine("darwin");
   const first = await start(dir, undefined, orchestrator);
-  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude's spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
+  expect(await warned(first)).toEqual(["Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again."]);
   await first.reload();
   first.stop();
   expect(await warned(await start(dir, undefined, orchestrator))).toEqual([]);
@@ -1847,11 +1847,11 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   // It's about the roles the agent has. Here Claude reviews nothing.
   mkdirSync(join(dir, ".orbit"), { recursive: true });
   writeFileSync(join(dir, ".orbit/workflow.yaml"), "stages:\n  review:\n    reviewers:\n      - agent: codex\n");
-  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([expect.stringContaining("Claude's spec and helper sessions, Claude workers and checks still run")]);
+  expect(await warned(await start(dir, undefined, orchestrator))).toEqual([expect.stringContaining("Claude's orchestrator, spec and helper sessions, Claude workers and checks still run")]);
   // Checks run inside it whichever agents are in use, so it's missed even where no agent could use it.
   const codex = await repo();
   mkdirSync(join(codex, ".orbit"), { recursive: true });
-  writeFileSync(join(codex, ".orbit/config.json"), JSON.stringify({ helper: { agent: "codex" } }));
+  writeFileSync(join(codex, ".orbit/config.json"), JSON.stringify({ orchestrator: { agent: "codex" }, helper: { agent: "codex" } }));
   writeFileSync(join(codex, ".orbit/workflow.yaml"), "stages:\n  spec:\n    agent: codex\n  build:\n    implement:\n      agent: codex\n  review:\n    reviewers:\n      - agent: codex\n");
   expect(await warned(await start(codex, undefined, orchestrator))).toEqual([expect.stringMatching(/^Sandbox off · srt's files are missing\. Checks still run/)]);
   onMachine("linux");
@@ -1860,10 +1860,33 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   expect(await warned(await start(await repo(), undefined, orchestrator))).toEqual([]);
 });
 
+test("the orchestrator is started with the sandbox settings, and no other role gets what's opened for it", async () => {
+  const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
+  onMachine("darwin");
+  const allows = { writableFolders: ["~/notes"], unixSockets: ["/tmp/app.sock"], localPorts: [5432] };
+  const given = async () => {
+    const own: SessionOptions[] = [], others: SessionOptions[] = [];
+    const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async (o) => { own.push(o); return agent().session; }, start: async (o) => { others.push(o); return agent().session; } } });
+    running.push(r);
+    await r.ready;
+    for (const role of ["spec", "research", "design", "helper", "review", "implement"]) await (r.engine as unknown as { startAgent: StartAgent }).startAgent({ cwd: dir, role, onEvent: () => {} });
+    r.stop();
+    expect(others.map((o) => o.sandboxAllows)).toEqual(others.map(() => undefined));
+    return own.map(({ sandboxAllows, allowedSites, withoutSandbox }) => ({ sandboxAllows, allowedSites, withoutSandbox }));
+  };
+  const all = { orchestrator: { sandboxAllows: allows }, allowedSitesForAllButWorkersAndReviewers: ["docs.example.com"], reposWithoutSandbox: [dir] };
+  const write = (at: string) => { mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, JSON.stringify(all)); };
+  // The repo's own files open nothing.
+  write(join(dir, ".orbit/config.json"));
+  expect(await given()).toEqual([{ sandboxAllows: {}, allowedSites: "any", withoutSandbox: false }]);
+  write(join(home, ".config/orbit/config.json"));
+  expect(await given()).toEqual([{ sandboxAllows: allows, allowedSites: ["docs.example.com"], withoutSandbox: true }]);
+});
+
 test("the list of allowed sites reaches the roles that look things up, from the personal config alone", async () => {
   const dir = await repo(), home = await mkdtemp(join(tmpdir(), "orbit-home-"));
   onMachine("darwin");
-  const name = "allowedSitesForSpecReportAndHelperAgents", roles = ["spec", "research", "design", "helper", "review", "implement"];
+  const name = "allowedSitesForAllButWorkersAndReviewers", roles = ["spec", "research", "design", "helper", "review", "implement"];
   const given = async () => {
     const passed: SessionOptions[] = [];
     const r = await startRuntime({ cwd: dir, demo: false, home, agents: { orchestrator: async () => agent().session, start: async (o) => { passed.push(o); return agent().session; } } });

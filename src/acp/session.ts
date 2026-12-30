@@ -5,8 +5,9 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
-import { allowedSitesNow, listedNow, offBy } from "../config/without-sandbox.ts";
+import { allowedSitesNow, listedNow, offBy, type SandboxAllows } from "../config/without-sandbox.ts";
 import { cantHold, checkSandbox, isSandboxed, reachOf, removeSandboxes, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
+import type { Refused } from "../guard/refusals.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { addedSpec, agentCommand, AGENTS, DEFAULT_AGENT, effortOption, isAgent, isNewer, isVersion, roleRefusal, spec, type AddedAgent, type AgentKind, type AgentSpec } from "./agents.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
@@ -26,8 +27,8 @@ export type AgentEvent =
   | { kind: "error"; message: string }
   /** Orbit refused a permission request in this turn, such as a command in a read-only session. title names what was refused. */
   | { kind: "denied"; title: string }
-  /** What the sandbox has refused the agent so far, and the setting that helps. Only for a worker, and for an agent whose sandbox the user can open. */
-  | { kind: "refused"; note: string }
+  /** What the sandbox has refused the agent so far, and the setting that helps. Only for a worker, and for an agent whose sandbox the user can open. The orchestrator's has no note: news is what it was refused since the last one. */
+  | { kind: "refused"; note: string; news?: Refused[] }
   /** The slash commands the agent offers now. Each one replaces the list before it. */
   | { kind: "commands"; commands: AgentCommand[] };
 
@@ -144,6 +145,8 @@ export type SessionOptions = {
   withoutSandbox?: boolean;
   /** The sites it may reach inside the sandbox, besides its agent's own. A reviewer or a worker never reads it. Unset, it's looked up as withoutSandbox is. */
   allowedSites?: string[] | "any";
+  /** What the user opened inside the sandbox for the orchestrator's tools (ADR 0078). No other role reads it. Unset, nothing more opens. */
+  sandboxAllows?: SandboxAllows;
   /** The paths the session may edit, relative to cwd. Claude's guard enforces them. Defaults to none. */
   owned?: string[];
   /** Which commands the guard allows: an "agent" (the default) or the "orchestrator", which only reads the repo. */
@@ -675,6 +678,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const refusedNews = () => {
     toldRefused ??= setTimeout(() => {
       toldRefused = undefined;
+      const news = opts.role === "orchestrator" ? box?.refusals?.news() : undefined;
+      if (news) {
+        if (!news.length) return;
+        log("acp", "sandbox_refused", { role: opts.role, agent: kind, news }, opts.task);
+        return opts.onEvent({ kind: "refused", note: "", news });
+      }
       const note = box?.refusals?.note(agent.label);
       if (!note) return;
       log("acp", "sandbox_refused", { role: opts.role, agent: kind, note }, opts.task);
@@ -697,7 +706,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       const check = guard.sandbox ? await checkSandbox(env, opts.withoutSandbox ?? listedNow(repoOf(opts.cwd), list) ? offBy(list) : undefined, reachOf(guard.sandbox, sites)) : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
       // Nothing else would hold it, so it never starts.
       if (!check.works && guard.onlySandbox) throw new GuardError("reason" in check ? cantHold(agent.label, check) : `${agent.label} can't start: ${check.why}.`);
-      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, saved: opts.role === "spec", sites: check.githubClosed && sites === "any" ? [] : sites, githubClosed: check.githubClosed, hideKeys: !works && opts.role !== "review", ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}), lock, mcp: opts.mcp, onRefused: () => refusedNews() });
+      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, saved: opts.role === "spec", sites: check.githubClosed && sites === "any" ? [] : sites, githubClosed: check.githubClosed, hideKeys: !works && opts.role !== "review", ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}), ...(opts.role === "orchestrator" ? { orchestrator: opts.sandboxAllows ?? {} } : {}), lock, mcp: opts.mcp, onRefused: () => refusedNews() });
       if (check.works && check.githubClosed) refusedNews();
       sandbox = check.works ? { on: true, ...(check.githubClosed ? { [sites === "any" ? "onlyListedSites" : "githubClosed"]: check.githubClosed } : {}) } : { on: false, why: check.why };
     }
@@ -741,6 +750,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   let images = false;
   let resumed = false;
   let resumeFailed: string | undefined;
+  /** A resume that fails starts the agent again, with a sandbox for a new session. */
+  const startsAfresh = !!box && opts.role === "orchestrator";
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   const proved = (evidence: object) => log("acp", "guard_proof", { ...who, sessionId: session.sessionId, resumed, evidence }, opts.task);
   const notProved = (e: unknown) => log("acp", "guard_unproven", { ...who, sessionId: session?.sessionId, why: messageOf(e) }, opts.task);
@@ -811,6 +822,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         }
       }
     }
+    // Its sandbox lets it write the resumed session's files alone, so a fresh one would never be saved.
+    if (resumeFailed && startsAfresh) return;
     try { if (!session) session = await start(request); }
     catch (e) {
       // An agent that refuses the system prompt still gets the instructions, in front of the first prompt.
@@ -841,6 +854,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     throw startError(e, tail, await withRefusals(inside));
   } finally { clearTimeout(timer); }
 
+  if (resumeFailed && startsAfresh) {
+    stopProcess();
+    return Object.assign(await launch(kind, { ...opts, resume: undefined }), { resumeFailed });
+  }
   // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
   if (resumed) preface = "";
   if (resumed) log("acp", "session_resumed", { ...who, cwd: opts.cwd, sessionId: session.sessionId, task: opts.task }, opts.task);

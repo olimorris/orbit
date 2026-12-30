@@ -74,7 +74,7 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
 
 /** The roles that only read, whose sessions run in the sandbox where their agent can. A helper has no skill. */
 export const sandboxedRoles = (roles: Role[]): SandboxedRole[] => roles.flatMap((r) => {
-  const role = r.label === "Helper" ? "helper" as const : r.skill === "spec" || r.skill === "report" || r.skill === "reviewer" ? r.skill : undefined;
+  const role = r.label === "Helper" ? "helper" as const : r.skill === "orchestrator" || r.skill === "spec" || r.skill === "report" || r.skill === "reviewer" ? r.skill : undefined;
   return role && isAgent(r.ref.agent) ? [{ role, agent: r.ref.agent }] : [];
 });
 /** The agents that build, each once, the ones a stage escalates to included. */
@@ -116,7 +116,7 @@ export async function doctor(repo: string, forge: Pick<Forge, "required" | "squa
     holdNewWorkWhenMachineBusy = settings.holdNewWorkWhenMachineBusy;
     maxAcrossReposWhenQuiet = settings.workers.maxAcrossReposWhenQuiet;
     reposWithoutSandbox = settings.reposWithoutSandbox;
-    anySite = !settings.allowedSitesForSpecReportAndHelperAgents;
+    anySite = !settings.allowedSitesForAllButWorkersAndReviewers;
     reposWithoutWorkerSandbox = settings.reposWithoutWorkerSandbox;
     skills = settings.skills;
     models = settings.modelSkills;

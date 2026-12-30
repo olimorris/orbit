@@ -121,6 +121,26 @@ async function ask(r: Run, sup: { prompts: string[]; end(): void }, text: string
   return sup.prompts[n]!;
 }
 
+// What the sandbox refused
+
+test("the chat says each thing the sandbox refused once, also after a restart, and a new chat says it again", async () => {
+  const dir = repo(), sup = supervisor(), r = await start(dir, sup);
+  const folder = { what: "a write to `~/notes`", setting: "orchestrator.sandboxAllows.writableFolders" }, near = { ...folder, what: "a write to `~/notes-2`" };
+  const refused = (...news: object[]) => sup.event({ kind: "refused", note: "", news } as ClientEvent);
+  const says = (what: string) => `The sandbox refused the orchestrator ${what} (\`orchestrator.sandboxAllows.writableFolders\`). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart.`;
+  refused(near);
+  refused(folder, near);
+  refused(folder);
+  expect(notices(r)).toEqual([says(near.what), says(folder.what)]);
+  // The session after a restart knows nothing of what the chat has.
+  refused(near, { what: "a write to `~/app/x`" });
+  expect(notices(r).slice(2)).toEqual(["The sandbox refused the orchestrator a write to `~/app/x`. No setting opens that."]);
+  r.c.change({ reloading: "", busy: "" })!.start({ chat: "new" });
+  await r.c.ready;
+  refused(folder);
+  expect(notices(r)).toEqual([says(folder.what)]);
+});
+
 // The queue
 
 test("a running turn is taken over, rebuilt in the chat and ended", async () => {

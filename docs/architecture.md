@@ -188,20 +188,28 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/sandbox.png">
-  <img src="images/sandbox-light.png" alt="The operating system, macOS or Linux, enforces the sandbox. Inside it, Orbit plans, checks, commits and merges. Beside it is the sandbox, which limits what the agent can change, with the agent in it: Claude, Codex or any ACP agent. Orbit starts the agent, and the agent hands in to Orbit. Both reach your files, the sandbox only as far as Orbit allows" width="800">
+  <img src="images/sandbox-light.png" alt="The operating system, macOS or Linux, enforces the sandbox. Inside it, Orbit checks, commits and merges. Beside it is the sandbox, which limits what the agent can change, with the agent in it: Claude, Codex or any ACP agent. Orbit starts the agent, and the agent hands in to Orbit. Both reach your files, the sandbox only as far as Orbit allows" width="800">
 </picture>
 
-**Where this is heading**, as the picture shows. One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today every role but the orchestrator is in it, on macOS, and so are the checks on a task's code. Every agent with a lock keeps it. The orchestrator and Linux aren't in it yet.
+**Where this is heading**, as the picture shows. One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today every role is in it on macOS, and so are the checks on a task's code. Every agent with a lock keeps it. Codex and Linux aren't in it yet.
 
 The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it is for the dark one, or with `#light` for the light one, and screenshot it at 800 × 520, twice the scale.
 
-**The sandbox** goes around the lock, for every role but the orchestrator (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md) and [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md)). `isSandboxed` has the roles: `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
+**The sandbox** goes around the lock, for every role (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0078](adr/0078-run-the-orchestrator-inside-the-sandbox.md)). `isSandboxed` has the roles: `orchestrator`, `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
 
 1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
 2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. `runCheck` in `src/tasks/git.ts` calls it for each check, once the check has its slot. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
-3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so is a spec agent's, which works in the repo itself. A helper's isn't, because it's never resumed.
+3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so are a spec agent's and the orchestrator's, which work in the repo itself. A helper's isn't, because it's never resumed.
 4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
 5. **The log.** The `session_start` line has `sandbox: { on: true }`, or `on: false` and why. So does each check's `run` line.
+
+**What the orchestrator adds.** `launch()` gives `sandboxed` the user's `orchestrator.sandboxAllows`, for this role only. `startRuntime` reads it once and it travels as `SessionOptions.sandboxAllows`. The session outlives a reload, so a change counts from the next one.
+
+- **`.orbit/`** can be read, all of it.
+- **Its session.** The guard's `writes` opens the transcript and the folder beside it, where Claude Code saves a result too big for the context. A new session holds those of every chat already there. A resume opens its own alone, and holds the others too when a folder the user opened covers them.
+- **What the user opened.** `opened` in `sandbox.ts` works out each real path. `offLimits` is shut again inside an opened folder. `srt` can't shut a socket inside an opened path, so `opened` drops a folder, Orbit's own socket under any name, and the supervisor's.
+- **A resume that fails.** The policy opens the old session's files alone. So `launch()` stops the process, starts another with no `resume`, and keeps `resumeFailed`.
+- **What it was refused.** `watchRefusals` runs with `opens`, the settings' names. Each new refusal goes out as `news` on a `refused` event, and `Conversation` puts it in the chat unless a notice there has said it. `worksWithout` in the guard has what the agent tries by itself. What git, npm, Python and Go try is in `refusals.ts`.
 
 **What a build adds.** A worker's session and a check have the same `Build`: the paths the task may write, and its temp folder.
 
@@ -227,7 +235,7 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 
 In `src/guard/commands.ts`, an agent's `orbit decide` is refused unless the word after it, `--json` aside, is a whole message ID of another kind, or the command runs in a test repo inside the session's own temp folder.
 
-**Sites.** A reviewer reaches only its guard's `sites`, and a worker those and the package registries. The other roles also reach any site, or those in `allowedSitesForSpecReportAndHelperAgents`, which travels as `allowedSites` the way `withoutSandbox` does.
+**Sites.** A reviewer reaches only its guard's `sites`, and a worker those and the package registries. Every other role, the orchestrator included, also reaches any site, or those in `allowedSitesForAllButWorkersAndReviewers`, which travels as `allowedSites` the way `withoutSandbox` does.
 
 - `srt`'s policy file can't say "any site". Its API takes a callback for that, so `src/guard/any-site.mjs` adds one, loaded with `node --import` before `cli.js`. The check runs `srt` the same way.
 - The callback refuses `localhost` and every address of this machine. `srt` checks where a name leads, but takes a yes to an address as meant.

@@ -2,7 +2,7 @@ import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.t
 import { readKeys, type Keys } from "../tui/keys.ts";
 import { autonomyTable, type Level } from "./autonomy.ts";
 import { isMap } from "./lifecycle.ts";
-import { ALLOWED_SITES, isFullFolder, isSite } from "./without-sandbox.ts";
+import { ALLOWED_SITES, isFullFolder, isSite, SANDBOX_ALLOWS, type SandboxAllows } from "./without-sandbox.ts";
 
 /**
  * Every simple setting, in one table: the files that may set it, its check, its default and when a change counts. The
@@ -37,8 +37,10 @@ export type Setting<T> = {
   nullIsBad?: true;
   /** null is reported as a bad value is, though it still counts as not written. */
   reportNull?: true;
-  /** now: Orbit reads it again as it runs. reload: after /reload or a restart. */
-  changeCounts: "now" | "reload";
+  /** now: Orbit reads it again as it runs. reload: after /reload or a restart. orchestrator: in the orchestrator's next session, which a reload alone doesn't start. */
+  changeCounts: "now" | "reload" | "orchestrator";
+  /** The orchestrator's session has it too, so for that one a change counts as `orchestrator` says. */
+  reachesOrchestrator?: true;
   /** How `orbit config` shows the value, when the plain way doesn't say enough. */
   show?: (value: T) => string;
 };
@@ -110,6 +112,31 @@ const sites = (raw: unknown, { name }: At): Read<string[]> => {
   return { value: raw.filter(isSite), problems: raw.flatMap((v, i) => (isSite(v) ? [] : [`${name}[${i}] is ${JSON.stringify(v)}. It must be a host name like "docs.example.com" or "*.example.com", so it's skipped.`])) };
 };
 
+/** An entry of each list in sandboxAllows: what's good, and what a bad one must be. A wildcard would open more than the entry names. */
+const isPlainPath = (v: unknown) => isFullFolder(v) && !/[*?[\]]/.test(v);
+const ALLOWS: Record<keyof SandboxAllows, [good: (v: unknown) => boolean, must: string]> = {
+  writableFolders: [isPlainPath, "a folder that is absolute or starts with ~/, with no wildcard"],
+  unixSockets: [isPlainPath, "one socket's path that is absolute or starts with ~/, with no wildcard"],
+  localPorts: [(v) => Number.isInteger(v) && (v as number) > 0 && (v as number) <= 65_535, "a port number from 1 to 65535"],
+};
+const ALLOWS_KEYS = Object.keys(ALLOWS) as (keyof SandboxAllows)[];
+/** What opens in the orchestrator's sandbox. A bad entry opens nothing, and the good ones still count. */
+function sandboxAllows(raw: unknown, { name }: At): Read<SandboxAllows> {
+  if (!isMap(raw)) return { problems: [`${name} isn't an object, so it opens nothing.`] };
+  const value: Record<string, unknown[]> = {}, problems: string[] = [];
+  for (const [key, list] of Object.entries(raw)) {
+    const at = `${name}.${key}`;
+    if (!Object.hasOwn(ALLOWS, key)) { problems.push(`${at} isn't a setting, so it's skipped. ${name} takes ${ALLOWS_KEYS.slice(0, -1).join(", ")} and ${ALLOWS_KEYS.at(-1)}.`); continue; }
+    if (list === null || list === undefined) continue;
+    if (!Array.isArray(list)) { problems.push(`${at} isn't a list, so it opens nothing.`); continue; }
+    const [good, must] = ALLOWS[key as keyof SandboxAllows];
+    list.forEach((v, i) => { if (!good(v)) problems.push(`${at}[${i}] is ${JSON.stringify(v)}. It must be ${must}, so it's skipped.`); });
+    const kept = list.filter(good);
+    if (kept.length) value[key] = kept;
+  }
+  return { value: value as SandboxAllows, problems };
+}
+
 const isIconName = (name: string): name is IconName => Object.hasOwn(DEFAULT_ICONS, name);
 function readIcons(raw: unknown, at: At): Read<Partial<Icons>> {
   const names = Object.keys(DEFAULT_ICONS).join(", ");
@@ -143,13 +170,17 @@ export const SETTINGS = {
   "orchestrator.pickSkillsForTasks": setting({ files: EITHER, read: orElse(onOff, "true or false", off), default: () => false, ifBad: "default", nullIsBad: true, changeCounts: "reload" }),
   "orchestrator.useAgentsOwnMcpServers": setting({ files: EITHER, read: orElse(onOff, "true or false", off), default: () => false, ifBad: "default", nullIsBad: true, changeCounts: "reload" }),
   "orchestrator.editableFolders": setting<string[]>({ files: PERSONAL, read: folders("Orbit can write in no folder outside the repo"), default: () => [], changeCounts: "now" }),
+  [SANDBOX_ALLOWS]: setting<SandboxAllows>({
+    files: PERSONAL, read: sandboxAllows, default: () => ({}), changeCounts: "orchestrator",
+    show: (v) => ALLOWS_KEYS.flatMap((key) => (v[key]?.length ? [`${key} ${v[key].join(", ")}`] : [])).join("; ") || "nothing more",
+  }),
   "workers.max": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number of 1 or more", winnerApplies), default: () => 3, ifBad: "default", changeCounts: "reload" }),
   "workers.startOverlappingTasks": setting({ files: EITHER, read: mustBe(onOff, "true or false", skipped), default: () => true, changeCounts: "reload" }),
   "workers.maxAcrossRepos": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, reportNull: true, changeCounts: "reload", show: (v) => String(v ?? "no limit") }),
   "workers.maxAcrossReposWhenQuiet": setting<number | undefined>({ files: PERSONAL, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => undefined, changeCounts: "reload", show: (v) => String(v ?? "off") }),
   "holdNewWorkWhenMachineBusy": setting({ files: PERSONAL, read: mustBe(onOff, "true or false", off), default: () => false, changeCounts: "reload" }),
-  "reposWithoutSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
-  [ALLOWED_SITES]: setting<string[] | undefined>({ files: PERSONAL, read: sites, default: () => undefined, changeCounts: "reload", show: (v) => (v ? v.join(", ") || "none but each agent's own" : "any") }),
+  "reposWithoutSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload", reachesOrchestrator: true }),
+  [ALLOWED_SITES]: setting<string[] | undefined>({ files: PERSONAL, read: sites, default: () => undefined, changeCounts: "reload", reachesOrchestrator: true, show: (v) => (v ? v.join(", ") || "none but each agent's own" : "any") }),
   "reposWithoutWorkerSandbox": setting<string[]>({ files: PERSONAL, read: folders("the sandbox stays on"), default: () => [], changeCounts: "reload" }),
   "checks.timeoutMinutes": setting({ files: EITHER, read: mustBe(aboveZero, "a number above 0", skipped), default: () => 15, changeCounts: "reload" }),
   "checks.concurrency": setting({ files: EITHER, read: mustBe(wholeFrom(1), "a whole number above 0", skipped), default: () => 1, changeCounts: "reload" }),
@@ -224,5 +255,10 @@ export function settingProblems(name: SettingName, layer: Layer, layers: Layers,
   return s.read(raw, { name, used: badValue(name, given), decides: stoppedBy === layer, ...(instead ? { instead: { value, from: instead } } : {}) }).problems;
 }
 
+const inFile = (file: string, picks: (s: Setting<any>) => unknown): SettingName[] => settingNames.filter((n) => picks(entry(n)) && entry(n).files.some((l) => FILES[l] === file));
 /** The settings that count as soon as a file changes, of those the file may set. */
-export const liveIn = (file: string): SettingName[] => settingNames.filter((n) => entry(n).changeCounts === "now" && entry(n).files.some((l) => FILES[l] === file));
+export const liveIn = (file: string) => inFile(file, (s) => s.changeCounts === "now");
+/** Those that count only in the orchestrator's next session. */
+export const orchestratorsIn = (file: string) => inFile(file, (s) => s.changeCounts === "orchestrator");
+/** Those that count after a reload, but for the orchestrator only in its next session. */
+export const reachOrchestrator = (file: string) => inFile(file, (s) => s.reachesOrchestrator);

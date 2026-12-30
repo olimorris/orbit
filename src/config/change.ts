@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { isMap } from "./lifecycle.ts";
 import { oldNames } from "./renamed.ts";
-import { FILES, liveIn } from "./settings.ts";
+import { FILES, liveIn, orchestratorsIn, reachOrchestrator } from "./settings.ts";
 import { isFullFolder, isListed } from "./without-sandbox.ts";
 import { checkConfig } from "./workflow.ts";
 
@@ -222,10 +222,10 @@ export async function proposeChange(repo: string, file: unknown, sent: { content
   return { file: target, content, text: lines.join("\n"), options: [YES, NO] };
 }
 
-/** A config with each live setting inside a block as a key of its own, by its full name, since the rest of its block isn't live. */
+/** A config with each setting inside a block that has a timing of its own as a key of its own, by its full name. */
 function splitLive(file: ConfigFile, config: Record<string, unknown>): Record<string, unknown> {
   const out = { ...config };
-  for (const name of liveIn(file)) {
+  for (const name of [...liveIn(file), ...orchestratorsIn(file)]) {
     const [block, key] = name.split(".");
     if (!key || !isMap(out[block!])) continue;
     const { [key]: value, ...rest } = out[block!] as Record<string, unknown>;
@@ -250,7 +250,7 @@ const orchestratorSkills = (skills: unknown) =>
 /** What Orbit did with an answer, as a line for the chat and the orchestrator. reload: the part of a written change that needs a reload, as the line names it. */
 export type Settled = { text: string; reload?: string };
 
-/** When a change takes effect, from the keys that differ. text covers what needs no reload. A simple setting's timing is in settings.ts. The timings follow docs/guide/configuration.md. */
+/** When a change takes effect, from the keys that differ. text covers what needs no reload, and what a reload alone doesn't bring to the orchestrator. A simple setting's timing is in settings.ts. The timings follow docs/guide/configuration.md. */
 export function takesEffect(file: ConfigFile, before: string | undefined, after: string): Settled {
   const load = (t: string | undefined): Record<string, unknown> => {
     try { const v = file.endsWith(".yaml") ? parse(t ?? "") : JSON.parse(t ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -263,14 +263,18 @@ export function takesEffect(file: ConfigFile, before: string | undefined, after:
   const live = changed.filter((k) => isLive(file, k));
   const perSession = changed.filter((k) => isPerSession(file, k));
   const later = changed.length > live.length + perSession.length;
+  // The orchestrator's session carries on through a reload, so what it started with stays until its next one.
+  const outlived = changed.filter((k) => ([...orchestratorsIn(file), ...reachOrchestrator(file)] as string[]).includes(k));
+  const next = outlived.length ? [`For the orchestrator, ${outlived.join(" and ")} count${outlived.length === 1 ? "s" : ""} from its next session, because this one carries on through a reload. Type /new after the reload, or /restart.`] : [];
   const forOrchestrator = perSession.includes("skills") && orchestratorSkills(a.skills) !== orchestratorSkills(b.skills);
   if (!perSession.length && !later) return { text: "It takes effect now: Orbit reads this setting again as it runs." };
-  if (!perSession.length && !live.length) return { text: "", reload: "it" };
+  if (!perSession.length && !live.length) return { text: next.join(" "), reload: "it" };
   const take = (keys: string[]) => `${keys.join(" and ")} take${keys.length === 1 ? "s" : ""} effect`;
   const nextSession = "when the next stage agent session starts.";
   const text = [
     ...(live.length ? [`${take(live)} now.`] : []),
     ...(perSession.length ? [live.length || later ? `${take(perSession)} ${nextSession}` : `It takes effect ${nextSession}`] : []),
+    ...next,
   ].join(" ");
   const reload = [...(forOrchestrator ? ["the orchestrator's part of skills"] : []), ...(later ? ["the rest"] : [])].join(" and ");
   return { text, ...(reload ? { reload } : {}) };

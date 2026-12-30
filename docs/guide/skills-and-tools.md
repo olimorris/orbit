@@ -107,6 +107,8 @@ Two limits:
 
 After a change, run `/reload`. For the orchestrator, run `/new` as well.
 
+**On a Mac, a server that an agent starts is in [the sandbox](agents.md#sandbox) with it.** That's one with a `command`. You can [open the folders, sockets and ports](agents.md#open-more-for-the-orchestrators-tools) that the orchestrator's need. One with a `localhost` URL needs its port listed there.
+
 **An MCP tool isn't held to owned paths or to read-only access.** Orbit guards the agent's built-in tools, not what a server does. A server you give a worker can write outside its owned paths. One you give a spec agent or a reviewer can write too. Give each server only to the roles that need it.
 
 Codex is stricter in its read-only roles, which are all but the worker. When it asks permission to use one of your tools, Orbit refuses unless it's a read.

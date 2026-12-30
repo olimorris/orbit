@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "docs/adding-an-agent.md"]
 amends: [67]
-amended_by: [74, 75]
+amended_by: [74, 75, 78]
 ---
 
 # Move to one sandbox for every agent in place of each agent's own lock
@@ -17,6 +17,8 @@ Changes part of [0067](0067-describe-every-agents-guard-in-one-shape.md): in the
 Changed in part by [0074](0074-run-every-agent-that-only-reads-inside-the-sandbox.md): spec, research, design and helper agents are in the sandbox on macOS, and keep web pages and GitHub issues. Where the text below says that isn't done or decided, 0074 replaces it.
 
 Changed in part by [0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md): on macOS, Claude workers and the checks Orbit runs for a task are in the sandbox too, and a setting turns it off for them in one repo. Where the text below says that isn't built, that decision replaces it.
+
+Changed in part by [0078](0078-run-the-orchestrator-inside-the-sandbox.md): on macOS the Claude orchestrator is in the sandbox too. Where the text below says it isn't, 0078 replaces it.
 
 ## Context
 

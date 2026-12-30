@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions", "config"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/config/without-sandbox.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69, 70, 73]
-amended_by: [75, 76]
+amended_by: [75, 76, 78]
 ---
 
 # Run every agent that only reads inside the sandbox
@@ -19,6 +19,8 @@ Changes part of three decisions. The rest of each stands:
 Changed in part by [0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md): workers and the checks Orbit runs for a task are sandboxed too, with a setting of their own. Where the text below says workers aren't, that decision replaces it.
 
 Changed in part by [0076](0076-let-sandboxed-agents-read-github-but-not-change-it.md): a script in these roles can still read GitHub, but can't change anything there. Where the text below says it can use the user's GitHub login, 0076 replaces it.
+
+Changed in part by [0078](0078-run-the-orchestrator-inside-the-sandbox.md): the orchestrator is sandboxed too, and `allowedSitesForSpecReportAndHelperAgents` is now `allowedSitesForAllButWorkersAndReviewers`, which covers it. Where the text below says otherwise, 0078 replaces it.
 
 ## Context
 

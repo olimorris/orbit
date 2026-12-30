@@ -38,7 +38,7 @@ What holds an agent depends on which one it is:
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
 | [One you added](agents.md#add-another-agent) | It can only review. The sandbox holds it and nothing else does, so it never starts without one. Commands it asks to run are checked against the forbidden list | Everything the sandbox [doesn't stop](#the-sandbox) |
 
-On a Mac, Claude and Antigravity have [a sandbox](#the-sandbox) as well, in every role but the orchestrator. It stops what a script writes too. On Linux, the table is all there is.
+On a Mac, Claude and Antigravity have [a sandbox](#the-sandbox) as well, in every role. It stops what a script writes too. On Linux, the table is all there is.
 
 **The forbidden list** blocks git and GitHub commands that commit, push or merge. It also blocks obvious writes outside the worktree, such as an `rm` or a redirect. It's a best effort: Orbit reads the command line, not the scripts it runs.
 
@@ -61,11 +61,11 @@ On a Mac, most agents and the checks Orbit runs for a task are inside a [sandbox
 
 | Role | In the sandbox |
 | --- | --- |
+| The orchestrator | Claude |
 | Spec, research and design agents, and helpers | Claude |
 | Reviewers | Claude, Antigravity and any agent you added |
 | Workers | Claude |
 | The checks Orbit runs for a task | All of them, whichever agent wrote the code |
-| The orchestrator | None |
 
 Codex has its own sandbox mode instead, in every role.
 
@@ -83,12 +83,12 @@ If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-fo
 **It stops any other agent in it:**
 
 - changing anything in the repo or its worktree
-- writing anywhere else, except a temp folder of its own and where its session is saved. An agent you added can write in its `writableFolders` instead, but never in the repo, `.orbit/` or `~/.config/orbit`
+- writing anywhere else, except a temp folder of its own and where its session is saved. The orchestrator can also write in [folders you opened for its tools](agents.md#open-more-for-the-orchestrators-tools), and an agent you added in its `writableFolders`. Neither ever writes in the repo, `.orbit/` or `~/.config/orbit`
 - in Claude's case, changing a chat that was already saved when it started
-- reading `.orbit/`, apart from its task's worktree
-- connecting to a server on your own machine other than Orbit's, apart from the last two cases below
+- reading `.orbit/`, apart from its task's worktree. The orchestrator can read all of it
+- connecting to a server on your own machine other than Orbit's, apart from the cases below
 - changing anything on GitHub. It can read issues, pull requests and code, but a comment, a push, a merge or any other write is refused, even from a script that has your login. ssh is refused too
-- as a spec, research or design agent or a helper, reading your ssh keys in `~/.ssh`
+- as the orchestrator, a spec, research or design agent or a helper, reading your ssh keys in `~/.ssh`
 - as a reviewer, reaching any site but its model's and its login's, or an added agent's `allowedSites`
 
 **It doesn't stop any of them:**
@@ -104,8 +104,9 @@ If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-fo
 
 **It doesn't stop any other agent in it:**
 
-- as a spec, research or design agent or a helper, reaching any other site, and sending what it can read there. That includes your GitHub token: a hostile script can read it from the macOS keychain and send it to another site, where it can be used as you. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
+- as the orchestrator, a spec, research or design agent or a helper, reaching any other site, and sending what it can read there. That includes your GitHub token: a hostile script can read it from the macOS keychain and send it to another site, where it can be used as you. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
 - in those same roles, reaching other machines on your network
+- in the orchestrator's case, using what you opened for its tools. A script it runs can use that too
 - in Antigravity's case, reaching every port on your machine, such as a local database, and changing its other saved conversations
 - in an added agent's case, reaching those ports with `allowLocalPorts`, and changing settings or code in a folder you opened, which can run later with no sandbox
 

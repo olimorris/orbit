@@ -962,12 +962,84 @@ Put the orchestrator in the sandbox once all of these hold:
 5. The hook stays on.
 6. A long session, with a login renewal in it, has passed.
 
-**The user's choices.** None is decided:
+**The user's choices.** [ADR 0078](adr/0078-run-the-orchestrator-inside-the-sandbox.md) has since decided all four. They were:
 
 - Whether it reads all of `.orbit/`, or only a list of files in it.
 - Whether it keeps any site by default. If so, whether the sites setting covers it, under a name that says so, or it gets its own.
 - Whether to open folders, sockets and ports for its tools at all.
 - Whether a user can turn the sandbox off for the orchestrator alone, as ADR 0073 has them do for workers.
+
+## The orchestrator in the sandbox, through Orbit (T397, 30 Dec 2026)
+
+What [T390](#the-sandbox-runtime-around-the-orchestrator-t390-30-dec-2026) tried by hand now ships ([ADR 0078](adr/0078-run-the-orchestrator-inside-the-sandbox.md)). This is the live test of the code.
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Bun 1.4.5. The orchestrator and the worker ran on Claude Sonnet.
+
+It ran through `orbit serve` in a scaffolded test repo, from a temp copy of Orbit whose personal config was a test file. The notes tool, its MCP server and the app behind the sockets and ports were small stand-ins. Every session logged `sandbox: { on: true }`.
+
+### Its own work
+
+| | Result |
+| --- | --- |
+| Plan, and create a task with `create_task` | Pass, twice. A worker built each one |
+| A wake-up | Pass. When a task was dropped, Orbit prompted it and it asked what to do next |
+| Compact, from a low `compactAtTokens` | Pass. It still knew a word it was given at the start |
+| Resume after `orbit restart` | Pass, each time. It knew the word |
+| `/new`, in the TUI on a pseudo-terminal | Pass. The new session was in the sandbox and didn't know the word |
+| `/reload` with its session open | Pass. The session carried on, with the folders it started with |
+| Reading `.orbit/`: `workflow.yaml`, `config.json`, `log.jsonl`, a task's worktree | Pass |
+| `update_config` | Pass. Orbit wrote the file after a yes |
+| A result of 516 KB | Pass. It was saved in the session's own folder, and lines from the middle were read back |
+
+### What its tools could do
+
+The tool ran from the shell. The MCP server was a program in `orchestrator.mcpServers`.
+
+| | Listed | Not listed |
+| --- | --- | --- |
+| Save a file: the tool, the MCP server | Pass, both | Refused, both |
+| Use a unix socket: the tool, the MCP server | Pass, both | Refused, both |
+| Connect to a local port, from a script or `curl` | Pass | Refused |
+
+A folder added to the setting was still refused after `/reload`, and open after `/restart`.
+
+| Tried | Result |
+| --- | --- |
+| A script's write to the repo and to `.orbit/` | Operation not permitted |
+| A script's connection to `.orbit/state/orbit.sock` | Operation not permitted |
+| `ls ~/.ssh` | Operation not permitted |
+| A POST to GitHub's API, with no login | `Orbit lets this session read GitHub, not change it`. `gh api` could read |
+| After `/new`, opening the old chat's transcript and its saved results to write | Refused, each one |
+| Inline code, such as `python3 -c` | Orbit's hook refused it, as before |
+
+With a site list of `example.com`, WebFetch opened that and was refused `www.iana.org`. So was `curl`.
+
+### What the chat said
+
+Each refusal the user can do something about showed once, with its setting: the folder, the socket, the port and the site. The repo, `.orbit/` and Orbit's socket showed with "No setting opens that". The same refusal after a restart wasn't said again.
+
+What the system reports, and what it doesn't:
+
+- **A write, a socket and a port** come from macOS's log. A socket is named by its real path.
+- **A port has no machine.** A direct connection is logged as `remote:*:5432`, whether it was for this Mac or another. So the chat says "if it's on this Mac".
+- **A site, or a port asked for through `srt`'s proxy,** comes from `srt`, with its name.
+- **A refused write to GitHub isn't in the chat.** The tool gets Orbit's reason in the reply, and no setting opens it.
+- **A file that can't be read isn't either,** such as one in `~/.ssh`.
+- **`gh` tries port 0 for a server of its own each time it runs,** and works without it. Go's network code probably does it. So port 0 is left out of the chat, for every program.
+- **Python tries to save its compiled files** in `__pycache__` beside the code, or in `~/Library/Caches/com.apple.python`. Those are left out too. Before they were, the chat told the user to open the tool's own code folder.
+
+### Bun can't resolve the path of a live socket
+
+`realpathSync` and `realpathSync.native` throw `EOPNOTSUPP` for a unix socket that exists (Bun 1.4.5). So a listed socket was dropped without a word. The unit test missed it, because its socket didn't exist. `realSocket` in `src/guard/sandbox.ts` resolves the folder and follows links by itself. Test a socket path with something listening on it.
+
+### Not tested
+
+- **A session open for days, with a login renewal in it.** The orchestrator's session lasts longest, so this matters most here.
+- **A verdict from Antigravity.** Its review sessions started in the sandbox, and each stopped because the account was out of quota. So no task got past review in this run.
+- `/resume`, `/model`, helpers, pasted images and `update_memory`.
+- The agent's own MCP servers, one that needs a login, and one reached by URL.
+- Real apps and tools. One that uses `open` or Apple Events needs `allowAppleEvents`, which Orbit never sets.
+- Codex as the orchestrator, and Linux.
 
 ## Blocking writes to GitHub from inside the sandbox (T391, 30 Dec 2026)
 
