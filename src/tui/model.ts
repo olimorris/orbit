@@ -373,9 +373,17 @@ export function createModel(init: Partial<State> = {}) {
 
   /** The tasks waiting on you: the count in the header. */
   const waitingTasks = () => [...new Set(waiting().map((x) => x.taskId))];
+  /** When the task's thread last recorded its end, or 0. The thread is saved, so this outlasts a restart. */
+  const finishedAt = (taskId: string) =>
+    state.threads[taskId]?.findLast(
+      (e) =>
+        e.kind === "move" &&
+        // A line saved before `what` existed has only its words.
+        (e.what ? e.what === "ended" : /^(Done|Dropped)(:|$)/.test(e.text)),
+    )?.at ?? 0;
   /**
    * The Tasks tab's list: tasks waiting on you first (the one waiting longest on top), then running ones, queued
-   * ones, and done or dropped ones. Each task shows once, however often it's retried.
+   * ones, and done or dropped ones, latest finished first. Each task shows once, however often it's retried.
    */
   const taskGroups = () => {
     // Tasks with an open message, then tasks whose status says they need you, so a blocked task never sits under Running.
@@ -394,12 +402,18 @@ export function createModel(init: Partial<State> = {}) {
         .map((t) => t.id),
     ];
     const finished = (t: Task) => t.status === "done" || t.status === "dropped";
+    // Latest finished first. No finish time sorts last, and a tie goes by ID, highest first.
+    const newestFirst = state.tasks
+      .filter((t) => !ids.includes(t.id) && finished(t))
+      .map((t) => ({ t, at: finishedAt(t.id) }))
+      .sort((a, b) => b.at - a.at || b.t.id.localeCompare(a.t.id, undefined, { numeric: true }))
+      .map((x) => x.t);
     return {
       waiting: ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t),
       running: state.tasks.filter((t) => !ids.includes(t.id) && !finished(t) && t.status !== "queued" && !paused(t)),
       // A task the halt stopped waits in line with the rest: it carries on when the halt is lifted.
       queued: state.tasks.filter((t) => !ids.includes(t.id) && (t.status === "queued" || paused(t))),
-      finished: state.tasks.filter((t) => !ids.includes(t.id) && finished(t)),
+      finished: newestFirst,
     };
   };
   /** The tasks with a row in the list, top to bottom: j and k walk these. */
