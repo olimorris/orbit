@@ -386,6 +386,7 @@ With `holdNewWorkWhenMachineBusy` on, a task that could start also needs the mac
 - `Machine` reads CPU and memory every 3 seconds and says which is short. It knows nothing about tasks or checks. There's one only with this setting or `workers.maxAcrossReposWhenQuiet` on.
 - `Engine.pump` asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
 - While a task is held, the engine looks after each reading. It runs `pump` once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
+- `HoldNotice` (`src/tasks/hold-notice.ts`) writes the line in the chat. `Engine.pump` tells it which tasks are held, and `Engine.showCheckWait` which checks. Once something has been held for a minute, it sends one notice through `on.notice`, which doesn't wake the orchestrator. The next one can come only after the machine has been short of neither memory nor CPU. Nothing is saved, so a reload starts afresh.
 
 With `workers.maxAcrossReposWhenQuiet` set, a task that only `workers.max` or `workers.maxAcrossRepos` holds back can start as an extra ([ADR 0062](adr/0062-go-past-the-worker-limits-while-the-machine-is-quiet.md)):
 
@@ -652,7 +653,7 @@ Every check goes through `git.runCheck`, which takes a check slot from one pool 
 
 With `workers.maxAcrossRepos` set, the pool and the line are in the [shared places](#how-a-queued-task-gets-a-worker) instead. A check starts only while fewer than this Orbit's `checks.concurrency` are running across every open Orbit with the setting. A waiting one looks again every half second. A reload or a quit gives back this Orbit's slots and its checks' spots in line.
 
-With `holdNewWorkWhenMachineBusy` on, a check that has its slot waits in `git.runCheck` while `Machine` is short of memory or CPU, for 5 minutes at most. It logs `check`/`machine_wait`, and `forced_start` when the 5 minutes run out. `runCheck` tells its caller what it waits for, and again as the wait ends. `Engine.showCheckWait` puts that in the task's note, for its own checks and for `run_checks`, and only while the task is working. A handover waits until the note is gone. `Engine.resume` clears one left by a quit.
+With `holdNewWorkWhenMachineBusy` on, a check that has its slot waits in `git.runCheck` while `Machine` is short of memory or CPU, for 5 minutes at most. It logs `check`/`machine_wait`, and `forced_start` when the 5 minutes run out. `runCheck` tells its caller what it waits for, and again as the wait ends. `Engine.showCheckWait` puts that in the task's note, for its own checks and for `run_checks`, and only while the task is working. It tells `HoldNotice` too, which [writes the notice in the chat](#how-a-queued-task-gets-a-worker) after a minute. A handover waits until the note is gone. `Engine.resume` clears one left by a quit.
 
 A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
 
