@@ -95,6 +95,10 @@ export function supervisor(
   };
 }
 
+/** The instructions an orchestrator's start uses for a session that runs there. Tests are on a machine with no sandbox unless they say otherwise. */
+export const instructionsOf = (o: SessionOptions, runs: SandboxState = "none") =>
+  o.instructionsBySandbox?.[runs] ?? o.instructions;
+
 export async function until(check: () => unknown) {
   for (let i = 0; i < 400; i++) {
     if (check()) return;
