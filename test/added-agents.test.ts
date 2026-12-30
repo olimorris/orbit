@@ -354,18 +354,30 @@ test("a site srt refused and a folder macOS did are named with their keys, in an
   expect(crashed.message).not.toContain('"allowed"');
 });
 
-test("a refused folder of the repo's own, or nothing reported, is never blamed", async () => {
+test("a refused folder of the repo's own is never blamed, even inside a folder the agent may write to", async () => {
   const cwd = temp();
   onMachine("darwin", "installed", { reported: [`Sandbox: node(12) deny(1) file-write-create ${cwd}/src/a.ts`] });
   const own = await failure(review(added(["sh", "-c", "exit 1"], { writableFolders: ["~"] }), { cwd }));
   expect(own.message).not.toContain("refused");
-  // With no folder opened the policy doesn't name these, and still no setting opens them.
-  const repo = temp(), task = join(repo, ".orbit/state/worktrees/T1");
-  mkdirSync(task, { recursive: true });
-  for (const path of [`${task}/a.ts`, `${repo}/src/a.ts`, `${repo}/.orbit/config.json`, join(homedir(), ".config/orbit/config.json")]) {
+});
+
+// With no folder opened the policy doesn't name these, and still no setting opens them.
+for (const [what, pathIn] of [
+  ["a file in the task's worktree", (_repo, task) => `${task}/a.ts`],
+  ["a file in the main checkout", (repo) => `${repo}/src/a.ts`],
+  ["the repo's Orbit config", (repo) => `${repo}/.orbit/config.json`],
+  ["the personal Orbit config", () => join(homedir(), ".config/orbit/config.json")],
+] as [string, (repo: string, task: string) => string][]) {
+  test(`${what} is never blamed when the sandbox refused it and no folder is opened`, async () => {
+    const repo = temp(), task = join(repo, ".orbit/state/worktrees/T1");
+    mkdirSync(task, { recursive: true });
+    const path = pathIn(repo, task);
     onMachine("darwin", "installed", { reported: [`Sandbox: node(12) deny(1) file-write-create ${path}`] });
     expect([path, (await failure(review(added(["sh", "-c", "exit 1"]), { cwd: task }))).message]).toEqual([path, expect.not.stringContaining("refused")]);
-  }
+  });
+}
+
+test("the sandbox is never blamed when nothing was reported", async () => {
   onMachine("darwin", "installed");
   expect((await failure(review(added(["sh", "-c", "exit 1"])))).message).not.toContain("refused");
 });

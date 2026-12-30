@@ -59,10 +59,12 @@ test("a check that fails on the base because of the sandbox makes no task to fix
   await until(() => r.tasks.get("T1")?.status === "needs-you");
   expect(await r.store.load("T2")).toBeUndefined();
   expect(r.tasks.get("T1")?.heldBy).toBeUndefined();
-  // The same failure with nothing refused does make one.
+});
+
+test("a check that fails on the base with nothing refused does make a task to fix the base", async () => {
   onMachine("darwin", "installed");
-  const plain = await run("exit 1");
-  await until(() => plain.tasks.get("T2")?.mainFix === true);
+  const r = await run("exit 1");
+  await until(() => r.tasks.get("T2")?.mainFix === true);
 });
 
 test("an owned path the sandbox can't open is said in the thread and to the worker, before it starts", async () => {
