@@ -9,8 +9,9 @@ export type HeaderState = {
   budget?: number;
   halted: boolean;
   reloading: boolean;
+  restoring?: boolean;
   outOfDate: boolean;
-  /** The frame of the spinner beside "reloading". */
+  /** The frame of the spinner beside "reloading" and "restoring tasks". */
   spinner: string;
 };
 
@@ -18,9 +19,11 @@ export type HeaderPart = { text: string; fg: string };
 
 /** A state that stops work, in the order that wins when more than one is true. Its short form is for when room runs out. */
 export function stopState(
-  s: Pick<HeaderState, "halted" | "reloading" | "outOfDate" | "tokens" | "budget" | "spinner">,
+  s: Pick<HeaderState, "halted" | "reloading" | "restoring" | "outOfDate" | "tokens" | "budget" | "spinner">,
 ): { long: string; short: string; fg: string } | undefined {
   if (s.reloading) return { long: s.spinner + " reloading", short: s.spinner + " reloading", fg: stageColour.plan };
+  if (s.restoring)
+    return { long: s.spinner + " restoring tasks", short: s.spinner + " restoring tasks", fg: stageColour.plan };
   if (s.halted) return { long: icons.blocked + " halted", short: icons.blocked + " halted", fg: colour.blocked };
   if (s.budget && s.tokens >= s.budget)
     return { long: icons.blocked + " budget spent", short: icons.blocked + " spent", fg: colour.blocked };

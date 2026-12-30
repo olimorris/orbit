@@ -1012,7 +1012,7 @@ export function ChatView(props: ChatViewProps) {
                     )}
                   </Index>
                   <Show when={s.busy && i === sections().length - 1}>
-                    <Spinner label="thinking" marginTop={sec().entries.length ? 1 : 0} />
+                    <Spinner label={s.starting ? "starting" : "thinking"} marginTop={sec().entries.length ? 1 : 0} />
                   </Show>
                 </box>
               </box>

@@ -41,7 +41,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 - **The unsent message.** The TUI saves it to `.orbit/state/draft.json` before a reload or a restart, with its images and long pastes. The next Orbit reads the file once and removes it.
 - **The screen.** On a reload the old child leaves the screen up and sends `screen.left`. The supervisor kills it and starts the next one, which draws over the same screen (`src/tui/handover.ts`). When no child is there to put the terminal back, the supervisor does (`src/supervisor/screen.ts`). `ORBIT_SCREEN` tells the child what its supervisor can do, as an older one can do none of it ([ADR 0078](adr/0078-keep-the-screen-up-across-a-reload.md)).
 - **Keys typed during a reload** stay in the terminal, `ctrl+c` included. The new child reads them once its own screen shows. If it can't start, they're dropped, so the shell never gets them.
-- **New code that won't start.** If the child exits before it says it's ready, the supervisor keeps the agents, puts the terminal back and prints the error. Enter tries again and Ctrl+C quits. With no terminal it tries again every 5 seconds. `orbit halt` still stops the agents, because the supervisor watches the halt flag while no child is connected.
+- **New code that won't start.** If the child exits with an error before it says it's ready, the supervisor keeps the agents, puts the terminal back and prints the error. Enter tries again and Ctrl+C quits. With no terminal it tries again every 5 seconds. `orbit halt` still stops the agents, because the supervisor watches the halt flag while no child is connected.
 - **Changed supervisor files.** `src/supervisor/files.ts` hashes what the supervisor runs, `package.json` and `bun.lock` included. After a reload the chat names the files that changed, and so does `orbit status`. Only a restart loads them.
 - **Without `bin/orbit`.** Run as `bun src/cli.ts`, nothing starts Orbit again after exit code 76, so it prints a line asking you to.
 
@@ -96,6 +96,33 @@ Before each session or prompt the seat chooses the picked or set agent, else the
 `saveLimitHit` in the same file turns any role's limit message into the saved time: what `resetTime` in `src/acp/limits.ts` reads, but at least a minute from now.
 
 A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `next-job.json`, with `waited` set, so the next worker is told of the work already there ([ADR 0068](adr/0068-keep-a-tasks-owed-job-in-one-record.md)). The stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
+
+## How Orbit starts
+
+`startRuntime` (`src/runtime.ts`) returns before tasks are restored. Its `restored` promise settles when they are.
+
+1. Auto-prune runs, the log opens, and the saved chat, tasks and threads are read.
+2. The orchestrator's session starts, or is taken over after a reload. `Runtime.ready` resolves when it's up or has failed.
+3. The restore: `Engine.resume` puts each task back where it was and posts the open asks again, then runs the first queue pass.
+4. `host.ready()` tells the supervisor to let agents' MCP calls in, and `restored` resolves.
+5. The clear-up of old worktrees.
+
+**When the screen draws.** `run()` (`src/tui/run.tsx`) draws after step 1, with the rest behind it. After a reload it waits for `restored` first, so the new screen matches the old picture (ADR 0078). `orbit serve` waits for it too, before it opens its socket.
+
+**What waits for the restore.** Anything you do to a task: a decision, a reply in a thread, a lifecycle switch and a model pick. So do an answer to the plan question, `/reload` and `/restart`. The runtime holds each one (`waitFor` and `onceRestored` in `src/starting.ts`), then runs it as usual. A decision isn't recorded until then, so a second press finds the ask answered. A message to the orchestrator doesn't wait for the restore, only for its session.
+
+**Quitting before it's ready** exits with 0, which the supervisor takes as a quit. If the restore fails, the TUI leaves the screen, prints the error and exits with 1, so the supervisor offers to try again. It doesn't stop the runtime first, because that would close the agents' sessions.
+
+**The clear-up** (`Engine.sweep`) removes the worktrees and temp folders of tasks that finished before this run.
+
+- Nothing waits for it. It isn't registered as work with `Reload`, and its removals run outside the queue that adding a worktree uses. It starts no more once Orbit is reloading, restarting or stopping.
+- It never forces a removal, so git keeps a worktree with uncommitted changes. A hash of those changes goes in `worktree-kept`, in the task's folder. Later starts skip that worktree while the hash is the same, and try again once it isn't. The hash isn't in `task.json`, because auto-prune goes by that file's age.
+
+**The log.** Each step writes an `engine` `start_step` line with `step` and `ms`: `auto_prune`, `read_tasks`, `check_sandbox`, `check_orchestrator_sandbox`, `restore`, `first_queue`, `clear_worktrees`, `first_draw` and `start_orchestrator`. A step that failed has `failed`. A start that doesn't run a step has no line for it: `check_orchestrator_sandbox` is there only under a supervisor that can't pick the instructions.
+
+- `first_draw` counts from the start of the process. `orbit serve` has none.
+- `start_orchestrator` has `resumed`. It's false for a session taken over after a reload, since that never stopped.
+- `clear_worktrees` has how many it `removed` and `kept`.
 
 ## What survives a reload
 
@@ -803,6 +830,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | `/model`, `/agents` and the model picker's lists | `src/orchestrator/models.ts` |
 | Who gets what you write in the chat or a thread | `src/orchestrator/messages.ts` |
 | How the parts are wired together | `src/runtime.ts` |
+| What a start waits for, says and logs | `src/starting.ts` |
 | What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts`, `src/orchestrator/` |
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |

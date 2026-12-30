@@ -18,6 +18,15 @@ In the chat and in threads:
 - Click a PR's number, such as `#441`, to open it in your browser.
 - Scroll up in the chat or a thread and it stays put. Scroll back to the bottom and it follows new output again.
 
+## Starting Orbit
+
+Your chat, tasks and threads are on screen first. Orbit restores your tasks and starts the orchestrator behind them, and says so only when that's slow:
+
+- `⠋ starting claude`, on the line above the input: the orchestrator isn't ready yet. You can send a message now. It goes by itself once the orchestrator is ready.
+- `⠋ restoring tasks`, in the header: Orbit is picking up where your tasks were. A task's question or approval can take a moment to appear. What you do to a task meanwhile, such as an approval, takes effect once they're back. So do `/reload` and `/restart`.
+
+You can quit at any point.
+
 ## Header and narrow terminals
 
 The header shows how many tasks need you (`Tasks ◆ 2`) and the run's tokens against `budget.totalTokens` (`1.2M / 5M tokens`). A state that stops work shows beside the tokens:
@@ -27,6 +36,7 @@ The header shows how many tasks need you (`Tasks ◆ 2`) and the run's tokens ag
 | `■ halted` | `/halt` again lifts it |
 | `■ budget spent` | Raise `budget.totalTokens`, or run `orbit budget reset` |
 | `⠋ reloading` | Wait. It takes seconds |
+| `⠋ restoring tasks` | Wait. See [Starting Orbit](#starting-orbit) |
 | `◆ supervisor out of date` | `/restart`. See [Reload](updating.md#reload) |
 
 In a narrow terminal the tokens go first, then these shorten to `■ spent` and `◆ restart`.

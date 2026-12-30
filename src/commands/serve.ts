@@ -164,6 +164,8 @@ export async function serve(
     supervisor: opts.supervisor,
     reloadQuietMs: opts.reloadQuietMs,
   });
+  // No command reaches a task that's half restored.
+  await rt.restored;
   const { model } = rt;
   // Each orchestrator turn a command started, by ID, so the client can come back for its answer.
   const turns = new Map<string, Promise<TurnState>>();

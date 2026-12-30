@@ -831,14 +831,24 @@ async function spawnIn(
 /**
  * Removes a finished task's worktree. The branch stays, since it holds the work. Only a merged task's goes, through deleteBranch.
  * Without --force, so a worktree with uncommitted changes is left alone rather than lost.
+ * aside: outside oneAtATime's queue, so a task that's starting never waits for a big folder to go. Git can add a worktree
+ * while another is half removed. The other way round the removal can fail, so aside is for one that's tried again later.
  */
-export async function removeWorktree(repo: string, path: string): Promise<boolean> {
-  const r = await logged(
-    repo,
-    `git worktree remove ${path}`,
-    oneAtATime(repo, () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow()),
-  );
+export async function removeWorktree(repo: string, path: string, { aside = false } = {}): Promise<boolean> {
+  const remove = async () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow();
+  const r = await logged(repo, `git worktree remove ${path}`, aside ? remove() : oneAtATime(repo, remove));
   return r.exitCode === 0;
+}
+
+/**
+ * A hash of a worktree's uncommitted changes: each changed path with what it holds, untracked ones too. Undefined with
+ * none.
+ */
+export async function uncommitted(worktree: string): Promise<string | undefined> {
+  const paths = (await dirtyFiles(worktree)).sort();
+  if (!paths.length) return undefined;
+  const held = await readContents(worktree, paths);
+  return new Bun.CryptoHasher("sha256").update(JSON.stringify(paths.map((p) => [p, held[p]]))).digest("hex");
 }
 
 /** True while the local branch exists. */

@@ -46,6 +46,7 @@ import { Machine } from "./machine.ts";
 import { Places } from "./tasks/places.ts";
 import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
+import { logStep, onceRestored, timeFirst, timeStep, waitFor } from "./starting.ts";
 import { createRouter, createServer, OrchestratorLink, serveMcp } from "./mcp/server.ts";
 import { coalesce } from "./tui/coalesce.ts";
 import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
@@ -268,6 +269,7 @@ export async function startRuntime(opts: {
     // With no real name and nothing replaced yet, the TUI already shows the config's label.
     if (force || name || model.state.agent !== undefined) model.setAgent(agentName(settings.orchestrator, name));
   };
+  const timeSandbox = timeFirst("check_orchestrator_sandbox");
   // The demo has no tools.
   const link = opts.demo ? undefined : new OrchestratorLink();
   // The engine, the helpers and the MCP server start later, so what it needs of them is looked up at each call. It makes none before conversation.open().
@@ -293,10 +295,12 @@ export async function startRuntime(opts: {
       try {
         const needs = agentSpec(settings.orchestrator.agent as AgentKind).guard.sandbox;
         if (!needs) return "none";
-        const check = await checkSandbox(
-          process.env,
-          withoutSandbox ? offBy("reposWithoutSandbox") : undefined,
-          reachOf(needs, allowedSites),
+        const check = await timeSandbox(() =>
+          checkSandbox(
+            process.env,
+            withoutSandbox ? offBy("reposWithoutSandbox") : undefined,
+            reachOf(needs, allowedSites),
+          ),
         );
         return sandboxState(check);
       } catch (e) {
@@ -338,7 +342,8 @@ export async function startRuntime(opts: {
     ["uncaughtException", (e: unknown) => logError("engine", "uncaught_exception", e)],
     ["unhandledRejection", (e: unknown) => logError("engine", "unhandled_rejection", e)],
   ] as const;
-  // Old done and dropped tasks go on start, with no prompt. It never stops a start.
+  // Old done and dropped tasks go on start, with no prompt. It never stops a start. The log isn't open yet, so its time waits.
+  const pruneFrom = performance.now();
   if (!opts.demo) {
     try {
       await autoPrune(opts.cwd, pruneTasksAfterDays(home));
@@ -346,6 +351,7 @@ export async function startRuntime(opts: {
       logError("engine", "auto_prune", e);
     }
   }
+  const pruneMs = performance.now() - pruneFrom;
   // The demo runs nothing, so it leaves no log.
   if (!opts.demo) {
     initLog(opts.cwd, {
@@ -357,6 +363,7 @@ export async function startRuntime(opts: {
       },
       workflow,
     });
+    logStep("auto_prune", pruneMs);
     for (const [event, fn] of onCrash) process.on(event, fn);
     stopStalls = watchStalls();
   }
@@ -369,10 +376,12 @@ export async function startRuntime(opts: {
   const restart = restartNotice(supervisor?.welcome.changed ?? []);
   if (restart) model.notice(restart, "bad");
   if (!opts.demo) {
-    model.setTasks(await store.list());
     // Every thread event is saved as it happens, and read back here, so a task's record survives a restart.
-    model.loadThreads(await store.threads());
-    model.loadSeen(await store.seen());
+    await timeStep("read_tasks", async () => {
+      model.setTasks(await store.list());
+      model.loadThreads(await store.threads());
+      model.loadSeen(await store.seen());
+    });
     model.onSeen((id, at) => void store.saveSeen(id, at).catch((err) => logError("engine", "save_seen", err, id)));
     model.onThread(
       (id, e) => void store.thread(id, e).catch((err) => logError("engine", "save_thread_event", err, id)),
@@ -586,15 +595,16 @@ export async function startRuntime(opts: {
   if (reloaded) log("engine", "reloaded");
   // Once for each start. In the background, because the check runs srt. Where the user can do nothing about it, only doctor says so.
   else if (!opts.demo)
-    void sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any", undefined, {
-      workers: workerAgents(rolesOf(workflow, settings)),
-      off: withoutWorkerSandbox,
-    })
+    void timeStep("check_sandbox", () =>
+      sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any", undefined, {
+        workers: workerAgents(rolesOf(workflow, settings)),
+        off: withoutWorkerSandbox,
+      }),
+    )
       .then((s) => {
         if (s?.ok === "warn") note(`Sandbox ${s.detail}. ${s.fix}`, "bad");
       })
       .catch((e) => logError("engine", "check_sandbox", e));
-  if (!opts.demo && !host) void engine.resume();
   // orbit halt runs in another process, so watch its file. A halt stops every agent. Lifting it only lets work start again.
   let halted = !opts.demo && haltRefusal(opts.cwd) !== undefined;
   model.setHalted(halted);
@@ -665,6 +675,11 @@ export async function startRuntime(opts: {
       .respond({ id: 0, method: "tools/list" })
       .then((r) => fingerprint(orchestratorInstructions, (r as { result: { tools: unknown } }).result.tools));
   conversation.open();
+  void timeStep(
+    "start_orchestrator",
+    () => conversation.ready,
+    () => ({ resumed: !!conversation.session?.resumed, ...(conversation.session ? {} : { failed: true }) }),
+  );
 
   /** A stage session the supervisor kept, for the engine to take over. */
   const liveSession = ({ session: id, meta, turn: running }: SessionInfo): LiveSession => ({
@@ -689,17 +704,38 @@ export async function startRuntime(opts: {
   });
   // Helpers whose news the last runtime left in the queue.
   const toldNext = conversation.helpersToTell;
-  if (host) {
+  let stopped = false;
+  /** Tasks come back behind the screen. Agents' calls wait for it, and so does what the user does to a task. */
+  const restored = (async () => {
+    if (!host) {
+      helpers?.resume([], toldNext);
+      if (!opts.demo) await engine.resume();
+      return;
+    }
     // Its answer comes after everything the supervisor kept, so a turn that ended while Orbit was down has arrived.
     await opened;
+    if (stopped) return;
     const kept = host.welcome.sessions.filter((s) => s.meta.role !== "orchestrator").map(liveSession);
     helpers?.resume(
       kept.filter((s) => s.meta.role === "helper"),
       toldNext,
     );
     await engine.resume(kept.filter((s) => s.meta.role !== "helper"));
-    host.ready();
-  } else helpers?.resume([], toldNext);
+    if (!stopped) host.ready();
+  })();
+  restored.then(
+    async () => {
+      if (opts.demo || stopped) return;
+      await timeStep(
+        "clear_worktrees",
+        () => engine.sweep(),
+        (n) => n,
+      ).catch((e) => logError("engine", "sweep", e));
+    },
+    (e) => logError("engine", "restore", e),
+  );
+  // The demo's tasks are samples, so nothing of it waits.
+  const restoring = opts.demo ? () => undefined : waitFor(restored, () => stopped);
 
   // The TUI names lifecycles and offers a switch only when the repo has them. The demo loads its own.
   if (!opts.demo && workflow.lifecycles)
@@ -721,6 +757,7 @@ export async function startRuntime(opts: {
     configReload: (what) => configReload.request(what),
     note,
   });
+  const yours = onceRestored({ model, messages, restoring });
   const models = modelCommands({
     repo: opts.cwd,
     demo: opts.demo,
@@ -743,8 +780,16 @@ export async function startRuntime(opts: {
     model,
     modelCommand: models.modelCommand,
     agentsCommand: models.agentsCommand,
-    changeModelCommand: models.changeModelCommand,
-    pickModel: models.pickModel,
+    async changeModelCommand(taskId: string) {
+      const wait = restoring();
+      if (wait) await wait;
+      return models.changeModelCommand(taskId);
+    },
+    async pickModel(pick: Parameters<typeof models.pickModel>[0]) {
+      const wait = pick.seat && restoring();
+      if (wait) await wait;
+      return models.pickModel(pick);
+    },
     mcpCommand: commands.mcpCommand,
     newCommand: commands.newCommand,
     resumeCommand: commands.resumeCommand,
@@ -752,8 +797,14 @@ export async function startRuntime(opts: {
     engine,
     orchestratorName,
     agentFor,
+    /** The orchestrator's agent alone, like "claude". */
+    orchestratorAgent: () => settings.orchestrator.agent,
     /** True when this start follows a reload. */
     reloaded,
+    /** Resolves once the last run's tasks are restored and agents' calls are let in. Rejects with why they couldn't be. */
+    restored,
+    /** Until then, a promise to wait for before anything acts on a task. Undefined after. */
+    restoring,
     /** The notice to restart in full, while the supervisor runs files that have since changed. */
     restartNotice: restart,
     /** What the latest check found: the running Orbit or local main behind origin. */
@@ -771,15 +822,17 @@ export async function startRuntime(opts: {
     userChanged() {
       configReload.userChanged();
     },
-    say: messages.say,
+    say: yours.say,
     /** Text still on its way goes above the question, so it lands before the question settles. */
     dismissQuestion() {
       chunks.flush();
-      messages.dismissQuestion();
+      yours.dismissQuestion();
     },
     /** Switches a task at spec to another lifecycle, for the s key and for `orbit lifecycle` alike. Throws with why when it can't. */
     async switchLifecycle(taskId: string, name: string) {
       if (opts.demo) throw new Error("The demo can't switch a lifecycle.");
+      const wait = restoring();
+      if (wait) await wait;
       return engine.switchLifecycle(taskId, name);
     },
     /** Resolves once the orchestrator has no turn running or queued, and isn't busy. */
@@ -792,9 +845,12 @@ export async function startRuntime(opts: {
     /**
      * Answers a waiting message, for the a, r and e keys and for `orbit decide` alike: the thread and the chat record it,
      * then the engine acts. The recording happens before the first await, so the TUI can move on at once.
-     * Returns the message, or undefined when nothing by that ID is waiting.
+     * Returns the message, or undefined when nothing by that ID is waiting. While tasks are being restored all of it waits
+     * for that, so a second press finds the message answered.
      */
     async userDecide(id: string, choice: Choice): Promise<Message | undefined> {
+      const wait = restoring();
+      if (wait) await wait;
       const msg = recordDecision(model, id, choice);
       if (!msg) return undefined;
       await decide(msg.id, choice);
@@ -807,7 +863,7 @@ export async function startRuntime(opts: {
     /** Whether a reply in the task's thread goes to its worker, which takes it at once. Ask before userReply: recording the reply closes an open question. */
     toWorker: messages.toWorker,
     async userReply(taskId: string, text: string, images?: Image[], onHeld?: OnHeld): Promise<Routed> {
-      return messages.reply(taskId, text, () => recordReply(model, taskId, text), images, onHeld);
+      return yours.reply(taskId, text, () => recordReply(model, taskId, text), images, onHeld);
     },
     /**
      * Gets ready to relaunch on new code, and marks every task still working to carry on. Then the caller stops Orbit
@@ -815,6 +871,8 @@ export async function startRuntime(opts: {
      * in hand. Without one they stop with Orbit, so their turns finish first.
      */
     async reload() {
+      const wait = restoring();
+      if (wait) await wait;
       if (!conversation.reloadBegins()) return;
       // It applies any config change too, so no other reload follows.
       configReload.end();
@@ -902,6 +960,7 @@ export async function startRuntime(opts: {
      * finish a restart, which keeps your queued messages. Any other stop but a reload's is a quit, which drops them.
      */
     stop(how: { restarts?: boolean } = {}) {
+      stopped = true;
       const handsOver = conversation.stop(how) === "reload" && !!supervisor;
       chunks.flush();
       configReload.end();

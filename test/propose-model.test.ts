@@ -557,7 +557,7 @@ async function chatting(autonomy: string, sup?: ReturnType<typeof supervisor>, d
     }),
   });
   running.push(r);
-  await r.ready;
+  await Promise.all([r.ready, r.restored]);
   r.engine.skillRules = () => [];
   r.engine.modelRules = () => [];
   r.engine.pluginRules = () => [];

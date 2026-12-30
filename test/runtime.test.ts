@@ -45,7 +45,7 @@ async function start(dir: string, sup?: ReturnType<typeof supervisor>, orchestra
     agents: orchestrator && { orchestrator },
   });
   running.push(r);
-  await r.ready;
+  await Promise.all([r.ready, r.restored]);
   return r;
 }
 
