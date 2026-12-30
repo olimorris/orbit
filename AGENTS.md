@@ -97,6 +97,7 @@ Orbit runs any agent in every role its verified guard covers, over ACP v2 or v1 
 
 ## Verifying
 
+- Run `bun run format` after your last edit. CI fails on a file it would change.
 - In an Orbit task, run the tests that cover the code you changed, by name: `bun test test/<name>.test.ts`. Then `bun run test:changed` and `bun run typecheck` both pass before you call work done. GitHub runs the rest before merge, and a full run stops at once in a task's worktree.
 - Outside a task, run everything: `bun run test` and `bun run typecheck` both pass before you call work done.
 - Test the TUI with OpenTUI's `testRender`, as the `test/tui-*.test.tsx` files do with `test/fixtures/tui.tsx`. The user runs the real app themselves, so end with what they should try and what to look for.

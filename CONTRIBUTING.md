@@ -24,6 +24,7 @@ CI runs these on every PR. Run them before you open one:
 
 ```sh
 python3 docs/adr/adr.py check
+bun run format:check
 bun run typecheck
 bun run test
 ```

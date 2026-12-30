@@ -27,6 +27,8 @@ There's no build step: `bin/orbit` runs the TypeScript in your clone, so the `or
 bun run test           # every test, with the test files in parallel
 bun run test:changed   # only the test files your branch adds or changes
 bun run typecheck      # tsc, with no output files
+bun run format         # lays out the code with Biome
+bun run format:check   # fails when a file isn't laid out that way, and changes nothing
 ```
 
 To run one test file, use `bun test test/<name>.test.ts`.
@@ -43,7 +45,7 @@ Make a temp folder in a test with `tempDir` from `test/temp.ts`, which deletes i
 
 CI runs three kinds of job on each PR (`.github/workflows/ci.yml`):
 
-- `static` runs the typecheck and `python3 docs/adr/adr.py check`.
+- `static` runs the format check, the typecheck and `python3 docs/adr/adr.py check`.
 - `test` runs as 4 jobs side by side, each with its own share of the test files (`--shard=<n>/4`). If one fails, the others still finish.
 - `check` runs last, and passes only if all the others did. The merge rules look for that name, so don't change it.
 
