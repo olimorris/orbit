@@ -1121,6 +1121,26 @@ This was tested with a stand-in, not with a real app's server. macOS 27.3, `srt`
 
 So Orbit runs the user's own servers outside ([ADR 0082](adr/0082-run-the-users-own-mcp-servers-outside-the-orchestrators.md)).
 
+### Live, through `orbit serve`
+
+The user ran this from a script, on commit `e279edca`, before the branch was rebased onto #583, #584 and #585. It used a temp copy of Orbit, a scaffolded repo and a test personal config. The orchestrator was Claude Sonnet on claude-agent-acp 0.120.1. The personal config had three servers: a plain stand-in, the signed one, and one whose command doesn't exist. The repo's config named the plain one too. All 15 checks passed.
+
+| Step | Result |
+| --- | --- |
+| Start | The orchestrator was in the sandbox, with the plain and signed servers outside. The chat named the third: `there's no command "no-such-command-here"` |
+| Save a file outside the repo | The plain server saved it. The orchestrator's shell was refused the same kind of write, and so was the repo's copy of that server. macOS reported both |
+| Call the signed server | It answered |
+| `orbit reload` in the middle of a call that takes 330 seconds | The call stayed open. The orchestrator had the answer 331 seconds after the call began, from the same server process |
+| `orbit restart` | The 2 old servers, and a process one had started in a group of its own, were gone. One new copy of each started, the chat resumed, and the plain server saved a file again |
+| What was kept | No value from an entry's `env` in the chat, and no server's link in the log |
+| `orbit stop` | 10 processes before, none after |
+
+- **A silent call can take over 5 minutes.** Claude Code's own limit is 5 minutes, so the longer `timeout` Orbit gives these servers works.
+- **It took few tokens:** 14,140 in, 391,536 from cache and 649 out.
+- **An earlier try ended by itself,** with no output saved. The cause isn't known.
+
+Not tested live: a real app's server, Codex as the orchestrator, Linux, and the orchestrator's sandbox instructions as they read since the rebase.
+
 ## Blocking writes to GitHub from inside the sandbox (T391, 30 Dec 2026)
 
 Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Claude Sonnet, `gh` 2.107.0. Each write was aimed at something that can't exist on GitHub, such as the repo `_orbit_/check`.
