@@ -13,22 +13,45 @@ export type ParsedSpec = { blocks: SpecBlock[]; criteria: Criterion[]; paths: st
 const headingOf = (line: string) => /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line.trim())?.[1]?.trim().toLowerCase();
 const itemOf = (line: string) => /^(\d+[.)]|[-*])\s+(.*)$/.exec(line);
 
+/** The line that opens a fence, at any indent or on a list item's first line. Backticks after the marks make it inline code. */
+const FENCE_OPEN = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/;
+
+/**
+ * Follows a Markdown text's code fences, a line at a time. Each call says whether a fence is still open after its line.
+ * A fence closes only on the same mark, at least as long, with nothing after it.
+ */
+export function fenceTracker(): (line: string) => boolean {
+  /** What closes the open fence. */
+  let close: RegExp | undefined;
+  return (line) => {
+    if (close) { if (close.test(line)) close = undefined; }
+    else {
+      const marks = FENCE_OPEN.exec(line)?.[1];
+      if (marks) close = new RegExp(`^\\s*${marks[0]}{${marks.length},}\\s*$`);
+    }
+    return close !== undefined;
+  };
+}
+
 /** Splits a spec into prose and criteria, and reads its owned paths. `owned` is what the engine parsed, when it saved them. */
 export function parseSpec(markdown: string, owned?: string[]): ParsedSpec {
   const blocks: SpecBlock[] = [];
   const criteria: Criterion[] = [];
   let section = "";
   let fenced = false;
+  const fence = fenceTracker();
   let prose: string[] = [];
   let items: Criterion[] | undefined;
   const flushProse = () => { const text = prose.join("\n").trim(); if (text) blocks.push({ kind: "prose", text }); prose = []; };
   const flushItems = () => { if (items?.length) { blocks.push({ kind: "criteria", items }); criteria.push(...items); } items = undefined; };
   for (const line of markdown.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    const wasFenced = fenced;
+    fenced = fence(line);
     const heading = fenced ? undefined : headingOf(line);
     if (heading !== undefined) { flushItems(); flushProse(); section = heading; }
     if (section === "owned paths") continue;
-    if (section === "acceptance criteria" && heading === undefined && !fenced) {
+    if (section === "acceptance criteria" && heading === undefined && (!fenced || (!wasFenced && itemOf(line)))) {
+      // A fence opened on an item's own line is still that criterion.
       const m = itemOf(line);
       if (m) { flushProse(); items = [...(items ?? []), { label: m[1]!.startsWith("*") ? "-" : m[1]!, text: m[2]! }]; continue; }
       // A line indented under an item belongs to it. A blank line between items is dropped.

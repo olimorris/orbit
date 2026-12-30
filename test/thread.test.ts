@@ -213,6 +213,18 @@ test("a spec's owned paths and criteria are parsed out of its prose", () => {
   expect(prose).not.toContain("Owned paths");
 });
 
+test("a # line inside a nested fence splits no spec and starts no section", () => {
+  for (const [outer, inner] of [["````", "```"], ["~~~", "```"], ["- ````", "```"]]) {
+    const fence = [outer + "md", inner, "# Owned paths", "# Acceptance criteria", "1. Not one.", inner, "# Owned paths", outer!.replace("- ", "")];
+    const s = parseSpec(["## What to build", ...fence, "Then this.", "## Acceptance criteria", "1. One."].join("\n"));
+    expect(s.blocks).toEqual([
+      { kind: "prose", text: ["## What to build", ...fence, "Then this."].join("\n") },
+      { kind: "prose", text: "## Acceptance criteria" },
+      { kind: "criteria", items: [{ label: "1.", text: "One." }] },
+    ]);
+  }
+});
+
 test("each spec result is a spec item numbered by version, and an older one says it was replaced", () => {
   const spec = (n: number, texts: string[], paths: string[]): ThreadEvent => ({ kind: "result", at: n, stage: "spec", role: "spec", text: specText(texts, paths), owned: paths, checks: ["bun test"] });
   const items = threadItems([spec(1, ["A.", "B."], ["src/a.ts"]), spec(2, ["A.", "C."], ["src/a.ts", "src/b.ts"])], [], []);
