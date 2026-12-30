@@ -171,6 +171,8 @@ class StageBlocked extends Error { constructor(message: string, readonly sandbox
 /** The error for a report_blocked hand-in. */
 const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: Extract<Handoff, { kind: "blocked" }>) =>
   new StageBlocked(`The ${who} can't go on: ${trim(blockedReason(reason, w.refused), 1000)}`, stoppedBySandbox ? { reason, seen: seenRefused(w.refused) } : undefined);
+/** How each error that stops a task because its checks still fail starts, a rebase's (rebase.ts) included. */
+const CHECKS_STILL_FAIL = /^(Checks|The [^:\n]* checks) still fail after /;
 /** What a yes to Orbit's question about the sandbox allows. It comes first there, as the dock folds what's long. */
 const YES_ALLOWS = "Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.";
 /** What the worker that takes over after a yes is told. */
@@ -3277,9 +3279,10 @@ export class Engine {
     if (haltRefusal(this.repo)) log("engine", "stopped_by_halt", {}, task.id);
     else logError("engine", "task_failed", e, task.id);
     const claim = e instanceof StageBlocked ? e.sandbox : undefined;
-    // An agent that reported its own trouble, or that can't go on for want of quota or budget, isn't stopped by the checks before it.
-    const question = claim || !(e instanceof StageBlocked || unclearable(e)) ? await this.sandboxQuestion(task, claim) : undefined;
-    await this.blocked(task, String(e instanceof Error ? e.message : e), { final: unclearable(e), keepJob, question });
+    const note = String(e instanceof Error ? e.message : e);
+    // Any other error, such as a worker that didn't start, isn't down to what the sandbox refused an earlier check.
+    const question = claim || CHECKS_STILL_FAIL.test(note) ? await this.sandboxQuestion(task, claim) : undefined;
+    await this.blocked(task, note, { final: unclearable(e), keepJob, question });
   }
 
   /** Whether the task waits for this usage limit now. After a halt or a quit it carries on, and meets the limit then. */

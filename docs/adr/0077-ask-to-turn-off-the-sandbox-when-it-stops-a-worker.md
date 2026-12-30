@@ -30,7 +30,7 @@ The sandbox holds what a worker and its scripts can do. So whatever makes it eas
 
 - It goes straight to them at every autonomy level, `hands-off` included.
 - No MCP tool answers it. The orchestrator can still move the task, which closes the question with no answer and changes no setting.
-- The command guard refuses an agent's `orbit decide` on it, and any `orbit decide` whose message ID isn't written out. An agent may still answer one in a test repo inside its own temp folder, because live tests need that.
+- The command guard refuses an agent's `orbit decide` on it, and any `orbit decide` without another message's whole ID straight after it. An agent may still answer one in a test repo inside its own temp folder, because live tests need that.
 
 **On a yes, Orbit's code adds the repo to `reposWithoutWorkerSandbox` in the personal config.** It adds the one entry and leaves every other character as it was. It goes through a symlink. If the write fails, the user is told why and the question stays.
 

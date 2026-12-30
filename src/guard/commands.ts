@@ -68,11 +68,14 @@ const ORBIT = /^(orbit(@.*)?|cli\.ts|dev)$/;
 /** Whether these words, from an Orbit command on, are orbit sandbox setup or undo. */
 const changesSystem = (words: string[]) => words[0] === "sandbox" && /^(setup|undo)$/.test(words[1] ?? "");
 
-const NOT_YOUR_ANSWER = "Only the user says whether to turn the sandbox off, so no agent answers that question with orbit decide. Leave it to them. To answer another message, write its whole ID out.";
+const NOT_YOUR_ANSWER = "Only the user says whether to turn the sandbox off, so no agent answers that question with orbit decide. Leave it to them. To answer another message, write its whole ID straight after decide.";
 /** A message's ID, as cardId in src/tasks/moves.ts builds it, for any but the question about the sandbox. */
 const OTHER_MESSAGE = /^[A-Za-z]+\d+-(?!sandbox-)[a-z]+-\w+$/;
-/** Whether these words are orbit decide on the question about the sandbox, or on an ID that isn't written out, which could be it. */
-const answersSandbox = (words: string[]) => words[0] === "decide" && !OTHER_MESSAGE.test(words.slice(1).find((w) => !w.startsWith("-")) ?? "");
+/**
+ * Whether these words are orbit decide on the question about the sandbox, or could be: the ID isn't written out, or a flag
+ * other than --json comes before it. One such as --timeout takes the next word as its value, so that word isn't the ID.
+ */
+const answersSandbox = (words: string[]) => words[0] === "decide" && !OTHER_MESSAGE.test(words.slice(1).find((w) => w !== "--json") ?? "");
 
 /** Whether a call runs Orbit with words that `what` picks out, also behind sudo, env or bash -c. */
 function runsOrbit(raw: string[], what: (words: string[]) => boolean, depth = 0): boolean {

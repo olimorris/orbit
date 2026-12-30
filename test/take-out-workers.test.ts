@@ -33,6 +33,13 @@ test.each([
   expect(s.read()).toBe(after.replace("REPO", s.repo));
 });
 
+test("an entry that isn't a full path doesn't count as the repo, so the repo is still added", () => {
+  const cwd = process.cwd(), s = setUp('{ "reposWithoutWorkerSandbox": ["."] }');
+  try { process.chdir(s.repo); takeOutWorkers(s.repo, s.home); } finally { process.chdir(cwd); }
+  expect(s.read()).toBe(`{ "reposWithoutWorkerSandbox": [".", "${s.repo}"] }`);
+  expect(s.listed()).toBe(true);
+});
+
 test("a symlinked config stays a link, and its file keeps its permissions", () => {
   const s = setUp(), real = join(s.home, "dotfiles.json");
   writeFileSync(real, '{ "keepAwake": true }\n');

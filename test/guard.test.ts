@@ -345,10 +345,12 @@ test("no agent answers Orbit's question about the sandbox with orbit decide, and
     for (const c of [
       "orbit decide T1-sandbox-abc1 yes", "orbit decide --json T1-sandbox-abc1 no", "cd /repo && orbit decide T1-sandbox-abc1 yes", "bun /o/src/cli.ts decide T1-sandbox-abc1 yes",
       "bun run dev decide T1-sandbox-abc1 yes", "bunx @olimorris/orbit decide T1-sandbox-abc1 a", "bash -c 'orbit decide T1-sandbox-abc1 yes'", "env X=1 orbit decide T1-sandbox-abc1 yes",
+      // A flag takes the word after it, so the ID is a later one.
+      "orbit decide --since T1-spec-abc1 T1-sandbox-xyz1 yes", "orbit decide --json --timeout T1-spec-abc1 T1-sandbox-xyz1 yes", "orbit decide --timeout 5 T1-sandbox-xyz1 yes",
       // An ID that isn't written out could be the question's.
       'orbit decide "$ID" yes', "orbit decide $(orbit status --json | jq -r .waiting[0].id) yes", "echo T1-sandbox-abc1 | xargs -I{} orbit decide {} yes", "xargs orbit decide < ids",
     ]) expect(forbiddenCommand(c, role, "/repo/wt")).toContain("Only the user says whether to turn the sandbox off");
-    for (const c of ["orbit decide T1-spec-abc1 approve", "orbit status", "echo orbit decide T1-sandbox-abc1 yes", "rg 'orbit decide' docs"]) expect(forbiddenCommand(c, role, "/repo/wt")).toBeUndefined();
+    for (const c of ["orbit decide T1-spec-abc1 approve", "orbit decide --json T1-spec-abc1 approve", "orbit decide T1-spec-abc1 approve --timeout 5", "orbit status", "echo orbit decide T1-sandbox-abc1 yes", "rg 'orbit decide' docs"]) expect(forbiddenCommand(c, role, "/repo/wt")).toBeUndefined();
   }
 });
 

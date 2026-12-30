@@ -200,7 +200,7 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 **Asking to turn it off** (ADR 0077). A stop at build goes through `sandboxQuestion` in the engine before its card is posted. It gives a question when the sandbox was on for the work and one of these is true:
 
 - The worker's `report_blocked` had `stoppedBySandbox`. The grant keeps that field for a worker only.
-- The checks that failed were refused something that `seenRefused` can read back from their note. `failedInSandbox` holds it, and the next agent turn or check run clears it.
+- The checks that failed were refused something that `seenRefused` can read back from their note. `failedInSandbox` holds it, and the next agent turn or check run clears it. An error that stops the task counts only when it says the checks still fail, so a worker that didn't start never asks.
 
 `Moves.askSandbox` then saves the question as `sandboxAsk` on the task, beside the status and note the stop would have had, and posts a `sandbox` card. It refuses when another task has the question open, or when `.orbit/state/sandbox-kept.json` says you answered no. The engine posts the usual card then. The orchestrator hears of it with no wake-up, and `ask_user` can't replace it. A restart posts it again from `sandboxAsk`. A task that moves on or ends clears it.
 
@@ -210,7 +210,7 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 - **No.** `keepSandbox` writes `sandbox-kept.json` and posts the card the stop would have had.
 - **The write failed.** The same question comes back with why.
 
-In `src/guard/commands.ts`, an agent's `orbit decide` is refused unless its message ID is written out and is of another kind, or the command runs in a test repo inside the session's own temp folder.
+In `src/guard/commands.ts`, an agent's `orbit decide` is refused unless the word after it, `--json` aside, is a whole message ID of another kind, or the command runs in a test repo inside the session's own temp folder.
 
 **Sites.** A reviewer reaches only its guard's `sites`, and a worker those and the package registries. The other roles also reach any site, or those in `allowedSitesForSpecReportAndHelperAgents`, which travels as `allowedSites` the way `withoutSandbox` does.
 

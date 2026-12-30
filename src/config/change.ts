@@ -6,7 +6,7 @@ import { parse } from "yaml";
 import { isMap } from "./lifecycle.ts";
 import { oldNames } from "./renamed.ts";
 import { FILES, liveIn } from "./settings.ts";
-import { isListed } from "./without-sandbox.ts";
+import { isFullFolder, isListed } from "./without-sandbox.ts";
 import { checkConfig } from "./workflow.ts";
 
 /**
@@ -350,7 +350,8 @@ export function takeOutWorkers(repo: string, home = homedir()) {
   if (!isMap(config)) throw new Error("it isn't a JSON object");
   const list = config[WORKER_LIST];
   if (list !== undefined && !Array.isArray(list)) throw new Error(`${WORKER_LIST} in it isn't a list`);
-  if (Array.isArray(list) && isListed(repo, list.filter((f): f is string => typeof f === "string"), home)) return;
+  // As the setting is read: an entry that isn't a full path counts for nothing.
+  if (Array.isArray(list) && isListed(repo, list.filter(isFullFolder), home)) return;
   const top = before.indexOf("{");
   let after: string;
   if (!list) after = withMember(before, top, member, (m) => `\n  ${m}\n`);

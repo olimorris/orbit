@@ -172,6 +172,30 @@ test("checks that fail with nothing seen refused never ask, even when their outp
   expect(h.cards.some((c) => c.id.includes("-sandbox-"))).toBe(false);
 }, 40_000);
 
+test("an error between a refused check and its fix round isn't put down to the sandbox", async () => {
+  onMachine("darwin", "installed", { reported: [REFUSED] });
+  const h = await setUp({ check: insideFails(await runsFile()) });
+  // The checks have failed and the sandbox refused them something. The fix round then never gets its turn.
+  const engine = h.engine as unknown as { failedInSandbox: Map<string, string[]>; handoff: (...a: unknown[]) => Promise<unknown> };
+  const handoff = engine.handoff.bind(h.engine);
+  let seen: string[] | undefined;
+  engine.handoff = async (...a) => { seen = engine.failedInSandbox.get("T1"); if (seen) throw new Error("The worker didn't start"); return handoff(...a); };
+  await h.add();
+  expect((await h.card("blocked")).summary).toContain("The worker didn't start");
+  expect(seen).toEqual(["a write to /elsewhere/x"]);
+  expect(h.cards.some((c) => c.id.includes("-sandbox-"))).toBe(false);
+}, 40_000);
+
+test("checks that still fail after a report stage's fix rounds ask too, though they stop with an error", async () => {
+  onMachine("darwin", "installed", { reported: [REFUSED] });
+  const h = await setUp();
+  const engine = h.engine as unknown as { failedInSandbox: Map<string, string[]>; handoff: (...a: unknown[]) => Promise<unknown> };
+  const handoff = engine.handoff.bind(h.engine);
+  engine.handoff = async (...a) => { if (a[1] !== "worker") return handoff(...a); engine.failedInSandbox.set("T1", ["a write to /elsewhere/x"]); throw new Error("The design step's checks still fail after 2 rounds:\n`true` failed"); };
+  await h.add();
+  expect((await h.card("sandbox")).summary).toBe(`${YES}\nThe checks still fail, and the sandbox refused them a write to /elsewhere/x.`);
+}, 40_000);
+
 test("at hands-off it goes straight to the user, and wakes no orchestrator", async () => {
   onMachine("darwin", "installed");
   const h = await setUp({ says: CLAIM, level: "hands-off" });
