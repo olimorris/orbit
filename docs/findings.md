@@ -1612,7 +1612,7 @@ Run through `orbit serve` in a scaffolded repo, with Claude in every role and An
 
 - A fake ACP agent is a few dozen lines of newline-delimited JSON-RPC on stdio. `SessionOptions.command` swaps it in for the adapter's bin, so session tests need no live Claude or Codex. It covers Orbit's side of the protocol only, not what the real adapters send.
 - Claude Code refuses a bare `sleep 25` from its shell tool and ends the turn asking what to do. A test that needs a long command should use something like `bun -e "await Bun.sleep(25000)"`.
-- A full run took 114 to 134 seconds on a 10-core M1 Pro with no other test suite running (28 Dec 2026).
+- A full run took 167 to 322 seconds on a 10-core M1 Pro with no other test suite running, and 141 at best (30 Dec 2026). See "What made a full run slow" below.
 - `--timings` made no clear difference on the Mac. So `bun run test` doesn't use it.
 - CI splits the test files over 4 jobs with `--shard=<n>/4`, and uses `--timings=test/timings.json` to even them out. Without it, Bun deals the files out in name order, and the slow ones bunch up.
 - `test/timings.json` holds times from GitHub, because times from the Mac balance the jobs badly there. In two CI runs, Mac timings gave jobs of 75 to 185 seconds of tests, and GitHub's gave 111 to 141. Each job runs its files in parallel, so that isn't how long a job takes.
@@ -1628,12 +1628,13 @@ Run through `orbit serve` in a scaffolded repo, with Claude in every role and An
   - What a turn moved: HEAD, the dirty files and origin's branch in `unmoved` and `untouched`. `unmoved` asks origin first, because it can be slow, then reads HEAD and the dirty files together.
   - The merge gate: everything in `src/merge/` that feeds it.
 - Only where a checkout's git folders are is kept between calls (`gitDirs`).
+- `test/preload.ts` gives each test file its own small temp folder as `TMPDIR`, in the folder that `test/temp-base.ts` picks. So make temp folders with `tempDir("orbit-")`, not under `/tmp`. Keep their names short: a unix socket path has 100 characters.
 - Make a test repo with `initRepo`, `initBare`, `initWithOrigin` or `fromSeed` from `test/repo.ts`. They run git once per file, then copy.
 - The TUI keeps the terminal's palette between tests in a file. Some tests in the old `tui.test.tsx` only passed because an earlier one had set a dark background. A test that needs it calls `darkTerminal()`.
 
 ### Folders the tests left behind (T405, 30 Dec 2026)
 
-Make a temp folder in a test with `tempDir("orbit-x-")` from `test/temp.ts`. It's deleted when the file ends, whether its tests pass or fail. For a short path or an exact name, give the start of a full path: `tempDir("/tmp/rc-")`.
+Make a temp folder in a test with `tempDir("orbit-x-")` from `test/temp.ts`. It's deleted when the file ends, whether its tests pass or fail. For an exact name, give the start of a full path: `tempDir("/tmp/not-orbit-")`.
 
 `test/preload.ts` gives each test file a `TMPDIR` of its own. When the file ends, any folder in it that `tempDir` didn't make fails the run, by name, and is deleted. So does a folder a test made with `mkdtemp` straight in `/tmp`. Another process's folders are never looked at.
 
@@ -1659,6 +1660,50 @@ Orbit itself can leave folders too. `src/` wasn't changed for this:
 
 - `orbit-hook-*`: Orbit deletes an Antigravity session's hook folder when the agent exits. If Orbit quits first, it stays. A script that started a session with the fake agent, then called `process.exit(0)`, left one. The user's temp folder held 26.
 - `orbit-<hash>-T<n>.old-<uuid>`: a task's folder is renamed, then deleted without waiting. Quitting in between leaves it until that task's folder is next deleted. `/tmp` held a few.
+
+### What made a full run slow (T403, 30 Dec 2026)
+
+The user's temp folder was full, and Bun reads all of it. The sandbox tests made that worse, but they weren't the cause.
+
+- When Bun starts a script, it lists the folder it's in and every folder above that. Most tests start Buns in a temp folder: fake agents, a fake srt, `orbit` itself.
+- The Mac's temp folder held 495,343 entries, nearly all `orbit-*` folders that earlier test runs left. `/tmp` held 124,616, of which 113,156 came from `test/workflow.test.ts` and `test/autonomy.test.ts`. 75 of the 118 test files that made temp folders deleted none.
+- One `bun -e 1` there took 1.3s of CPU, nearly all in the kernel. In a small folder it takes under 10ms.
+- Buns that list one folder at the same time wait for each other. So a run got far slower than its CPU use says, and a single start once took over 3 minutes. That's why files passed alone and timed out in a full run, at a load average of only 5.
+- The sandbox tests start 3 or 4 Buns for each session and check, so they paid this most often: 37% of the test time with a full temp folder, and 8% with a small one.
+- Emptying the temp folder fixes it too, but only until it fills again.
+
+| Full run | Time | CPU, user and kernel |
+|---|---|---|
+| Before, `/tmp` and the temp folder full | 2,646s | 487s, 2,957s |
+| Before, `/tmp` emptied | 1,784s | 1,318s, 2,655s |
+| Before, `/tmp` emptied, quieter machine | 866s | 1,122s, 2,244s |
+| After, three in a row | 167s, 185s, 235s | 639s, 556s to 858s, 736s |
+| After, three more | 322s, 204s, 270s | 789s, 677s to 944s, 801s |
+| 29 December's commit, in a small temp folder | 173s | 676s, 563s |
+
+The runs after differ because the Mac's cores slow down during a run. A fixed loop that costs 1.04s of CPU on an idle machine cost 3.0s in the 270s run, and 2.3s in the 173s one. macOS reported no heat or power warning, so why is unknown. Allowing for that, the new code costs the same CPU as 29 December's.
+
+How to measure it:
+
+- `ls -f "$TMPDIR" | wc -l` counts what's there. A count that takes seconds is the problem itself.
+- `cd "$TMPDIR" && bun -e "console.log(process.cpuUsage())"` gives what one start costs there, in microseconds.
+- `bun test --parallel --reporter=junit --reporter-outfile=<file>` gives the time of each test. Add them up for each file.
+- `/usr/bin/time -l` in front of it gives the CPU. Kernel time well above user time means folders or locks, not tests.
+- `sample <pid> 1 1 -mayDie` on a Bun that's slow to start shows where it is. This one was in `__getdirentries64`.
+- Time a fixed loop with `process.cpuUsage()` during the run and after it. If it costs more during the run, the cores are slower, and two runs' seconds don't compare.
+- Run it outside an agent's own sandbox, and write down `uptime`. Another worktree's suite doubles the time.
+
+When a new test should fake the sandbox's waits:
+
+- `skipSandboxWaits` in `test/fixtures/srt.ts` keeps one check of srt for each machine, set of sites and `FAKE_SRT`, and doesn't wait for macOS's log. Use it in a test of the engine, or one that runs several checks or failing sessions, where the sandbox is only the setting.
+- Leave it out of a test about the check of srt, about what macOS's log reported, or that changes srt's files part way. A real check costs about 0.2s and the log's wait is 0.4s, so one of each is fine.
+
+### Log readers left running (T403, 30 Dec 2026)
+
+- Eight `/usr/bin/log stream` processes had no parent. They came from scripts an agent wrote to try the sandbox, not from the test suite or from `orbit`. Each script loaded `src/tasks/git.ts`, ran a sandboxed check and called `process.exit`.
+- The reader was killed by a timer 800ms after the check, or by an exit handler in `src/acp/session.ts`. Those scripts exited before the first and never loaded the second. An Orbit that was killed left its readers the same way, for up to a day.
+- Now a shell holds the reader and waits on a pipe from Orbit. The system closes the pipe however Orbit ends, and the shell then kills the reader. `test/log-reader.test.ts` covers it.
+- A process that has to end with Orbit can use the same pipe. An exit handler doesn't run when Orbit is killed.
 
 ### Tests and the enclosing repo
 

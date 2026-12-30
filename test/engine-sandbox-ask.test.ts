@@ -100,6 +100,7 @@ test("a claim after a failed check cites what the sandbox refused the check, not
 });
 
 test("a worker that doesn't say so, whatever its reason, gets the usual message, and so does one with no sandbox around it", async () => {
+  skipSandboxWaits();
   const usual = async (o: Options, platform: "darwin" | "linux" = "darwin", off = false) => {
     onMachine(platform, "installed");
     const h = await setUp(o);

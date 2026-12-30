@@ -85,9 +85,15 @@ function folderOf(path: string): string {
 
 const some = (all: string[]) => (all.length > MOST ? `${all.slice(0, MOST).join(", ")} and ${all.length - MOST} more` : all.join(" and ").replace(/ and (?=.* and )/g, ", "));
 
-/** Every log reader still running, so none outlives Orbit. */
-const readers = new Set<ReturnType<typeof Bun.spawn>>();
-export function stopRefusals() { for (const p of readers) p.kill(); readers.clear(); }
+/**
+ * Runs the log reader and kills it once Orbit's end of the pipe closes. The system closes that however Orbit ends, so no
+ * reader outlives an Orbit that quits early or is killed. It ends when the reader does, so Orbit can start another. The
+ * shell itself ignores what a terminal sends to stop Orbit.
+ */
+const UNTIL_CLOSED = `exec 3<&0; "$@" </dev/null 3<&- & log=$!; trap '' HUP INT QUIT TERM; { read -r _ <&3; kill -9 $log; } >/dev/null & wait $log; kill -9 $!`;
+/** What closes the pipe of each log reader still running. */
+const readers = new Set<() => void>();
+export function stopRefusals() { for (const close of readers) close(); readers.clear(); }
 
 /** What every message about a build's refusals starts with. */
 export const MAY_BE_WHY = "The sandbox may be why this failed";
@@ -205,17 +211,16 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
     else if (!build && operation === "mach-lookup" && what.startsWith("com.apple.trustd")) add(other, "macOS's certificate check (`allowSystemCertificateCheck`)");
   };
 
-  let proc: ReturnType<typeof Bun.spawn> | undefined, stopped = false;
+  let close: (() => void) | undefined, stopped = false;
   const read = () => { try {
     const about = ["file-write", "network-bind", ...(opens ? ["network-outbound"] : ["com.apple.trustd"]), ...(build ? ["network-outbound", "mach-register"] : [])].map((w) => `eventMessage CONTAINS "${w}"`).join(" OR ");
-    // Its own time limit ends it if Orbit is killed before it can.
-    proc = Bun.spawn([log, "stream", "--style", "ndjson", "--timeout", "1d", "--predicate", `eventMessage CONTAINS "${btoa(id)}" AND (${about})`], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-    const reader = proc;
-    readers.add(reader);
+    const reader = Bun.spawn(["/bin/sh", "-c", UNTIL_CLOSED, "sh", log, "stream", "--style", "ndjson", "--timeout", "1d", "--predicate", `eventMessage CONTAINS "${btoa(id)}" AND (${about})`], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    const closeIt = close = () => { readers.delete(closeIt); void reader.stdin.end(); };
+    readers.add(closeIt);
     const began = performance.now();
     // A session can outlive the time limit. A reader that ends at once isn't tried again.
-    void reader.exited.then(() => { if (readers.delete(reader) && !stopped && performance.now() - began > STARTING_MS) read(); });
-    const out = proc.stdout as ReadableStream<Uint8Array>;
+    void reader.exited.then(() => { if (readers.delete(closeIt) && !stopped && performance.now() - began > STARTING_MS) read(); });
+    const out = reader.stdout;
     void (async () => {
       const decoder = new TextDecoder();
       let rest = "";
@@ -271,6 +276,7 @@ export function watchRefusals({ id, shut = [], shutSite, githubClosed, widenIn, 
     news() { const all = fresh; fresh = []; return all; },
     objectWrites() { const all = objectWrites; objectWrites = []; return all; },
     async settled(agent) { await Bun.sleep(LATE_MS); return note(agent); },
-    stop() { stopped = true; setTimeout(() => proc?.kill(), 2 * LATE_MS).unref(); },
+    // Orbit quitting before then stops it too.
+    stop() { stopped = true; setTimeout(() => close?.(), 2 * LATE_MS).unref(); },
   };
 }

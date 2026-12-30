@@ -5,9 +5,12 @@ import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as git from "../src/tasks/git.ts";
+import { tempBase } from "./temp-base.ts";
 
 /** The temp folder this run was started with. A --parallel worker runs many files in one environment, so it's kept there. */
-export const systemTmp = process.env.ORBIT_TEST_TMPDIR ??= tmpdir();
+const systemTmp = process.env.ORBIT_TEST_TMPDIR ??= tmpdir();
+/** Where each test file's own folder goes. */
+export const testTmp = tempBase(systemTmp);
 
 /** Folders to delete when the file ends. */
 const made = new Set<string>();
@@ -21,7 +24,7 @@ let root: string | undefined;
 
 /**
  * Makes an empty temp folder, deleted when the test file ends, whether its tests pass or fail. Give the start of a name,
- * or of a full path for a test that needs a short one or an exact shape: tempDir("/tmp/rc-").
+ * or of a full path for a test that needs an exact shape: tempDir("/tmp/not-orbit-").
  */
 export function tempDir(name = "orbit-"): string {
   const dir = mkdtempSync(name.startsWith("/") ? name : join(tmpdir(), name));
@@ -34,7 +37,7 @@ const real = (path: string) => { try { return realpathSync(path); } catch { retu
 /** A new folder with a 3-letter name. A Mac's temp folder is long, and mkdtemp's name would push sockets in test repos past their limit. */
 function shortDir(): string {
   for (;;) {
-    const dir = join(systemTmp, Math.random().toString(36).slice(2, 5));
+    const dir = join(testTmp, Math.random().toString(36).slice(2, 5));
     try { mkdirSync(dir, { mode: 0o700 }); return dir; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
   }
 }
@@ -45,7 +48,7 @@ function shortDir(): string {
  */
 export function startTemp(): void {
   root = process.env.TMPDIR = shortDir();
-  const shared = new Set([real(systemTmp), real("/tmp")]);
+  const shared = new Set([real(systemTmp), real(testTmp), real("/tmp")]);
   const note = (dir: string) => { repos.add(dir); if (shared.has(real(dirname(dir)))) outside.add(dir); return dir; };
   const { mkdtempSync: sync } = fs, { mkdtemp } = fsp;
   spyOn(fs, "mkdtempSync").mockImplementation(((...a: Parameters<typeof sync>) => note(sync(...a) as string)) as typeof sync);

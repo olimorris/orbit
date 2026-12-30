@@ -19,7 +19,7 @@ import { addedGuard } from "../src/guard/added.ts";
 import { linkedFrom } from "../src/guard/paths.ts";
 import { policyFor } from "../src/guard/sandbox.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
-import { onMachine } from "./fixtures/srt.ts";
+import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo, offline } from "./repo.ts";
 import { tempDir } from "./temp.ts";
@@ -222,6 +222,7 @@ for (const [what, command, opts, whys] of [
 ] as [string, string[], Partial<SessionOptions>, string[]][]) {
   test(`an agent that ${what} fails its start with why`, async () => {
     onMachine("darwin", "installed");
+    skipSandboxWaits();
     const { message } = await failure(review(added(command), opts));
     for (const why of whys) expect(message).toContain(why);
   });
@@ -333,6 +334,7 @@ test("an agent with a lock of its own is still held read-only when it asks permi
 for (const name of ["my-agent", "9.agent"]) {
   test(`the usage limit of one called ${name} is read back as one`, async () => {
     onMachine("darwin", "installed");
+    skipSandboxWaits();
     const { session } = await review({ name, command: fake(1) });
     expect(limitOf(await failure(session.prompt("fail:Quota exceeded. Check your plan.")))).toBe("Quota exceeded. Check your plan.");
   });

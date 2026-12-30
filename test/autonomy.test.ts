@@ -9,7 +9,7 @@ import { startRuntime } from "../src/runtime.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
 import { tempDir } from "./temp.ts";
 
-const temp = () => tempDir("/tmp/ra-");
+const temp = () => tempDir("ra-");
 async function load(files: { workflow?: string; team?: object; mine?: object } = {}) {
   const repo = await temp(), home = await temp();
   await $`git init -q -b main`.cwd(repo);

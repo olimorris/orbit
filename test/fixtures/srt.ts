@@ -59,13 +59,19 @@ export function onMachine(platform: "darwin" | "linux", srt?: "installed", { nod
 }
 
 /**
- * Takes the waits out of a test of the engine that runs many checks. srt is really tried once, not before each check, and
- * nothing waits for macOS's log to catch up. refuses: onMachine's log reports something, so a note waits only for that.
+ * Takes the waits out of a test that isn't about them. srt is really tried once for each machine, set of sites and FAKE_SRT,
+ * not before each session and check, and nothing waits for macOS's log to catch up. Don't use it in a test that changes the
+ * fake srt's files after a session or check. refuses: onMachine's log reports something, so a note waits only for that.
  */
 export function skipSandboxWaits(refuses = false) {
   const { checkSandbox } = sandbox, { watchRefusals } = refusals;
-  let tried: ReturnType<typeof checkSandbox> | undefined;
-  const probe = spyOn(sandbox, "checkSandbox").mockImplementation((env, off, sites) => off || machine.platform !== "darwin" ? checkSandbox(env, off, sites) : (tried ??= checkSandbox(env, off, sites)));
+  const tried = new Map<string, ReturnType<typeof checkSandbox>>();
+  const probe = spyOn(sandbox, "checkSandbox").mockImplementation((env = process.env, off, sites) => {
+    if (off || machine.platform !== "darwin") return checkSandbox(env, off, sites);
+    const key = JSON.stringify([machine.root, machine.path, sites, env.FAKE_SRT]);
+    if (!tried.has(key)) tried.set(key, checkSandbox(env, off, sites));
+    return tried.get(key)!;
+  });
   const watch = spyOn(refusals, "watchRefusals").mockImplementation((o) => {
     const real = watchRefusals(o);
     return { ...real, settled: async (agent) => { for (const end = Date.now() + 10_000; refuses && !real.note(agent) && Date.now() < end; ) await Bun.sleep(5); return real.note(agent); } };
