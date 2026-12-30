@@ -1,6 +1,7 @@
 // Reviews, overrules, and the merge gate's saved evidence.
 import { expect, onTestFinished, test } from "bun:test";
 import { join } from "node:path";
+import { tempDir } from "./temp.ts";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
@@ -192,6 +193,78 @@ test("the gate's evidence is saved when it holds a PR, and cleared when the PR m
   await engine.decide(cards.find((c) => c.id.includes("-merge-"))!.id, "approve");
   await until(() => tasks.get("T1")?.status === "done");
   expect((await store.load("T1"))!.gate).toBeUndefined();
+});
+
+/** A worker that hands in `round 1` with one.png, then `round 2` with two.png, and a claude reviewer that wants changes once. */
+function twoRounds(judge: (text: string, o: Parameters<StartAgent>[0]) => Promise<void>): StartAgent {
+  const inner = fakeAgents({ write: ["src/a.ts"] });
+  let builds = 0;
+  return async (o) => {
+    if (o.role !== "implement" && o.role !== "review") return inner(o);
+    return {
+      async prompt(text: string) {
+        if (o.role === "review") await judge(text, o);
+        else {
+          const n = ++builds,
+            png = join(tempDir("orbit-round-"), n === 1 ? "one.png" : "two.png");
+          await Bun.write(png, "x");
+          await Bun.write(join(o.cwd, "src/a.ts"), `${n}\n`);
+          await callTool(o, "submit_build", { summary: `This is round ${n}.`, screenshots: [png] });
+        }
+        o.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
+}
+
+test("each round's message has the worker's latest summary and screenshots, for a session that judged before", async () => {
+  const repo = await tempRepo();
+  const prompts: string[] = [];
+  const agents = twoRounds(async (text, o) => {
+    prompts.push(text);
+    await callTool(o, "submit_verdict", verdictArgs(prompts.length === 1 ? "changes" : "approve"));
+  });
+  const h = harness(repo, agents, 3, undefined, {}, undefined, [], { reviewers: [{ agent: "claude" }] });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => prompts.length === 2);
+  const shots = join(h.store.dir("T1"), "shots");
+  expect(prompts[0]).toStartWith("# Task T1");
+  expect(prompts[0]).toContain(
+    `## The worker's summary\nThis is round 1.\n\n## Screenshots\n- one: ${join(shots, "one.png")}\n\n## Diff`,
+  );
+  expect(prompts[1]).toStartWith("The worker changed the branch since your last verdict.");
+  expect(prompts[1]).toContain(
+    `## The worker's summary\nThis is round 2.\n\n## Screenshots\n- two: ${join(shots, "two.png")}\n\n## What changed`,
+  );
+  expect(prompts[1]).not.toContain("one.png");
+});
+
+test("a new session on a later round gets the latest summary and screenshots in its first message", async () => {
+  const repo = await tempRepo();
+  const prompts: { agent: string; text: string }[] = [];
+  let judged = 0;
+  const agents = twoRounds(async (text, o) => {
+    prompts.push({ agent: o.agent!, text });
+    // Claude judges the first round, then fails, so the fallback starts on the second.
+    if (o.agent === "claude" && judged) throw new Error("bang");
+    judged++;
+    await callTool(o, "submit_verdict", verdictArgs(judged === 1 ? "changes" : "approve"));
+  });
+  const h = harness(repo, agents, 3, undefined, {}, undefined, [], {
+    reviewers: [{ agent: "claude" }],
+    reviewFallback: { agent: "codex" },
+  });
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
+  await h.engine.decide(await h.specCard("T1"), "approve");
+  await until(() => prompts.some((p) => p.agent === "codex"));
+  const { text } = prompts.find((p) => p.agent === "codex")!;
+  expect(text).toStartWith("# Task T1");
+  expect(text).toContain("## The worker's summary\nThis is round 2.\n\n## Screenshots\n- two: ");
+  expect(text).not.toContain("round 1");
+  expect(text).not.toContain("one.png");
 });
 
 test("a waiver added after the first review reaches the re-review, and the held PR lists it", async () => {

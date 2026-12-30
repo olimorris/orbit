@@ -143,6 +143,32 @@ test("the policy hides .orbit but the task's worktree, and allows only the temp 
   expect(run.filesystem).toMatchObject({ denyRead: ["/code/app/.orbit"], allowRead: [], allowWrite: ["/t/tmp"] });
 });
 
+test("only a reviewer's policy opens the folder of its task's screenshots, to read, by its real path", async () => {
+  onMachine("darwin", "installed");
+  // A link stands for a repo reached through one. The folder itself isn't there yet.
+  const dir = temp("orbit-shots-"),
+    link = join(temp("orbit-link-"), "tasks");
+  symlinkSync(dir, link);
+  const shotsFolder = join(link, "T1/shots"),
+    opened = { path: join(dir, "T1/shots"), literal: true };
+  for (const agent of ["claude", "antigravity"] as const) {
+    const r = await review(agent, { shotsFolder });
+    (await r.start()).close();
+    const { filesystem } = r.policy();
+    expect(filesystem.allowRead.slice(0, 2)).toEqual([r.cwd, opened]);
+    expect(JSON.stringify([filesystem.allowWrite, filesystem.denyRead])).not.toContain(dir);
+  }
+  for (const role of ["orchestrator", "spec", "research", "design", "report", "helper", "implement"]) {
+    const r = await review("claude", { role, shotsFolder });
+    (await r.start()).close();
+    expect([role, JSON.stringify(r.policy()).includes(dir)]).toEqual([role, false]);
+  }
+  // `orbit run` reviews no task, so it names no folder.
+  const run = await review("claude");
+  (await run.start()).close();
+  expect(run.policy().filesystem.allowRead).toEqual([run.cwd]);
+});
+
 test("no agent's data opens a folder that holds config or code, and only Claude and Antigravity have any", () => {
   expect(agentNames.filter((k) => spec(k).guard.sandbox)).toEqual(["claude", "antigravity"]);
   const claude = AGENTS.claude.guard.sandbox!,

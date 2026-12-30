@@ -90,8 +90,11 @@ async function built(owned: string[], screenshots?: (dir: string) => Promise<str
   const reports: StageEvent[] = [];
   let reviewed = "";
   let builds = 0;
+  /** The screenshots folder each role's session was given. */
+  const folders = new Map<string, string | undefined>();
   const agents: StartAgent = async (o) => ({
     async prompt(text: string) {
+      folders.set(o.role!, o.shotsFolder);
       if (o.instructions?.includes("You are a spec agent"))
         await callTool(o, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
       else if (o.instructions?.includes("You are a reviewer")) {
@@ -140,6 +143,7 @@ async function built(owned: string[], screenshots?: (dir: string) => Promise<str
     reports,
     reviewed,
     builds,
+    folders,
     build: reports.find((r) => r.kind === "result" && r.role === "implement") as Extract<
       StageEvent,
       { kind: "result" }
@@ -162,6 +166,8 @@ test("a build's screenshots are copied into the task's state folder, shown on it
   expect(r.reviewed).toContain(
     `## Screenshots\n- thread folded · 130x36: ${join(folder, "x.png")}\n- y: ${join(folder, "y.png")}\n\n## Diff`,
   );
+  // Only the reviewer's session is given the folder, to open in its sandbox.
+  expect(Object.fromEntries(r.folders)).toEqual({ spec: undefined, implement: undefined, review: folder });
 });
 
 test("a TUI task that hands in no screenshots says so, and its reviewers are told none came", async () => {

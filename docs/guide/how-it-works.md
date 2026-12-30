@@ -85,7 +85,7 @@ If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-fo
 - changing anything in the repo or its worktree
 - writing anywhere else, except a temp folder of its own and where its session is saved. The orchestrator can also write in [folders you opened for its tools](agents.md#open-more-for-the-orchestrators-tools), and an agent you added in its `writableFolders`. Neither ever writes in the repo, `.orbit/` or `~/.config/orbit`
 - in Claude's case, changing a chat that was already saved when it started
-- reading `.orbit/`, apart from its task's worktree. The orchestrator can read all of it
+- reading `.orbit/`, apart from its task's worktree. A reviewer can also read its task's screenshots, and the orchestrator can read all of it
 - connecting to a server on your own machine other than Orbit's, apart from the cases below
 - changing anything on GitHub. It can read issues, pull requests and code, but a comment, a push, a merge or any other write is refused, even from a script that has your login. ssh is refused too
 - as the orchestrator, a spec, research or design agent or a helper, reading your ssh keys in `~/.ssh`

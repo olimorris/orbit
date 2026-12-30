@@ -260,6 +260,8 @@ export type SessionOptions = {
   allowedSites?: string[] | "any";
   /** What the user opened inside the sandbox for the orchestrator's tools (ADR 0081). No other role reads it. Unset, nothing more opens. */
   sandboxAllows?: SandboxAllows;
+  /** The folder of the task's screenshots, which a reviewer may read inside the sandbox (ADR 0083). It needn't exist yet. No other role reads it. */
+  shotsFolder?: string;
   /** The paths the session may edit, relative to cwd. Claude's guard enforces them. Defaults to none. */
   owned?: string[];
   /** Which commands the guard allows: an "agent" (the default) or the "orchestrator", which only reads the repo. */
@@ -1142,6 +1144,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           hideKeys: !works && opts.role !== "review",
           ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}),
           ...(opts.role === "orchestrator" ? { orchestrator: opts.sandboxAllows ?? {} } : {}),
+          ...(opts.role === "review" ? { shots: opts.shotsFolder } : {}),
           lock,
           mcp,
           serversPort: outside?.port,
