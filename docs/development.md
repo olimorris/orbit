@@ -33,6 +33,12 @@ bun run format:check   # fails when a file isn't laid out that way, and changes 
 
 To run one test file, use `bun test test/<name>.test.ts`.
 
+To make `git blame` skip the commit that formatted all the code, as GitHub does, run this once in your clone:
+
+```sh
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 Outside an Orbit task, run everything before you open a PR.
 
 In an Orbit task, run the tests that cover the code you changed, by name. Then run `bun run test:changed` and the typecheck. GitHub runs the rest before merge.
