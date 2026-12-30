@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { effortOption, installedIn, isNewer, minimumOf, modulesDir, ORBIT_ROOT, pickAdapter, repairInstall, roleRefusal, spec, type AgentKind, type Exec } from "./agents.ts";
 import type { OfferedOption, Probed } from "./session.ts";
-import { offBy } from "../config/without-sandbox.ts";
+import { allowedSitesNow, offBy } from "../config/without-sandbox.ts";
+import { reachesGitHub } from "../guard/github.ts";
 import { checkSandbox, machine, sandboxFix, type SandboxCheck } from "../guard/sandbox.ts";
 
 export { sandboxFix };
@@ -132,7 +133,7 @@ const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).jo
 /**
  * What the sandbox does here, from the same check each session makes: doctor's line, and the chat's warning when it can't
  * run. roles and build.workers: who has which role. An agent that can't run in it isn't named, and one that only the sandbox
- * holds has heldLine instead. Undefined when that leaves nothing to say. build is left out where only roles that read matter.
+ * holds has heldLine instead, and is here only when GitHub has to be shut to it. Undefined when that leaves nothing to say. build is left out where only roles that read matter.
  * With it, the checks count too, whichever agent builds. off: the user listed this repo in reposWithoutSandbox, and build.off,
  * in reposWithoutWorkerSandbox. anySite: the roles that look things up may reach any site. linux: whether this machine is
  * ready for it, which only doctor asks. Nothing is in it there either way (ADR 0071).
@@ -140,26 +141,33 @@ const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).jo
 export async function sandboxLine(roles: SandboxedRole[], off = false, anySite = true, linux?: () => Promise<{ ready: true } | { ready: false; why: string }>, build?: { workers: AgentKind[]; off: boolean }): Promise<Finding | undefined> {
   const canRun = (kind: AgentKind) => { const { guard } = spec(kind); return !!guard.sandbox && !guard.onlySandbox; };
   const reads = roles.filter((r) => canRun(r.agent)), work = (build?.workers ?? []).filter(canRun).map((kind) => spec(kind).label);
-  const reading = [...new Set(reads.map((r) => r.agent))].map((kind) => `${spec(kind).label}'s ${listed((Object.keys(CALLED) as SandboxedRole["role"][]).filter((role) => reads.some((r) => r.agent === kind && r.role === role)).map((role) => CALLED[role]))}`);
+  const onlyHeld = off ? [] : roles.filter((r) => { const { guard } = spec(r.agent); return guard.onlySandbox && reachesGitHub(guard.sandbox!.sites); });
+  const sessions = (some: SandboxedRole[]) => `${listed([...new Set(some.map((r) => r.agent))].map((kind) => `${spec(kind).label}'s ${listed((Object.keys(CALLED) as SandboxedRole["role"][]).filter((role) => some.some((r) => r.agent === kind && r.role === role)).map((role) => CALLED[role]))}`))} sessions`;
   type Group = { who: string[]; off?: string; alone: string };
-  const readers: Group | undefined = reads.length ? { who: [`${listed(reading)} sessions`], ...(off ? { off: offBy("reposWithoutSandbox") } : {}), alone: "are held only by their own locks" } : undefined;
+  const readers: Group | undefined = reads.length ? { who: [sessions(reads)], ...(off ? { off: offBy("reposWithoutSandbox") } : {}), alone: "are held only by their own locks" } : undefined;
   const builders: Group | undefined = build && { who: [...(work.length ? [`${listed(work)} workers`] : []), "checks"], ...(build.off ? { off: offBy("reposWithoutWorkerSandbox") } : {}), alone: work.length ? "run outside it, the workers held only by their own locks" : "run outside it" };
   const groups = [readers, builders].filter((g) => g !== undefined);
-  if (!groups.length) return undefined;
+  if (!groups.length && !onlyHeld.length) return undefined;
   const label = "Sandbox";
   const who = (g: Group[]) => listed(g.flatMap((x) => x.who));
   const start = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
   if (linux && machine.platform === "linux") {
+    if (!groups.length) return undefined;
     const found = await linux(), outside = `${who(groups)} stay outside it on Linux until a real agent has been tested in it`;
     return { ok: true, label, detail: found.ready ? `off · this machine is ready for it, but ${outside}` : `off · this machine isn't ready for it: ${found.why}. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}` };
   }
   const out = groups.filter((g) => g.off), inside = groups.filter((g) => !g.off);
   const byChoice = out.map((g) => `${g.off}, so ${who([g])} ${g.alone}`).join(". ");
-  if (!inside.length) return { ok: true, label, detail: `off · ${byChoice}` };
-  const check = await checkSandbox(process.env, undefined, anySite && !off && reads.some((r) => r.role !== "reviewer"));
+  const none: Finding | undefined = groups.length ? { ok: true, label, detail: `off · ${byChoice}` } : undefined;
+  if (!inside.length && !onlyHeld.length) return none;
+  const looksUp = !off && reads.some((r) => r.role !== "reviewer"), onList = looksUp && !anySite ? allowedSitesNow() : [];
+  const reaching = [...(off ? [] : reads), ...onlyHeld];
+  const sites = looksUp && anySite ? "any" : [...reaching.flatMap((r) => spec(r.agent).guard.sandbox!.sites), ...(onList === "any" ? [] : onList)];
+  const check = await checkSandbox(process.env, undefined, sites);
   const also = byChoice ? `. ${start(byChoice)}` : "";
-  // Only the roles that look things up miss the other sites. A build never reaches them.
-  if (check.works && check.onlyListed && readers) return { ok: "warn", label, detail: `on · ${who([readers])} run inside it, but none can open other sites or GitHub: ${check.onlyListed}${builders && !builders.off ? `. ${start(who([builders]))} run inside it as usual` : ""}${also}`, fix: `${repairInstall(machine.root)} Run \`orbit doctor --all\` to check again.` };
+  // Only these roles miss the other sites or GitHub. A build never reaches them.
+  if (check.works && check.githubClosed) return { ok: "warn", label, detail: `on · ${sessions(reaching)} run inside it, but none can open ${sites === "any" ? "other sites or GitHub" : "GitHub"}: ${check.githubClosed}${builders && !builders.off ? `. ${start(who([builders]))} run inside it as usual` : ""}${also}`, fix: `${repairInstall(machine.root)} Run \`orbit doctor --all\` to check again.` };
+  if (!inside.length) return none;
   if (check.works) return { ok: true, label, detail: `on · ${who(inside)} run inside it${also}` };
   if (check.reason === "platform") return { ok: true, label, detail: `off · ${check.why}, so ${inside.map((g) => `${who([g])} ${g.alone}`).join(", and ")}${also}` };
   const names = inside.flatMap((g) => g.who), agents = names.some((n) => n !== "checks");

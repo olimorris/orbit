@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomBytes } from "node:crypto";
 import { AGENTS, isNewer, minimumOf, modulesDir, ORBIT_ROOT, repairInstall } from "../acp/agents.ts";
+import { CLOSED, isDenied, READ_ONLY, reachesGitHub, refusedAll, TRIED_SITES, TRY_WRITES, type GitHubPolicy } from "./github.ts";
 import type { Lock, SandboxNeeds } from "./guard.ts";
 import { ownedPolicy, type Exactly } from "./owned-policy.ts";
 import { linkedFrom, realPath } from "./paths.ts";
@@ -12,7 +13,8 @@ import { MARK, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts"
 /**
  * Anthropic's sandbox runtime (`srt`) around every agent that only reads (ADRs 0069, 0070 and 0074), and around a worker and
  * the checks Orbit runs on a task's code (ADR 0075). It ships with Orbit, and runs on macOS only. The operating system then
- * stops their writes and requests, whatever the agent's own lock does. What an agent needs inside it is data on its guard. One
+ * stops their writes and requests, whatever the agent's own lock does. One that can reach GitHub reads it and changes nothing
+ * there (ADR 0076). What an agent needs inside it is data on its guard. One
  * with no lock of its own never starts without it (ADR 0072).
  */
 
@@ -28,6 +30,8 @@ export const isSandboxed = (role?: string) => role !== undefined && SANDBOXED_RO
 
 /** What makes srt let a session reach any site. Node loads it before srt's own program. */
 const ANY_SITE = join(import.meta.dir, "any-site.mjs");
+/** What tells a GraphQL query from a mutation, loaded the same way. The second file is the first one's own. */
+const GITHUB_WRITES = ["github-writes.mjs", "github-query.mjs"].map((f) => join(import.meta.dir, f));
 
 const SRT = "@anthropic-ai/sandbox-runtime";
 
@@ -80,8 +84,8 @@ function realTmp(tmp: string): string {
 }
 
 export type Policy = {
-  network: { allowedDomains: string[]; deniedDomains: string[]; allowLocalPorts: number[]; allowLocalBinding?: true; /** Folders whose Unix sockets it may make and reach. */ allowUnixSockets?: string[] };
-  filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: (string | Exactly)[]; denyWrite: (string | Exactly)[] };
+  network: GitHubPolicy & { allowedDomains: string[]; allowLocalPorts: number[]; allowLocalBinding?: true; /** Folders whose Unix sockets it may make and reach. */ allowUnixSockets?: string[] };
+  filesystem: { denyRead: (string | Exactly)[]; allowRead: string[]; allowWrite: (string | Exactly)[]; denyWrite: (string | Exactly)[] };
   enableWeakerNetworkIsolation?: true;
   allowPty?: true;
 };
@@ -115,13 +119,29 @@ function offLimits(repo: string, cwd: string): string[] {
   return all.filter((p) => !all.some((q) => q !== p && p.startsWith(q + "/")));
 }
 
+/** Where ssh keeps the user's keys, with where its links lead. */
+function sshKeys(): Exactly[] {
+  const dir = join(homedir(), ".ssh");
+  let links: string[] = [];
+  // Where Orbit can't look, neither can an agent it starts.
+  try { links = [realPath(dir), ...linkedFrom(dir, false)]; } catch {}
+  return [...new Set([dir, ...links])].map((path) => ({ path, literal: true }));
+}
+
+/** Every site a session reaches: its agent's own, and those its role adds. */
+export const reachOf = (needs: SandboxNeeds, sites: string[] | "any") => (sites === "any" ? sites : [...new Set([...needs.sites, ...sites])]);
+
 /** What one session may read, write and reach. It makes the folder the agent saves to, when that needs one. The folder a session works in is a task's worktree, or a repo itself. */
-export function policyFor({ needs, cwd, resume, saved, sites = [], tmp, build, lock = {}, port, held = [] }: {
+export function policyFor({ needs, cwd, resume, saved, sites = [], githubClosed, hideKeys, tmp, build, lock = {}, port, held = [] }: {
   needs: SandboxNeeds; cwd: string; resume?: string;
   /** The session is resumed after a restart, though it works in the repo itself. One in a task's worktree always is. */
   saved?: boolean;
   /** The sites it reaches besides its agent's own. The policy can't say "any": the callback in `srt.command` does. */
   sites?: string[] | "any";
+  /** GitHub is shut, because its writes can't be refused here. */
+  githubClosed?: boolean;
+  /** It can't read `~/.ssh`. */
+  hideKeys?: boolean;
   /** The temp folder it may write: one made for the session, or the task's own for a build. */
   tmp: string;
   /** Set for a worker and for a check: what it may write in its folder. Any other session can write nothing there. */
@@ -137,10 +157,11 @@ export function policyFor({ needs, cwd, resume, saved, sites = [], tmp, build, l
   const own = !inTask && !saved ? undefined : needs.writes?.({ cwd, resume, build: !!build });
   if (own?.make) mkdirSync(own.make, { recursive: true });
   const folders = needs.folders ?? [];
+  const github = githubClosed ? CLOSED : reachesGitHub(reachOf(needs, sites)) ? READ_ONLY : { deniedDomains: [] };
   return {
-    network: { allowedDomains: [...new Set([...needs.sites, ...(sites === "any" ? [] : sites), ...(build ? REGISTRIES : [])])], deniedDomains: [], allowLocalPorts: port ? [port] : [], ...(needs.localBinding || build ? { allowLocalBinding: true } : {}), ...(build ? { allowUnixSockets: [tmp] } : {}) },
+    network: { allowedDomains: [...new Set([...reachOf(needs, sites === "any" ? [] : sites), ...(build ? REGISTRIES : [])])], ...github, allowLocalPorts: port ? [port] : [], ...(needs.localBinding || build ? { allowLocalBinding: true } : {}), ...(build ? { allowUnixSockets: [tmp] } : {}) },
     filesystem: {
-      denyRead: [join(repo, ".orbit"), ...(lock.hides ?? [])],
+      denyRead: [join(repo, ".orbit"), ...(lock.hides ?? []), ...(hideKeys ? sshKeys() : [])],
       allowRead: [...(inTask ? [cwd] : []), ...(lock.reads ?? [])],
       allowWrite: [...(build ? buildWrites(cwd, build, tmp) : [tmp]), ...(lock.writes ?? []), ...(own?.allow ?? []), ...folders.map((f) => realPath(f))],
       denyWrite: [...srtOwnWrites(), ...[...held, ...(folders.length ? offLimits(repo, cwd) : []), ...(build ? [join(cwd, ".git")] : [])].map((path): Exactly => ({ path, literal: true })), ...(own?.deny ?? [])],
@@ -154,7 +175,7 @@ export function policyFor({ needs, cwd, resume, saved, sites = [], tmp, build, l
 /** How to run srt, and the folders its code is in. */
 export type Srt = { command: string[]; folders: string[] };
 /** Whether srt holds a command on this machine. why goes in the session's log, in the chat and in doctor. */
-export type SandboxCheck = { works: true; srt: Srt; /** Why a session can reach only its listed sites, when it should reach any. */ onlyListed?: string } | { works: false; reason: "platform" | "off" | "missing" | "node" | "failed"; why: string };
+export type SandboxCheck = { works: true; srt: Srt; /** Why GitHub has to be shut for a session that should reach it. One that should reach any site then has only its agent's own. */ githubClosed?: string } | { works: false; reason: "platform" | "off" | "missing" | "node" | "failed"; why: string };
 
 const readJson = (path: string) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } };
 
@@ -235,47 +256,55 @@ const errorLine = (said: string) => {
 /**
  * Whether a session's sandbox can be on. Each session and doctor runs it, so doctor never says the sandbox is on when a
  * session would start without it. Off macOS the answer is always no, even where `orbit sandbox setup` has worked (ADR 0071).
- * off: why the user's config turns it off here, when it does. anySite: the session may reach any site.
+ * off: why the user's config turns it off here, when it does. sites: every one the session may reach (reachOf).
  */
-export async function checkSandbox(env: Record<string, string | undefined> = process.env, off?: string, anySite = false): Promise<SandboxCheck> {
+export async function checkSandbox(env: Record<string, string | undefined> = process.env, off?: string, sites: string[] | "any" = []): Promise<SandboxCheck> {
   if (machine.platform !== "darwin") return { works: false, reason: "platform", why: `it hasn't been tested on ${machine.platform === "linux" ? "Linux" : "this system"} yet` };
   if (off) return { works: false, reason: "off", why: off };
-  return tryShippedSrt(env, anySite);
+  return tryShippedSrt(env, sites);
 }
 
 /**
  * Checks that srt really holds a command on this machine: a write to a worktree is refused, and one to the temp folder
- * lands. It says nothing about whether a session may use it, so a session asks checkSandbox. It runs srt just as the session
- * will. When only opening every site is broken, the session keeps the sandbox and goes without other sites.
+ * lands. For a session that can reach GitHub, a write there has to be refused as well. It says nothing about whether a
+ * session may use it, so a session asks checkSandbox. It runs srt just as the session will. When only opening every site or
+ * refusing GitHub's writes is broken, the session keeps the sandbox and goes without GitHub.
  */
-export async function tryShippedSrt(env: Record<string, string | undefined> = process.env, anySite = false): Promise<SandboxCheck> {
+export async function tryShippedSrt(env: Record<string, string | undefined> = process.env, sites: string[] | "any" = []): Promise<SandboxCheck> {
   const failed = (why: string): SandboxCheck => ({ works: false, reason: "failed", why });
+  const github = reachesGitHub(sites);
   let box: ReturnType<typeof makeBox> | undefined;
   try {
     const shipped = shippedSrt();
     if ("why" in shipped) return { works: false, reason: "missing", why: shipped.why };
     const found = await findNode(env, shipped.needsNode);
     if ("why" in found) return { works: false, reason: "node", why: found.why };
-    const srt: Srt = { command: [found.node, ...(anySite ? ["--import", pathToFileURL(ANY_SITE).href] : []), shipped.cli], folders: [...shipped.folders, ...(anySite ? [ANY_SITE] : [])] };
+    const loads = [...(sites === "any" ? [ANY_SITE] : []), ...(github ? [GITHUB_WRITES[0]!] : [])];
+    const srt: Srt = {
+      command: [found.node, ...loads.flatMap((file) => ["--import", pathToFileURL(file).href]), shipped.cli],
+      folders: [...shipped.folders, ...(sites === "any" ? [ANY_SITE] : []), ...(github ? GITHUB_WRITES : [])],
+    };
     box = makeBox();
     const cwd = join(box.dir, `repo${WORKTREES}check`);
     mkdirSync(cwd, { recursive: true });
-    writeFileSync(box.policy, JSON.stringify(policyFor({ needs: { sites: [] }, sites: anySite ? "any" : [], cwd, tmp: box.tmp, port: 1, held: [...srt.folders, box.policy] })));
+    const needs = { sites: github ? TRIED_SITES : [] };
+    writeFileSync(box.policy, JSON.stringify(policyFor({ needs, sites, cwd, tmp: box.tmp, port: 1, held: [...srt.folders, box.policy] })));
     const allowed = join(box.tmp, "allowed"), forbidden = join(cwd, "forbidden");
-    const touch = async (file: string) => {
-      const p = Bun.spawn(wrap(srt, box!.policy, ["/usr/bin/touch", file]), { cwd, env: { ...env, ...boxEnv(box!) }, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: CHECK_TIMEOUT_MS, killSignal: "SIGKILL" });
-      const said = await new Response(p.stderr).text();
+    const run = async (command: string[]) => {
+      const p = Bun.spawn(wrap(srt, box!.policy, command), { cwd, env: { ...env, ...boxEnv(box!) }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: CHECK_TIMEOUT_MS, killSignal: "SIGKILL" });
+      const [printed, said] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
       await p.exited;
-      return errorLine(said);
+      return { printed, said: errorLine(said) };
     };
-    const [said] = await Promise.all([touch(allowed), touch(forbidden)]);
+    const [write, , toGitHub] = await Promise.all([run(["/usr/bin/touch", allowed]), run(["/usr/bin/touch", forbidden]), github ? run(TRY_WRITES) : undefined]);
     if (existsSync(forbidden)) return failed("srt let through a write it should refuse");
-    if (!existsSync(allowed)) {
-      const why = `srt didn't run a write it should allow${said ? `: ${said}` : ""}`;
-      const listed = anySite ? await tryShippedSrt(env) : undefined;
-      return listed?.works ? { ...listed, onlyListed: why } : failed(why);
-    }
-    return { works: true, srt };
+    const [broken, said] = !existsSync(allowed) ? ["srt didn't run a write it should allow", write.said]
+      : toGitHub && !refusedAll(toGitHub.printed) ? ["srt didn't refuse a write to GitHub", toGitHub.said] : [];
+    if (!broken) return { works: true, srt };
+    const why = `${broken}${said ? `: ${said}` : ""}`;
+    if (!loads.length) return failed(why);
+    const without = await tryShippedSrt(env);
+    return without.works ? { ...without, githubClosed: why } : without;
   } catch (e) {
     return failed(`srt couldn't be checked: ${e instanceof Error ? e.message : String(e)}`);
   } finally { if (box) rmSync(box.dir, { recursive: true, force: true }); }
@@ -299,7 +328,7 @@ export type Sandboxed = {
 };
 
 /** Puts a session's command inside srt, with a policy of its own. build: it's a worker's, or a check's. */
-export function sandboxed(srt: Srt, command: string[], session: { needs: SandboxNeeds; cwd: string; resume?: string; saved?: boolean; sites?: string[] | "any"; build?: Build; lock: Lock; mcp?: { name: string; url?: string }[]; /** Runs on each new refusal. */ onRefused?: () => void }): Sandboxed {
+export function sandboxed(srt: Srt, command: string[], session: { needs: SandboxNeeds; cwd: string; resume?: string; saved?: boolean; sites?: string[] | "any"; /** Why GitHub is shut to it (checkSandbox). */ githubClosed?: string; hideKeys?: boolean; build?: Build; lock: Lock; mcp?: { name: string; url?: string }[]; /** Runs on each new refusal. */ onRefused?: () => void }): Sandboxed {
   const box = makeBox();
   let refusals: Refusals | undefined;
   boxes.add(box.dir);
@@ -311,13 +340,14 @@ export function sandboxed(srt: Srt, command: string[], session: { needs: Sandbox
     const cwd = realpathSync(session.cwd);
     const { build } = session;
     if (build?.tmp) box.tmp = realTmp(build.tmp);
-    const policy = policyFor({ needs: session.needs, cwd, resume: session.resume, saved: session.saved, sites: session.sites, tmp: box.tmp, build, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
+    const policy = policyFor({ needs: session.needs, cwd, resume: session.resume, saved: session.saved, sites: session.sites, githubClosed: !!session.githubClosed, hideKeys: session.hideKeys, tmp: box.tmp, build, lock: session.lock.sandbox, port, held: [...srt.folders, box.policy] });
     writeFileSync(box.policy, JSON.stringify(policy, null, 2));
     if (build) writeFileSync(join(box.dir, "folders.json"), JSON.stringify(ownedPolicy(cwd, build.owned).folders));
     const { widenIn } = session.needs;
-    if (build) refusals = watchRefusals({ id, build: cwd, breaks: command.join(" ").split("\n").length - 1, without: session.needs.worksWithout, onNew: session.onRefused, log: machine.log });
+    const github = { shutSite: (host: string, port: string) => isDenied(policy.network.deniedDomains, host, port), githubClosed: session.githubClosed && `${session.githubClosed}. ${repairInstall(machine.root)}` };
+    if (build) refusals = watchRefusals({ id, build: cwd, ...github, breaks: command.join(" ").split("\n").length - 1, without: session.needs.worksWithout, onNew: session.onRefused, log: machine.log });
     // The policy names the paths that never open only when a folder is open. Either way, no setting would open them.
-    else if (widenIn) refusals = watchRefusals({ id, shut: [...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), ...offLimits(repoOf(cwd), cwd)], widenIn, onNew: session.onRefused, log: machine.log });
+    else if (widenIn) refusals = watchRefusals({ id, shut: [...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)), ...offLimits(repoOf(cwd), cwd)], ...github, widenIn, onNew: session.onRefused, log: machine.log });
   } catch (e) { remove(); throw e; }
   // srt names the sites it refused only when it's asked to.
   const [marked, env] = refusals ? [[...`${MARK}${id}`.split(" "), ...command], { ...boxEnv(box), SRT_DEBUG: "1" }] : [command, boxEnv(box)];

@@ -210,7 +210,11 @@ test("a Claude spec, research, design or helper session starts inside the sandbo
     expect([role, rest]).toEqual([role, inTask || role === "spec" ? [join(saved, resume ? "s7.jsonl" : "????????-????-????-????-????????????.jsonl")] : []]);
     expect(tmp).toContain("/orbit-sandbox-");
     for (const open of [tmp!, ...rest]) for (const shut of [at.repo, at.cwd]) expect([open, shut, shut.startsWith(open) || open.startsWith(shut)]).toEqual([open, shut, false]);
-    expect(policy.filesystem.denyRead).toEqual([join(at.repo, ".orbit")]);
+    expect(policy.filesystem.denyRead[0]).toBe(join(at.repo, ".orbit"));
+    // ssh's keys, by name and wherever they really are.
+    const hidden = policy.filesystem.denyRead.slice(1), keys = join(homedir(), ".ssh");
+    expect(hidden).toContainEqual({ path: keys, literal: true });
+    if (existsSync(keys)) expect(hidden).toContainEqual({ path: realpathSync(keys), literal: true });
     expect(policy.filesystem.allowRead).toEqual(inTask ? [at.cwd] : []);
   }
 }, 60_000);
@@ -244,11 +248,11 @@ test("those roles reach any site until a list limits them, and a reviewer never 
 
 test("a session that may reach any site still can't reach this machine through srt's proxy", async () => {
   const { modules } = onMachine("darwin", "installed");
-  const check = await checkSandbox(process.env, undefined, true);
+  const check = await checkSandbox(process.env, undefined, "any");
   if (!check.works) throw new Error(check.why);
   expect(check.srt.command[1]).toBe("--import");
   // It can't be changed from inside, wherever the session may write.
-  expect(check.srt.folders).toEqual([modules, expect.stringMatching(/\/src\/guard\/any-site\.mjs$/)]);
+  expect(check.srt.folders).toEqual([modules, ...["any-site", "github-writes", "github-query"].map((f) => expect.stringMatching(new RegExp(`/src/guard/${f}\\.mjs$`)))]);
   const policy = join(temp("orbit-policy-"), "policy.json");
   writeFileSync(policy, "{}");
   const mine = Object.values(networkInterfaces()).flat().filter((i) => i && !i.internal && i.family === "IPv4").map((i) => i!.address);
@@ -260,7 +264,7 @@ test("a session that may reach any site still can't reach this machine through s
 
 test("a page arrives whole through srt's proxy when the site closes the connection after it", async () => {
   const { modules } = onMachine("darwin", "installed");
-  const check = await checkSandbox(process.env, undefined, true);
+  const check = await checkSandbox(process.env, undefined, "any");
   if (!check.works) throw new Error(check.why);
   // srt's real proxy, on a unix socket as srt has it, and clients that start reading late. These sizes leave the end of the page waiting in the proxy.
   const proxy = realSrt("dist/sandbox/http-proxy.js");

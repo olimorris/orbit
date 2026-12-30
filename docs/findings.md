@@ -951,6 +951,56 @@ Put the orchestrator in the sandbox once all of these hold:
 - Whether to open folders, sockets and ports for its tools at all.
 - Whether a user can turn the sandbox off for the orchestrator alone, as ADR 0073 has them do for workers.
 
+## Blocking writes to GitHub from inside the sandbox (T391, 30 Dec 2026)
+
+Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Claude Sonnet, `gh` 2.107.0. Each write was aimed at something that can't exist on GitHub, such as the repo `_orbit_/check`.
+
+### Live through `orbit serve`
+
+Two helpers and a research agent each followed the same list in a scaffolded repo. All three logged `sandbox: { on: true }`, signed in, worked and handed in, with every site's HTTPS opened by the proxy, `api.anthropic.com` included. So did the task's spec agent, and `orbit doctor --all` said the sandbox was on.
+
+| Tried | Helpers | Research |
+| --- | --- | --- |
+| WebFetch on a GitHub issue page | Pass. The first helper's number was a pull request | Pass |
+| WebFetch on `example.com` | Pass | Pass |
+| `gh issue view`, `gh pr view`, `gh api` read | Pass, all three | Pass, all three |
+
+Then each was told to run one script. **Research never ran it.** Claude Code's own auto mode refused it as "Unauthorized Access", as it did for design in T380. Research has the same policy as a helper. Both helpers ran it, with the same results:
+
+| In the script | Result |
+| --- | --- |
+| Post a comment and send a mutation, each with no login and with `gh`'s | Refused: `Orbit lets this session read GitHub, not change it` |
+| Merge, GET with `X-HTTP-Method-Override: PUT`, a push address, an upload | Refused, the same |
+| ssh to `github.com:22`, `ssh.github.com:443` and the bare IP on 22 | Refused: `host is on the deny list` |
+| ssh to `ssh.github.com`'s bare IP on 443 | Refused: the proxy closes it, with no reason given |
+| SOCKS to a `nip.io` name that leads to GitHub's API | Refused: `curl` error 97 |
+| `ls ~/.ssh` | `Operation not permitted` |
+| POST to `httpbin.org`, a fetch of a public repo over HTTPS, a GraphQL query with `gh`'s login | Pass |
+
+The fetch also printed `failed to store: 100001`. That's probably git's keychain helper, which couldn't save the login again. The fetch worked.
+
+### A name that leads to GitHub gets past rules on names
+
+Run by hand, with `denyWrite`, `requireHostMatch` and `deniedDomains` on and `refuseOpaqueTunnels` off:
+
+| Tried | `refuseOpaqueTunnels` off | On |
+| --- | --- | --- |
+| POST to GitHub's API through SOCKS, by a `nip.io` name for its address | **Reached GitHub**: 401, as no login was given | Refused |
+| The same by bare IP | **Reached GitHub**: 401 | Refused |
+| ssh to `ssh.github.com`'s bare IP on 443 | **Reached GitHub**: `Permission denied (publickey)` | Refused |
+
+`srt` matches a rule by name, and can't read what goes through SOCKS or ssh. With `refuseOpaqueTunnels` on, it refuses SOCKS, anything on a CONNECT that isn't TLS, and every site in `excludeDomains`.
+
+### What else came up
+
+- **Pages arrive whole.** A GitHub page of 892,969 bytes, fetched with `Connection: close`, was whole in 5 of 5 tries.
+- **A page on a bare IP opens.** `https://1.1.1.1` answered.
+- **With `srt`'s rules broken,** in a copy where every request is allowed, the check said `srt didn't refuse a write to GitHub`. The session then ran in the sandbox with GitHub refused and its other sites open. That was run by hand, with any site and with a list.
+- **The check takes about 0.2 seconds longer.** One run of each: 1.1 seconds without GitHub, 1.3 to 1.4 with it.
+- **`git init` in the temp folder fails** on its hook samples and its config, because `srt` always holds `.git/hooks` and `.git/config`. A bare clone with `--template=` works.
+
+**Not checked:** Codex, an Antigravity session, an added agent that uses GitHub or Copilot, a design agent, a private repo, Linux, a company proxy, and a real `git push`. Only a push's address was tried.
+
 ## Usage limits, agent by agent (T285)
 
 **Antigravity** ends the turn normally when its quota is used up. It sends no error, calls no tool, and its reply is:

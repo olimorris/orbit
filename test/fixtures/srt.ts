@@ -14,11 +14,11 @@ export function fakeSrt(modules: string, version = VERSION) {
   const dir = join(modules, SRT);
   mkdirSync(join(dir, "dist"), { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: SRT, version, bin: { srt: "dist/cli.js" }, engines: { node: ">=22.12.0" } }));
-  // It holds the callback for sites that no list names, when it's given one. The rest is the real srt's.
-  writeFileSync(join(dir, "dist/index.js"), "export const SandboxManager = { initialize: async (_config, ask) => ask };\n");
+  // It holds the callbacks for sites that no list names and for a rule's condition, when it's given them. The rest is the real srt's.
+  writeFileSync(join(dir, "dist/index.js"), "export const SandboxManager = { initialize: async (config, ask) => ({ ask, holds: config.network?.ruleCallbacks?.holds }) };\n");
   mkdirSync(join(dir, "dist/sandbox"), { recursive: true });
   for (const f of ["address", "parent-proxy", "resolved-address-guard", "tls-terminate-proxy"]) writeFileSync(join(dir, `dist/sandbox/${f}.js`), `export * from ${JSON.stringify(realSrt(`dist/sandbox/${f}.js`))};\n`);
-  writeFileSync(join(dir, "dist/cli.js"), `import { SandboxManager } from "./index.js";\nglobalThis.askSite = await SandboxManager.initialize({});\nawait import(${JSON.stringify(join(import.meta.dir, "fake-srt.ts"))});\n`);
+  writeFileSync(join(dir, "dist/cli.js"), `import { SandboxManager } from "./index.js";\nglobalThis.callbacks = await SandboxManager.initialize({});\nawait import(${JSON.stringify(join(import.meta.dir, "fake-srt.ts"))});\n`);
   return dir;
 }
 

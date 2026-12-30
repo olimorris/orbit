@@ -183,7 +183,7 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 **The sandbox** goes around the lock, for every role but the orchestrator (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md) and [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md)). `isSandboxed` has the roles: `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
 
 1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
-2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. `runCheck` in `src/tasks/git.ts` calls it for each check, once the check has its slot. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
+2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. `runCheck` in `src/tasks/git.ts` calls it for each check, once the check has its slot. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
 3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so is a spec agent's, which works in the repo itself. A helper's isn't, because it's never resumed.
 4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits.
 5. **The log.** The `session_start` line has `sandbox: { on: true }`, or `on: false` and why. So does each check's `run` line.
@@ -203,7 +203,25 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
 - The callback refuses `localhost` and every address of this machine. `srt` checks where a name leads, but takes a yes to an address as meant.
 - The same file fixes a fault in `srt`'s proxy, which cut a page short when its site closed the connection after it.
 - `gh` needs `enableWeakerNetworkIsolation`, which is on only when any site is allowed.
-- If the callback doesn't load but `srt` works without it, the session runs in the sandbox with its guard's `sites` alone. Its log line has `onlyListedSites` and why, and doctor and the chat warn.
+
+**GitHub** can be read and not changed ([ADR 0076](adr/0076-let-sandboxed-agents-read-github-but-not-change-it.md)). `src/guard/github.ts` has the sites, the rules and the check's writes. `policyFor` adds the rules when `reachesGitHub` says any site the session reaches is one of GitHub's.
+
+```mermaid
+flowchart LR
+    program["Any program in the sandbox"] --> proxy["srt's proxy<br/>opens HTTPS"]
+    proxy -- "it can't see inside" --> no["Refused"]
+    proxy -- "GitHub: GET, HEAD or a fetch" --> yes["Goes on"]
+    proxy -- "GitHub: POST to /graphql" --> reader["github-query.mjs"]
+    reader -- "only queries" --> yes
+    reader -- "anything else" --> no
+    proxy -- "GitHub: any other write" --> no
+    proxy -- "another site" --> yes
+```
+
+- **The rules** are `srt`'s own `denyWrite`, so they're in the policy file. `refuseOpaqueTunnels` refuses SOCKS and ssh, which would hide a request.
+- **The callback** that tells a query from a mutation isn't something the file can hold. `github-writes.mjs` adds it with `node --import`, beside `any-site.mjs`. With no callback, `srt` refuses every GraphQL request.
+- **When the check fails** on either file or on the writes, but `srt` works without them, the session starts in the sandbox with GitHub shut (`githubClosed`). One that could reach any site then has its guard's `sites` alone, and its log line has `onlyListedSites` and why. One with a list keeps the rest of it, and its line has `githubClosed`. Doctor and the chat warn. An added agent's note goes out as a `refused` event.
+- **`~/.ssh`** can't be read by any of these roles but a reviewer.
 
 **Setting up Linux.** `orbit sandbox setup` and `undo` are in `src/commands/sandbox.ts` ([ADR 0071](adr/0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md)). They change the machine, and turn the sandbox on for no session.
 
