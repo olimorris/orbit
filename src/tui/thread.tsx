@@ -1,5 +1,6 @@
-import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
-import { TextAttributes, type BoxRenderable, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
+import { batch, For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { useRenderer } from "@opentui/solid";
+import { CliRenderEvents, TextAttributes, type BoxRenderable, type CliRenderer, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { ActivityLine, AgentLine, CodeBlock, Item, Keys, LinkedText, Md, YouLine, answerColour, answerMark, clipRuns, groupItems } from "./lines.tsx";
 import { TOOLS_SHOWN, clip, clock, codeRows, mdBlocks, prParts } from "./tools.ts";
 import { counted, spent } from "../tasks/store.ts";
@@ -973,6 +974,15 @@ function SpecProse(props: { text: string; width: number }) {
 /** The `›` on the marked item, in the margin beside its first line. */
 const MARK = "›";
 
+/** What to run after the next frame. One listener serves them all, as a long thread has hundreds of items. */
+const nextFrame = new WeakMap<CliRenderer, (() => void)[]>();
+function afterFrame(renderer: CliRenderer, run: () => void) {
+  const waiting = nextFrame.get(renderer);
+  if (waiting) return void waiting.push(run);
+  nextFrame.set(renderer, [run]);
+  renderer.once(CliRenderEvents.FRAME, () => { const runs = nextFrame.get(renderer) ?? []; nextFrame.delete(renderer); batch(() => runs.forEach((r) => r())); });
+}
+
 /**
  * An item that folds: its head, then its body's first lines and how many more there are, or all of it. A click opens or
  * closes it, and a drag that selects text doesn't. The whole body is always laid out, so its lines are counted as drawn.
@@ -980,6 +990,10 @@ const MARK = "›";
 function Foldable(props: { index: number; open: boolean; marked: boolean; margin: number; marginTop?: number; indent?: number; head?: JSX.Element; foot?: JSX.Element; onPress?: () => void; children: JSX.Element }) {
   const [rows, setRows] = createSignal(0);
   const hidden = () => Math.max(0, rows() - FOLD_LINES);
+  // OpenTUI only tells an item its size once it's drawn. Off screen it's asked, so a thread has all its lines however it's scrolled.
+  const renderer = useRenderer();
+  let body: BoxRenderable | undefined;
+  onMount(() => afterFrame(renderer, () => { if (body && !body.isDestroyed) setRows(body.height); }));
   let pressed: { x: number; y: number } | undefined;
   const at = (e: MouseEvent) => e.x === pressed?.x && e.y === pressed.y;
   return (
@@ -992,7 +1006,7 @@ function Foldable(props: { index: number; open: boolean; marked: boolean; margin
       </Show>
       {props.head}
       <box ref={(el: BoxRenderable) => selectShown(el, () => !props.open)} flexDirection="column" flexShrink={0} paddingLeft={props.indent ?? 0} maxHeight={props.open ? undefined : FOLD_LINES} overflow={props.open ? "visible" : "hidden"}>
-        <box id={bodyId(props.index)} flexDirection="column" flexShrink={0} ref={(el: BoxRenderable) => { el.onSizeChange = () => setRows(el.height); }}>{props.children}</box>
+        <box id={bodyId(props.index)} flexDirection="column" flexShrink={0} ref={(el: BoxRenderable) => { body = el; el.onSizeChange = () => setRows(el.height); }}>{props.children}</box>
       </box>
       <Show when={hidden()}><box paddingLeft={props.indent ?? 0} flexShrink={0}><text fg={colour.dim} wrapMode="none">{foldLine(hidden(), props.open)}</text></box></Show>
       {props.foot}

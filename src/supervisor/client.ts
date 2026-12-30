@@ -39,6 +39,10 @@ export type SupervisorClient = {
   ack(seq: number): void;
   ready(): void;
   reloading(): void;
+  /** The TUI has the terminal. */
+  tookScreen(): void;
+  /** The TUI left its screen up for the next one. The supervisor ends this process. */
+  leftScreen(): void;
   stop(): Promise<void>;
   disconnect(): void;
 };
@@ -240,6 +244,8 @@ export async function connect(path: string): Promise<SupervisorClient> {
     ack,
     ready: () => send({ kind: "ready" }),
     reloading: () => send({ kind: "reloading" }),
+    tookScreen: () => send({ kind: "screen.taken" }),
+    leftScreen: () => send({ kind: "screen.left" }),
     // The supervisor exits, so the socket closing is an answer too.
     stop: () => done({ kind: "stop" }).catch((e) => { if (e !== gone) throw e; }),
     disconnect() {

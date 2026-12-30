@@ -21,7 +21,11 @@ If you [run Orbit from a clone](../development.md#run-from-source), run `git pul
 
 ## Reload
 
-`/reload` starts Orbit again on the code and config on disk. The chat says `Reloading. Agents keep working.` and stays where it was. Any check that was running starts again from the beginning.
+`/reload` starts Orbit again on the code and config on disk. Your agents keep working. Any check that was running starts again from the beginning.
+
+The screen stays as it was, with `reloading` in the header, for a second or two. Then Orbit carries on in the same tab, task and scroll position. A half-typed message is still there, with its pastes and images. An open menu, such as the key list, closes.
+
+You can keep typing. What you type during a reload shows once Orbit is back, in order. `ctrl+c` waits too, and does then what it always does.
 
 Some settings don't need it, such as budgets. See [When a change takes effect](configuration.md#when-a-change-takes-effect).
 
@@ -30,7 +34,9 @@ After a reload, the chat may ask for one more step:
 - **`Reloaded. The supervisor changed too`**, in red, means part of Orbit is still on the old code. Type `/restart`.
 - **`The orchestrator's prompt or tools changed`** means your conversation still has the old ones. Type `/new` when you're ready for a fresh one.
 
-If the new code can't start, Orbit prints the error and your agents stay alive. Fix it and press `enter` to try again. `ctrl+c` quits, and stops the agents too.
+If the new code can't start, Orbit gives you your normal terminal back, prints the error there and keeps your agents alive. What you typed during the reload is dropped. Fix the code and press `enter` to try again. `ctrl+c` quits, and stops the agents too.
+
+The first reload after an upgrade from an older Orbit can still flash the shell. `/restart` stops that.
 
 ## Restart
 

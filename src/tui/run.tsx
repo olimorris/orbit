@@ -21,6 +21,7 @@ import { setIcons } from "./icons.ts";
 import { setKeys } from "./keys.ts";
 import { setParsers } from "./diff.tsx";
 import { createParsers } from "./parsers.ts";
+import { holdPicture, keptScreen, pictureOf, saveView, takeView, type Picture, type Place } from "./handover.ts";
 import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
 import { RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";
@@ -80,13 +81,16 @@ export function restarter(d: {
   };
 }
 
-export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; state?: DemoState; supervisor?: SupervisorClient; /** bin/orbit started this one after a restart, in the same terminal. */ relaunched?: boolean }) {
+export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; state?: DemoState; supervisor?: SupervisorClient; /** bin/orbit started this one after a restart, in the same terminal. */ relaunched?: boolean; /** What the supervisor can do with a screen left up, from src/cli.ts. */ screen?: { keeps: boolean; kept: boolean; tty?: string } }) {
   const rt = await startRuntime(opts).catch((e) => {
     if (!(e instanceof UnknownAgentError)) throw e;
     console.error(e.message);
     process.exit(1);
   });
   const { model } = rt;
+  // Taken on every start, and used only after a reload, so a fresh start never opens where an old one was.
+  const saved = opts.demo ? undefined : takeView(opts.cwd);
+  const back = rt.reloaded ? saved : undefined;
   // The personal config says whether threads open quiet or full. A file that doesn't parse leaves them quiet.
   if (!opts.demo) model.setQuiet(await tuiThreads().catch(() => "quiet" as const) !== "full");
 
@@ -99,15 +103,26 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   // A task saved with no stage list of its own is drawn with the repo's, and the orbit draws a ring for each of its stages.
   if (!opts.demo) await loadWorkflow(opts.cwd).then((w) => setFallbackLifecycle(w.lifecycle, w.defaultLifecycle), () => {});
 
+  if (back) model.loadView(back.state);
+
+  // What was listening before OpenTUI, which puts the terminal back as the process exits.
+  const onExit = process.listeners("exit");
+  const kept = opts.screen?.kept ? keptScreen(opts.screen.tty) : undefined;
   // Orbit owns shutdown, so Ctrl+C, closing the tab and kill all stop its agents and server too.
-  const renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [] });
+  const starting = createCliRenderer({ exitOnCtrlC: false, exitSignals: [], ...(kept && { screenMode: "main-screen", clearOnShutdown: false }) });
+  // Keys typed during a reload wait in the terminal until there's an input to type them into.
+  if (back) process.stdin.pause();
+  if (kept) process.on("exit", kept.leave);
+  const renderer = await starting;
+  if (opts.screen?.keeps) opts.supervisor?.tookScreen();
   handleRenderErrors(renderer);
   const clipboard = createClipboard({ host: createHostClipboard(), terminal: createRendererClipboardAdapter(renderer) });
   // Tell the terminal what Orbit is doing (OSC 7501), only when it changes. OpenTUI writes it through its own output.
   // While an editor has the screen, nothing is written to it.
   const writes = terminalWrites({ held: () => editor.hasScreen, status: (s) => renderer.setProgramStatus(s), bytes: (b) => { try { process.stdout.write(b); } catch {} } });
   const editor = createEditor({
-    renderer, command: () => editorCommand(), hint: (t) => model.setHint(t),
+    renderer: kept ? { suspend: async () => { await renderer.suspend(); kept.lend(); }, resume: async () => { kept.takeBack(); await renderer.resume(); } } : renderer,
+    command: () => editorCommand(), hint: (t) => model.setHint(t),
     refuse: () => (opts.demo ? "The demo has no files to open" : reloading ? "Orbit is reloading. Try again once it's back." : rt.restartCommitted ? "Orbit is restarting. Try again once it's back." : undefined),
     onBack: () => writes.back(),
     onIdle: () => gate.changed(),
@@ -134,10 +149,44 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     renderer.destroy();
     // Wait for the terminal reset to reach the terminal, so it isn't left in raw mode with the mouse on.
     await renderer.closed.catch(() => {});
+    kept?.leave();
     // The supervisor starts a new Orbit on RELOAD_EXIT, and stops its agents on any other. RESTART_EXIT asks to start in full.
     process.exit(code);
   };
   let readDraft: (() => Draft | undefined) | undefined;
+  let readPlace: (() => Place) | undefined;
+  /** The newest frame, noted from the moment a reload is ready to hand over. */
+  let picture: Picture | undefined;
+  /** Stops with the screen still up, and has the supervisor start the next Orbit on it. */
+  const handOver = async () => {
+    // From here on, keys stay in the terminal for the next one.
+    process.stdin.pause();
+    if (quitting) return;
+    saveDraft(opts.cwd, readDraft?.());
+    const state = model.view();
+    const { noteEmpty, ...place } = readPlace?.() ?? {};
+    // The draft is then the message the note put aside, so you're back to picking its line.
+    if (noteEmpty && state.comment) Object.assign(state, { comment: { ...state.comment, typing: undefined }, replying: false });
+    renderer.addPostProcessFn((buffer) => { picture = pictureOf(buffer); });
+    renderer.requestRender();
+    await Promise.race([renderer.idle(), Bun.sleep(500)]);
+    if (!opts.screen?.keeps) return saveView(opts.cwd, { state, place, picture });
+    quitting = true;
+    rt.stop();
+    await editor.stop();
+    await clipboard.dispose().catch(() => {});
+    renderer.stop();
+    await Promise.race([renderer.idle(), Bun.sleep(500)]);
+    saveView(opts.cwd, { state, place, picture });
+    // The supervisor kills this process, so what it does as it exits is done now.
+    for (const run of onExit) (run as (code: number) => void)(RELOAD_EXIT);
+    opts.supervisor!.leftScreen();
+    // It didn't, so this one quits the usual way.
+    await Bun.sleep(5000);
+    renderer.destroy();
+    await renderer.closed.catch(() => {});
+    process.exit(RELOAD_EXIT);
+  };
   const gate = reloadGate({ hasText: () => !!readDraft?.(), held: () => editor.busy, notice: (t) => model.notice(t), start: () => void reload() });
   /** /reload: start again on the code on disk. Agents keep working, and the new Orbit picks up their turns. */
   const reload = async () => {
@@ -145,9 +194,8 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
     if (rt.restarting) return model.notice("Orbit is waiting to restart, so it won't reload. Run /restart cancel to stop waiting.");
     reloading = true;
     log("tui", "reload");
-    saveDraft(opts.cwd, readDraft?.());
-    model.notice("Reloading. Agents keep working.");
     await rt.reload();
+    await handOver();
     await quit(RELOAD_EXIT);
   };
   /** /restart: start Orbit again in full, once running turns have ended. /restart cancel stops the wait. */
@@ -179,11 +227,19 @@ export async function run(opts: { cwd: string; demo: boolean; heavy?: boolean; s
   });
   rt.onReload(() => gate.request());
 
+  const placed = back && holdPicture(renderer, back.picture);
+  void placed?.then((held) => {
+    log("tui", "reload_drawn", { ...held, kept: !!kept });
+    process.stdin.resume();
+  });
   await render(() => (
     <App
       model={model}
       draft={opts.demo ? undefined : takeDraft(opts.cwd)}
       onDraftReader={(read) => (readDraft = read)}
+      place={back?.place}
+      placed={placed}
+      onPlaceReader={(read) => (readPlace = read)}
       onDraftChange={() => gate.changed()}
       onQuit={() => void quit()}
       onCommand={(name, args) => void command(name, args)}

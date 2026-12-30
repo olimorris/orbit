@@ -3,7 +3,7 @@ date: 2026-12-08
 topics: ["supervisor"]
 paths: ["src/supervisor/**", "src/reload.ts", "src/cli.ts", "src/acp/session.ts", "src/tasks/live.ts", "src/tasks/reload.ts", "src/runtime.ts", "src/orchestrator/**"]
 amends: [2, 12, 13, 15, 18]
-amended_by: [36, 66]
+amended_by: [36, 66, 78]
 ---
 # Keep agents in a supervisor across a reload
 
