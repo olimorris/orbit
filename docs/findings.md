@@ -1103,6 +1103,26 @@ In a scaffolded repo with 150 files, with `log stream` beside it. "Changed" mean
 - A run with the snapshot turned off, to compare.
 - Codex as the orchestrator, and Linux.
 
+## A Mac app's own MCP server in the sandbox (T408, 30 Dec 2026)
+
+Bear's MCP server (`/Applications/Bear.app/Contents/MacOS/bearcli mcp-server`) worked before the orchestrator was in the sandbox, and then ended at start with exit code 134. **The cause is that macOS won't start a program with the App Sandbox entitlement inside another sandbox.** What the outer one allows makes no difference.
+
+macOS 27.3, `srt` 0.0.84. `bearcli` is signed with `com.apple.security.app-sandbox: true`. The stand-in is a small MCP server in C, built twice from one source: plain, and signed with that entitlement alone. Each was sent `initialize` and `tools/list`.
+
+| Run | Plain | Signed |
+| --- | --- | --- |
+| No sandbox | Starts, lists its tool | Starts, lists its tool |
+| `sandbox-exec` with `(allow default)`, which refuses nothing | Starts | Ends at once, SIGTRAP |
+| `srt` with the orchestrator's policy | Starts | Ends at once, SIGABRT |
+| The same, with its container folders in `writableFolders` | Starts | Ends at once, SIGABRT |
+
+- SIGABRT is exit code 134 in a shell.
+- **Bear's own command** ended with SIGABRT inside Claude Code's Bash sandbox, which is also `srt`, with a policy of its own.
+- **Not run:** Bear's command with the orchestrator's exact policy, and Bear's command from a test script outside any sandbox.
+- To sign a stand-in: put an `Info.plist` with a `CFBundleIdentifier` in the program (`-Wl,-sectcreate,__TEXT,__info_plist,Info.plist`), then `codesign -s - --entitlements <file>`. macOS makes it a folder in `~/Library/Containers` when it first runs.
+
+So Orbit runs the user's own servers outside ([ADR 0082](adr/0082-run-the-users-own-mcp-servers-outside-the-orchestrators.md)).
+
 ## Blocking writes to GitHub from inside the sandbox (T391, 30 Dec 2026)
 
 Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Claude Sonnet, `gh` 2.107.0. Each write was aimed at something that can't exist on GitHub, such as the repo `_orbit_/check`.

@@ -107,7 +107,7 @@ Two limits:
 
 After a change, run `/reload`. For the orchestrator, run `/new` as well.
 
-**On a Mac, a server that an agent starts is in [the sandbox](agents.md#sandbox) with it.** That's one with a `command`. You can [open the folders, sockets and ports](agents.md#open-more-for-the-orchestrators-tools) that the orchestrator's need. One with a `localhost` URL needs its port listed there.
+**On a Mac, a server that an agent starts is in [the sandbox](agents.md#sandbox) with it.** That's one with a `command`, in every role but the orchestrator. The orchestrator's own [run outside it](#servers-that-run-outside-the-sandbox) when they come from your personal file. One with a `localhost` URL needs its [port opened](agents.md#open-more-for-the-orchestrators-tools).
 
 **An MCP tool isn't held to owned paths or to read-only access.** Orbit guards the agent's built-in tools, not what a server does. A server you give a worker can write outside its owned paths. One you give a spec agent or a reviewer can write too. Give each server only to the roles that need it.
 
@@ -128,6 +128,21 @@ This saves the server to `orchestrator.mcpServers` in your personal `config.json
 
 `/mcp` shows what's in `orchestrator.mcpServers`. To change or remove a server, edit the file.
 
+### Servers that run outside the sandbox
+
+Say you add the server that comes with a Mac app, such as Bear. It saves to the app's own folders, and macOS won't start it inside a sandbox. So Orbit starts it itself, outside, and passes the orchestrator's calls to it. There's nothing to set up.
+
+That goes for every server with a `command` that the orchestrator gets from your personal `config.json`: `mcpServers`, `orchestrator.mcpServers` and `/mcp add`.
+
+- **It can do anything you can.** It can change any file of yours, and the orchestrator decides when to call it. Add only servers you trust.
+- **A repo's servers stay inside.** So does one of yours whose program is in the repo. When both files have the same name, yours is used.
+- **It starts in your home folder,** not the repo. If a server needs the repo, put its full path in `args`. A script you name there runs outside too, so don't point it at a repo you don't trust.
+- **It gets Orbit's environment and the entry's `env`.** Anything in Orbit's that points into the repo is left out, such as a `PATH` folder.
+- **It runs for as long as the orchestrator's session.** It carries on through `/reload`, and stops on `/new`, `/restart` or when you quit.
+- **It can't ask the orchestrator for anything,** such as your input in the middle of a call. Orbit doesn't pass that on.
+
+If one doesn't start, the [chat says why](troubleshooting.md#an-mcp-server-didnt-start) and the orchestrator carries on without it.
+
 ### MCP servers from the agent itself
 
 You may already have servers set up in Claude Code: in `~/.claude.json`, the repo's `.mcp.json` or your claude.ai connectors. Orbit leaves them out, because they cost tokens in every session.
@@ -137,3 +152,4 @@ You may already have servers set up in Claude Code: in `~/.claude.json`, the rep
 - The orchestrator can then call any tool on them, including ones that send or change things.
 - Claude's stage agents and helpers never get them.
 - Codex keeps its own servers in every role, whatever this is set to.
+- The agent starts these itself, so they stay in [the sandbox](agents.md#sandbox) with it. To run one outside, add it to your personal `config.json`.

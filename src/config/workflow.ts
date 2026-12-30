@@ -651,9 +651,22 @@ export function mergeRoleServers(layers: any[], orchestrator: boolean): RoleServ
   return [...byName.values()];
 }
 
-/** The servers a role gets: those with no roles, and those naming it. Orbit's own server is added by the caller. */
+/** The servers a role gets: those with no roles, and those naming it. Orbit's own server is added by the caller. Only the orchestrator's say which Orbit runs. */
 export function serversFor(servers: RoleServer[] | undefined, role: McpRole): McpServer[] {
-  return (servers ?? []).filter((s) => !s.roles || s.roles.includes(role)).map(({ roles: _r, ...s }) => s as McpServer);
+  return (servers ?? []).filter((s) => !s.roles || s.roles.includes(role)).map(({ roles: _r, ...s }) => { if (role !== "orchestrator" && "runByOrbit" in s) delete s.runByOrbit; return s as McpServer; });
+}
+
+/**
+ * Marks the servers that start as a program and come from the personal config. Orbit runs those outside the orchestrator's
+ * sandbox (ADR 0082). mine: what the personal config gives alone. It's the last layer, so what it names is its own. A file
+ * can't set the mark itself.
+ */
+function markMine<T extends McpServer>(merged: T[], mine: McpServer[]): T[] {
+  const names = new Set(mine.map((s) => s.name));
+  return merged.map((s) => {
+    const { runByOrbit: _, ...rest } = s as T & { runByOrbit?: unknown };
+    return (names.has(s.name) && !s.url ? { ...rest, runByOrbit: true } : rest) as T;
+  });
 }
 
 /**
@@ -667,7 +680,7 @@ export function addMcpServer(repo: string, server: McpServer, home = homedir()):
   const list: any[] = Array.isArray(mine.orchestrator?.mcpServers) ? mine.orchestrator.mcpServers : [];
   mine.orchestrator = { ...mine.orchestrator, mcpServers: [...list.filter((s) => s?.name !== server.name), server] };
   writeMine(home, mine);
-  return mergeServers(team, mine);
+  return markMine(mergeServers(team, mine), mergeServers(mine));
 }
 
 /** Saves orchestrator.useAgentsOwnMcpServers to the personal config, keeping its other keys. */
@@ -688,9 +701,9 @@ export async function loadSettings(repo: string, home = homedir()): Promise<Sett
   needAddedAgents(home);
   const team = teamSettings(repo);
   const mine = mySettings(home);
-  const servers = mergeServers(team, mine);
-  const topServers = mergeRoleServers([team, mine], false);
-  const allServers = mergeRoleServers([team, mine], true);
+  const servers = markMine(mergeServers(team, mine), mergeServers(mine));
+  const topServers = markMine(mergeRoleServers([team, mine], false), mergeRoleServers([mine], false));
+  const allServers = markMine(mergeRoleServers([team, mine], true), mergeRoleServers([mine], true));
   const skills = mergeSkills(team, mine);
   const modelRules = mergeModels(team, mine);
   const plugins = mergePlugins(team, mine);

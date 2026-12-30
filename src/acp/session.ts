@@ -6,7 +6,8 @@ import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import { allowedSitesNow, listedNow, offBy, type SandboxAllows } from "../config/without-sandbox.ts";
-import { cantHold, checkSandbox, isSandboxed, reachOf, removeSandboxes, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
+import { cantHold, checkSandbox, isSandboxed, reachOf, removeSandboxes, repoFolders, repoOf, sandboxed, type Sandboxed } from "../guard/sandbox.ts";
+import { killOutside, leadsInto, startOutside, type Outside } from "../mcp/outside.ts";
 import type { Refused } from "../guard/refusals.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import { addedSpec, agentCommand, AGENTS, DEFAULT_AGENT, effortOption, isAgent, isNewer, isVersion, roleRefusal, spec, type AddedAgent, type AgentKind, type AgentSpec } from "./agents.ts";
@@ -29,6 +30,8 @@ export type AgentEvent =
   | { kind: "denied"; title: string }
   /** What the sandbox has refused the agent so far, and the setting that helps. Only for a worker, and for an agent whose sandbox the user can open. The orchestrator's has no note: news is what it was refused since the last one. */
   | { kind: "refused"; note: string; news?: Refused[] }
+  /** Something the user should know about the session, in words for the chat. Only the orchestrator's has any. */
+  | { kind: "notice"; text: string }
   /** The slash commands the agent offers now. Each one replaces the list before it. */
   | { kind: "commands"; commands: AgentCommand[] };
 
@@ -98,11 +101,13 @@ export const toolCallWaitMs = (kind: AgentKind) => spec(kind).toolCallWaitMs;
  * lifts both. MCP_TOOL_TIMEOUT lifts only the first, and would cover the user's servers too.
  */
 export const ORBIT_SERVER_TIMEOUT_MS = 60 * 60_000;
+/** The same for a server Orbit runs outside the sandbox: what Claude Code gives one it starts itself, so no call that worked over stdio is cut off. */
+export const OUTSIDE_SERVER_TIMEOUT_MS = 100_000_000;
 
 /** An MCP server the agent can call: over HTTP, or a command the agent runs and talks to over stdio. */
 export type McpServer =
   | { name: string; url: string; headers?: Record<string, string>; command?: undefined }
-  | { name: string; command: string; args?: string[]; env?: Record<string, string>; url?: undefined };
+  | { name: string; command: string; args?: string[]; env?: Record<string, string>; url?: undefined; /** It's the user's own, from the personal config, so Orbit runs it outside the orchestrator's sandbox (ADR 0082). Only the config's loader sets it. */ runByOrbit?: true };
 
 /** The absolute path of an MCP server's command, which ACP requires. Undefined when there's no such command. */
 export function findCommand(command: string, cwd: string, path = process.env.PATH): string | undefined {
@@ -116,16 +121,38 @@ export function claudeTools(access: "read-only" | "workspace-write", agentMcp: b
   return ["Read", "Grep", "Glob", "Bash", ...(skills ? ["Skill"] : []), ...edit, "WebFetch", "WebSearch", ...(agentMcp || userMcp ? ["ToolSearch"] : [])];
 }
 
+const isUrl = (s: McpServer): s is Extract<McpServer, { url: string }> => s.url !== undefined && s.url !== "";
 const pairs = (o?: Record<string, string>) => Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));
 
 /** An MCP server as session/new takes it. ACP v1 has no `type` on a stdio server. */
 function acpServer(s: McpServer, cwd: string, path?: string, v1 = false) {
-  if (s.url !== undefined && s.url !== "") return { type: "http" as const, name: s.name, url: s.url, headers: pairs(s.headers) };
+  if (isUrl(s)) return { type: "http" as const, name: s.name, url: s.url, headers: pairs(s.headers) };
   const { name, command = "", args, env } = s as Extract<McpServer, { command: string }>;
   const found = findCommand(command, cwd, path);
   if (!found) throw new Error(`MCP server "${name}": there's no command "${command}".`);
   const server = { name, command: found, args: args ?? [], env: pairs(env) };
   return v1 ? (server as typeof server & { type: "stdio" }) : { type: "stdio" as const, ...server };
+}
+
+/**
+ * The orchestrator's MCP servers, with those the user set up in their own config started outside its sandbox (ADR 0082). One
+ * whose program is in the repo stays inside. One with no such command is left out and said, and the rest start.
+ */
+async function orchestratorServers(servers: McpServer[], cwd: string, env: Record<string, string | undefined>, headless: boolean | undefined, problem: (text: string) => void): Promise<{ mcp: McpServer[]; outside?: Outside }> {
+  const repo = servers.some((s) => !isUrl(s) && s.runByOrbit) ? repoFolders(cwd) : [];
+  const own: (Extract<McpServer, { command: string }> & { program: string })[] = [];
+  const rest = servers.filter((s) => {
+    if (isUrl(s)) return true;
+    const found = findCommand(s.command ?? "", cwd, env.PATH);
+    if (!found) { problem(`The MCP server "${s.name}" didn't start: there's no command "${s.command}"`); return false; }
+    const program = resolve(cwd, found);
+    if (!s.runByOrbit || leadsInto(program, repo)) return true;
+    own.push({ ...s, program });
+    return false;
+  });
+  if (!own.length) return { mcp: rest };
+  const outside = await startOutside(own, { env: headless ? headlessEnv() : process.env, repo, problem });
+  return { mcp: [...rest, ...outside.links], outside };
 }
 
 export type SessionOptions = {
@@ -241,7 +268,7 @@ export function headlessEnv(env: Record<string, string | undefined> = process.en
 
 /** Every agent process Orbit started, so quitting stops them all, even one still starting up. */
 const running = new Set<ReturnType<typeof Bun.spawn>>();
-export function killAgents() { for (const p of running) p.kill(); running.clear(); }
+export function killAgents() { for (const p of running) p.kill(); running.clear(); killOutside(); }
 process.on("exit", () => { killAgents(); removeSandboxes(); });
 // Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Orbit.
 for (const sig of ["SIGHUP", "SIGTERM"] as const) process.on(sig, () => { killAgents(); process.exit(0); });
@@ -696,10 +723,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     const note = await box?.refusals?.settled(agent.label);
     return note ? `${message} ${note}` : message;
   };
-  const cleanUp = () => { lock.remove?.(); box?.remove(); };
+  let mcp = opts.mcp ?? [];
+  let outside: Outside | undefined;
+  const cleanUp = () => { lock.remove?.(); box?.remove(); outside?.stop(); };
   const spawn = () => Bun.spawn(box?.command ?? command, { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: opts.cwd, env: { ...env, ...box?.env } });
   let proc: ReturnType<typeof spawn>;
   try {
+    if (opts.role === "orchestrator") ({ mcp, outside } = await orchestratorServers(mcp, opts.cwd, env, opts.headless, (text) => opts.onEvent({ kind: "notice", text })));
     if (isSandboxed(opts.role)) {
       const works = opts.role === "implement", list = works ? "reposWithoutWorkerSandbox" : "reposWithoutSandbox";
       // A reviewer reads code that may be hostile, and a worker runs what it wrote, so neither gets the sites the others can reach.
@@ -707,7 +737,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       const check = guard.sandbox ? await checkSandbox(env, opts.withoutSandbox ?? listedNow(repoOf(opts.cwd), list) ? offBy(list) : undefined, reachOf(guard.sandbox, sites)) : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
       // Nothing else would hold it, so it never starts.
       if (!check.works && guard.onlySandbox) throw new GuardError("reason" in check ? cantHold(agent.label, check) : `${agent.label} can't start: ${check.why}.`);
-      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, saved: opts.role === "spec", sites: check.githubClosed && sites === "any" ? [] : sites, githubClosed: check.githubClosed, hideKeys: !works && opts.role !== "review", ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}), ...(opts.role === "orchestrator" ? { orchestrator: opts.sandboxAllows ?? {} } : {}), lock, mcp: opts.mcp, onRefused: () => refusedNews() });
+      if (check.works) box = sandboxed(check.srt, command, { needs: guard.sandbox!, cwd: opts.cwd, resume: opts.resume, saved: opts.role === "spec", sites: check.githubClosed && sites === "any" ? [] : sites, githubClosed: check.githubClosed, hideKeys: !works && opts.role !== "review", ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}), ...(opts.role === "orchestrator" ? { orchestrator: opts.sandboxAllows ?? {} } : {}), lock, mcp, serversPort: outside?.port, onRefused: () => refusedNews() });
       if (check.works && check.githubClosed) refusedNews();
       sandbox = check.works ? { on: true, ...(check.githubClosed ? { [sites === "any" ? "onlyListedSites" : "githubClosed"]: check.githubClosed } : {}) } : { on: false, why: check.why };
     }
@@ -743,7 +773,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const live = (s: acp.ActiveSession): LiveSession => (v1 ? (live1 = v1Session(s as unknown as acp1.ActiveSession, conn as unknown as ClientConnection1)) : s);
   const who = { role: opts.role, agent: kind, model: opts.model };
   let stopped = false;
-  const stopProcess = () => { stopped = true; conn?.close(); proc.kill(); };
+  const stopProcess = () => { stopped = true; conn?.close(); proc.kill(); outside?.stop(); };
 
   let session!: LiveSession;
   // Instructions that didn't go in the system prompt go in front of the first prompt.
@@ -773,10 +803,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     images = caps.images;
     // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
     for (const transport of ["http", "stdio"] as const) {
-      const needing = (opts.mcp ?? []).filter((s) => (s.url !== undefined && s.url !== "" ? "http" : "stdio") === transport).map((s) => `"${s.name}"`);
+      const needing = mcp.filter((s) => (isUrl(s) ? "http" : "stdio") === transport).map((s) => `"${s.name}"`);
       if (needing.length && !caps.mcp[transport]) throw new Error(`${kind} doesn't support MCP servers over ${transport}, which ${needing.length === 1 ? "this server needs" : "these servers need"}: ${needing.join(", ")}.`);
     }
-    const mcpServers = (opts.mcp ?? []).map((s) => acpServer(s, opts.cwd, env.PATH, v1));
+    const mcpServers = mcp.map((s) => acpServer(s, opts.cwd, env.PATH, v1));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
     if (agent.meta) {
       // The adapter reads its own system prompt and options from _meta, so the agent's prompt stays and the instructions are appended.
@@ -791,17 +821,18 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       // Last, and merged: a plugin's settings can hold some of the same groups.
       if (box) for (const [key, value] of Object.entries(guard.sandbox?.settings ?? {})) settings[key] = isObject(settings[key]) && isObject(value) ? { ...settings[key], ...value } : value;
       if (Object.keys(settings).length) options.settings = settings;
-      // ACP has no field for a server's timeout, so Orbit's own server goes in the options. The adapter prefers an ACP server of the same name, so it goes only there.
-      const own = (opts.mcp ?? []).find((m): m is Extract<McpServer, { url: string }> => m.name === "orbit" && !!m.url);
-      if (own) {
-        options.mcpServers = { orbit: { type: "http", url: own.url, ...(own.headers ? { headers: own.headers } : {}), timeout: ORBIT_SERVER_TIMEOUT_MS } };
-        request.mcpServers = mcpServers.filter((m) => m.name !== "orbit");
+      // ACP has no field for a server's timeout, so the servers on Orbit's own links go in the options. The adapter prefers an ACP server of the same name, so they go only there.
+      const timeouts = new Map([["orbit", ORBIT_SERVER_TIMEOUT_MS], ...(outside?.links ?? []).map((l): [string, number] => [l.name, OUTSIDE_SERVER_TIMEOUT_MS])]);
+      const own = mcp.filter(isUrl).filter((m) => timeouts.has(m.name));
+      if (own.length) {
+        options.mcpServers = Object.fromEntries(own.map((m) => [m.name, { type: "http", url: m.url, ...(m.headers ? { headers: m.headers } : {}), timeout: timeouts.get(m.name) }]));
+        request.mcpServers = mcpServers.filter((m) => !own.some((o) => o.name === m.name));
       }
       // A list limits the session to those skills, and [] hides them all. "all" and unset leave the CLI's default, which is every skill.
       // A plugin's skills are named one by one, because Claude Code refuses `plugin:*`.
       const skills = Array.isArray(opts.skills) ? [...new Set([...opts.skills, ...plugins.flatMap((p) => p.skills)])] : undefined;
       if (skills) options.skills = skills;
-      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, (opts.mcp ?? []).some((s) => s.name !== "orbit"), !skills || skills.length > 0 || plugins.length > 0);
+      if (opts.access) options.tools = claudeTools(opts.access, !!opts.agentMcp, mcp.some((s) => s.name !== "orbit"), !skills || skills.length > 0 || plugins.length > 0);
       request._meta = { ...(opts.instructions ? { systemPrompt: { append: opts.instructions } } : {}), claudeCode: { options } };
     } else if (opts.instructions) {
       if (caps.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: opts.instructions }] };
@@ -862,7 +893,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   // The resumed conversation already has the instructions an earlier start put in front of its first prompt.
   if (resumed) preface = "";
   if (resumed) log("acp", "session_resumed", { ...who, cwd: opts.cwd, sessionId: session.sessionId, task: opts.task }, opts.task);
-  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, ...(sandbox ? { sandbox } : {}), access: opts.access, effort: opts.effort, mcp: (opts.mcp ?? []).map((s) => s.name), ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
+  log("acp", "session_start", { resumed, resumeFailed, ...who, cwd: opts.cwd, sessionId: session.sessionId, readOnly, ...(sandbox ? { sandbox } : {}), access: opts.access, effort: opts.effort, mcp: mcp.map((s) => s.name), ...(outside ? { outsideSandbox: outside.links.map((l) => l.name) } : {}), ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}), systemPrompt: agent.meta ? "meta" : preface ? "preface" : opts.instructions ? "append" : "none" }, opts.task);
   // Agent text arrives in small chunks. Log it as one line when something else happens.
   let said = "";
   const flushText = () => { if (said) { log("acp", "agent_text", { role: opts.role, text: said }, opts.task); said = ""; } };

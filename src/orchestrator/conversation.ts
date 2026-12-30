@@ -686,6 +686,8 @@ export class Conversation {
         // Quiet: a program tries things it doesn't need, so a refusal alone isn't worth a turn.
         if (fresh.length) { this.updates.push({ quiet: true, text: refusedForOrchestrator(fresh) }); this.save(); }
       }
+    } else if (e.kind === "notice") {
+      if (!shown) this.note(e.text, "bad");
     } else if (e.kind === "error") {
       chunks.flush();
       if (!shown) this.note("Orchestrator error: " + e.message, "bad");

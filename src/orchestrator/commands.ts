@@ -93,7 +93,7 @@ export function chatCommands(o: Options) {
     if (isUrl && rest.length) return refuse(MCP_USAGE);
     const change = conversation.change({ demo: "The demo can't add MCP servers.", reloading: "Add the server", busy: `${serverName} wasn't added` });
     if (!change) return;
-    // A command that isn't there would stop the orchestrator starting, now and on every later launch.
+    // A command that isn't there would be left out of every session.
     if (!isUrl && !findCommand(target, repo)) return refuse(`There's no command "${target}", so ${serverName} wasn't added.`);
     const server: McpServer = isUrl ? { name: serverName, url: target } : { name: serverName, command: target, args: rest };
     try { servers = addMcpServer(repo, server, home); added.add(server.name); }

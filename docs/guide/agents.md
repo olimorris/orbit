@@ -66,7 +66,7 @@ macOS itself then stops them, and any script they set off, from writing where th
 It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
 - **Codex** isn't in it. It has its own sandbox mode. The checks on a Codex worker's code are in it.
-- **Your own tools and MCP servers** are in it when an agent starts them. For the orchestrator's, you can [open what they need](#open-more-for-the-orchestrators-tools).
+- **Your own tools and MCP servers** are in it when an agent starts them. For the orchestrator's tools, you can [open what they need](#open-more-for-the-orchestrators-tools). Its MCP servers from your personal config [run outside](skills-and-tools.md#servers-that-run-outside-the-sandbox).
 - **Your hooks** aren't in it, `worktreeSetup` included. Nor are the checks in [`orbit run`](named-workflows.md).
 - **On Linux** nothing is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put anything in it.
 
@@ -92,7 +92,7 @@ The list doesn't change reviewers or workers. Reviewers reach only the sites the
 
 ### Open more for the orchestrator's tools
 
-A tool or MCP server that the orchestrator starts is in the sandbox with it. It can read your files and open web pages. It can't save a file, talk to a running app or reach a server on your Mac until you open that.
+A command-line tool that the orchestrator runs is in the sandbox with it. It can read your files and open web pages. It can't save a file, talk to a running app or reach a server on your Mac until you open that.
 
 Say you have a notes tool that saves to `~/Notes` and talks to its app through a Unix socket. Open both in your personal `config.json`, then run `/restart`:
 
@@ -115,6 +115,8 @@ Say you have a notes tool that saves to `~/Notes` and talks to its app through a
 
 All three are optional. Each path is absolute or starts with `~/`, with no wildcard.
 
+Some MCP servers are inside too, and can use what you open: the repo's own, [the agent's own](skills-and-tools.md#mcp-servers-from-the-agent-itself), and one of yours whose program is in the repo. The rest of yours [run outside](skills-and-tools.md#servers-that-run-outside-the-sandbox), so they need nothing here.
+
 You don't have to work out what a tool needs. Use it once, and when the sandbox refuses something the [chat names it and the setting](troubleshooting.md#the-sandbox-refused-the-orchestrator). The orchestrator is told too, and can offer the change when you need that tool. Pick yes and Orbit writes it, then run `/restart`. You can still edit the file yourself.
 
 - **A script can use whatever you open, too.** That includes one in a hostile repo that the orchestrator runs. It could change your notes, or ask the app for anything the app does.
@@ -122,7 +124,7 @@ You don't have to work out what a tool needs. Use it once, and when the sandbox 
 - **Some things stay shut,** even when you open a folder that holds them: the repo, `.orbit/`, `~/.config/orbit` and Orbit's own socket.
 - **It's for the orchestrator only.** No other agent gets it, and a repo's own `config.json` can't set it.
 - **A change counts in the orchestrator's next session.** Run `/restart`, which keeps the chat, or `/reload` and then `/new`.
-- **Some tools can't be opened this way.** One that opens an app, or controls it with AppleScript, doesn't work in the sandbox.
+- **Some tools can't be opened this way.** One that opens an app, or controls it with AppleScript, doesn't work in the sandbox. Nor does one that comes inside a Mac app with a sandbox of its own, such as Bear's `bearcli`. If it's an MCP server, add it to your personal config, where it runs outside.
 
 ### What workers and checks can use
 
@@ -201,7 +203,7 @@ When a check or a worker fails and the sandbox refused it something, the [messag
 
 For agents:
 
-- **Your own MCP servers.** One you gave to a sandboxed role runs under the same rules as it does, so it can write only what that role can. A worker's or a reviewer's can't reach its own sites either.
+- **Your own MCP servers,** in any role but the orchestrator. One you gave to a sandboxed role runs under the same rules as it does, so it can write only what that role can. A worker's or a reviewer's can't reach its own sites either.
 - **Other ways to log in.** Workers and reviewers reach only the sites a normal login uses. One that goes through a company gateway or a cloud provider may fail. The same goes for the other roles once you limit their sites.
 - **Files in `.orbit/`.** A spec agent or helper can't open anything there, such as Orbit's log or another task's files. The orchestrator can read all of it. The other roles can open only their task's worktree, so a reviewer can't see the screenshots a worker handed in.
 - **Commands that write to the repo,** such as a build or a test that saves files beside the code, in any role but a worker.
