@@ -19,9 +19,16 @@ type Result = { tree: string; ran: CheckResult[] };
 /** result: set once the run ends without an error. owed: the last call on it ended with no result, so the next one gets it. */
 type Run = { done: Promise<Result>; settled: boolean; owed: boolean; result?: Result };
 
+/**
+ * A worker's run_checks calls. open: held here now. left: how many of those the agent has given up on. got: answered
+ * with results, and not yet heard of from the agent.
+ */
+type Calls = { open: number; left: number; got: number };
+
 /** Each task's latest run_checks run. */
 export class CheckRuns {
   private latest = new Map<string, Run>();
+  private calls = new Map<string, Calls>();
   /**
    * The files each task's last run started with, and whether they changed since a call last got a result. Apart from
    * latest, so it outlives forget: the same worker can carry on after a hand-in.
@@ -41,33 +48,50 @@ export class CheckRuns {
    * worktree's files have changed since it started.
    */
   async run(task: string, worktree: string, commands: string[], wait: number): Promise<CheckResult[] | undefined> {
-    const run = await this.current(task, worktree, commands);
-    run.owed = false;
+    const calls = this.calls.get(task) ?? { open: 0, left: 0, got: 0 };
+    this.calls.set(task, calls);
+    calls.open++;
     const late = Promise.withResolvers<undefined>();
-    const timer = setTimeout(() => late.resolve(undefined), wait);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let got: Result | undefined;
     try {
-      const got = await Promise.race([run.done, late.promise]);
+      const run = await this.current(task, worktree, commands);
+      run.owed = false;
+      timer = setTimeout(() => late.resolve(undefined), wait);
+      got = await Promise.race([run.done, late.promise]);
       if (!got) run.owed = true;
       return got?.ran;
     } finally {
       clearTimeout(timer);
+      calls.open--;
+      if (calls.left) calls.left--;
+      else if (got) calls.got++;
     }
   }
 
   /**
-   * A run_checks call ended on the agent's side. Says whether it only waited: it was told the run was still going, or
-   * the agent gave up on it before the run ended.
+   * A run_checks call ended on the agent's side. Says whether it got a finished run's results. One that didn't was told
+   * the run was still going, was given up on by the agent, or was refused while Orbit reloaded. A call replayed after a
+   * reload didn't either, since this Orbit never answered it.
    */
-  waited(task: string): boolean {
+  gotResults(task: string): boolean {
+    const calls = this.calls.get(task);
+    if (calls?.got) {
+      calls.got--;
+      return true;
+    }
+    if (calls && calls.open > calls.left) calls.left++;
     const run = this.latest.get(task);
-    if (!run) return false;
-    if (!run.settled) run.owed = true;
-    return run.owed;
+    if (run && !run.settled) run.owed = true;
+    return false;
   }
 
+  /** A new worker session starts, so it never reports the last one's calls. */
+  forgetCalls(task: string) { this.calls.delete(task); }
+
   /**
-   * A run_checks call got its result. Says whether the worktree's files changed between runs since the last call that
-   * did, however they changed. It says so once.
+   * Whether the worktree's files changed between runs since the last call that got results, however they changed. It
+   * says so once, so ask only for a call that got results.
    */
   changed(task: string): boolean {
     const files = this.files.get(task);
@@ -86,7 +110,10 @@ export class CheckRuns {
     return got.tree === (await git.worktreeTree(worktree)) ? got : undefined;
   }
 
-  forget(task: string) { this.latest.delete(task); }
+  forget(task: string) {
+    this.latest.delete(task);
+    this.calls.delete(task);
+  }
 
   /** The run a call waits on: the one in flight, one whose result nobody got, or a new one. */
   private async current(task: string, worktree: string, commands: string[]): Promise<Run> {
