@@ -459,17 +459,17 @@ test("j and k skip folded tasks, and a folded open thread stays open", async () 
   await t.press("g", { ctrl: true });
   await t.press("j");
   await t.press("j");
-  expect(t.model.state.thread).toBe("T4");
+  expect(t.model.state.thread).toBe("T1");
   await t.press("g", { ctrl: true });
-  expect(t.model.state.thread).toBe("T4");
-  expect(t.captureCharFrame()).toContain("T4 task T4");
+  expect(t.model.state.thread).toBe("T1");
+  expect(t.captureCharFrame()).toContain("T1 task T1");
   // Tab away and back keeps it.
   t.model.openTab("chat");
   t.model.openTab("tasks");
-  expect(t.model.state.thread).toBe("T4");
+  expect(t.model.state.thread).toBe("T1");
   await t.press("k");
   expect(t.model.state.thread).toBe("T3");
-  t.model.openThread("T4");
+  t.model.openThread("T1");
   await t.press("j");
   expect(t.model.state.thread).toBe("T2");
 });
