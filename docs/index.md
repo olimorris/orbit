@@ -35,7 +35,7 @@ It isn't for you if:
 
 - You're on Windows. Orbit runs on macOS and Linux.
 - Your repo isn't on GitHub.
-- You need every agent in a sandbox. On a Mac, most agents and the checks [are in one](./guide/how-it-works.md#the-sandbox). Codex and the orchestrator aren't, and nothing is on Linux.
+- You need every agent in a sandbox. On a Mac, most agents and the checks [are in one](./guide/how-it-works.md#the-sandbox). Codex isn't, and nothing is on Linux.
 - You want the cheapest run. A task uses several agent sessions, and [that costs more](./guide/how-it-works.md#what-orbit-costs) than one.
 
 [Start with your first run](./guide/getting-started.md).

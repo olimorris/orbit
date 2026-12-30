@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions", "config"]
 paths: ["package.json", "src/guard/sandbox.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69]
-amended_by: [71, 72, 74, 75, 78]
+amended_by: [71, 72, 74, 75, 81]
 ---
 
 # Ship the sandbox with Orbit, on by default
@@ -20,7 +20,7 @@ Changed in part by [0074](0074-run-every-agent-that-only-reads-inside-the-sandbo
 
 [0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md) adds workers and checks, and a second list, `reposWithoutWorkerSandbox`, that turns it off for them. `reposWithoutSandbox` covers every other role.
 
-Changed in part by [0078](0078-run-the-orchestrator-inside-the-sandbox.md): `reposWithoutSandbox`, the check and the warnings cover the orchestrator too.
+Changed in part by [0081](0081-run-the-orchestrator-inside-the-sandbox.md): `reposWithoutSandbox`, the check and the warnings cover the orchestrator too.
 
 ## Context
 

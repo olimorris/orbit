@@ -1,4 +1,4 @@
-// The sandbox around the orchestrator (ADR 0078), with a fake srt: nothing here needs macOS or a real one.
+// The sandbox around the orchestrator (ADR 0081), with a fake srt: nothing here needs macOS or a real one.
 import { afterAll, afterEach, expect, onTestFinished, test } from "bun:test";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";

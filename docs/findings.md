@@ -962,7 +962,7 @@ Put the orchestrator in the sandbox once all of these hold:
 5. The hook stays on.
 6. A long session, with a login renewal in it, has passed.
 
-**The user's choices.** [ADR 0078](adr/0078-run-the-orchestrator-inside-the-sandbox.md) has since decided all four. They were:
+**The user's choices.** [ADR 0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md) has since decided all four. They were:
 
 - Whether it reads all of `.orbit/`, or only a list of files in it.
 - Whether it keeps any site by default. If so, whether the sites setting covers it, under a name that says so, or it gets its own.
@@ -971,7 +971,7 @@ Put the orchestrator in the sandbox once all of these hold:
 
 ## The orchestrator in the sandbox, through Orbit (T397, 30 Dec 2026)
 
-What [T390](#the-sandbox-runtime-around-the-orchestrator-t390-30-dec-2026) tried by hand now ships ([ADR 0078](adr/0078-run-the-orchestrator-inside-the-sandbox.md)). This is the live test of the code.
+What [T390](#the-sandbox-runtime-around-the-orchestrator-t390-30-dec-2026) tried by hand now ships ([ADR 0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). This is the live test of the code.
 
 Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.120.1, Bun 1.4.5. The orchestrator and the worker ran on Claude Sonnet.
 

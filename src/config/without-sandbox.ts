@@ -6,7 +6,7 @@ import { join } from "node:path";
  * The settings about the sandbox, all from the personal config only. Two list the repos it's off in, and neither touches the
  * other. reposWithoutSandbox: every agent but a worker runs with its own lock alone (ADR 0070). reposWithoutWorkerSandbox: so do
  * the workers, and Orbit runs their checks outside it (ADR 0075). The third limits the sites that the orchestrator and the agents
- * which look things up can reach (ADR 0074). The last opens more to the orchestrator's own tools (ADR 0078).
+ * which look things up can reach (ADR 0074). The last opens more to the orchestrator's own tools (ADR 0081).
  * They're apart from settings.ts because src/acp/session.ts needs them too, and the supervisor loads that.
  */
 export type SandboxList = "reposWithoutSandbox" | "reposWithoutWorkerSandbox";

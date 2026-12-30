@@ -3,7 +3,7 @@ date: 2026-12-30
 topics: ["agents", "permissions"]
 paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts"]
 amends: [74]
-amended_by: [78]
+amended_by: [81]
 ---
 
 # Let sandboxed agents read GitHub but not change it
@@ -14,7 +14,7 @@ Changes part of [0074](0074-run-every-agent-that-only-reads-inside-the-sandbox.m
 
 It settles the open point in [0073](0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md) about a script using the user's GitHub login, for the sessions that are sandboxed today. It removes no agent's lock.
 
-Changed in part by [0078](0078-run-the-orchestrator-inside-the-sandbox.md): the orchestrator gets the same GitHub rules, and can't read `~/.ssh` either.
+Changed in part by [0081](0081-run-the-orchestrator-inside-the-sandbox.md): the orchestrator gets the same GitHub rules, and can't read `~/.ssh` either.
 
 ## Context
 

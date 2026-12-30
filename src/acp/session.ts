@@ -145,7 +145,7 @@ export type SessionOptions = {
   withoutSandbox?: boolean;
   /** The sites it may reach inside the sandbox, besides its agent's own. A reviewer or a worker never reads it. Unset, it's looked up as withoutSandbox is. */
   allowedSites?: string[] | "any";
-  /** What the user opened inside the sandbox for the orchestrator's tools (ADR 0078). No other role reads it. Unset, nothing more opens. */
+  /** What the user opened inside the sandbox for the orchestrator's tools (ADR 0081). No other role reads it. Unset, nothing more opens. */
   sandboxAllows?: SandboxAllows;
   /** The paths the session may edit, relative to cwd. Claude's guard enforces them. Defaults to none. */
   owned?: string[];

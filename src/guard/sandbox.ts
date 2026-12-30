@@ -13,7 +13,7 @@ import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "
 
 /**
  * Anthropic's sandbox runtime (`srt`) around every agent that only reads (ADRs 0069, 0070 and 0074), the orchestrator included
- * (ADR 0078), and around a worker and the checks Orbit runs on a task's code (ADR 0075). It ships with Orbit, and runs on macOS only. The operating system then
+ * (ADR 0081), and around a worker and the checks Orbit runs on a task's code (ADR 0075). It ships with Orbit, and runs on macOS only. The operating system then
  * stops their writes and requests, whatever the agent's own lock does. One that can reach GitHub reads it and changes nothing
  * there (ADR 0076). What an agent needs inside it is data on its guard. One
  * with no lock of its own never starts without it (ADR 0072).
