@@ -10,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -21,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { killAgents, startAgent, type AgentEvent, type SessionOptions } from "../src/acp/session.ts";
 import { claudeGuard } from "../src/guard/claude.ts";
 import { withMounts } from "../src/guard/linux.mjs";
+import type { SandboxNeeds } from "../src/guard/guard.ts";
 import { isOwned } from "../src/guard/owned.ts";
 import { isPlaceholder, MOST_MOUNTS, openOwned } from "../src/guard/placeholders.ts";
 import { buildNote, seenRefused, watchRefusals } from "../src/guard/refusals.ts";
@@ -228,7 +230,13 @@ test("a check stopped early on Linux leaves no file, folder or process", async (
 // The real srt, with stand-ins for bwrap and socat
 
 /** Runs the real srt as Orbit starts it on Linux, and gives what it asked bwrap for. ask: ports to try through its proxy. */
-async function realRun(s: SetUp, owned: string[], port: number, ask: number[] = []) {
+async function realRun(
+  s: SetUp,
+  owned: string[],
+  port: number,
+  ask: number[] = [],
+  needs: SandboxNeeds = { sites: [] },
+) {
   onMachine("linux");
   const dir = temp("orbit-linux-tools-");
   for (const name of ["bwrap", "socat", "rg"])
@@ -236,7 +244,20 @@ async function realRun(s: SetUp, owned: string[], port: number, ask: number[] = 
       [name]: `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, "fixtures/linux-tools.ts")}' ${name} "$@"\n`,
     });
   await $`chmod +x ${join(dir, "bwrap")} ${join(dir, "socat")} ${join(dir, "rg")}`;
-  put(dir, { "linux.mjs": 'Object.defineProperty(process, "platform", { value: "linux" });\n' });
+  // Only Linux has files with no name, which srt puts a long command's mounts in. Elsewhere this gives it one with a name.
+  const unnamed = `import child from "node:child_process";
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { openSync } = fs, { spawn } = child, file = ${JSON.stringify(join(dir, "mounts"))};
+    fs.openSync = (path, flags, ...rest) =>
+      flags & 0o20000000 ? openSync(file, "w+") : openSync(/^\\/proc\\/\\d+\\/fd\\//.test(path) ? file : path, flags, ...rest);
+    child.spawn = (command, ...rest) =>
+      spawn(typeof command === "string" ? command.replace(/\\/proc\\/\\d+\\/fd\\/\\d+/, file) : command, ...rest);
+    syncBuiltinESMExports();`;
+  put(dir, {
+    "linux.mjs": `${process.platform === "linux" ? "" : unnamed}
+      Object.defineProperty(process, "platform", { value: "linux" });\n`,
+  });
   const node = Bun.which("node") ?? process.execPath,
     loads = [join(dir, "linux.mjs"), join(import.meta.dir, "../src/guard/linux.mjs")];
   const cli = realpathSync(realSrt("dist/cli.js"));
@@ -244,7 +265,7 @@ async function realRun(s: SetUp, owned: string[], port: number, ask: number[] = 
     { command: [node, ...loads.flatMap((f) => ["--import", pathToFileURL(f).href]), cli], folders: [] },
     ["true"],
     {
-      needs: { sites: [] },
+      needs,
       cwd: s.cwd,
       build: { owned, tmp: s.tmp },
       lock: {},
@@ -265,9 +286,9 @@ async function realRun(s: SetUp, owned: string[], port: number, ask: number[] = 
     stderr: "pipe",
     timeout: 20_000,
   });
-  await new Response(p.stderr).text();
-  expect(await p.exited).toBe(0);
-  const { args } = JSON.parse(readFileSync(join(dir, "args"), "utf8")) as { args: string[] };
+  const said = await new Response(p.stderr).text();
+  expect([await p.exited, said]).toEqual([0, expect.any(String)]);
+  const { args, inFile } = JSON.parse(readFileSync(join(dir, "args"), "utf8")) as { args: string[]; inFile: boolean };
   const answers = ask.length ? (JSON.parse(readFileSync(join(dir, "args.ports"), "utf8")) as string[]) : [];
   /** The last mount that covers a path says whether it can be written. */
   const writable = (path: string) => {
@@ -279,7 +300,7 @@ async function realRun(s: SetUp, owned: string[], port: number, ask: number[] = 
     });
     return last;
   };
-  return { writable, answers };
+  return { writable, answers, args, inFile };
 }
 
 test("the real srt mounts what a task owns for writing, over the worktree it mounts to be read", async () => {
@@ -398,7 +419,7 @@ test("a file or folder a task owns is opened, made first when it isn't there, an
     "src/*.ts",
     "lib/{one,two}/**/*",
     "new/deep/one.ts",
-    "docs/guide",
+    "docs/guide/",
     "made/",
     "Makefile",
     "app/[id]/page.tsx",
@@ -443,6 +464,48 @@ test("a task that owns too many files for the sandbox has some of them shut", as
   await $`git init -q ${dir}`;
   put(dir, Object.fromEntries(Array.from({ length: MOST_MOUNTS + 20 }, (_, n) => [`d${n}/x.test.ts`, ""])));
   expect(openOwned(dir, ["**/*.test.ts"]).paths).toHaveLength(MOST_MOUNTS);
+});
+
+/** What bwrap takes. Past it, it exits and starts nothing. */
+const BWRAP_WORDS = 9000;
+for (const [what, shut, open] of [
+  ["as many files as can be open", 0, MOST_MOUNTS],
+  ["so many files kept shut that fewer can be open", 200, 333],
+] as const)
+  test(`a task that owns ${what} stays under what bwrap takes, saved sessions included`, async () => {
+    const names = (n: number, name: (i: number) => string) => Array.from({ length: n }, (_, i) => name(i));
+    const s = await setUp(
+      Object.fromEntries(
+        [
+          ...names(MOST_MOUNTS + 20, (i) => `d${i}/x.test.ts`),
+          ...names(shut, (i) => `src/p${i}/.vscode/x.json`),
+          "src/a.ts",
+        ].map((f) => [f, "a"]),
+      ),
+    );
+    const saved = savedIn(s.cwd);
+    put(saved, Object.fromEntries(names(300, (i) => `${i}.jsonl`).map((f) => [f, "a"])));
+    const { args, inFile, writable } = await realRun(s, ["src/**", "**/*.test.ts"], 4567, [], claudeGuard.sandbox);
+    expect(inFile).toBe(true);
+    expect(args.length).toBeLessThan(BWRAP_WORDS - 200);
+    expect(writable(join(s.cwd, "src/a.ts"))).toBe(true);
+    expect(writable(join(saved, "0.jsonl"))).toBe(false);
+    const files = names(MOST_MOUNTS + 20, (i) => join(s.cwd, `d${i}/x.test.ts`));
+    // `src` is one of those open.
+    expect(files.filter(writable)).toHaveLength(open - 1);
+  }, 60_000);
+
+test("a new file owned by its full name can be written whatever it's called, and a new folder needs its slash", async () => {
+  const s = await setUp();
+  const files = ["bin/deploy", "justfile", "gradlew", "Makefile", ".env.sample"];
+  const { writable } = await realRun(s, [...files, "docs/api/", "lib", "lib/x.ts", "bare"], 4567);
+  for (const f of files) {
+    expect([f, statSync(join(s.cwd, f)).isFile(), writable(join(s.cwd, f))]).toEqual([f, true, true]);
+    writeFileSync(join(s.cwd, f), "x");
+  }
+  for (const d of ["docs/api", "lib"]) expect([d, statSync(join(s.cwd, d)).isDirectory()]).toEqual([d, true]);
+  expect(writable(join(s.cwd, "docs/api/new.md"))).toBe(true);
+  expect(statSync(join(s.cwd, "bare")).isFile()).toBe(true);
 });
 
 test("only a file nothing wrote is a placeholder, and a session's outlives the check that found it", async () => {

@@ -1761,6 +1761,7 @@ When a new test should fake the sandbox's waits:
 - **The worktree is mounted to read, over what may be written.** `srt` mounts the allowed writes, hides `.orbit/`, mounts the writes again, then mounts the working folder read-only on top. A worker in `.orbit/` can then write nothing.
 - **`allowLocalPorts` does nothing.** The sandbox has a `localhost` of its own, and `srt`'s proxy refuses `localhost`.
 - **It leaves empty files behind when it's killed,** such as `.bashrc` and `.mcp.json`, one for each name it shuts that wasn't there.
+- **`bwrap` takes 9,000 words, and `srt` counts them before Orbit adds its own.** Measured with stand-ins: each owned path takes 9, each committed `.vscode` kept shut 15, each saved session kept shut 3, and `srt`'s own arguments about 150. A command longer than about 127KB has its mounts in a file.
 - **A mounted file can't be replaced, deleted or renamed.** Writing in it works. A file that's replaced from outside, as a rebase does, leaves the sandbox with the old one.
 
 **Through Orbit on a Mac** (`scripts/sandbox-live-test.ts`, with Claude in every role, then with Antigravity reviewing): both passed. Every role ran inside and did its job. A resumed orchestrator was inside, with its conversation. No process or file was left.
@@ -1775,4 +1776,6 @@ When a new test should fake the sandbox's waits:
 - A resumed orchestrator was inside, with its conversation. No process or file was left.
 - A made-up Claude login that had run out gave `Failed to authenticate. API Error: 401 OAuth access token is invalid.`, and `srt` blocked no other site. It doesn't show what happens when a real login runs out in the middle of a session.
 
-**Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a repo with over 1,000 owned files, and a rebase in the middle of a real worker's session.
+**Changed since that run, and not run again on Linux:** a new path owned by its bare name is now a file and never a folder, and at most 700 paths are open, down from 1,000. Tests run both through the real `srt` with stand-ins.
+
+**Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a task that owns over 700 files, and a rebase in the middle of a real worker's session.

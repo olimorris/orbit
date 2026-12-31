@@ -84,8 +84,8 @@ function transcript({
   return { make: dir, allow, deny };
 }
 
-/** How many saved sessions a new one can have beside it on Linux. Each is a mount, and bwrap takes 9,000 arguments. */
-const MOST_SAVED = 1000;
+/** How many saved sessions a new one can have beside it on Linux. Each is a mount, and bwrap takes 9,000 words. A build's own files need most of them. */
+const MOST_SAVED = { build: 300, other: 1000 };
 
 /**
  * The same on Linux, where each path is mounted and so has to be there. Nobody knows a new session's name, so it may write any
@@ -103,7 +103,8 @@ function mounted(
   try {
     there = readdirSync(dir).filter((f) => f !== "memory" && !(resume && (f === resume || f === `${resume}.jsonl`)));
   } catch {}
-  if (there.length > MOST_SAVED) return open ? { allow: [], deny: [dir] } : { allow: [] };
+  if (there.length > (build ? MOST_SAVED.build : MOST_SAVED.other))
+    return open ? { allow: [], deny: [dir] } : { allow: [] };
   return { make, allow, deny: ["memory", ...there].map((f) => join(dir, f)) };
 }
 

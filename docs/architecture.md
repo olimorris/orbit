@@ -320,7 +320,7 @@ flowchart LR
 
 - **`src/guard/linux.mjs`** is loaded into `srt` with `--import`, for every session and check. `srt` mounts a build's own files, then the worktree over them to read. This mounts the files again after it, from `mounts.json` beside the policy.
 - **Ports.** The sandbox has its own `localhost`. `src/guard/linux-relay.mjs` runs inside, around the session's command. It listens on each port in the policy and asks `srt`'s proxy for it. `linux.mjs` answers that, for those ports alone. This is how an agent reaches Orbit's tools.
-- **Owned paths.** `openOwned` in `src/guard/placeholders.ts` lists the real paths a build may write, up to 1,000, and asks `isOwned` about each. It makes an empty file or folder for an owned path that isn't there.
+- **Owned paths.** `openOwned` in `src/guard/placeholders.ts` lists the real paths a build may write, up to 700, and asks `isOwned` about each. `bwrap` takes 9,000 words, and each path takes nine. It makes an empty file for an owned path that isn't there, or a folder when the path ends in `/` or `/**` or the task owns something in it.
 - **Placeholders.** An empty file's modified time is the ID of the process that made it, so it can be told from a real one. The git helpers in `src/tasks/git.ts` leave them out, and they go when the session or check ends. The next one clears up after an Orbit that was killed.
 - **Files replaced from outside.** A rebase swaps a file for a new one, which the sandbox doesn't have. `Sandboxed.moved` sees it, and `session.ts` starts the agent again with a resume before its next prompt. The log has `files_moved`.
 - **Refusals.** Nothing reports a refused write. `refusals.failed` reads what a build's failed tools printed, and `buildNote` does the same for a check.

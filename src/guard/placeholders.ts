@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, rmdirSync, unlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { isOwned } from "./owned.ts";
 import { ALWAYS_SHUT, cantOpen } from "./owned-policy.ts";
 import { realPath } from "./paths.ts";
@@ -11,8 +11,16 @@ import { realPath } from "./paths.ts";
  * leave those out (git.ts), and they go when the session or check ends.
  */
 
-/** Each path opened is a mount, and bwrap takes 9,000 arguments. Past this many, the rest stay shut. */
-export const MOST_MOUNTS = 1000;
+/**
+ * The most paths a build can have open. The rest stay shut. bwrap takes 9,000 words and exits when it's given more. Each
+ * path here takes 9: srt mounts it twice, because the worktree is in `.orbit/`, and linux.mjs once more.
+ */
+export const MOST_MOUNTS = 700;
+const WORDS_A_MOUNT = 9;
+/** What a file or folder kept shut takes at most. */
+const WORDS_A_SHUT = 20;
+/** What these may take together. srt's own arguments, the ports and the saved sessions kept shut need the rest. */
+const MOST_WORDS = 7000;
 /** The highest process ID Linux gives. */
 const LAST_PID = 2 ** 22;
 
@@ -51,13 +59,10 @@ export function removePlaceholders(worktree: string, untracked: string[]) {
 }
 
 /**
- * Whether a path that isn't there is meant as a folder. Nothing says so but its name: one with a dot is a file, and so is
- * one that starts with a capital, such as `Makefile`.
+ * Whether a path that isn't there is meant as a folder. A name alone can't say, as `bin/deploy` could be either, so it's a
+ * file unless the task says otherwise: with a `/` at the end, or by owning something in it.
  */
-const meansFolder = (p: string, owned: string[]) =>
-  p.endsWith("/") ||
-  owned.some((o) => o !== p && o.startsWith(`${p}/`)) ||
-  !(basename(p).includes(".") || /^[A-Z]/.test(basename(p)));
+const meansFolder = (p: string, owned: string[]) => p.endsWith("/") || owned.some((o) => o.startsWith(`${p}/`));
 
 /** Every file git knows of or would add. */
 function filesOf(cwd: string): string[] {
@@ -202,13 +207,8 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
     for (let d = dirname(rel); d !== "."; d = dirname(d)) if (folders.has(d)) return true;
     return false;
   };
-  const paths = [...folders, ...files]
-    .filter((rel) => !under(rel))
-    .slice(0, MOST_MOUNTS)
-    .map((rel) => (rel ? full(rel) : cwd));
-  for (const path of [...made.files, ...made.folders]) users.set(path, (users.get(path) ?? 0) + 1);
   // srt shuts these where it starts and a little below. Those git knows of are shut however deep they are.
-  const shut = [
+  const names = [
     ...new Set(
       all().flatMap((f) => {
         const low = `/${f.toLowerCase()}/`;
@@ -218,7 +218,13 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
         });
       }),
     ),
-  ].filter((path) => at(path) && paths.some((p) => path.startsWith(`${p}/`)));
+  ].filter(at);
+  const inside = (path: string, opened: string[]) => opened.some((p) => path.startsWith(`${p}/`));
+  const wanted = [...folders, ...files].filter((rel) => !under(rel)).map((rel) => (rel ? full(rel) : cwd));
+  const left = MOST_WORDS - WORDS_A_SHUT * names.filter((n) => inside(n, wanted)).length;
+  const paths = wanted.slice(0, Math.max(0, Math.min(MOST_MOUNTS, Math.floor(left / WORDS_A_MOUNT))));
+  const shut = names.filter((n) => inside(n, paths));
+  for (const path of [...made.files, ...made.folders]) users.set(path, (users.get(path) ?? 0) + 1);
   const ids = paths.map((path) => [path, at(path)?.ino] as const);
   return { paths, shut, moved: () => ids.some(([path, ino]) => at(path)?.ino !== ino), close };
 }

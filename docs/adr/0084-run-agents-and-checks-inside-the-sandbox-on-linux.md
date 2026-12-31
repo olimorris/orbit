@@ -30,7 +30,7 @@ Two of these stop Orbit's work as they come:
 
 **A session reaches only the ports in its policy.** A relay inside listens on each one and asks `srt`'s proxy for it, and `linux.mjs` joins it to the port outside. No other port opens, for a worker either.
 
-**A file the task owns by name gets an empty placeholder** when it isn't there yet. Its modified time is the ID of the process that made it, which no real file has. Orbit's git calls leave out one that nothing wrote, and it goes when the session or check ends.
+**A file the task owns by name gets an empty placeholder** when it isn't there yet. Its modified time is the ID of the process that made it, which no real file has. Orbit's git calls leave out one that nothing wrote, and it goes when the session or check ends. A new folder has to be owned as `dir/` or `dir/**`, because a bare name is taken for a file.
 
 **What Linux can't express opens less, never more.** Orbit asks `isOwned` about each path it opens. A new file that only a pattern such as `src/*.ts` covers is refused.
 

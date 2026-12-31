@@ -1021,6 +1021,7 @@ const limitName = (kind: AgentKind) => (/^[a-z]/i.test(kind) ? kind : `agent_${k
 /** What a worker is told on Linux, where the sandbox mounts each file it owns (src/guard/placeholders.ts). */
 const MOUNTED_FILES = `In this sandbox:
 - A new file the task owns by its full name is there already, and empty. Read it, then write it. Orbit removes the ones you leave empty.
+- A new folder the task owns with no \`/\` or \`/**\` at its end is an empty file, because Orbit can't tell it's a folder. You can't make it.
 - A file the task owns by its full name can't be deleted, renamed or replaced, only written in place. "Device or resource busy" means you tried.
 - "Read-only file system" means the task doesn't own that path, or the sandbox can't open it.
 If the task needs one of these, call \`report_blocked\` with \`stoppedBySandbox: true\`.`;

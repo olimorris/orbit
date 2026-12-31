@@ -220,8 +220,8 @@ For workers and checks:
 
 - **A new file that only a pattern covers,** such as `src/*.ts`, or a new `src/cart.test.ts` under `**/*.test.*`. It's refused. Files that already match can be edited. Have the task own the folder, as `src/**`, or name the new file in full.
 - **Deleting, renaming or replacing a file the task owns by name.** Editing it in place works. A tool that saves by swapping in a new file fails, and Bun's lockfile is saved that way. Own the folder it's in instead.
-- **A new folder with a dot in its name.** Orbit takes `my.app` for a file. Write it as `my.app/` or `my.app/**`.
-- **More than 1,000 paths.** The rest stay shut.
+- **A new folder the task owns by its bare name,** such as `docs/api`. Orbit can't tell it from a file such as `bin/deploy`, so it makes an empty file there. Write it as `docs/api/` or `docs/api/**`. A folder that's already there is fine.
+- **More than 700 paths.** The rest stay shut. A folder counts once, however much is in it.
 - **Unix sockets,** even in the task's temp folder. So Docker, and a test that starts a server on a socket, fail.
 - **Servers that run outside,** such as a database on `localhost`. A test has to start its own.
 
