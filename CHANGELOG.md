@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.4](https://github.com/olimorris/orbit/compare/v0.1.3...v0.1.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* block a task whose dependency no longer exists, without stopping the queue ([#615](https://github.com/olimorris/orbit/issues/615)) ([9257007](https://github.com/olimorris/orbit/commit/925700758f7a9db5f6aab8f3d35036e0f3467361))
+* fix the resumed Antigravity session that sometimes can't prove its hook ([#604](https://github.com/olimorris/orbit/issues/604)) ([75ede79](https://github.com/olimorris/orbit/commit/75ede7953807323b10eff13e9102eae64492c1d1))
+* give the open window one owner for keys, pastes and ctrl+c ([#607](https://github.com/olimorris/orbit/issues/607)) ([16154de](https://github.com/olimorris/orbit/commit/16154de128dd5bc0f6d8c8ba28e682b12688de20))
+* never lose log lines that are still being written ([#606](https://github.com/olimorris/orbit/issues/606)) ([458c4d1](https://github.com/olimorris/orbit/commit/458c4d124c6794d7116c949ed07b6c460b63752a))
+* read workflow.yaml once, so a config change can't stop Orbit starting ([#610](https://github.com/olimorris/orbit/issues/610)) ([a7b08bf](https://github.com/olimorris/orbit/commit/a7b08bfb40e6955caaeca25b0a0c85aa95ace45b))
+
 ## [0.1.3](https://github.com/olimorris/orbit/compare/v0.1.2...v0.1.3) (2026-12-31)
 
 
