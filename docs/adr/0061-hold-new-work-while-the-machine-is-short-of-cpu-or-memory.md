@@ -1,7 +1,7 @@
 ---
 date: 2026-12-28
 topics: ["checks", "config"]
-paths: ["src/machine.ts", "src/tasks/engine.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/runtime.ts"]
+paths: ["src/machine.ts", "src/tasks/engine.ts", "src/tasks/queue.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/runtime.ts"]
 amends: [23]
 ---
 

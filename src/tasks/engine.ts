@@ -59,7 +59,7 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { timeStep } from "../starting.ts";
-import { HOLD_MS, waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
+import { waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
 import { limitOf } from "../acp/limits.ts";
 import {
   addAddedPaths,
@@ -76,7 +76,6 @@ import {
   Moves,
   type Holds,
   limitedNote,
-  runIsIdle,
   slotless,
   MAX_ROUNDS,
   APPROVAL,
@@ -86,7 +85,7 @@ import {
   type Approval,
   type CardKind,
 } from "./moves.ts";
-import { HoldNotice } from "./hold-notice.ts";
+import { normPath, overlaps, overTaskBudget, TaskQueue, type Decision } from "./queue.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./checks.ts";
 import {
   combine,
@@ -406,7 +405,6 @@ const nudgeText = (r: Repeat, tool: string) =>
   `You have made the same tool call ${r.count} times: "${r.title}". Orbit interrupted your turn. Try something else, then finish with ${tool} as usual.`;
 
 /** Shortens a token count: 45k, 1.2M. */
-const short = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 
 /** Whether a check passed, and what it printed. */
 type CheckRun = git.CheckRun;
@@ -491,12 +489,6 @@ export function guardRefusal(
 /** The wait before each retry of an outside error. Once they're used up, the task blocks. */
 const RETRY_WAITS = [30_000, 60_000, 120_000];
 
-/** The longest the queue sleeps before it looks at the tasks waiting for a usage limit again. A timer stops while the machine sleeps, so a long one would come late. */
-const LIMIT_POLL = 60_000;
-/** How often the queue looks for a free shared place while a task waits for one, and after an error reading or saving them. */
-const PLACE_POLL = 1_000;
-const PLACE_ERROR_POLL = 30_000;
-
 /** The waits between checks that a merged task's branch has left origin: about a minute in all. */
 const GONE_WAITS = [5_000, 10_000, 20_000, 30_000];
 
@@ -545,13 +537,13 @@ const REFIX = "review-again";
 const BUILT = "built.json";
 /** from: the task's base before the rebase, so one a reload cut off still knows the rebase moved it. */
 type Due = { branch?: string; from?: string };
-/** Why a task waits when only workers.maxAcrossRepos holds it back. */
-const sharedNote = (max: number) =>
-  `Waiting for the limit shared by your open Orbits. It lets ${max} ${max === 1 ? "task" : "tasks"} run at once.`;
 /** What a worker that takes over after a usage limit is told. */
 const TAKES_OVER =
   "A worker started on this task, then ran out of quota. Its work is in this worktree, so carry on from it.";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
+
+/** Re-exported for the callers that had it from here. */
+export { overlaps };
 
 export class Engine {
   private workers = new Map<string, Worker>();
@@ -578,13 +570,6 @@ export class Engine {
   /** Build stages whose fix rounds run on their escalate agent, as "<task> <stage>". */
   private escalated = new Set<string>();
   private base = new Map<string, string>();
-  /** Tasks holding a worker slot, from the start of build until they finish, block or need you. */
-  private active = new Set<string>();
-  /** Set while resume() runs. pump() waits for it, so nothing starts before the tasks under way have their slots back. */
-  private resuming?: PromiseWithResolvers<void>;
-  /** Tasks resume() queued again because their worker is gone. They start before tasks that were only queued. */
-  private carriedOn = new Set<string>();
-  private runStopped = false;
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
   private lastBudget: Settings["budget"] = {};
   private agents = new WeakMap<Grant, AgentKind>();
@@ -593,7 +578,6 @@ export class Engine {
   private loops = new WeakMap<Grant, Loop>();
   private warnedUnmetered = new Set<AgentKind>();
   private configError?: string;
-  private pumping: Promise<void> = Promise.resolve();
   /** The retries of outside errors a task's stage has had. timer is set while one waits. In memory, so a restart starts again. */
   private retries = new Map<string, { tries: number; timer?: ReturnType<typeof setTimeout> }>();
   /** What each task's turn in hand is for. When the turn has to be given again, it's saved as the task's next job. */
@@ -602,19 +586,8 @@ export class Engine {
   private forced = new Set<string>();
   /** Tasks that waited for a usage limit, until their next worker is told of the work already there. */
   private pickingUp = new Set<string>();
-  /** Wakes the queue when the first task that waits for a usage limit is due. pump() sets it. */
-  private limitTimer?: ReturnType<typeof setTimeout>;
-  /** Looks for a free shared place while a task waits for one. Another Orbit gives one back without telling this one. */
-  private placeTimer?: ReturnType<typeof setTimeout>;
-  /** Since when low memory has held the queue, and when it last let one task start anyway, by the machine's clock. */
-  private heldSince?: number;
-  private forcedAt?: number;
-  /** Stops looking for memory to free up. Set while low memory holds a task. */
-  private unwatchMemory?: () => void;
-  /** Tells the user when work has been held for a while. Set only when work waits for the machine. */
-  private holdNotice?: HoldNotice;
-  /** Stops looking for the machine to go quiet. Set while a task could start as an extra. */
-  private unwatchQuiet?: () => void;
+  /** Which task starts next, and why each of the others waits. */
+  private readonly taskQueue: TaskQueue;
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
   private specs = new Map<string, Seat>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
@@ -707,17 +680,20 @@ export class Engine {
       limits.places?.max === undefined ? undefined : limits.places,
       limits.machine,
     );
-    // While nothing may start, freeing up memory or CPU starts nothing.
-    if (limits.machine)
-      this.holdNotice = new HoldNotice(
-        limits.machine,
-        (text) => on.notice(text),
-        (id, held) => {
-          if (this.reload.draining || this.reload.closing || haltRefusal(repo)) return false;
-          const status = store.current(id)?.status;
-          return held === "task" ? status === "queued" : status !== "done" && status !== "dropped";
-        },
-      );
+    this.taskQueue = new TaskQueue({
+      repo,
+      workflow,
+      store,
+      reload: this.reload,
+      limits,
+      on,
+      carryOut: (decision) => this.carryOut(decision),
+      budget: () => this.budget(),
+      runTokens: (all) => this.runTokens(all),
+      askedPick: (id) => this.askedPick(id),
+      startsAsked: (task, asked) => this.startsAsked(task, asked),
+      startLimit: (task) => this.startLimit(task),
+    });
     // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting. It has no next turn either.
     const forgetEnded = (t: Task) => {
       if (t.status !== "done" && t.status !== "dropped") return;
@@ -1022,13 +998,6 @@ export class Engine {
     return Math.max(0, (await this.store.lifetimeTokens(all)) - this.store.baseline());
   }
 
-  private overTask(task: Task, budget: number | undefined): string | undefined {
-    const n = spent(task);
-    return budget && n >= budget
-      ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.tokensPerTask in .orbit/config.json, then retry. Or drop the task.`
-      : undefined;
-  }
-
   /** Adds a turn's tokens to the task under a stage's name. */
   private count(id: string, stage: string, e: AgentEvent) {
     if (e.kind !== "tokens" || (e as LiveEvent).seen) return;
@@ -1051,7 +1020,7 @@ export class Engine {
   private async settle(task: Task) {
     // No field of its own: every change adds what was counted.
     await this.change(task, {});
-    const over = this.overTask(task, (await this.budget()).tokensPerTask);
+    const over = overTaskBudget(task, (await this.budget()).tokensPerTask);
     if (over) throw new BudgetError(over);
   }
 
@@ -1495,9 +1464,9 @@ export class Engine {
     if (!(await this.change(task, { ...also, stage, status: "queued", note: undefined, limited: undefined }))) return;
     const pumped = this.pump(task.id);
     // resume() queues tasks with no message, and pump() waits for resume(), so waiting here would never end.
-    if (said === false && this.resuming) return;
+    if (said === false && this.taskQueue.isHeld) return;
     // A pass already under way may have started it first, and then ours reports that it started nothing.
-    const started = (await pumped) || this.active.has(task.id);
+    const started = (await pumped) || this.taskQueue.hasSlot(task.id);
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
     const queued = note
@@ -1507,322 +1476,46 @@ export class Engine {
     this.on.notice([said ?? `Retrying ${task.id}.`, why].filter(Boolean).join(" "));
   }
 
-  /**
-   * Starts every queued task that can run: its dependencies are done, a worker slot is free, and no running task
-   * owns the same paths. With `startOverlappingTasks`, workers still free then take the tasks that share paths (ADR 0052). While the
-   * machine is quiet, one task that only the limits hold back may then start as an extra (ADR 0062).
-   * Runs one at a time, so two calls never start the same task. During resume() it waits for that to end, so resume()
-   * must never wait for it. Returns whether `id` started.
-   */
+  /** Starts every queued task that can run (TaskQueue.pump). resume() holds it, so nothing resume() waits for may wait for it. Returns whether `id` started. */
   pump(id?: string): Promise<boolean> {
-    let started = false;
-    // Counted as work, so a handover can't miss a build it starts.
-    const end = this.reload.begin("flow");
-    this.pumping = this.pumping
-      .then(async () => {
-        await this.resuming?.promise;
-        if (this.reload.draining) return;
-        const places = this.limits.places;
-        /** Set when the places only count for extra tasks and can't be read. The rest of the queue doesn't need them. */
-        let unread = false;
-        try {
-          await places?.refresh();
-        } catch (e) {
-          if (places!.max !== undefined) throw e;
-          unread = true;
-          logError("engine", "read_places", e);
-        }
-        const all = await this.store.list();
-        const byId = new Map(all.map((t) => [t.id, t]));
-        const budget = await this.budget();
-        const runOver = budget.totalTokens !== undefined && (await this.runTokens(all)) >= budget.totalTokens;
-        if (runOver && !this.runStopped)
-          this.on.notice(
-            `The run's token budget (${short(budget.totalTokens!)}) is spent, so no new work starts. Raise budget.totalTokens in .orbit/config.json, or run orbit budget reset, to go on.`,
-            "bad",
-          );
-        this.runStopped = runOver;
-        const halted = haltRefusal(this.repo);
-        // Only a task building or in review holds a slot. Anything that stopped gives it back, so it can't hold the queue.
-        for (const id of [...this.active]) {
-          const t = byId.get(id);
-          if (!t || !(t.status === "queued" || t.status === "working") || t.stage === "merge") {
-            this.freeSlot(id);
-            log("engine", "slot_freed", { status: t?.status, stage: t?.stage }, id);
-          }
-        }
-        const running = all.filter((t) => this.active.has(t.id));
-        for (const id of this.carriedOn) if (byId.get(id)?.status !== "queued") this.carriedOn.delete(id);
-        const carried = (t: Task) => Number(this.carriedOn.has(t.id));
-        // Tasks a reload or restart carried on go first. Then those the orchestrator put first, the latest first. Then by ID.
-        const queued = all
-          .filter((t) => t.status === "queued" && !this.active.has(t.id))
-          .sort(
-            (a, b) =>
-              carried(b) - carried(a) ||
-              (b.priority ?? 0) - (a.priority ?? 0) ||
-              a.id.localeCompare(b.id, undefined, { numeric: true }),
-          );
-        /** Tasks put first that are waiting only for a worker or for paths. Later tasks don't take those paths before them. */
-        const first: Task[] = [];
-        /** With startOverlappingTasks: ready tasks held back only by their paths. They get the workers left once the others have started. */
-        const sharing: Task[] = [];
-        /** Ready tasks that only a limit on workers holds back, in order. */
-        const over: Task[] = [];
-        /** Set once a task is refused a shared place. */
-        let full = false;
-        const machine = this.limits.machine;
-        const lowMemory = !!machine?.isShort("memory");
-        if (!lowMemory) this.forcedAt = undefined;
-        /** Memory has been low for so long that one task starts anyway. */
-        let forced = lowMemory && this.heldSince !== undefined && machine!.now() - this.heldSince >= HOLD_MS;
-        /** The tasks low memory holds. */
-        const heldBack: string[] = [];
-        /** Starts a task, or returns why it waits: memory is low, every shared place is taken, or an Orbit that has waited longer is due the next one. */
-        const start = (task: Task): string | undefined => {
-          // Before it asks for a place, so it doesn't stand in line for one it can't use.
-          if (lowMemory && !forced) {
-            heldBack.push(task.id);
-            return waitNote("memory");
-          }
-          if (places && !places.take(task.id)) {
-            full = true;
-            return sharedNote(places.max!);
-          }
-          if (forced) {
-            forced = false;
-            this.heldSince = this.forcedAt = machine!.now();
-            log("engine", "forced_start", { what: "memory" satisfies Short }, task.id);
-          }
-          begin(task);
-          return undefined;
-        };
-        const begin = (task: Task) => {
-          this.active.add(task.id);
-          this.carriedOn.delete(task.id);
-          running.push(task);
-          if (task.id === id) started = true;
-          void this.build(task);
-        };
-        /** Says why a task still waits. It was read a while ago, so not on one that has left the queue since. */
-        const waits = async (task: Task, note: string) => {
-          if (task.note !== note) await this.change(task, { note }, (saved) => saved.status === "queued");
-        };
-        /** When the first task waiting for a usage limit is due. */
-        let due = Infinity;
-        /** The task waits only for your answer about a model. A usage limit it waited for is over, so its card goes. */
-        const asks = async (task: Task, { who }: PendingPick) => {
-          const note = askedNote(who),
-            limited = !!task.limited;
-          if (task.note === note && task.waitsForPick && !limited) return;
-          if (
-            (await this.change(
-              task,
-              { note, waitsForPick: true, limited: undefined },
-              (saved) => saved.status === "queued",
-            )) &&
-            limited
-          )
-            this.on.answered?.(task.id, note, "orbit", false);
-        };
-        const noWorker = (task: Task) =>
-          running.length >= this.limits.workers
-            ? `Waiting for a free worker. ${running.length} are busy.`
-            : // One a reload carried on kept its place, so it needs no other.
-              full && !places!.has(task.id)
-              ? sharedNote(places!.max!)
-              : undefined;
-        for (const task of queued) {
-          const asked = this.askedPick(task.id);
-          if (task.waitsForPick && !asked)
-            await this.change(task, { waitsForPick: undefined, note: undefined }, (saved) => saved.status === "queued");
-          if (halted) {
-            const note = "Waiting: orbit halt is on. Run orbit halt --lift to carry on.";
-            await waits(task, note);
-            continue;
-          }
-          // It holds no worker and no paths until its agent is due back.
-          if (task.limited && task.limited.until > Date.now()) {
-            due = Math.min(due, task.limited.until);
-            const note = limitedNote(task.limited);
-            await waits(task, note);
-            continue;
-          }
-          const deps = (task.after ?? []).map((d) => byId.get(d));
-          const spent = this.overTask(task, budget.tokensPerTask);
-          if (spent) {
-            await this.blocked(task, spent, { final: true, keepJob: true });
-            continue;
-          }
-          // A spec agent, or a merge's worker, needs no free worker, and waits for no other task and no paths.
-          if (slotless(task)) {
-            if (asked && task.waitsForPick) {
-              await asks(task, asked);
-              continue;
-            }
-            const note = "Waiting: the run's token budget is spent.";
-            if (runOver) {
-              await waits(task, note);
-              continue;
-            }
-            if (task.id === id) started = true;
-            // Looked at again, in case something else had the task.
-            due = Math.min(due, Date.now() + LIMIT_POLL);
-            const end = this.reload.begin("flow", task.id);
-            // Not waited for: a decision on this task can be waiting for this queue.
-            void this.inSpecTurn(task.id, () => this.startWaiting(task.id))
-              .catch((e) => logError("engine", "start_waiting", e, task.id))
-              .finally(end);
-            continue;
-          }
-          const dropped = deps.find((d) => !d || d.status === "dropped");
-          if (dropped) {
-            await this.blocked(
-              task,
-              `${dropped?.id ?? "A task it builds on"} was dropped, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`,
-              { keepJob: true },
-            );
-            continue;
-          }
-          const waiting = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
-          // It takes no worker and no paths, so other tasks still start.
-          if (asked && !runOver && !waiting.length && (await this.startsAsked(task, asked))) {
-            await asks(task, asked);
-            continue;
-          }
-          const clash = running.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-          const ahead = first.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-          const busy = runOver || waiting.length ? undefined : noWorker(task);
-          const held = runOver
-            ? "Waiting: the run's token budget is spent."
-            : waiting.length
-              ? `Waiting for ${waiting.join(" and ")} to finish.`
-              : busy;
-          const note = held
-            ? held
-            : clash
-              ? `Waiting for ${clash.id}, which owns some of the same paths.`
-              : ahead
-                ? `Waiting for ${ahead.id}, which is first in line for some of the same paths.`
-                : undefined;
-          // One carried on doesn't wait for tasks that share no paths to take the free workers first.
-          if (note && !(!held && this.limits.startOverlappingTasks && carried(task))) {
-            if (task.priority && !runOver && !waiting.length) first.push(task);
-            if (!held && this.limits.startOverlappingTasks) {
-              sharing.push(task);
-              continue;
-            }
-            if (busy) over.push(task);
-            await waits(task, note);
-            continue;
-          }
-          const wait = start(task);
-          if (!wait) continue;
-          if (task.priority) first.push(task);
-          if (full) over.push(task);
-          await waits(task, wait);
-        }
-        for (const task of sharing) {
-          const busy = noWorker(task);
-          const note = busy ?? start(task);
-          if (busy || (note && full)) over.push(task);
-          if (note) await waits(task, note);
-        }
-        if (this.limits.quiet) {
-          const extra = await this.startExtra(
-            over,
-            running,
-            (t) => first.filter((r) => queued.indexOf(r) < queued.indexOf(t)),
-            unread,
-            begin,
-          );
-          due = Math.min(due, extra.due);
-          if (extra.started) {
-            const left = over.filter((t) => t !== extra.started);
-            for (const task of left) {
-              const note = noWorker(task);
-              if (note) await waits(task, note);
-            }
-            // It leaves the line for a shared place when no task here could take one now.
-            if (!left.length || running.length >= this.limits.workers) full = false;
-          }
-        }
-        if (places) {
-          // What a reload kept for a task that didn't start goes back. Before resume(), it isn't known which ones will.
-          if (this.resumed) places.hold(this.active);
-          if (full && !this.reload.closing && !this.reload.draining) this.watchPlaces();
-          else {
-            this.stopWatchingPlaces();
-            if (!this.reload.handingOver) places.leave();
-          }
-        }
-        this.holdNotice?.holdTasks(heldBack);
-        if (heldBack.length) this.watchMemory();
-        else {
-          this.stopWatchingMemory();
-          // One due to start anyway may still be waiting for a shared place.
-          if (!(forced && full)) this.heldSince = undefined;
-        }
-        clearTimeout(this.limitTimer);
-        if (due < Infinity && !this.reload.closing && !this.reload.draining)
-          this.limitTimer = setTimeout(() => void this.pump(), Math.min(Math.max(due - Date.now(), 0), LIMIT_POLL));
-        if (await this.judgeIdle()) this.on.idle?.();
-      })
-      .catch((e) => {
-        if (this.limits.places?.max !== undefined) this.watchPlaces(PLACE_ERROR_POLL);
-        if (this.limits.quiet) this.watchQuiet(PLACE_ERROR_POLL);
-        if (this.heldSince !== undefined) this.watchMemory(PLACE_ERROR_POLL);
-        logError("engine", "start_queued_tasks", e);
-        this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad");
-      })
-      .finally(end);
-    return this.pumping.then(() => started);
+    return this.taskQueue.pump(id);
   }
 
-  /**
-   * Starts one of the tasks a limit on workers holds back, if the machine is quiet and the ceiling allows it (ADR 0062).
-   * While one could start later, it watches for that. ahead: the tasks put first that a task mustn't take paths from. due: when a usage limit that holds one back ends.
-   */
-  private async startExtra(
-    over: Task[],
-    running: Task[],
-    ahead: (task: Task) => Task[],
-    unread: boolean,
-    begin: (task: Task) => void,
-  ): Promise<{ started?: Task; due: number }> {
-    this.stopWatchingQuiet();
-    const clashes = (task: Task) =>
-      [...running, ...ahead(task)].some((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-    // Those that share no paths go first, as for a free worker.
-    const [sharing, clear] = [over.filter(clashes), over.filter((t) => !clashes(t))];
-    let due = Infinity;
-    for (const task of [...clear, ...(this.limits.startOverlappingTasks ? sharing : [])]) {
-      const until = await this.startLimit(task);
-      if (until !== undefined) {
-        due = Math.min(due, until);
-        continue;
+  /** Acts on what the queue decided about a task. The queue waits for this, so it waits for no work it starts. */
+  private async carryOut(decision: Decision): Promise<void> {
+    const { task } = decision;
+    // The queue read the task a while ago, so a note doesn't go on one that has left the queue since.
+    const stillQueued: Holds = (saved) => saved.status === "queued";
+    switch (decision.kind) {
+      case "start":
+        void this.build(task);
+        return;
+      case "startWithoutSlot": {
+        const end = this.reload.begin("flow", task.id);
+        // Not waited for: a decision on this task can be waiting for this queue.
+        void this.inSpecTurn(task.id, () => this.startWaiting(task.id))
+          .catch((e) => logError("engine", "start_waiting", e, task.id))
+          .finally(end);
+        return;
       }
-      if (unread) {
-        this.watchQuiet(PLACE_ERROR_POLL);
-        break;
+      case "wait":
+        if (task.note !== decision.note) await this.change(task, { note: decision.note }, stillQueued);
+        return;
+      case "waitForPick": {
+        const { note } = decision;
+        const wasLimited = !!task.limited;
+        if (task.note === note && task.waitsForPick && !wasLimited) return;
+        const saved = await this.change(task, { note, waitsForPick: true, limited: undefined }, stillQueued);
+        // The usage limit it waited for is over, so its card goes.
+        if (saved && wasLimited) this.on.answered?.(task.id, note, "orbit", false);
+        return;
       }
-      const readings = this.limits.quiet!.quiet();
-      let took = false,
-        failed = false;
-      try {
-        took = !!readings && this.limits.places!.takeExtra(task.id);
-      } catch (e) {
-        failed = true;
-        logError("engine", "take_extra_place", e, task.id);
-      }
-      // Another may be next, once this one's load has shown.
-      if (!took || over.length > 1) this.watchQuiet(failed ? PLACE_ERROR_POLL : 0);
-      if (!took) break;
-      log("engine", "extra_start", { ...readings, running: running.length }, task.id);
-      begin(task);
-      return { started: task, due };
+      case "pickSettled":
+        await this.change(task, { waitsForPick: undefined, note: undefined }, stillQueued);
+        return;
+      case "block":
+        return this.blocked(task, decision.reason, { final: decision.final, keepJob: true });
     }
-    return { due };
   }
 
   /** When the model a queued task would start on is due back, if a usage limit on record says it's out of quota. A review needs an agent for every reviewer. */
@@ -1881,40 +1574,6 @@ export class Engine {
     );
   }
 
-  /** Starts the queue once the machine is quiet and an extra task could take a place. pump() sets it again while one still waits. after: the shortest wait first. */
-  private watchQuiet(after = 0) {
-    this.stopWatchingQuiet();
-    if (this.reload.closing || this.reload.draining) return;
-    const machine = this.limits.quiet!;
-    const from = machine.now();
-    let looking = false;
-    const off = (this.unwatchQuiet = machine.onReading(async () => {
-      if (looking || machine.now() - from < after || !machine.quiet()) return;
-      looking = true;
-      let free = false,
-        failed = false;
-      try {
-        free = await this.limits.places!.freeExtra();
-      } catch (e) {
-        failed = true;
-        logError("engine", "read_places", e);
-      }
-      looking = false;
-      // Something else started the queue meanwhile, or stopped it.
-      if (this.unwatchQuiet !== off) return;
-      if (failed) this.watchQuiet(PLACE_ERROR_POLL);
-      else if (free) {
-        this.stopWatchingQuiet();
-        void this.pump();
-      }
-    }));
-  }
-
-  private stopWatchingQuiet() {
-    this.unwatchQuiet?.();
-    this.unwatchQuiet = undefined;
-  }
-
   /**
    * Starts a task queued at spec or merge, whose usage limit has reset or which you retried. Called in the task's spec
    * turn, and it returns once the task is no longer queued, so two calls never start it twice.
@@ -1962,101 +1621,14 @@ export class Engine {
     return this.mergeStage.run(task);
   }
 
-  /** The run is idle with news to tell, but a halt or a spent budget holds it back. */
-  private idleHeld = false;
-
-  /**
-   * Whether the orchestrator should be told now that the run is idle. News of a task that ended or stopped while other
-   * work goes on is discarded. While the run is halted or its budget is spent, the news is kept.
-   */
-  private async judgeIdle(): Promise<boolean> {
-    this.idleHeld = false;
-    // Read before the tasks, so one that ends meanwhile isn't discarded.
-    const wake = this.store.idleWake();
-    if (!wake.length) return false;
-    const all = await this.store.list();
-    if (!runIsIdle(all)) {
-      this.store.dropIdleWake(wake);
-      return false;
-    }
-    this.idleHeld = await this.stoppedRun(all);
-    return !this.idleHeld;
-  }
-
-  /** Whether orbit halt or a spent budget.totalTokens stops new work. */
-  private async stoppedRun(all?: Task[]): Promise<boolean> {
-    if (haltRefusal(this.repo)) return true;
-    const { totalTokens } = await this.budget();
-    return totalTokens !== undefined && (await this.runTokens(all)) >= totalTokens;
-  }
-
   /** What ended or stopped, when the run is idle now and the orchestrator hasn't been told. Otherwise nothing. */
-  async idleNow(): Promise<IdleWake[]> {
-    if (!this.store.idleWake().length) return [];
-    await this.pumping;
-    return (await this.judgeIdle()) ? this.store.idleWake() : [];
+  idleNow(): Promise<IdleWake[]> {
+    return this.taskQueue.idleNow();
   }
 
-  /** Carries on after a halt or a spent budget: starts what waited, or tells the orchestrator the run is idle. The runtime calls it on a timer, as raising a budget tells nobody. */
-  async carryOnIfFree(): Promise<void> {
-    if ((this.idleHeld || this.runStopped) && !(await this.stoppedRun())) await this.pump();
-  }
-
-  /** Starts the queue once a shared place is free for this Orbit. pump() sets it again while a task still waits. */
-  private watchPlaces(ms = PLACE_POLL) {
-    this.stopWatchingPlaces();
-    if (this.reload.closing || this.reload.draining) return;
-    const timer = (this.placeTimer = setTimeout(async () => {
-      let free = false,
-        failed = false;
-      try {
-        free = await this.limits.places!.free();
-      } catch (e) {
-        failed = true;
-        logError("engine", "read_places", e);
-      }
-      // Something else started the queue meanwhile, or stopped it.
-      if (this.placeTimer !== timer) return;
-      if (free) void this.pump();
-      else this.watchPlaces(failed ? PLACE_ERROR_POLL : PLACE_POLL);
-    }, ms));
-  }
-
-  private stopWatchingPlaces() {
-    clearTimeout(this.placeTimer);
-    this.placeTimer = undefined;
-  }
-
-  /** Starts the queue once memory frees up, or once it has been held for so long that one task starts anyway. pump() sets it again while a task still waits. after: the shortest wait first. */
-  private watchMemory(after = 0) {
-    if (this.reload.closing || this.reload.draining) return;
-    const machine = this.limits.machine!;
-    const now = machine.now();
-    // A task queued soon after one was let through waits only what's left of the time since.
-    this.heldSince ??= this.forcedAt !== undefined && now - this.forcedAt < HOLD_MS ? this.forcedAt : now;
-    this.unwatchMemory ??= machine.onReading(() => {
-      if (machine.now() - now < after || (machine.isShort("memory") && machine.now() - this.heldSince! < HOLD_MS))
-        return;
-      this.stopWatchingMemory();
-      void this.pump();
-    });
-  }
-
-  private stopWatchingMemory() {
-    this.unwatchMemory?.();
-    this.unwatchMemory = undefined;
-  }
-
-  /** A task's worker slot goes back, with its shared place. False when it had none. */
-  private freeSlot(taskId: string): boolean {
-    if (!this.active.delete(taskId)) return false;
-    this.limits.places?.give(taskId);
-    return true;
-  }
-
-  /** A task gives up its worker slot, so the next one in line can start. */
-  private release(taskId: string) {
-    if (this.freeSlot(taskId)) void this.pump();
+  /** Carries on after a halt or a spent budget, if it's over. The runtime calls it on a timer, as raising a budget tells nobody. */
+  carryOnIfFree(): Promise<void> {
+    return this.taskQueue.carryOnIfFree();
   }
 
   /**
@@ -3265,11 +2837,10 @@ export class Engine {
         log("engine", "worker_message_answered", { changed: false }, id);
         return;
       }
-      this.active.add(id);
-      this.limits.places?.put([id], true);
+      this.taskQueue.takeSlot(id);
       await this.change(task, { status: "working", note: undefined });
       // It's one more busy worker in the notes of the tasks that wait.
-      if (this.active.size > this.limits.workers) void this.pump();
+      if (this.taskQueue.isOverWorkerLimit) void this.pump();
       this.on.answered?.(id, "The worker changed files after your message, so Orbit runs the checks again.", "orbit");
       await this.afterBuild(task, reply);
     } catch (e) {
@@ -3724,7 +3295,7 @@ export class Engine {
   /** You changed a model while the task waits for a usage limit: it starts now if its worker, or every reviewer, has an agent to go to, else it waits for the right one. */
   private async waitAgain(id: string) {
     // In turn with the pump, which may be starting it.
-    const done = this.pumping.then(async () => {
+    await this.taskQueue.betweenPasses(async () => {
       const task = await this.store.load(id);
       if (!task?.limited || task.status !== "queued") return;
       const wait =
@@ -3737,8 +3308,6 @@ export class Engine {
       await this.change(task, { limited: undefined, note: undefined });
       this.moves.tryingAgain(id, task.stage);
     });
-    this.pumping = done.catch(() => {});
-    await done;
     await this.pump(id);
   }
 
@@ -4069,7 +3638,7 @@ export class Engine {
     try {
       // Dropped just as the queue started it. The drop's clean-up may have run before it took a slot, so that goes back here.
       if (!(await this.change(task, { stage: "build", status: "working", note: undefined })))
-        return this.release(task.id);
+        return this.taskQueue.release(task.id);
       // A retry reuses the task's worktree and branch.
       if (!task.worktree || !(await Bun.file(task.worktree + "/.git").exists())) {
         // A task that builds on others starts from their branches, so its worker sees their work. A merged one's work is
@@ -4193,7 +3762,7 @@ export class Engine {
     }
     const { verdicts } = await this.judged(task);
     // The build is done, so the slot and paths go to the next task while the PR waits on CI.
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     return this.mergeStage.run(task, { why: "deliver", verdicts });
   }
 
@@ -4234,7 +3803,7 @@ export class Engine {
   private async awaitApproval(task: Task, approval: Approval) {
     await this.store.write(task.id, APPROVAL, JSON.stringify(approval));
     this.forgetRetries(task.id);
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     this.forgetStep(task.id);
     await this.moves.awaitApproval(task, approval);
   }
@@ -4583,7 +4152,7 @@ export class Engine {
    * waits on you keeps the note that says why. task: the copy of the flow that runs the check. A worker's run_checks has none.
    */
   private async showCheckWait(id: string, what: Short | undefined, task = this.store.current(id)) {
-    this.holdNotice?.holdCheck(id, !!what);
+    this.taskQueue.holdCheck(id, !!what);
     if (what && !this.checkWaits.has(id)) this.checkWaits.set(id, this.reload.begin("flow", id));
     try {
       if (task)
@@ -4833,7 +4402,7 @@ export class Engine {
       });
     if (e instanceof LimitWait) await this.moves.waitForQuota(task, e.limited, this.expects(task));
     else await this.moves.waitForPick(task, e.message, this.expects(task));
-    this.freeSlot(task.id);
+    this.taskQueue.freeSlot(task.id);
     void this.pump();
   }
 
@@ -4861,7 +4430,7 @@ export class Engine {
     if (halted) {
       log("engine", "halted_task", { stage: task.stage }, task.id);
       this.forgetRetries(task.id);
-      this.release(task.id);
+      this.taskQueue.release(task.id);
       // One still saved had no turn yet, or its turn is due again: it's given once the halt is lifted.
       this.forgetStep(task.id, true);
       await this.change(task, {
@@ -4883,7 +4452,7 @@ export class Engine {
         this.forgetStep(task.id);
         // A yes gives the turn again, even after a restart.
         if (job) this.store.setNextJob(task.id, { job });
-        this.release(task.id);
+        this.taskQueue.release(task.id);
         return void this.hook("taskBlocked", task);
       }
     }
@@ -4896,7 +4465,7 @@ export class Engine {
       final = true;
     }
     this.forgetRetries(task.id);
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     this.forgetStep(task.id, keepJob);
     await this.reviewers.leaveFallback(task.id);
     // While closing there's nobody to tell. The next Orbit puts the card back.
@@ -4956,7 +4525,7 @@ export class Engine {
     // As your retry does. A rebase that failed is no longer owed, so without this it would be skipped.
     await this.oweRebase(task);
     // It still holds its slot and paths, so it starts at once.
-    if (this.active.has(id)) void this.build(task);
+    if (this.taskQueue.hasSlot(id)) void this.build(task);
     else await this.queue(task, false);
   }
 
@@ -4979,7 +4548,7 @@ export class Engine {
         : "Halt lifted.",
     );
     // As in queue(): resume() calls this, and pump() waits for resume().
-    if (!this.resuming) await pumped;
+    if (!this.taskQueue.isHeld) await pumped;
   }
 
   /**
@@ -4990,13 +4559,7 @@ export class Engine {
    * No queued task starts until it's done, whatever calls pump() meanwhile.
    */
   async resume(live: LiveSession[] = []) {
-    const resuming = (this.resuming = Promise.withResolvers<void>());
-    try {
-      await timeStep("restore", () => this.restore(live));
-    } finally {
-      this.resuming = undefined;
-      resuming.resolve();
-    }
+    await this.taskQueue.whileHeld(() => timeStep("restore", () => this.restore(live)));
     // Not waited for: a live session can take a while to switch. The worker or reviewer starts no session until it's done.
     void this.applyAnswered();
     await timeStep("first_queue", () => this.pump());
@@ -5022,9 +4585,8 @@ export class Engine {
     await this.restoreChecks();
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Their agents are already running, so they take their slots whatever the limit.
-    for (const { task } of rejoining.values())
-      if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
-    if (this.active.size) this.limits.places?.put([...this.active]);
+    const withSlots = [...rejoining.values()].filter(({ task }) => task.stage === "build" || task.stage === "review");
+    this.taskQueue.takeBackSlots(withSlots.map(({ task }) => task.id));
     // Without a live session most of what's saved isn't read, and what's left over would mislead a later reload.
     // The session IDs are kept: the sessions started again can resume them.
     if (!live.length)
@@ -5144,7 +4706,7 @@ export class Engine {
           : this.draftOwed(task));
       else if (task.stage === "merge") void this.mergeOwed(task);
       else {
-        this.carriedOn.add(task.id);
+        this.taskQueue.carryOnFirst(task.id);
         await this.queue(task, false);
       }
     }
@@ -5919,7 +5481,7 @@ export class Engine {
 
   private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
     const question = stage === "build" ? await this.sandboxQuestion(task) : undefined;
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     this.forgetStep(task.id);
     if (
       question &&
@@ -5954,7 +5516,7 @@ export class Engine {
       release: (id) => {
         this.forgetRetries(id);
         this.store.clearNextJob(id);
-        this.release(id);
+        this.taskQueue.release(id);
       },
       createTask: (input, mark) => this.createTask(input, mark),
       done: async (task) => {
@@ -6206,7 +5768,7 @@ export class Engine {
     this.checkRuns.forget(task.id);
     this.forgetRetries(task.id);
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
-    this.freeSlot(task.id);
+    this.taskQueue.freeSlot(task.id);
     if (task.mainFix) void this.mergeStage.release(task);
     this.removeTmp(task.id);
     // The next task starts after the branch is gone, so none builds on a branch about to be deleted.
@@ -6283,11 +5845,7 @@ export class Engine {
 
   private async stopWork(): Promise<void> {
     this.unwatch();
-    clearTimeout(this.limitTimer);
-    // Its spot in line is kept for the next engine.
-    this.stopWatchingPlaces();
-    this.stopWatchingMemory();
-    this.stopWatchingQuiet();
+    this.taskQueue.handOver();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     // Checks are held only for a config change's reload. It mustn't make a hand-in or a run_checks call run again what it waited for.
     const ran = this.reload.released ? this.checkRuns.toHandOn() : [];
@@ -6311,10 +5869,7 @@ export class Engine {
    */
   drain(): Promise<void> {
     this.unwatch();
-    this.stopWatchingPlaces();
-    this.stopWatchingMemory();
-    this.stopWatchingQuiet();
-    this.limits.places?.leave();
+    this.taskQueue.drain();
     this.paused.clear();
     log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     return this.reload.drain();
@@ -6777,11 +6332,7 @@ export class Engine {
         for (const seat of Object.values(s.seats ?? {})) if (seat.turn) seat.cutOff = true;
       });
     }
-    clearTimeout(this.limitTimer);
-    this.stopWatchingPlaces();
-    this.stopWatchingMemory();
-    this.stopWatchingQuiet();
-    this.holdNotice?.stop();
+    this.taskQueue.close();
     this.unwatch();
     this.reload.close();
     for (const r of this.retries.values()) clearTimeout(r.timer);
@@ -6814,48 +6365,4 @@ function recordSynced(repo: string, head: string, task: string) {
   } catch (e) {
     logError("engine", "synced_record_failed", e, task);
   }
-}
-
-const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
-
-/** Glob syntax other than `*`. One of these can match a literal `*`, so a glob's text no longer stands for its files. */
-const OTHER_GLOB_SYNTAX = /[?[\]{}!\\]/;
-
-/**
- * Whether a shared entry covers every file an owned path can match. Both are normalised. A shared entry with a `*` is a
- * glob, as in `isOwned`. An owned glob whose cover is hard to prove counts as not covered, so its task may wait.
- */
-function sharedCovers(shared: string, owned: string): boolean {
-  if (shared === owned) return true;
-  const ownsWholeRepo = owned === "" || owned === ".";
-  if (!shared.includes("*") || ownsWholeRepo) return false;
-
-  const matchesShared = (path: string) => new Bun.Glob(shared).match(path);
-  // `docs/guide/**` covers the folder `docs/guide` too, though the glob doesn't match that text.
-  const sharedFolder = shared.endsWith("/**") ? shared.slice(0, -"/**".length) : undefined;
-  const coversFolder = (folder: string) =>
-    sharedFolder !== undefined && (matchesShared(folder) || new Bun.Glob(sharedFolder).match(folder));
-
-  if (!owned.includes("*")) return matchesShared(owned) || coversFolder(owned);
-  if (OTHER_GLOB_SYNTAX.test(shared) || OTHER_GLOB_SYNTAX.test(owned)) return false;
-  if (!owned.includes("**")) return matchesShared(owned);
-  // `**` reaches any depth, so the whole folder above it has to be covered.
-  const [folderAbove] = owned.split("/**", 1);
-  return !folderAbove!.includes("**") && coversFolder(folderAbove!);
-}
-
-/**
- * Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs never clash,
- * whether named, like docs/GLOSSARY.md, or covered by a glob, like docs/guide/*.
- */
-export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
-  const own = (l: string[]) => l.filter((p) => !shared.some((s) => sharedCovers(normPath(s), normPath(p))));
-  return own(a).some((x) =>
-    own(b).some((y) => {
-      const [p, q] = [normPath(x), normPath(y)];
-      return (
-        p === q || p === "" || q === "" || p === "." || q === "." || q.startsWith(p + "/") || p.startsWith(q + "/")
-      );
-    }),
-  );
 }

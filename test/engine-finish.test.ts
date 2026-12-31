@@ -3,6 +3,7 @@ import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { TaskQueue } from "../src/tasks/queue.ts";
 import { type Task } from "../src/tasks/store.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
@@ -414,7 +415,7 @@ test("a task dropped just as the queue starts it gives its worker slot to the ne
   await h.engine.moves.change((await h.store.load("T1"))!, { status: "dropped" });
   h.go.resolve();
   await h.built.promise;
-  expect((h.engine as unknown as { active: Set<string> }).active.has("T1")).toBe(false);
+  expect((h.engine as unknown as { taskQueue: TaskQueue }).taskQueue.hasSlot("T1")).toBe(false);
   await h.reach("T2", "done");
   expect(h.sessions).not.toContain("T1");
   expect((await h.store.load("T1"))?.status).toBe("dropped");
