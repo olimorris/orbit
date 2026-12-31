@@ -190,7 +190,7 @@ These go in `.orbit/workflow.yaml`. The defaults are for `balanced` [autonomy](a
 | `done.checkRetries` | A whole number of 0 or more: [reruns of a failed check](checks-and-hooks.md#when-a-check-fails) | `1` |
 | `done.criteria` | A list of sentences reviewers judge every task against, on top of its spec | None |
 | `done.docsToKeepCurrent` | A list of docs every task keeps in step. Any worker may edit them, and reviewers check them | None |
-| `sharedDocs` | A list of docs any number of tasks may own at once, without waiting for each other | `[GLOSSARY.md]` |
+| `sharedDocs` | A list of paths or globs, such as `docs/guide/*`, for docs any number of tasks may own at once without waiting for each other | `[GLOSSARY.md]` |
 | `owned.alsoEditable` | A list of paths or globs a worker may edit outside its [owned paths](how-it-works.md#owned-paths). `[]` turns it off | The [test globs](autonomy.md) |
 | `hooks.worktreeSetup` | A command or a list, run in [each new worktree](checks-and-hooks.md#hooks) | Unset |
 | `hooks.postMerge` | A command or a list, run [after a task's PR merges](checks-and-hooks.md#hooks) | [Updates your local branch](merging.md#your-local-branch-after-a-merge) |
