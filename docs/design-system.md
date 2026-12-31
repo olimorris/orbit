@@ -15,7 +15,12 @@ Some parts are **planned**: designed but not built yet. Build them as described 
 - **Every window fits the screen, from 80x24 up.** A long list scrolls inside the window. Its heading and footer never move. See [Overflow](#overflow).
 - **A reference the user gives is the spec.** A screenshot or another app sets the layout, columns and keys. Any change from it is named in the hand-in.
 - **Curate, don't dump.** A list from an agent or other outside source shows the few that matter. The rest fold under "More" or "+N".
-- **Show a fact once, and ask first.** Before showing anything, ask: does the user already see it elsewhere? What space does it take from them, including when the input grows or the terminal is narrow? Does it reserve empty space? Mark state in place before adding a new element, and prefer removing to adding.
+- **Show a fact once, and ask first.** Before handing in a UI change, cut it until everything left tells the user something they can't already see on screen. Mark state in place before adding a new element, and prefer removing to adding:
+  - **Icon over words.** Passed checks are `#433 ✓`, not `#433 5/5 checks passed`.
+  - **Shortest name.** A PR is a clickable `#433`, not its URL.
+  - **Say it once.** One heading covers a run of items. Don't repeat a stage or speaker on each.
+  - **Give the space back.** Pin only what needs the user now, and shrink it once they've replied.
+  - **Keymaps live under `?`.** The header carries none of them.
 - **A window clears and owns its area.** Nothing behind it shows through.
 - **Marks sit in a fixed place in their column.** The selection band spans the full row.
 
@@ -446,12 +451,13 @@ Quiet keeps the header, ladder, brief, one line per stage, results, messages to 
 
 ## Verifying a UI change
 
-1. Add every new view or one-line element to `views` in `test/fixtures/layout.tsx`. The `test/layout*.test.tsx` files render a heavy run at 80, 100, 130 and 170 columns and fail when a one-line element wraps or is cut with no `…`.
-2. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`orbit --demo`) shows the usual case. The heavy demo (`orbit --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there. `orbit --demo halted`, `spent`, `reloading` and `outdated` open the header in each state that stops work: screenshot them with `bun run shot -- bin/orbit --demo halted`. `orbit --demo lifecycles` has three lifecycles, and an added review ring on Orbit.
-3. Screenshot both demos with `bun run shot` and `bun run shot --heavy`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
-4. Take each screenshot with `--name "<what it shows>"` and `--out` in `$TMPDIR`, such as `bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/thread-130.png`. Hand them in through `submit_build`'s `screenshots`, as absolute paths. The thread and the PR show them. A TUI task that hands in none says so in its build summary.
-5. Compare the 80x24 and 130x36 screenshots against the user's reference, when there is one, before hand-in. The reviewer looks at the screenshots too.
-6. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see.
+1. Test the TUI with OpenTUI's `testRender`, as the `test/tui-*.test.tsx` files do with `test/fixtures/tui.tsx`.
+2. Add every new view or one-line element to `views` in `test/fixtures/layout.tsx`. The `test/layout*.test.tsx` files render a heavy run at 80, 100, 130 and 170 columns and fail when a one-line element wraps or is cut with no `…`.
+3. Give the demos in `src/tui/demo.ts` the state your change draws. The sample demo (`orbit --demo`) shows the usual case. The heavy demo (`orbit --demo heavy`) is the worst case, and the layout test renders it, so add long and crowded states there. `orbit --demo halted`, `spent`, `reloading` and `outdated` open the header in each state that stops work: screenshot them with `bun run shot -- bin/orbit --demo halted`. `orbit --demo lifecycles` has three lifecycles, and an added review ring on Orbit.
+4. Screenshot both demos with `bun run shot` and `bun run shot --heavy`, at `--size 80x24` and `--size 130x36`, and once with `--light`. Use `--keys` to reach the view.
+5. Take each screenshot with `--name "<what it shows>"` and `--out` in `$TMPDIR`, such as `bun run shot --name "thread folded" --size 130x36 --out $TMPDIR/thread-130.png`. Hand them in through `submit_build`'s `screenshots`, as absolute paths. The thread and the PR show them. A TUI task that hands in none says so in its build summary.
+6. Compare the 80x24 and 130x36 screenshots against the user's reference, when there is one, before hand-in. The reviewer looks at the screenshots too.
+7. Look at every screenshot. Done when nothing wraps, every cut has its `…`, and what needs the user is the first thing you see. End your reply with what the user should try in the real app and what to look for.
 
 **The `/` list** opens on a `/word` under or just before the input's cursor, so it can sit mid-line. Mid-line it lists only the agent's commands. It's the same overlay, so the same rules apply: it stays inside the terminal and scrolls to the highlighted row.
 
