@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { canKeepAwake } from "../awake.ts";
+import { keepAwakeProblem } from "../awake.ts";
 import { systemReadings, unreadable } from "../machine.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -217,7 +217,7 @@ export async function doctor(
   probe?: Probe,
   exec: Exec = run,
   home = homedir(),
-  awake = canKeepAwake(),
+  findAwakeProblem: () => Promise<string | undefined> = keepAwakeProblem,
   root?: string,
   machine = systemReadings(),
 ): Promise<Check[]> {
@@ -566,12 +566,13 @@ export async function doctor(
   }
 
   group = "Config";
-  if (keepAwake && !awake)
+  const awakeProblem = keepAwake ? await findAwakeProblem() : undefined;
+  if (awakeProblem)
     add(
       "warn",
       "Keep awake",
       "on · Orbit can't keep this machine awake",
-      "It needs macOS and caffeinate. Tasks run as usual, but the machine may sleep.",
+      `${awakeProblem} Tasks run as usual, but the machine may sleep.`,
     );
   const unread = holdNewWorkWhenMachineBusy ? await unreadable(machine) : [];
   if (unread.length)

@@ -4,6 +4,7 @@ import { chmod, mkdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { MAX_SOCKET, serveFiles } from "../src/reload.ts";
 import { checkAgent } from "../src/acp/capability.ts";
+import { keepAwakeProblem, type AwakeSystem } from "../src/awake.ts";
 import { doctor, formatChecks, type Check } from "../src/commands/doctor.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
@@ -26,6 +27,9 @@ const probe = async (agent: string) =>
         { id: "reasoning_effort", values: ["low", "high"] },
       ]
     : [{ id: "effort", values: ["low", "high"] }];
+
+/** For the tests about other lines: a machine that can be kept awake. */
+const staysAwake = async () => undefined;
 
 test("doctor checks the review fallback like any reviewer", async () => {
   const dir = await tempRepo();
@@ -73,20 +77,67 @@ test("doctor keeps the Agent MCP check, which passes while every agent can keep 
   }
 });
 
+/** The "Keep awake" lines doctor prints on a machine with this platform and these tools, and the commands it ran. */
+async function keepAwakeLines(
+  dir: string,
+  machine: { platform: string; tools: string[]; allowedLocks?: string[]; neverAskOption?: boolean },
+) {
+  const ran: string[][] = [];
+  const system: AwakeSystem = {
+    platform: machine.platform,
+    which: (cmd) => (machine.tools.includes(cmd) ? cmd : null),
+    async run(cmd) {
+      ran.push(cmd);
+      if (cmd.includes("--help")) return { ok: true, out: machine.neverAskOption ? "--no-ask-password" : "" };
+      return { ok: !!machine.allowedLocks?.some((lock) => cmd.includes(`--what=${lock}`)), out: "" };
+    },
+  };
+  const checks = await doctor(dir, undefined, probe, offline, join(dir, "home"), () => keepAwakeProblem(system));
+  return { lines: checks.filter((c) => c.label === "Keep awake"), ran };
+}
+
+const awakeWarning = (reason: string): Check => ({
+  ok: "warn",
+  label: "Keep awake",
+  detail: "on · Orbit can't keep this machine awake",
+  fix: `${reason} Tasks run as usual, but the machine may sleep.`,
+  group: "Config",
+});
+
 test("doctor prints keep-awake only when the machine can't keep awake", async () => {
   const dir = await tempRepo();
-  const line = async (able: boolean) =>
-    (await doctor(dir, undefined, probe, offline, join(dir, "home"), able)).filter((c) => c.label === "Keep awake");
-  try {
-    expect(await line(true)).toEqual([]);
-    expect(await line(false)).toEqual([
-      expect.objectContaining({ ok: "warn", detail: "on · Orbit can't keep this machine awake" }),
-    ]);
-    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ keepAwake: false }));
-    for (const able of [true, false]) expect(await line(able)).toEqual([]);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+  const able = { platform: "darwin", tools: ["caffeinate"] };
+  const unable = { platform: "darwin", tools: [] };
+  expect((await keepAwakeLines(dir, able)).lines).toEqual([]);
+  expect((await keepAwakeLines(dir, unable)).lines).toEqual([awakeWarning("It needs macOS and caffeinate.")]);
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ keepAwake: false }));
+  for (const machine of [able, unable]) expect((await keepAwakeLines(dir, machine)).lines).toEqual([]);
+});
+
+test("on Linux, doctor takes the hold for a moment and warns only when both locks are refused", async () => {
+  const dir = await tempRepo();
+  const linux = { platform: "linux", tools: ["systemd-inhibit"], neverAskOption: true };
+  for (const allowedLocks of [["sleep:idle", "idle"], ["idle"]]) {
+    const { lines, ran } = await keepAwakeLines(dir, { ...linux, allowedLocks });
+    expect(lines).toEqual([]);
+    const attempts = ran.filter((cmd) => !cmd.includes("--help"));
+    expect(attempts.length).toBeGreaterThan(0);
+    for (const cmd of attempts) {
+      expect(cmd).toContain("--no-ask-password");
+      expect(cmd.at(-1)).toBe("true");
+    }
   }
+  const refused = await keepAwakeLines(dir, linux);
+  expect(refused.lines).toEqual([awakeWarning("The system refused to let Orbit hold it awake.")]);
+  const missing = await keepAwakeLines(dir, { ...linux, tools: [] });
+  expect(missing.lines).toEqual([awakeWarning("systemd-inhibit isn't installed.")]);
+  expect(missing.ran).toEqual([]);
+});
+
+test("with keepAwake off, doctor tries no hold on Linux", async () => {
+  const dir = await tempRepo();
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ keepAwake: false }));
+  expect(await keepAwakeLines(dir, { platform: "linux", tools: ["systemd-inhibit"] })).toEqual({ lines: [], ran: [] });
 });
 
 test("doctor warns about holdNewWorkWhenMachineBusy only when it's on and the machine can't be read", async () => {
@@ -94,7 +145,7 @@ test("doctor warns about holdNewWorkWhenMachineBusy only when it's on and the ma
   const home = join(dir, "home");
   const line = async (cpu: boolean, memory: boolean) =>
     (
-      await doctor(dir, undefined, probe, offline, home, true, undefined, {
+      await doctor(dir, undefined, probe, offline, home, staysAwake, undefined, {
         cpu() {
           if (!cpu) throw new Error("no");
           return { busy: 0, total: 1 };
@@ -129,7 +180,7 @@ test("doctor warns about workers.maxAcrossReposWhenQuiet only when it's set and 
   const home = join(dir, "home");
   const line = async (cpu: boolean, available?: number) =>
     (
-      await doctor(dir, undefined, probe, offline, home, true, undefined, {
+      await doctor(dir, undefined, probe, offline, home, staysAwake, undefined, {
         cpu() {
           if (!cpu) throw new Error("no");
           return { busy: 0, total: 1 };
@@ -425,7 +476,15 @@ test("doctor fails the adapter line when the installed version is older than the
   process.env.PATH = join(root, "empty");
   const line = async () =>
     (
-      await doctor(dir, undefined, undefined, async () => ({ ok: true, out: "{}" }), join(dir, "home"), true, root)
+      await doctor(
+        dir,
+        undefined,
+        undefined,
+        async () => ({ ok: true, out: "{}" }),
+        join(dir, "home"),
+        staysAwake,
+        root,
+      )
     ).find((c) => c.label === "Claude adapter");
   try {
     for (const version of ["1.2.3", "1.2.4", "1.3.0", "2.0.0", "1.2.4-preview.1"]) {
@@ -462,7 +521,7 @@ test("doctor fails the adapter line when the installed version is older than the
         },
         async () => ({ ok: true, out: "{}" }),
         join(dir, "home"),
-        true,
+        staysAwake,
         root,
       )
     ).find((c) => c.label === "Implement");
