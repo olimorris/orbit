@@ -180,7 +180,33 @@ The earlier folder is only left behind when Orbit exits before the agent does, a
 - Before the fix, the third restart of one review failed and the task blocked: 1 of 3.
 - With the fix, two reviews were each restarted three times: 0 of 6 failed. Each resumed the same session with up to three earlier folders left, handed in its verdict and moved on to `merge`.
 
-**The fix.** `hookFolder` puts a number that counts down with time in front of the random ID, so the newest hook always sorts first. The rest of the name is as random as before. This relies on `agy` running hooks in name order. If that changes, the check fails as it did before, and no review runs unproven.
+**The fix.** `hookFolder` puts a number that counts down with time in front of the random ID, so a hook made in a later millisecond sorts first. Two made in the same millisecond could sort either way until T424 (below). The rest of the name is as random as before. This relies on `agy` running hooks in name order. If that changes, the check fails as it did before, and no review runs unproven.
+
+### Two hooks made in the same millisecond could sort the wrong way (T424)
+
+CI failed at random on `test/session.test.ts`, "antigravity: a resumed session that still loads its earlier processes' hooks proves the new one". The error was T357's: "the agent called a tool and the hook left no record of refusing it".
+
+**Cause.** The number in a hook's name came straight from `Date.now()`. Hooks made in the same millisecond got the same number, and their random IDs decided the order. The test makes its hooks one after another. When the new one tied with an earlier one and that one's ID sorted first, the earlier hook refused the write and kept the record.
+
+**How it was confirmed.** On the old code, on a Mac, with the fake agent:
+
+| Clock while the test makes its hooks | Runs | Failures |
+| --- | --- | --- |
+| Held still, so every hook ties | 120 | 84 |
+| Running | 460 | 0 |
+
+- In all 84 failures an earlier hook's ID sorted first, the error was CI's, and that earlier hook's folder had the record. In the 36 passes the new hook's ID sorted first.
+- With the clock running, no run had a tie. In the 400 that were timed, the new hook came at least 1.05 ms after the last one it can tie with. **Not seen directly:** a tie on CI's Linux machines. That they make the hooks in under a millisecond is inferred from the matching error.
+
+**A real session is very unlikely to hit it.** A resume makes its hook after the earlier agent has started, passed its own check and stopped, which takes seconds. Inside the sandbox the earlier folders are hidden as well. As far as we know, only the test was affected.
+
+**The fix.** `hookFolder` keeps the last number it used, and the next is always at least one lower. So each hook sorts before every one the same Orbit process made earlier, even if the clock stops or goes back.
+
+**What's left.** The last number isn't saved. If the system clock goes back between two runs of Orbit, an old hook can still sort first until the clock passes the time it was made. The check then fails, and no review runs unproven.
+
+**Live, through `orbit serve`** (`agy` 1.6.7). Antigravity was the only reviewer, with no fallback. `orbit stop` ran during the review, four times with the sandbox off and four times with it on. All eight resumes proved the new hook, and in each case the same session went on to give the verdict. This shows the fix breaks nothing. It doesn't test a tie, because these hooks were seconds apart.
+
+With the sandbox off, the last resume had four earlier folders on disk. The hooks' records show `agy` loaded two: the session's first and the new one. The new hook alone recorded the refused write, so it ran first and stopped there. Both recorded each call that was allowed, because an `allow` goes on to the next hook.
 
 ## The sandbox runtime around a reviewer (T362, 29 Dec 2026)
 

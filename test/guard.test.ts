@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
@@ -583,6 +583,34 @@ test("Antigravity's hook folder is outside the repo, named at random, and leaves
     b.remove();
   }
   expect(existsSync(a.dir)).toBe(false);
+});
+
+test("Antigravity's newest hook sorts before every earlier one, even when the clock doesn't move or goes back", () => {
+  const time = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(time);
+  const made: ReturnType<typeof hookFolder>[] = [];
+  onTestFinished(() => {
+    clock.mockRestore();
+    for (const hook of made) hook.remove();
+  });
+  const newHookName = () => {
+    const hook = hookFolder();
+    made.push(hook);
+    return Object.keys(JSON.parse(readFileSync(join(hook.dir, ".agents/hooks.json"), "utf8")))[0]!;
+  };
+  // Twenty random IDs fall in this order by chance once in 20! runs, so names that tie on the time fail.
+  const oldestFirst = Array.from({ length: 20 }, newHookName);
+  clock.mockReturnValue(time - 60_000);
+  oldestFirst.push(newHookName());
+  clock.mockReturnValue(time + 60_000);
+  oldestFirst.push(newHookName());
+  expect(oldestFirst.toReversed()).toEqual(oldestFirst.toSorted());
+
+  // Left by older versions of Orbit: one named by the time a second before, and one by a random ID alone.
+  const countdown = String(Number.MAX_SAFE_INTEGER - (time + 59_000)).padStart(24, "0");
+  const newest = oldestFirst.at(-1)!;
+  expect(newest < `orbit-${countdown}-${"0".repeat(24)}`).toBe(true);
+  expect(newest < "orbit-000000a1b2c3d4e5f6a7b8c9").toBe(true);
 });
 
 test("Antigravity's hook answers deny when its script is missing, crashes, says nothing or can't record the call", () => {
