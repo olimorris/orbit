@@ -49,10 +49,11 @@ In an Orbit task, run the tests that cover the code you changed, by name. Then r
 
 Make a temp folder in a test with `tempDir` from `test/temp.ts`, which deletes it when the file ends. A run fails if its tests leave a folder behind, and names it.
 
-CI runs three kinds of job on each PR (`.github/workflows/ci.yml`):
+CI runs four kinds of job on each PR (`.github/workflows/ci.yml`):
 
 - `static` runs the format check, the typecheck and `python3 docs/adr/adr.py check`.
 - `test` runs as 4 jobs side by side, each with its own share of the test files (`--shard=<n>/4`). If one fails, the others still finish.
+- `sandbox` runs `test/sandbox-shots.test.ts` on a Mac. It's the only test file that starts the real sandbox, which Orbit runs only on macOS so far, so its tests skip in the `test` jobs. This job sets `ORBIT_REQUIRE_SANDBOX=1`, which makes them fail instead of skip when the sandbox can't start.
 - `check` runs last, and passes only if all the others did. The merge rules look for that name, so don't change it.
 
 `test/timings.json` says how long each test file takes on GitHub, so CI can give the 4 jobs about the same amount of work. No test run changes it, and a test file that isn't in it still runs. Refresh it when one `test` job takes much longer than the others. This reads the times from the log of a CI run that passed:

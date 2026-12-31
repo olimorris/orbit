@@ -1,5 +1,6 @@
-// What a reviewer can do with its task's screenshots, inside the real srt. It needs macOS, and skips where srt can't run,
-// such as inside another sandbox. An Orbit check is one, so run this file by hand after a change to the policy.
+// What a reviewer can do with its task's screenshots, inside the real srt. GitHub runs it on a Mac for each PR, with
+// ORBIT_REQUIRE_SANDBOX set, so there it fails when srt can't run. Without that, it skips where srt can't run: off macOS,
+// or inside another sandbox.
 import { afterAll, expect, onTestFinished, test } from "bun:test";
 import {
   existsSync,
@@ -22,7 +23,8 @@ const before = { ...machine };
 Object.assign(machine, { platform: process.platform, path: process.env.PATH, root: ORBIT_ROOT });
 afterAll(() => void Object.assign(machine, before));
 const check = await checkSandbox();
-const real = test.skipIf(!check.works);
+// When the sandbox is required, each test runs and `inside` throws why it doesn't work.
+const real = test.skipIf(!check.works && !process.env.ORBIT_REQUIRE_SANDBOX);
 
 /** A repo with two tasks, reached through a link, as a repo in a linked folder is. */
 async function repo() {
