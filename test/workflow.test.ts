@@ -38,6 +38,21 @@ async function setup(files: { workflow?: string; team?: object; mine?: object } 
   if (files.mine) await Bun.write(join(home, ".config/orbit/config.json"), JSON.stringify(files.mine));
   return { repo, home };
 }
+test("Orbit doesn't start with a value that must be a list, or an unknown top-level key", async () => {
+  for (const [workflow, message] of [
+    ["stages:\n  review:\n    reviewers: { agent: codex }\n", "stages.review.reviewers must be a list"],
+    [
+      "stages:\n  build:\n    implement:\n      instructions: { skills: pdf }\n",
+      "stages.build.implement.instructions.skills must be a list",
+    ],
+    ["done:\n  checks: bun run test\n", "done.checks must be a list"],
+    ["stagess: {}\n", "has the unknown top-level key stagess"],
+  ] as const) {
+    const { repo, home } = await setup({ workflow });
+    await expect(startRuntime({ cwd: repo, demo: false, home })).rejects.toThrow(`.orbit/workflow.yaml: ${message}`);
+  }
+});
+
 test("foundIssues defaults to roadmap, the personal config wins, and a bad value counts as roadmap", async () => {
   const [repo, home] = await Promise.all([temp(), temp()]);
   expect((await loadSettings(repo, home)).orchestrator.foundIssues).toBe("roadmap");

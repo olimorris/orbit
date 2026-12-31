@@ -19,7 +19,7 @@ Look up a setting here: what it takes, its default and the page that explains it
 - If your personal file changes `orchestrator.agent` or `helper.agent` and sets no model, the repo's model for it is dropped.
 - `addedAgents`, `tui`, `editor`, `pruneTasksAfterDays`, `orchestrator.editableFolders`, `orchestrator.sandboxAllows`, `workers.maxAcrossRepos`, `workers.maxAcrossReposWhenQuiet`, `holdNewWorkWhenMachineBusy`, `reposWithoutSandbox`, `reposWithoutWorkerSandbox` and `allowedSitesForAllButWorkersAndReviewers` are read from your personal file only.
 
-**Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
+**Bad values.** [Some stop Orbit launching](troubleshooting.md#config-that-stops-orbit-launching), such as an agent it doesn't know, an unknown top-level key in `workflow.yaml` or text where a list of checks belongs. It [skips most others](troubleshooting.md#config-entries-orbit-skips) and uses the default. `orbit doctor` names the file and key.
 
 **Old names.** Orbit never reads a setting by a name it used to have. It [tells you the new one](troubleshooting.md#a-setting-has-a-new-name).
 
