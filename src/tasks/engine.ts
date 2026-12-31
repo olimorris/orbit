@@ -6818,9 +6818,38 @@ function recordSynced(repo: string, head: string, task: string) {
 
 const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
 
-/** Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs, like docs/GLOSSARY.md, never clash. */
+/** Glob syntax other than `*`. One of these can match a literal `*`, so a glob's text no longer stands for its files. */
+const OTHER_GLOB_SYNTAX = /[?[\]{}!\\]/;
+
+/**
+ * Whether a shared entry covers every file an owned path can match. Both are normalised. A shared entry with a `*` is a
+ * glob, as in `isOwned`. An owned glob whose cover is hard to prove counts as not covered, so its task may wait.
+ */
+function sharedCovers(shared: string, owned: string): boolean {
+  if (shared === owned) return true;
+  const ownsWholeRepo = owned === "" || owned === ".";
+  if (!shared.includes("*") || ownsWholeRepo) return false;
+
+  const matchesShared = (path: string) => new Bun.Glob(shared).match(path);
+  // `docs/guide/**` covers the folder `docs/guide` too, though the glob doesn't match that text.
+  const sharedFolder = shared.endsWith("/**") ? shared.slice(0, -"/**".length) : undefined;
+  const coversFolder = (folder: string) =>
+    sharedFolder !== undefined && (matchesShared(folder) || new Bun.Glob(sharedFolder).match(folder));
+
+  if (!owned.includes("*")) return matchesShared(owned) || coversFolder(owned);
+  if (OTHER_GLOB_SYNTAX.test(shared) || OTHER_GLOB_SYNTAX.test(owned)) return false;
+  if (!owned.includes("**")) return matchesShared(owned);
+  // `**` reaches any depth, so the whole folder above it has to be covered.
+  const [folderAbove] = owned.split("/**", 1);
+  return !folderAbove!.includes("**") && coversFolder(folderAbove!);
+}
+
+/**
+ * Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs never clash,
+ * whether named, like docs/GLOSSARY.md, or covered by a glob, like docs/guide/*.
+ */
 export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
-  const own = (l: string[]) => l.filter((p) => !shared.some((s) => normPath(s) === normPath(p)));
+  const own = (l: string[]) => l.filter((p) => !shared.some((s) => sharedCovers(normPath(s), normPath(p))));
   return own(a).some((x) =>
     own(b).some((y) => {
       const [p, q] = [normPath(x), normPath(y)];

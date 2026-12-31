@@ -556,6 +556,50 @@ test("tasks that share only GLOSSARY.md run at once", () => {
   expect(overlaps(["GLOSSARY.md"], ["GLOSSARY.md"])).toBe(true);
 });
 
+const bothOwn = (path: string, sharedDocs: string[]) => overlaps([path], [path], sharedDocs);
+
+test.each([
+  ["docs/guide/*", "docs/guide/configuration.md"],
+  ["docs/guide/*", "docs/guide/*"],
+  ["docs/guide/*", "docs/guide/*.md"],
+  ["./docs/guide/*", "./docs/guide/configuration.md"],
+  ["docs/guide/**", "docs/guide/a/b.md"],
+  ["docs/guide/**", "docs/guide/**"],
+  ["docs/guide/**", "docs/guide"],
+  ["docs/guide/**", "docs/guide/"],
+  ["docs/guide/**", "docs/guide/a/**"],
+  ["docs/guide/**", "docs/guide/**/*.md"],
+  ["docs/guide/**", "docs/guide/*"],
+])("with %s shared, two tasks that both own %s run at once", (shared, owned) => {
+  expect(bothOwn(owned, [shared])).toBe(false);
+});
+
+test.each([
+  ["docs/guide/*", "docs"],
+  ["docs/guide/*", "docs/**"],
+  ["docs/guide/**", "docs"],
+  ["docs/guide/**", "docs/**"],
+  ["docs/guide/*", "docs/guide"],
+  ["docs/guide/*", "docs/guide/**"],
+  ["docs/guide/*", "docs/guide/a/b.md"],
+  ["docs/guide/*.md", "docs/guide/*"],
+  ["docs/guide/**/*.md", "docs/guide/**"],
+  // `docs/guide**` also matches docs/guides.md.
+  ["docs/guide/**", "docs/guide**"],
+  // `?` matches one character, and `*` any number.
+  ["docs/guide/?.md", "docs/guide/*.md"],
+  ["docs/?/*", "docs/*/*"],
+  ["*", "."],
+])("with %s shared, two tasks that both own %s still overlap", (shared, owned) => {
+  expect(bothOwn(owned, [shared])).toBe(true);
+});
+
+test("a shared pattern drops only the paths it covers", () => {
+  const guide = "docs/guide/configuration.md";
+  expect(overlaps(["src/a.ts", guide], ["src/b.ts", guide], ["docs/guide/*"])).toBe(false);
+  expect(overlaps(["src/a.ts", guide], ["src/a.ts", guide], ["docs/guide/*"])).toBe(true);
+});
+
 test("every task owns done.docsToKeepCurrent, and two tasks sharing only one run at once", async () => {
   const repo = await repoWith();
   const hold = gate();
