@@ -1,9 +1,8 @@
 import { afterEach, expect, onTestFinished, test } from "bun:test";
-import { $ } from "bun";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clip, flushLog, initLog, log, logError, stopLog, timed, watchStalls } from "../src/log.ts";
-import { holdBackgroundWrites } from "./fixtures/hold-writes.ts";
+import { holdBackgroundWrites, releaseHeldWrites } from "./fixtures/hold-writes.ts";
 import { tempDir } from "./temp.ts";
 
 afterEach(() => stopLog());
@@ -65,6 +64,7 @@ for (const [name, finish] of [
     const events = () => lines(file).map((l) => l.event);
     expect(events()).toEqual(["launch"]);
     log("tui", "third");
+    releaseHeldWrites(dir);
     finish();
     const whole = ["launch", "other", "first", "second", "third"];
     expect(events()).toEqual(whole);
@@ -79,7 +79,7 @@ test("a process that exits during a background write leaves every line in the lo
   const from = (path: string) => JSON.stringify(join(import.meta.dir, path));
   const script = `
     import { flushLog, initLog, log } from ${from("../src/log.ts")};
-    import { holdBackgroundWrites } from ${from("fixtures/hold-writes.ts")};
+    import { holdBackgroundWrites, releaseHeldWrites } from ${from("fixtures/hold-writes.ts")};
     const [dir, file] = ${JSON.stringify([dir, file])};
     initLog(dir, {}, file);
     flushLog();
@@ -88,9 +88,13 @@ test("a process that exits during a background write leaves every line in the lo
     // Past the log's 50 ms timer, so the write has begun.
     await Bun.sleep(100);
     log("tui", "second");
+    releaseHeldWrites(dir);
     process.exit(0);
   `;
-  expect((await $`${process.execPath} -e ${script}`).exitCode).toBe(0);
+  const child = Bun.spawn([process.execPath, "-e", script], { stderr: "inherit" });
+  // A script that fails before it releases its writes may never exit. Once it's gone, so is the process it started.
+  onTestFinished(() => child.kill());
+  expect(await child.exited).toBe(0);
   expect(lines(file).map((l) => l.event)).toEqual(["launch", "other", "first", "second"]);
 });
 
@@ -101,6 +105,7 @@ test("flushLog doesn't wait for a write that can't land because its folder is go
   onTestFinished(holdBackgroundWrites(dir, join(dir, "other.jsonl"), "{}"));
   await Bun.sleep(100);
   rmSync(join(dir, "logs"), { recursive: true });
+  releaseHeldWrites(dir);
   const start = performance.now();
   flushLog();
   expect(performance.now() - start).toBeLessThan(1_000);
