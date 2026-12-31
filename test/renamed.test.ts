@@ -353,6 +353,17 @@ test("an unknown key beside an old name is still an unknown key", async () => {
   ]);
 });
 
+test("shared: only warns, once, and isn't an unknown top-level key too", async () => {
+  const { repo, home } = await setup(WORKFLOW, { shared: ["a.md"] });
+  expect(await checkConfig(repo, home)).toEqual({
+    unknownAgents: [],
+    lifecycle: [],
+    skipped: [
+      { file: WORKFLOW, message: `${WORKFLOW}: shared is now sharedDocs, so it's skipped. Move its value there.` },
+    ],
+  });
+});
+
 const warning = {
   file: TEAM,
   old: { checks: { minutes: 2 } },

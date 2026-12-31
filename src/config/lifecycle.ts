@@ -1,7 +1,7 @@
 import type { MergeConfig } from "../merge/gate.ts";
 import type { Advance } from "./autonomy.ts";
 import { oldNames, renamedLine } from "./renamed.ts";
-import type { AgentRef } from "./workflow.ts";
+import type { AgentRef } from "./role.ts";
 
 /** The lifecycle as an ordered stage list, and the rules a written one must follow (ADR 0022). */
 export const stageKinds = ["spec", "report", "build", "review", "merge"] as const;

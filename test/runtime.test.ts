@@ -1517,6 +1517,12 @@ test("update_config refuses a file outside the three, and a change that can't lo
   const yaml = await propose({ file: WORKFLOW, content: "stages:\n  spec:\n    agent: nope\n" });
   expect(yaml.isError).toBe(true);
   expect(yaml.content[0].text).toContain("nope");
+  const wrongShape = await propose({ file: WORKFLOW, content: "done:\n  checks: bun run test\n" });
+  expect(wrongShape.isError).toBe(true);
+  expect(wrongShape.content[0].text).toContain("done.checks must be a list");
+  const unknownKey = await propose({ file: WORKFLOW, content: "stagess: {}\n" });
+  expect(unknownKey.isError).toBe(true);
+  expect(unknownKey.content[0].text).toContain("stagess");
   const broken = await propose({ file: WORKFLOW, content: "stages: [unclosed" });
   expect(broken.isError).toBe(true);
   expect(broken.content[0].text).toContain("doesn't parse");
@@ -1531,6 +1537,7 @@ test("update_config refuses a file outside the three, and a change that can't lo
 
   expect(r.model.state.plan).toBeUndefined();
   expect(new TaskStore(dir).planQuestion()).toBeUndefined();
+  expect(existsSync(configAt(dir, ".orbit/state/config-change.json"))).toBe(false);
   expect(existsSync(configAt(dir, CONFIG))).toBe(false);
   expect(existsSync(configAt(dir, WORKFLOW))).toBe(false);
 });
@@ -2406,7 +2413,10 @@ test.each([
     };
     // The repo's own files can't turn it off.
     list(join(dir, ".orbit/config.json"));
-    writeFileSync(join(dir, ".orbit/workflow.yaml"), JSON.stringify({ [key]: [dir] }));
+    const workflow = join(dir, ".orbit/workflow.yaml");
+    writeFileSync(workflow, JSON.stringify({ [key]: [dir] }));
+    await expect(launch()).rejects.toThrow(`has the unknown top-level key ${key}`);
+    rmSync(workflow);
     const { r, given } = await launch();
     expect(given).toEqual(ROLES.map(() => false));
     list(join(home, ".config/orbit/config.json"));

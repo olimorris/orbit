@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as git from "../src/tasks/git.ts";
 import { isOwned } from "../src/guard/owned.ts";
 import type { Forge } from "../src/merge/forge.ts";
+import { ChecksStillFail } from "../src/tasks/hand-in.ts";
 import { Moves } from "../src/tasks/moves.ts";
 import { Rebase, type RebaseRejoin, type RebaseTurn } from "../src/tasks/rebase.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
@@ -89,7 +90,7 @@ async function setup(
     checks: {
       run: async () => {
         const n = runs++;
-        return (await o.checks?.(n, wt)) ?? [];
+        return { problems: (await o.checks?.(n, wt)) ?? [], refused: ["a write to dist/a.js"] };
       },
       // As the engine commits: owned files, the extra ones, and what a rebase resolved outside the owned paths.
       commit: async (t, extra) => {
@@ -204,9 +205,10 @@ test("checks that still fail after the worker's fix rounds throw, and stay owed"
   const h = await setup({ worker: resolves, checks: () => ["`ci` failed"] });
   await h.mine("a.txt", "mine\n");
   await h.theirs("a.txt", "theirs\n");
-  await expect(h.rebase.onto(h.task, "main")).rejects.toThrow(
-    "Checks still fail after rebasing orbit/t1 and 2 fix rounds",
-  );
+  const stop = await h.rebase.onto(h.task, "main").catch((e) => e);
+  expect(stop).toBeInstanceOf(ChecksStillFail);
+  expect(stop.message).toStartWith("Checks still fail after rebasing orbit/t1 and 2 fix rounds");
+  expect(stop.refused).toEqual(["a write to dist/a.js"]);
   expect(h.turns.map((t) => t.flow.then)).toEqual(["conflict", "rebaseCheck", "rebaseCheck"]);
   expect(h.turns[1]!).toMatchObject({ extra: ["a.txt"], joined: false, flow: { then: "rebaseCheck", round: 0 } });
   expect(h.turns[1]!.prompt).toContain("`ci` failed");

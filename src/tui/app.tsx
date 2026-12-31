@@ -1,10 +1,9 @@
 import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import {
   CliRenderEvents,
-  type Renderable,
-  type ScrollBoxRenderable,
   type TextareaRenderable,
   type KeyBinding,
+  type KeyEvent,
   type MouseEvent,
 } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
@@ -13,9 +12,8 @@ import { TextAttributes } from "@opentui/core";
 import { runShell } from "./shell.ts";
 import { log, timed } from "../log.ts";
 import type { Image } from "../acp/session.ts";
-import type { Draft } from "./draft.ts";
-import type { Place as ViewPlace, Scroll } from "./handover.ts";
-import { mayBeImage, pastedImage } from "./clipboard.ts";
+import { createInputDraft, type Draft } from "./draft.ts";
+import type { Place as ViewPlace } from "./handover.ts";
 import { overlayId, type OverlayId } from "./overlays.ts";
 import {
   answered,
@@ -52,19 +50,7 @@ import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
-import {
-  CRITERION_ID,
-  commentLabel,
-  commentText,
-  diffId,
-  pickId,
-  placeOf,
-  quoted,
-  regrown,
-  rowId,
-  specRows,
-  walkRows,
-} from "./comment.ts";
+import { commentLabel, commentText, placeOf, quoted } from "./comment.ts";
 import { isQuestion, type Choice } from "../tasks/thread.ts";
 import {
   blockRows,
@@ -83,28 +69,25 @@ import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
+import { createWindows } from "./windows.ts";
 import type { Pick } from "./picker.ts";
 import { askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
-import { FOLD_LINES, isOpen, setOpen } from "./fold.ts";
+import { setOpen } from "./fold.ts";
 import {
   AnswerKeys,
   Breakdown,
   Dock,
-  WalkthroughView,
   walkthroughOf,
   latestSpecOf,
   threadItemsOf,
   fullItemsOf,
   stopsOf,
-  itemId,
-  bodyId,
   type Stop,
   LifecyclePicker,
-  NEW_MARKER_ID,
   ThreadHeader,
-  ThreadScroll,
 } from "./thread.tsx";
-import { Keys, MarkdownStyles, OpenUrl, codeBlocks, shellTail, spinnerFrames } from "./lines.tsx";
+import { ThreadView, type ThreadActions } from "./thread-view.tsx";
+import { Keys, MarkdownStyles, OpenUrl, shellTail, spinnerFrames } from "./lines.tsx";
 export { blend } from "./chat-view.tsx";
 
 /** The rail is one width, 36. By default it shows when the chat keeps 90 columns beside it (from 126). ctrl+r shows or hides it from 96. */
@@ -245,10 +228,6 @@ const INPUT_HELP: [string, string][] = [
 ];
 /** The message box grows with what you type, up to this many lines. */
 const MAX_INPUT_LINES = 6;
-/** A text paste over this many lines goes in as [Pasted Text #N]. */
-const PASTE_LINES = 10;
-const pastePlaceholder = (n: number) => `[Pasted Text #${n}]`;
-const PASTE_PLACEHOLDERS = /\[Pasted Text #([1-9]\d*)\]/g;
 
 /** Under these the screen only says to make the terminal bigger. */
 export const MIN_COLUMNS = 60;
@@ -520,8 +499,7 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
   const tall = () => fit().tall;
   const oneColumn = () => fit().oneColumn;
   const pad = () => fit().pad;
-  const top = () => Math.min(Math.max(0, props.scroll), fit().max);
-  const below = () => fit().total - top() - fit().visible;
+  const below = () => fit().total - props.scroll - fit().visible;
   const col2 = () => {
     const rest = oneColumn() ? [] : lines().slice(split());
     return rest[0]?.kind === "gap" ? rest.slice(1) : rest;
@@ -544,13 +522,15 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
     >
       <Show when={tall()}>
         <text fg={colour.dim} wrapMode="none">
-          {top() ? `↑ ${top()} more line${top() === 1 ? "" : "s"}` : " "}
+          {props.scroll ? `↑ ${props.scroll} more line${props.scroll === 1 ? "" : "s"}` : " "}
         </text>
       </Show>
       <box flexDirection="row">
         <HelpColumn
           lines={
-            oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())
+            oneColumn()
+              ? lines().slice(props.scroll, tall() ? props.scroll + fit().visible : undefined)
+              : lines().slice(0, split())
           }
           width={oneColumn() ? boxWidth() - 4 : colWidth()}
           pad={pad()}
@@ -622,9 +602,8 @@ const rowFg = (kind: ViewRow["kind"]) =>
 /** A folded or collapsed block, in full. c copies it, esc closes it, and a tall one scrolls. */
 function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; height: number; scroll: number }) {
   const fit = () => codeFit(props.rows.length, props.height);
-  const top = () => Math.min(Math.max(0, props.scroll), fit().max);
-  const below = () => props.rows.length - top() - fit().visible;
-  const shown = () => props.rows.slice(top(), top() + fit().visible);
+  const below = () => props.rows.length - props.scroll - fit().visible;
+  const shown = () => props.rows.slice(props.scroll, props.scroll + fit().visible);
   const inks = createMemo(() =>
     shown().flatMap((r, i): (Ink & { attributes?: number })[] => [
       ...(i ? [{ text: "\n" }] : []),
@@ -657,7 +636,7 @@ function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; 
       </text>
       <Show when={fit().tall}>
         <text fg={colour.dim} wrapMode="none">
-          {top() ? `↑ ${more(top())}` : " "}
+          {props.scroll ? `↑ ${more(props.scroll)}` : " "}
         </text>
       </Show>
       <text fg={colour.dim} wrapMode="none">
@@ -688,13 +667,13 @@ export function App(props: AppProps) {
   const [bang, setBang] = createSignal(false);
   /** The input's text, for the slash commands it could mean, shown above it. */
   const [line, setLine] = createSignal("");
-  const prompts = props.prompts ?? memoryPrompts();
-  /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
-  const [recalled, setRecalled] = createSignal<{
-    at: number;
-    text: string;
-    draft: { text: string; pasted: Map<number, Image>; longPastes: string[] };
-  }>();
+  /** The unsent message: its pastes and images, past prompts, and the draft a note puts aside. */
+  const draft = createInputDraft({
+    prompts: props.prompts ?? memoryPrompts(),
+    nextImage: () => m.nextImage(),
+    reachImage: (n) => m.reachImage(n),
+    readImage: props.pasteImage,
+  });
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
   const [cursor, setCursor] = createSignal(0);
@@ -706,7 +685,7 @@ export function App(props: AppProps) {
   const runnable = (text: string) => taskMatches(text).filter((c) => taskCommands[c.name].can());
   const slash = createMemo((): SlashMatch[] => {
     if (dismissed() || !line()) return [];
-    if (s.screen !== "tasks") return recalled() ? [] : slashMatches(line(), s.commands, cursor());
+    if (s.screen !== "tasks") return draft.isRecalled() ? [] : slashMatches(line(), s.commands, cursor());
     return replyingTo() ? runnable(line()) : [];
   });
   /** How far up / down have moved the highlight. Any edit puts it back. */
@@ -716,153 +695,17 @@ export function App(props: AppProps) {
     const n = slash().length;
     return n ? (((picked(line(), slash()) + moved()) % n) + n) % n : 0;
   };
-  // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
-  let pasted = new Map<number, Image>();
-  // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
-  let draft = 0;
-  // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
-  // A number whose placeholder is only words in the message stands for itself, so it's sent as it reads, after a reload too.
-  let longPastes: string[] = [];
   const clearInput = () => {
-    draft++;
-    setRecalled(undefined);
-    input?.setText("");
-    pasted = new Map();
-    longPastes = [];
+    draft.clear();
     props.onDraftChange?.();
   };
-  /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
-  const pastesIn = (text: string) => text.replace(PASTE_PLACEHOLDERS, (all, n) => longPastes[Number(n) - 1] ?? all);
-  /** Keeps a long paste and returns its placeholder, with a number that `around` doesn't already mention. */
-  const keepPaste = (text: string, around: string) => {
-    while (around.includes(pastePlaceholder(longPastes.length + 1)))
-      longPastes.push(pastePlaceholder(longPastes.length + 1));
-    return pastePlaceholder(longPastes.push(text));
-  };
-  /**
-   * The same long text pasted again right after its placeholder: selects the placeholder, so the paste replaces it with
-   * the text. False when it's any other paste.
-   */
-  const selectPasted = (text: string) => {
-    if (!input || input.hasSelection()) return false;
-    let end = input.cursorOffset;
-    const own = /\[Pasted Text #([1-9]\d*)\]$/.exec(input.getTextRange(Math.max(0, end - 40), end));
-    if (!own || longPastes[Number(own[1]) - 1] !== text) return false;
-    const start = end - own[0].length;
-    // The text may hold words like [Pasted Text #2]. They must stay words, so a real #2 beside it takes a new number first.
-    // Last to first, so the places still to come don't move.
-    const words = new Set([...text.matchAll(PASTE_PLACEHOLDERS)].map(([, n]) => Number(n)));
-    const before = input.plainText;
-    const renamed = new Map<number, string>();
-    for (const found of [...before.matchAll(PASTE_PLACEHOLDERS)].reverse()) {
-      const n = Number(found[1]);
-      const held = longPastes[n - 1];
-      const at = input.editBuffer.stringIndexToCellOffset(found.index);
-      if (at === start || !words.has(n) || held === undefined || held === found[0]) continue;
-      const name = renamed.get(n) ?? keepPaste(held, before + text);
-      renamed.set(n, name);
-      input.setSelection(at, at + found[0].length);
-      input.insertText(name);
-      if (at < start) end += name.length - found[0].length;
-    }
-    for (const n of words) if (n <= longPastes.length) longPastes[n - 1] = pastePlaceholder(n);
-    input.setSelection(end - own[0].length, end);
-    return true;
-  };
-  /** The long pastes to save with a prompt. A number whose placeholder is gone stands for itself, so a deleted paste isn't saved. */
-  const pastesToSave = (text: string) => {
-    const named = new Set([...text.matchAll(PASTE_PLACEHOLDERS)].map(([all]) => all));
-    const kept = longPastes.map((paste, i) => (named.has(pastePlaceholder(i + 1)) ? paste : pastePlaceholder(i + 1)));
-    return kept.slice(0, kept.findLastIndex((paste, i) => paste !== pastePlaceholder(i + 1)) + 1);
-  };
-  /**
-   * Run on each edit. A paste whose placeholder is gone was deleted, so the same placeholder typed later is only words.
-   * When an edit adds a real paste's placeholder a second time, you typed that one, so it must stay words. The real one
-   * takes a new number.
-   */
-  const keepTypedWords = () => {
-    if (!input || !longPastes.length) return;
-    const before = line();
-    const now = input.plainText;
-    for (let i = 0; i < longPastes.length; i++)
-      if (!now.includes(pastePlaceholder(i + 1))) longPastes[i] = pastePlaceholder(i + 1);
-    const cells = (index: number) => input!.editBuffer.stringIndexToCellOffset(index);
-    const real = longPastes.flatMap((held, i) => {
-      const name = pastePlaceholder(i + 1);
-      const was = before.indexOf(name);
-      if (held === name || was < 0 || was !== before.lastIndexOf(name) || now.indexOf(name) === now.lastIndexOf(name))
-        return [];
-      // The cursor is where you typed. An edit before the real one moved it along.
-      const moved = was + now.length - before.length;
-      const at = now.startsWith(name, moved) && input!.cursorOffset <= cells(moved) ? moved : was;
-      return now.startsWith(name, at) ? [{ i, held, name, at }] : [];
-    });
-    // Last to first, so the places still to come don't move.
-    for (const { i, held, name, at } of real.sort((a, b) => b.at - a.at)) {
-      const renamed = keepPaste(held, now);
-      longPastes[i] = name;
-      const cursor = input.cursorOffset;
-      const start = cells(at);
-      input.setSelection(start, start + name.length);
-      input.insertText(renamed);
-      input.cursorOffset = cursor > start ? cursor + renamed.length - name.length : cursor;
-    }
-  };
-  /** The images whose placeholders are still in the text, in the order they appear. The numbers stay as the user saw them. A deleted placeholder drops its image. */
-  const imagesIn = (text: string) => {
-    const used = new Set<number>();
-    const images: Image[] = [];
-    for (const [, n] of text.matchAll(/\[Image (\d+)\]/g)) {
-      const image = pasted.get(Number(n));
-      if (image && !used.has(Number(n))) {
-        used.add(Number(n));
-        images.push(image);
-      }
-    }
-    return { text, images };
-  };
-  /** A paste, or ctrl+v (no text): an image from the file it names or the clipboard goes in as [Image N]. Otherwise the text goes in as typed. */
-  const pasteInto = async (text: string) => {
-    const mine = draft;
-    const at = input?.cursorOffset ?? 0;
-    /** Puts it where the cursor was when you pasted, and leaves a cursor you've since moved with the text it was beside. */
-    const insert = (s: string) => {
-      const now = input!.cursorOffset;
-      input!.cursorOffset = at;
-      input!.insertText(s);
-      if (now !== at) input!.cursorOffset = now > at ? now + s.length : now;
-    };
-    const image = await (props.pasteImage ?? pastedImage)(text).catch(() => undefined);
-    if (!input || input.isDestroyed || mine !== draft) return;
-    if (!image) {
-      if (text) insert(text);
-      return;
-    }
-    const n = m.nextImage();
-    pasted.set(n, image);
-    log("tui", "paste_image", { n, mimeType: image.mimeType, bytes: image.data.length });
-    insert(`[Image ${n}]`);
-  };
   const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
-    const text = new TextDecoder().decode(e.bytes);
-    // A long text goes in as a placeholder. The agent gets the whole text when the message is sent.
-    const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").length;
-    if (lines > PASTE_LINES) {
-      // Pasted again, the text takes its placeholder's place as an ordinary paste.
-      const expanded = selectPasted(text);
-      log("tui", "paste_text", { lines, chars: text.length, ...(expanded ? { expanded } : {}) });
-      if (expanded) return;
+    if (windows.takePaste()) {
       e.preventDefault();
-      input?.insertText(keepPaste(text, input.plainText));
       return;
     }
-    // Text that isn't an image's path pastes as usual.
-    if (!mayBeImage(text)) return;
-    e.preventDefault();
-    void pasteInto(text);
+    draft.onPaste(e);
   };
-  /** What was in the input before a comment's note took it, put back after. */
-  let beside: { text: string; pasted: Map<number, Image>; longPastes: string[] } | undefined;
   // A memo, as this must run only when you start or stop typing a note, and not on every change to the comment.
   const typingNote = createMemo(() => !!s.comment?.typing);
   createEffect(
@@ -870,27 +713,18 @@ export function App(props: AppProps) {
       typingNote,
       (typing) => {
         if (!input) return;
-        if (typing) beside = { text: input.plainText, pasted, longPastes };
-        const kept = typing ? undefined : beside;
-        if (!typing) beside = undefined;
-        clearInput();
-        if (kept) {
-          input.setText(kept.text);
-          pasted = kept.pasted;
-          longPastes = kept.longPastes;
-          input.gotoBufferEnd();
-        }
+        if (typing) draft.setAside();
+        else draft.putBack();
+        props.onDraftChange?.();
         measureInput();
       },
       { defer: true },
     ),
   );
   const send = () => {
-    // Enter can come before the last edit's own event.
-    keepTypedWords();
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
     // is right. The line then goes as a message. A ! shell line is left alone, and so is a word whose list esc closed.
-    let raw = input?.plainText ?? "";
+    let raw = draft.textToSend();
     const mid =
       talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
     const pick =
@@ -902,9 +736,8 @@ export function App(props: AppProps) {
     if (!typed) return;
     if (replyingTo() && runTyped(raw)) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
-    if (talking() && typed !== "!") prompts.add(typed, pastesToSave(typed));
-    const { text: shown, images } = imagesIn(typed);
-    const text = pastesIn(shown);
+    if (talking() && typed !== "!") draft.recordPrompt(typed);
+    const { text, images } = draft.messageFor(typed);
     // /mcp is the one command of Orbit's that takes arguments. Its line is never a message.
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
@@ -963,7 +796,7 @@ export function App(props: AppProps) {
       // The walkthrough closes first, so the thread is there to scroll to its end.
       m.closeComment();
       sendReply(id, sent, images.length ? images : undefined);
-      threadScroll?.afterLayout(() => threadScroll?.scrollTo(Infinity));
+      thread?.toThreadEndOnceShown();
       return;
     }
     if (s.screen === "tasks") {
@@ -1004,19 +837,10 @@ export function App(props: AppProps) {
   // The wrapped count is known only after layout, so measure again once the frame has drawn.
   const lines = () => Math.max(1, input?.editorView.getTotalVirtualLineCount() ?? 1);
   let chat: ChatActions | undefined;
-  let threadScroll: ScrollBoxRenderable | undefined;
-  let walkScroll: ScrollBoxRenderable | undefined;
-  /** The scrollbox the keys move: the walkthrough when it's open, else the thread. */
-  const scroller = () => (s.walkOpen ? walkScroll : threadScroll);
-  /** An input you emptied is a new draft. */
+  /** The open thread. Undefined while none is drawn. */
+  let thread: ThreadActions | undefined;
   const onEdit = () => {
-    if (!input?.plainText) {
-      pasted = new Map();
-      longPastes = [];
-      draft++;
-    }
-    keepTypedWords();
-    if (input?.plainText !== recalled()?.text) setRecalled(undefined);
+    draft.onEdit();
     props.onDraftChange?.();
     setMoved(0);
     setDismissed(false);
@@ -1029,32 +853,9 @@ export function App(props: AppProps) {
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
   };
-  /**
-   * Up (-1) or down (1) through past prompts, from the input's first or last line. False leaves the key to the input,
-   * to move its cursor.
-   */
+  /** Up (-1) or down (1) through past prompts. False leaves the key to the input. */
   const recall = (dir: 1 | -1) => {
-    if (!input) return false;
-    // The row on screen, so a wrapped line counts as several.
-    const row = input.scrollY + input.visualCursor.visualRow;
-    if (row !== (dir === -1 ? 0 : lines() - 1)) return false;
-    const was = recalled()?.text === input.plainText ? recalled() : undefined;
-    const all = prompts.all();
-    if (!was && (dir === 1 || !all.length)) return false;
-    const at = (was?.at ?? all.length) + dir;
-    if (at < 0) return;
-    const kept = was?.draft ?? { text: input.plainText, pasted, longPastes };
-    const prompt = all[at];
-    const text = typeof prompt === "object" ? prompt.text : prompt;
-    // A clipboard read still on its way belongs to what was there before.
-    draft++;
-    setRecalled(text === undefined ? undefined : { at, text, draft: kept });
-    input.setText(text ?? kept.text);
-    // The draft's pastes wait with the draft. A past prompt's images aren't saved, so their placeholders are only text.
-    pasted = text === undefined ? kept.pasted : new Map();
-    // A copy, as editing changes the list in place.
-    longPastes = text === undefined ? kept.longPastes : typeof prompt === "object" ? [...prompt.longPastes] : [];
-    input.gotoBufferEnd();
+    if (!draft.recall(dir)) return false;
     setMoved(0);
     measureInput();
   };
@@ -1121,7 +922,6 @@ export function App(props: AppProps) {
   );
   /** The code view's content while it's open. */
   const [code, setCode] = createSignal<CodeShown>();
-  const [codeScroll, setCodeScroll] = createSignal(0);
   const codeRowsShown = createMemo(() => (code() ? viewRows(code()!, dims().width) : []));
   const codeHeading = () => {
     const c = code();
@@ -1133,7 +933,6 @@ export function App(props: AppProps) {
   const openCode = () => {
     const f = newestFold();
     if (!f) return false;
-    setCodeScroll(0);
     setCode(f.shown);
   };
   const copyOut = (text: string) => {
@@ -1146,51 +945,15 @@ export function App(props: AppProps) {
   const [tooNarrow, setTooNarrow] = createSignal(false);
   let tooNarrowTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(tooNarrowTimer));
-  const [help, setHelpOpen] = createSignal(false);
-  const [helpScroll, setHelpScroll] = createSignal(0);
-  const setHelp = (v: boolean) => {
-    setHelpScroll(0);
-    setHelpOpen(v);
-  };
+  const [help, setHelp] = createSignal(false);
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
-    // While a comment's note is typed, an empty one leaves the draft it put aside.
-    props.onDraftReader?.(() => {
-      const aside: Draft | undefined = beside?.text
-        ? {
-            text: beside.text,
-            cursor: beside.text.length,
-            images: [...beside.pasted.values()],
-            imageNumbers: [...beside.pasted.keys()],
-            longPastes: [...beside.longPastes],
-          }
-        : undefined;
-      if (!input?.plainText) return aside;
-      return {
-        text: input.plainText,
-        cursor: input.cursorOffset,
-        images: [...pasted.values()],
-        imageNumbers: [...pasted.keys()],
-        longPastes: [...longPastes],
-        ...(aside ? { beside: aside } : {}),
-      };
-    });
-    const imagesOf = (d: Draft) => {
-      const nums =
-        d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
-      m.reachImage(Math.max(0, ...nums));
-      return new Map(d.images.map((img, i) => [nums[i]!, img]));
-    };
-    const d = props.draft;
-    if (d && input) {
-      input.setText(d.text);
-      pasted = imagesOf(d);
-      longPastes = [...d.longPastes];
-      // The cursor counts columns, and a wide character has two.
-      input.cursorOffset = Math.min(d.cursor, input.editBuffer.stringIndexToCellOffset(d.text.length));
-      if (d.beside && s.comment?.typing)
-        beside = { text: d.beside.text, pasted: imagesOf(d.beside), longPastes: [...d.beside.longPastes] };
+    props.onDraftReader?.(draft.toSave);
+    // Read once: it can come from a call that takes the saved file, and Solid makes that call again on each read.
+    const saved = props.draft;
+    if (saved) {
+      draft.restore(saved, !!s.comment?.typing);
       measureInput();
     }
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
@@ -1268,38 +1031,20 @@ export function App(props: AppProps) {
   const under = () => (s.screen === "orbit" ? s.orbitFrom : s.screen);
   /** Under 60 columns or 16 rows nothing fits, so the screen says so. The app keeps running under it. */
   const tooSmall = () => dims().width < MIN_COLUMNS || dims().height < MIN_ROWS;
-  /** Where a scrollbox is, for the next Orbit. Hidden, it has no height to say. */
-  const scrollOf = (box?: ScrollBoxRenderable): Scroll | undefined => {
-    if (!box || box.isDestroyed || !box.viewport.height) return undefined;
-    return box.scrollTop + box.viewport.height >= box.scrollHeight ? "end" : { top: box.scrollTop };
-  };
-  /**
-   * Scrolls a box to where the last Orbit had it, and keeps it there while its text is laid out, until `placed`. From then
-   * on it's you who scrolls.
-   */
+  /** After a reload, the screen is still being put back where the last Orbit had it. */
   let placing = !!props.place;
-  const startAt = (box: ScrollBoxRenderable | undefined, at?: Scroll) => {
-    if (!box || !at || at === "end") return;
-    const put = () => {
-      if (!placing || box.isDestroyed) return;
-      if (box.scrollTop !== at.top) box.scrollTo(at.top);
-      box.afterLayout(put);
-    };
-    put();
-  };
   onMount(() => {
     props.onPlaceReader?.(() => ({
       chat: chat?.place(),
-      thread: scrollOf(threadScroll),
-      walkthrough: s.walkOpen ? scrollOf(walkScroll) : undefined,
+      ...thread?.place(),
       ...(asked() ? { pick: { at: pickAt(), own: own() } } : {}),
       ...(typingNote() && !input?.plainText ? { noteEmpty: true as const } : {}),
     }));
     const from = props.place;
     if (!from) return;
-    startAt(threadScroll, from.thread);
-    startAt(walkScroll, from.walkthrough);
-    void (props.placed ?? Bun.sleep(300)).then(() => {
+    const placed = props.placed ?? Bun.sleep(300);
+    thread?.restore(from, placed);
+    void placed.then(() => {
       placing = false;
     });
   });
@@ -1399,9 +1144,9 @@ export function App(props: AppProps) {
   const [armed, setArmed] = createSignal(false);
   let disarm: ReturnType<typeof setTimeout> | undefined;
   const ctrlC = () => {
-    // Text in the input is cleared first, and that press doesn't count toward quitting. Not while the key list or the
-    // too-small screen hides the input.
-    if (input?.plainText && !help() && !tooSmall()) {
+    // Text in the input is cleared first, and that press doesn't count toward quitting. Not while a window has
+    // the input or the too-small screen hides it.
+    if (input?.plainText && !windows.keepsDraft() && !tooSmall()) {
       clearTimeout(disarm);
       setArmed(false);
       clearInput();
@@ -1416,15 +1161,12 @@ export function App(props: AppProps) {
   };
 
   // A thread opens with its "new" marker at the top, or at the bottom when it has none. Tab back to the same thread
-  // opens it too, so the screen is watched as well. The marker has a position only after layout.
+  // opens it too, so the screen is watched as well.
   createEffect(
     on(
       () => [s.screen, s.thread],
       () => {
-        const box = threadScroll;
-        if (s.screen !== "tasks" || !box || box.isDestroyed) return;
-        box.scrollTo(Infinity);
-        box.afterLayout(() => box.scrollChildIntoView(NEW_MARKER_ID, { align: "start" }));
+        if (s.screen === "tasks") thread?.toNew();
       },
       { defer: true },
     ),
@@ -1433,7 +1175,7 @@ export function App(props: AppProps) {
     on(
       () => [s.screen, s.thread],
       () => {
-        draft++;
+        draft.cancelImageRead();
       },
       { defer: true },
     ),
@@ -1508,116 +1250,23 @@ export function App(props: AppProps) {
   const toggleWalkthrough = () => {
     if (s.walkOpen || walkthroughOf(openedTask())) m.toggleWalkthrough();
   };
-  /** The steps the walkthrough view draws: the task's, or the ones you're commenting on when the PR stops being held. */
-  const walkSteps = () => walkthroughOf(openedTask()) ?? s.comment?.steps ?? [];
-  /** The rows of the spec or walkthrough you're picking from, and its lines you can comment on. */
-  const pickRows = createMemo(() => {
-    const id = openedTask()?.id;
-    const spec = id && s.comment?.version !== undefined ? latestSpecOf(m, id, s.comment.version) : undefined;
-    return spec ? specRows(spec) : s.walkOpen ? walkRows(walkSteps()) : [];
-  });
-  const picks = createMemo(() => pickRows().flatMap((r) => (r.pick ? [r.pick] : [])));
-  /** Keeps the picked line on screen, once the layout has settled. */
-  const showPick = () => {
-    const box = scroller();
-    if (!box || !s.comment || s.comment.at < 0) return;
-    box.afterLayout(() => {
-      if (s.comment && !box.isDestroyed) box.scrollChildIntoView(pickId(s.comment.at));
-    });
-  };
-  /** The height of each table and code block drawn under node, top to bottom. A criterion's stay as they are while you pick, so they're left out. */
-  const blockHeights = (node: Renderable): number[] => {
-    if (node.id === CRITERION_ID) return [];
-    if (codeBlocks.has(node) || node.constructor.name === "TextTableRenderable") return [node.height];
-    return node.getChildren().flatMap((c) => blockHeights(c as Renderable));
-  };
-  /** The open spec `n` comments on: the marked one when it's in view, else the topmost in view. */
-  const specInView = () => {
-    const box = threadScroll,
-      id = openedTask()?.id;
-    if (!box || box.isDestroyed || !id || viewing()) return undefined;
-    const shown = stops().filter((x) => {
-      const el =
-        x.item.kind === "spec" && isOpen(m, id, x.item) ? box.content.findDescendantById(bodyId(x.index)) : undefined;
-      return !!el && el.y < box.viewport.y + box.viewport.height && el.y + el.height > box.viewport.y;
-    });
-    return shown.find((x) => x.key === s.highlight) ?? shown[0];
-  };
-  /** n: the first line in view gets the band. Its rows are drawn first, so it's found after their layout. */
+  /** n: picks a line to comment on. False leaves the key to its other job. */
   const startPicking = () => {
-    const spec = s.walkOpen ? undefined : specInView();
-    const box = scroller();
-    if (!box || (!s.walkOpen && !spec)) return false;
-    /** What the rows are drawn in. A spec starts partway down its thread. */
-    const body = () =>
-      (spec
-        ? box.content.findDescendantById(bodyId(stops().find((x) => x.key === spec.key)?.index ?? -1))
-        : undefined) ?? box.content;
-    const was = box.scrollTop,
-      from = body().y - box.content.y;
-    const heights = blockHeights(body() as unknown as Renderable);
-    m.startComment(spec?.item.kind === "spec" ? { version: spec.item.version } : { steps: walkSteps() });
-    box.afterLayout(() => {
-      if (!s.comment || box.isDestroyed) return;
-      // Code blocks and tables can be other heights now, so scroll on by what that added above the view.
-      const el = body();
-      const shift = regrown(
-        pickRows(),
-        (i) => {
-          const row = el.findDescendantById(rowId(pickRows()[i]!, i));
-          return row && { top: row.y - el.y, height: row.height };
-        },
-        was - from,
-        heights,
-      );
-      // Also from the thread's end, which it would follow down as the spec grows.
-      if (box.scrollTop !== was + shift) box.scrollTo(was + shift);
-      const top = box.viewport.y;
-      const found = picks().find((p) => (el.findDescendantById(pickId(p.n))?.y ?? -Infinity) >= top);
-      m.pickLine(found?.n ?? Math.max(0, picks().length - 1));
-      showPick();
-    });
-    renderer.requestRender();
-  };
-  const movePick = (dir: 1 | -1) => {
-    if (!s.comment || s.comment.at < 0) return;
-    const at = Math.max(0, Math.min(picks().length - 1, s.comment.at + dir));
-    m.pickLine(at);
-    scroller()?.scrollChildIntoView(pickId(at));
+    if (!thread?.startPicking()) return false;
   };
   const writeNote = () => {
     const task = openedTask(),
-      line = picks()[s.comment?.at ?? -1];
+      line = thread?.pickedLine();
     if (!task || !line) return;
     log("tui", "comment", { source: line.source }, task.id);
     m.typeComment(quoted(line, task));
-  };
-  /** The walkthrough's diff line you're on: the picked one, else the first in view. With none there, the next one down, else the last. */
-  const walkLine = () => {
-    if (s.comment) {
-      const all = picks(),
-        at = Math.max(0, s.comment.at);
-      return (all.slice(at).find((p) => p.diff) ?? all.slice(0, at).findLast((p) => p.diff))?.diff;
-    }
-    const box = walkScroll;
-    const blocks = walkSteps().flatMap((step, n) =>
-      step.blocks.flatMap((block, i) => (block.lines.length ? [{ block, id: diffId(n, i) }] : [])),
-    );
-    if (!box || box.isDestroyed) return undefined;
-    for (const { block, id } of blocks) {
-      const el = box.content.findDescendantById(id);
-      const above = el ? Math.max(0, box.viewport.y - el.y) : Infinity;
-      if (above < block.lines.length) return { block, index: above };
-    }
-    const last = blocks.at(-1)?.block;
-    return last && { block: last, index: last.lines.length - 1 };
   };
   /** E: the task's changed files in your editor, or from a walkthrough only the file you're on. */
   const openEditor = () => {
     const task = openedTask();
     if (!task) return false;
     if (!s.walkOpen) return props.onOpenEditor?.(task);
-    const on = walkLine();
+    const on = thread?.walkthroughLine();
     if (!on) return m.setHint("This walkthrough has no file to open");
     props.onOpenEditor?.(task, placeOf(on, task));
   };
@@ -1625,7 +1274,7 @@ export function App(props: AppProps) {
   createEffect(
     on(
       () => [typingNote(), inputLines(), chatWidth(), dims().height],
-      () => showPick(),
+      () => thread?.showPick(),
       { defer: true },
     ),
   );
@@ -1727,50 +1376,6 @@ export function App(props: AppProps) {
     const id = openedTask()?.id;
     return id ? stopsOf(threadItemsOf(m, id)) : [];
   };
-  /** A stop's rows in the thread, from its first line. Undefined until it's drawn. */
-  const placeOfStop = (key: string | undefined) => {
-    const stop = stops().find((x) => x.key === key),
-      box = threadScroll;
-    const el = stop && box && !box.isDestroyed ? box.content.findDescendantById(itemId(stop.index)) : undefined;
-    return el && { el, top: el.y - box!.content.y, height: el.height };
-  };
-  /** Runs after the next layout, and again after the one that follows it, as the `↓ N more lines` row can take a line between them. */
-  const settled = (run: () => void) => {
-    const box = threadScroll;
-    if (!box || box.isDestroyed) return;
-    box.afterLayout(() => {
-      run();
-      if (!box.isDestroyed) box.afterLayout(run);
-    });
-    renderer.requestRender();
-  };
-  /** Scrolls as little as shows the item, or its first `rows`. One taller than the view starts at the top. */
-  const reveal = (key: string, rows = Infinity) => {
-    const box = threadScroll,
-      at = s.highlight === key ? placeOfStop(key) : undefined;
-    if (!box || !at) return;
-    const view = box.viewport.height,
-      end = at.top + Math.min(rows, at.height);
-    if (at.top < box.scrollTop) box.scrollTo(at.top);
-    else if (end > box.scrollTop + view) box.scrollTo(Math.min(at.top, end - view));
-  };
-  /** Where a landing put an item, while the thread around it may still be settling: a thread just opened counts its lines as it draws. */
-  let landed: { key: string; at: number; until: number } | undefined;
-  const land = (key: string) => {
-    const box = threadScroll,
-      at = s.highlight === key ? placeOfStop(key) : undefined;
-    if (!box || !at) return;
-    box.scrollTo(at.top);
-    landed = { key, at: box.scrollTop, until: landed?.key === key ? landed.until : Date.now() + 1000 };
-  };
-  const landAgain = () => {
-    const box = threadScroll;
-    if (!landed || !box || box.isDestroyed) return;
-    // You've scrolled since, or moved the mark.
-    const moved = box.scrollTop !== landed.at && box.scrollTop + box.viewport.height < box.scrollHeight;
-    if (moved || s.highlight !== landed.key || Date.now() > landed.until) landed = undefined;
-    else land(landed.key);
-  };
   /** The mark takes the keys, so a reply or the lifecycle picker closes for it. The reply's draft waits. */
   const giveKeysToMark = () => {
     m.setReplying(false);
@@ -1786,10 +1391,8 @@ export function App(props: AppProps) {
     giveKeysToMark();
     if (!all.every((x) => stops().some((y) => y.key === x.key))) m.setQuiet(false);
     for (const x of all) setOpen(m, id, x.item, true);
-    const key = all[0]!.key;
-    landed = undefined;
-    m.setHighlight(key);
-    settled(() => land(key));
+    m.setHighlight(all[0]!.key);
+    thread?.landOnMark();
   };
   const toSpec = () => {
     const id = openedTask()?.id,
@@ -1803,31 +1406,11 @@ export function App(props: AppProps) {
     const to = round ?? (id ? Math.max(0, ...stopsOf(fullItemsOf(m, id)).map((x) => roundOf(x) ?? 0)) : 0);
     landOn((x) => roundOf(x) === to);
   };
-  /** Opens or folds the marked item, with its first line kept in view. One with nothing folded away has nothing to do. */
-  const toggleItem = (stop: Stop) => {
-    const box = threadScroll,
-      id = openedTask()?.id;
-    if (
-      !box ||
-      box.isDestroyed ||
-      !id ||
-      (box.content.findDescendantById(bodyId(stop.index))?.height ?? 0) <= FOLD_LINES
-    )
-      return;
-    landed = undefined;
-    // Held where it is through the layout, as the thread's end would otherwise pull it up and away.
-    const at = placeOfStop(stop.key);
-    const release = at && box.anchor(at.el);
-    setOpen(m, id, stop.item, !isOpen(m, id, stop.item));
-    box.afterLayout(() => release?.());
-    settled(() => reveal(stop.key));
-  };
   /** space: marks the newest item, then opens or folds the marked one. */
   const pickOrOpen = () => {
     if (viewing()) return;
     const all = stops();
-    const on = all.find((x) => x.key === s.highlight);
-    if (on) toggleItem(on);
+    if (all.some((x) => x.key === s.highlight)) thread?.toggleMark();
     else m.setHighlight(all.at(-1)?.key);
   };
   /** A click on an item: marks it, and opens or folds it. Not while you're picking a line. */
@@ -1835,8 +1418,7 @@ export function App(props: AppProps) {
     if (s.comment) return;
     giveKeysToMark();
     m.setHighlight(key);
-    const on = stops().find((x) => x.key === key);
-    if (on) toggleItem(on);
+    if (stops().some((x) => x.key === key)) thread?.toggleMark();
   };
   /** j/k: the next or previous item while one is marked, else the next or previous task. */
   const moveDown = (dir: 1 | -1) => {
@@ -1862,16 +1444,13 @@ export function App(props: AppProps) {
           dims().height,
         ] as const,
       (now, was) => {
-        const box = threadScroll,
-          key = s.highlight;
-        if (!key || viewing() || !box || box.isDestroyed) return;
+        const key = s.highlight;
+        if (!key || viewing() || !thread) return;
         const all = stops();
         if (!all.some((x) => x.key === key)) return m.setHighlight(all.at(-1)?.key);
         const same = was && now.slice(0, 4).every((x, i) => x === was[i]);
-        if (!same) return settled(() => reveal(key));
-        const at = placeOfStop(key);
-        if (at && at.top >= box.scrollTop && at.top < box.scrollTop + box.viewport.height)
-          settled(() => reveal(key, 1));
+        if (same) thread.keepMarkInView();
+        else thread.showMark();
       },
       { defer: true },
     ),
@@ -1913,13 +1492,13 @@ export function App(props: AppProps) {
     props.onReply?.(id, text, images);
     m.setHighlight(undefined);
     m.setReplying(false);
-    threadScroll?.scrollTo(Infinity);
+    thread?.toThreadEnd();
   };
   /** A letter of the open question's options is your reply, and the next one moves to the row you write on. False leaves any other key to its usual job. */
   const answerQuestion = (letter: string) => {
     const msg = m.current();
     // With a walkthrough or an open spec in view, n picks a line, while n is still its key.
-    if (letter === "n" && keys.commentOnLine === "n" && (s.walkOpen || specInView())) return false;
+    if (letter === "n" && keys.commentOnLine === "n" && (s.walkOpen || thread?.hasSpecInView())) return false;
     const a = asked();
     // A mark holds the picker's keys, so it goes and you can type. A view hides the row.
     if (a?.where === "thread" && !viewing() && letter === ownLetter(a.asked)) {
@@ -2159,7 +1738,7 @@ export function App(props: AppProps) {
         {
           key: keys.pasteImage,
           cmd: () => {
-            void pasteInto("");
+            draft.pasteClipboardImage();
           },
           desc: "paste an image",
           group: "Anywhere",
@@ -2277,14 +1856,14 @@ export function App(props: AppProps) {
         { key: "down", cmd: () => moveDown(1) },
         { key: "up", cmd: () => moveDown(-1) },
         { key: keys.openMarked, cmd: pickOrOpen },
-        { key: keys.halfPageDown, cmd: () => scroller()?.scrollBy(Math.max(1, Math.floor(scroller()!.height / 2))) },
-        { key: keys.halfPageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, Math.floor(scroller()!.height / 2))) },
-        { key: keys.pageUp, cmd: () => scroller()?.scrollBy(-Math.max(1, scroller()!.height)) },
-        { key: keys.pageDown, cmd: () => scroller()?.scrollBy(Math.max(1, scroller()!.height)) },
-        { key: keys.scrollToTop, cmd: () => scroller()?.scrollTo(0) },
-        { key: keys.scrollToBottom, cmd: () => scroller()?.scrollTo(Infinity) },
-        { key: "super+up", cmd: () => scroller()?.scrollTo(0) },
-        { key: "super+down", cmd: () => scroller()?.scrollTo(Infinity) },
+        { key: keys.halfPageDown, cmd: () => thread?.scrollHalfPage(1) },
+        { key: keys.halfPageUp, cmd: () => thread?.scrollHalfPage(-1) },
+        { key: keys.pageUp, cmd: () => thread?.scrollPage(-1) },
+        { key: keys.pageDown, cmd: () => thread?.scrollPage(1) },
+        { key: keys.scrollToTop, cmd: () => thread?.toTop() },
+        { key: keys.scrollToBottom, cmd: () => thread?.toEnd() },
+        { key: "super+up", cmd: () => thread?.toTop() },
+        { key: "super+down", cmd: () => thread?.toEnd() },
         { key: keys.toggleQuiet, cmd: () => m.toggleQuiet() },
         { key: keys.openWalkthrough, cmd: toggleWalkthrough },
         { key: keys.commentOnLine, cmd: startPicking },
@@ -2361,10 +1940,10 @@ export function App(props: AppProps) {
     {
       enabled: () => s.screen === "tasks" && !!s.comment && !s.replying,
       bindings: [
-        { key: "j", cmd: () => movePick(1) },
-        { key: "k", cmd: () => movePick(-1) },
-        { key: "down", cmd: () => movePick(1) },
-        { key: "up", cmd: () => movePick(-1) },
+        { key: "j", cmd: () => thread?.movePick(1) },
+        { key: "k", cmd: () => thread?.movePick(-1) },
+        { key: "down", cmd: () => thread?.movePick(1) },
+        { key: "up", cmd: () => thread?.movePick(-1) },
         { key: "return", cmd: writeNote },
         { key: "escape", cmd: () => m.stopComment() },
       ],
@@ -2409,6 +1988,66 @@ export function App(props: AppProps) {
           },
           [s.screen === "orbit" ? "Orbit" : "Chat", "Anywhere"],
         );
+  /** The arrows, tab, digits and enter act, and esc closes it. A task's own model picker is this one too. */
+  const onModelPickerKey = ({ name, shift }: KeyEvent) => {
+    if (name === "up") m.moveModelPicker(-1);
+    else if (name === "down") m.moveModelPicker(1);
+    else if (name === "left") m.closePickerModels();
+    else if (name === "right") m.openPickerModels();
+    else if (name === "tab") m.cycleModelEffort(shift ? -1 : 1);
+    else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
+    else if (name === "escape") m.closeModelPicker();
+    else if (name === "return" || name === "enter") enterModelPicker();
+  };
+  const enterModelPicker = () => {
+    if (m.state.modelPicker?.view !== "models") {
+      m.openPickerModels();
+      return;
+    }
+    const picked = m.enterPickerRow();
+    if (!picked) return;
+    m.closeModelPicker();
+    props.onPick?.(picked);
+  };
+  /** The up and down arrows move, enter resumes, and esc closes it. */
+  const onResumePickerKey = ({ name }: KeyEvent) => {
+    if (name === "up") m.moveResumePicker(-1);
+    else if (name === "down") m.moveResumePicker(1);
+    else if (name === "escape") m.closeResumePicker();
+    else if (name === "return" || name === "enter") resumePicked();
+  };
+  const resumePicked = () => {
+    const picker = m.state.resumePicker;
+    const conversation = picker?.chats[picker.row];
+    if (!conversation) return;
+    m.closeResumePicker();
+    props.onResume?.(conversation.acp);
+  };
+  /** c copies, and esc closes it. */
+  const onCodeViewKey = ({ name, ctrl, meta }: KeyEvent) => {
+    const shown = code();
+    if (name === "escape") setCode(undefined);
+    else if (shown && name === "c" && !ctrl && !meta)
+      copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
+  };
+  // Who gets keys and pastes while a window is open. The first one listed gets them first.
+  const windows = createWindows([
+    {
+      name: "codeView",
+      isOpen: () => code() !== undefined,
+      onKey: onCodeViewKey,
+      maxScroll: () => codeFit(codeRowsShown().length, dims().height).max,
+    },
+    { name: "modelPicker", isOpen: () => m.state.modelPicker !== undefined, onKey: onModelPickerKey },
+    { name: "resumePicker", isOpen: () => m.state.resumePicker !== undefined, onKey: onResumePickerKey },
+    {
+      name: "keyList",
+      isOpen: help,
+      // Any key that doesn't scroll it closes it.
+      onKey: () => setHelp(false),
+      maxScroll: () => helpFit(helpGroups(), dims().width, dims().height).max,
+    },
+  ]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key but its letter ends a doubled jumpToTop, even one a picker or view takes.
@@ -2419,74 +2058,12 @@ export function App(props: AppProps) {
       },
       { priority: 130 },
     ),
-    // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
-    // The /model and /agents picker, a task's too, takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
     keymap.intercept(
       "key",
       (ctx) => {
-        if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const name = ctx.event.name;
-        if (name === "up") m.moveModelPicker(-1);
-        else if (name === "down") m.moveModelPicker(1);
-        else if (name === "left") m.closePickerModels();
-        else if (name === "right") m.openPickerModels();
-        else if (name === "tab") m.cycleModelEffort(ctx.event.shift ? -1 : 1);
-        else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
-        else if (name === "escape") m.closeModelPicker();
-        else if (name === "return" || name === "enter") {
-          if (m.state.modelPicker.view !== "models") m.openPickerModels();
-          else {
-            const pick = m.enterPickerRow();
-            if (pick) {
-              m.closeModelPicker();
-              props.onPick?.(pick);
-            }
-          }
-        }
-        ctx.consume();
+        if (windows.takeKey(ctx.event)) ctx.consume();
       },
       { priority: 110 },
-    ),
-    // The /resume picker takes every key too: ↑/↓ move, enter resumes, esc closes.
-    keymap.intercept(
-      "key",
-      (ctx) => {
-        const p = m.state.resumePicker;
-        if (!p || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const name = ctx.event.name;
-        if (name === "up") m.moveResumePicker(-1);
-        else if (name === "down") m.moveResumePicker(1);
-        else if (name === "escape") m.closeResumePicker();
-        else if (name === "return" || name === "enter") {
-          const pick = p.chats[p.row];
-          if (pick) {
-            m.closeResumePicker();
-            props.onResume?.(pick.acp);
-          }
-        }
-        ctx.consume();
-      },
-      { priority: 110 },
-    ),
-    // The code view takes every key: c copies, esc closes, and a tall block scrolls.
-    keymap.intercept(
-      "key",
-      (ctx) => {
-        const shown = code();
-        if (!shown || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const e = ctx.event,
-          name = e.name;
-        if (name === "escape") setCode(undefined);
-        else if (name === "c" && !e.ctrl && !e.meta)
-          copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
-        else {
-          const step = name === "down" || name === "j" ? 1 : name === "up" || name === "k" ? -1 : 0;
-          if (step && !e.ctrl && !e.meta)
-            setCodeScroll((n) => Math.min(codeFit(codeRowsShown().length, dims().height).max, Math.max(0, n + step)));
-        }
-        ctx.consume();
-      },
-      { priority: 120 },
     ),
     // An open question's picker takes its keys before the rest: the arrows, enter, and every key on the row you write on. In a thread, j and k and the option letters too.
     keymap.intercept(
@@ -2495,27 +2072,6 @@ export function App(props: AppProps) {
         if (pickerKey(ctx.event)) ctx.consume();
       },
       { priority: 90 },
-    ),
-    keymap.intercept(
-      "key",
-      (ctx) => {
-        if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const fit = helpFit(helpGroups(), dims().width, dims().height);
-        const step =
-          ctx.event.name === "down" || ctx.event.name === "j"
-            ? 1
-            : ctx.event.name === "up" || ctx.event.name === "k"
-              ? -1
-              : 0;
-        if (fit.tall && step && !ctx.event.ctrl && !ctx.event.meta) {
-          setHelpScroll((n) => Math.min(fit.max, Math.max(0, n + step)));
-          ctx.consume();
-          return;
-        }
-        setHelp(false);
-        ctx.consume();
-      },
-      { priority: 100 },
     ),
     ...layers.map((l) =>
       keymap.registerLayer({
@@ -2733,32 +2289,20 @@ export function App(props: AppProps) {
                                 lifecycle={lifecycle()?.name}
                                 onOpenUrl={props.onOpenUrl}
                               />
-                              <ThreadScroll
+                              <ThreadView
+                                ref={(view) => (thread = view)}
                                 model={m}
-                                taskId={t().id}
-                                live={live(t()) ? t() : undefined}
+                                task={t()}
+                                live={live(t())}
                                 agent={props.agentFor?.(t())}
                                 width={chatWidth()}
-                                visible={!viewing()}
+                                threadShown={!viewing()}
                                 onOpenUrl={props.onOpenUrl}
                                 onPress={pressItem}
                                 onReviews={toReviews}
-                                ref={(el) => {
-                                  threadScroll = el;
-                                  el.content.on("resize", landAgain);
-                                }}
                               />
-                              {/* The thread stays mounted under it, so it comes back where you left it. */}
                               <Show when={s.breakdown}>
                                 <Breakdown task={t()} width={chatWidth()} />
-                              </Show>
-                              <Show when={s.walkOpen}>
-                                <WalkthroughView
-                                  steps={walkSteps()}
-                                  width={chatWidth()}
-                                  at={s.comment?.at}
-                                  ref={(el) => (walkScroll = el)}
-                                />
                               </Show>
                             </>
                           )}
@@ -2906,7 +2450,10 @@ export function App(props: AppProps) {
                     />
                   </box>
                   <textarea
-                    ref={(el: TextareaRenderable) => (input = el)}
+                    ref={(el: TextareaRenderable) => {
+                      input = el;
+                      draft.attach(el);
+                    }}
                     focused={m.typing()}
                     textColor={m.typing() ? colour.text : colour.dim}
                     focusedTextColor={colour.text}
@@ -2964,12 +2511,12 @@ export function App(props: AppProps) {
                 heading={codeHeading()}
                 width={dims().width}
                 height={dims().height}
-                scroll={codeScroll()}
+                scroll={windows.scrollOf("codeView")}
               />
             </Show>
             <Show when={help()}>
               <Help
-                scroll={helpScroll()}
+                scroll={windows.scrollOf("keyList")}
                 groups={helpGroups()}
                 width={dims().width}
                 height={dims().height}

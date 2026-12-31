@@ -1,7 +1,7 @@
 ---
 date: 2026-12-27
 topics: ["orchestrator"]
-paths: ["src/tasks/engine.ts", "src/tasks/reviewer-seat.ts", "src/tasks/moves.ts", "src/tasks/live.ts", "src/merge/stage.ts"]
+paths: ["src/tasks/engine.ts", "src/tasks/queue.ts", "src/tasks/reviewer-seat.ts", "src/tasks/worker-seat.ts", "src/tasks/moves.ts", "src/tasks/live.ts", "src/merge/stage.ts"]
 amends: [56, 24]
 amended_by: [68]
 ---
@@ -30,7 +30,7 @@ Since 0056 a run left alone gets through a reviewer's usage limit. A worker or a
 
 **The job is saved with the wait**, in the task's `waited.json`: the fix round's findings, the send-back's note, or the words and images a spec was being revised for. The stage reads it when it starts again, so a restart keeps it. A rebase needs no copy. It stays owed in `rebase-due.json` at build, and the merge finds the conflict again.
 
-**A task at `spec` or `merge` starts from the queue without a slot.** `Engine.pump` starts it once the limit has reset. It needs no free worker and waits for no `after` task and no paths, as before a wait. A halt or a spent budget still holds it.
+**A task at `spec` or `merge` starts from the queue without a slot.** The queue (`src/tasks/queue.ts`) starts it once the limit has reset. It needs no free worker and waits for no `after` task and no paths, as before a wait. A halt or a spent budget still holds it.
 
 **The user's retry belongs to the agent that waited.** A later review doesn't take it as its own.
 

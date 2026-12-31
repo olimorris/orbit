@@ -2,6 +2,7 @@
 date: 2026-12-28
 topics: ["config"]
 paths: ["src/config/**"]
+amended_by: [85]
 ---
 
 # Never read a setting's old name, and always say the new one
@@ -19,7 +20,7 @@ Orbit never reads an old name, even when the new one is missing. It always says 
 By default that's a warning, in the chat and in `orbit doctor`, and Orbit runs as if the setting weren't there. It stops launch instead in two cases:
 
 - **Ignoring the value would loosen a limit.** That's the token budgets, and the merge policy's checks and wait.
-- **An unknown key in that place already stops launch.** That's `proof:`, `workflows:` and the stages of a written `lifecycle:` or `lifecycles:`. So `smallTasks` warns under `stages.spec` and stops launch in a written lifecycle.
+- **An unknown key in that place already stops launch.** That's `proof:`, `workflows:` and the stages of a written `lifecycle:` or `lifecycles:`. So `smallTasks` warns under `stages.spec` and stops launch in a written lifecycle. The top of `workflow.yaml` is the exception: an unknown key there stops launch, and `shared` still warns ([0085](0085-stop-launch-on-an-unknown-top-level-key-in-workflow-yaml.md)).
 
 `update_config` follows the same split: it lists a warning in its question, and refuses a change that would stop launch.
 

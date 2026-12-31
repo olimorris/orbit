@@ -3,14 +3,16 @@ import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { TaskQueue } from "../src/tasks/queue.ts";
 import { type Task } from "../src/tasks/store.ts";
-import { initLog, stopLog } from "../src/log.ts";
+import { flushLog, initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
 import * as sync from "../src/merge/sync.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { specMarkdown } from "./fixtures/stage.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { setUpEngine, until, offline, tempRepo, fakeAgents, harness, logged, ownFile } from "./fixtures/engine.ts";
+import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";
 
 setUpEngine();
@@ -167,7 +169,11 @@ async function mergedKeeping(repo: string, h: ReturnType<typeof harness>, task: 
   initLog(repo, {}, file);
   try {
     await mergeHooks(h).merged(task, "main", "abc");
-    await until(() => existsSync(file) && readFileSync(file, "utf8").includes('"tracking_ref_kept"'));
+    // The entry is dropped in the background, so the merge can end before this is logged.
+    await until(() => {
+      flushLog();
+      return readFileSync(file, "utf8").includes('"tracking_ref_kept"');
+    });
   } finally {
     stopLog();
   }
@@ -409,7 +415,7 @@ test("a task dropped just as the queue starts it gives its worker slot to the ne
   await h.engine.moves.change((await h.store.load("T1"))!, { status: "dropped" });
   h.go.resolve();
   await h.built.promise;
-  expect((h.engine as unknown as { active: Set<string> }).active.has("T1")).toBe(false);
+  expect((h.engine as unknown as { taskQueue: TaskQueue }).taskQueue.hasSlot("T1")).toBe(false);
   await h.reach("T2", "done");
   expect(h.sessions).not.toContain("T1");
   expect((await h.store.load("T1"))?.status).toBe("dropped");
@@ -548,9 +554,9 @@ test("a temp folder that can't be deleted is logged, and the worktree still goes
   const { path: worktree } = await git.addWorktree(repo, "T1", "old");
   await h.store.save({ id: "T1", title: "old", stage: "merge", status: "done", owned: [], worktree });
   await h.engine.sweep();
-  let kept: { task: string }[] = [];
-  for (let i = 0; i < 100 && !kept.length; i++) kept = await logged(repo, "tmp_kept");
-  expect(kept).toMatchObject([{ task: "T1" }]);
+  // The delete runs in the background, so the sweep can end before it fails and is logged.
+  await pollUntil(async () => (await logged(repo, "tmp_kept")).length > 0);
+  expect(await logged(repo, "tmp_kept")).toMatchObject([{ task: "T1" }]);
   expect(existsSync(worktree)).toBe(false);
   expect((await h.store.load("T1"))!.worktree).toBeUndefined();
 });

@@ -5,7 +5,7 @@ import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type StartAgent } from "../src/tasks/engine.ts";
-import { initLog, stopLog } from "../src/log.ts";
+import { flushLog, initLog, stopLog } from "../src/log.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import {
   setUpEngine,
@@ -76,6 +76,7 @@ test("an outside error in build is tried again, with no block and no send-back o
   expect(blockedCards(h.cards)).toEqual([]);
   const t = (await h.store.load("T1"))!;
   expect([t.sentBack ?? 0, t.rounds ?? 0, t.reviews]).toEqual([0, 0, 1]);
+  flushLog();
   const events = (await Bun.file(file).text())
     .trim()
     .split("\n")

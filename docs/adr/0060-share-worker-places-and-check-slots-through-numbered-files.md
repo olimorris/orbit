@@ -1,7 +1,7 @@
 ---
 date: 2026-12-28
 topics: ["checks", "supervisor", "config"]
-paths: ["src/tasks/places.ts", "src/tasks/engine.ts", "src/tasks/git.ts", "src/runtime.ts"]
+paths: ["src/tasks/places.ts", "src/tasks/engine.ts", "src/tasks/queue.ts", "src/tasks/git.ts", "src/runtime.ts"]
 amends: [2, 23]
 amended_by: [62]
 ---

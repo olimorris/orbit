@@ -61,7 +61,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 `/model` in a thread opens the same picker on a first view, the task's workers and reviewers. It's one of the thread's own slash commands (`TASK_COMMANDS`), which the TUI runs itself with the same code as their keys. None of them reaches an agent or `Runtime`'s chat commands. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open. A model the user names in the chat ends in the same call, after a plan question (see "A model named in the chat").
 
 - **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
-- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before the next prompt, `Engine.owesPick` checks for one for a worker, and a reviewer's seat checks its own. If there is one, the session closes and another opens on the pick, with the spec or the full review prompt.
+- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before the next prompt, the worker's or reviewer's seat checks for one. If there is one, the session closes and another opens on the pick, with the spec or the full review prompt.
 
 Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` by session label, and the models each stage `ran`. It's its own file so that a pick is on disk at once, with no task change to wait for. `TaskStore` merges the file onto the task at each load and save.
 
@@ -94,6 +94,35 @@ A **Reviewer seat** (`src/tasks/reviewer-seat.ts`) is one reviewer of one task's
 Before each session or prompt the seat chooses the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). A reviewer that hits its limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. A reviewer that fails twice or fails its guard check goes to `fallback` too (ADR 0057), and no reset time brings it back. `fallback.json` keeps each handover's cause and error. A reload reads it back, and a block or a restart clears it. A failed guard check reaches the seat as a `GuardError`: the supervisor's `failed` message carries `guard: true` beside the text, and `client.ts` rebuilds the error. Switching the lifecycle clears the picks.
 
 `saveLimitHit` in the same file turns any role's limit message into the saved time: what `resetTime` in `src/acp/limits.ts` reads, but at least a minute from now.
+
+A **Worker seat** (`src/tasks/worker-seat.ts`) is the worker of one build stage of one task. It decides which agent and model that worker runs: your pick, else `escalate` for a fix round or once the stage has escalated, else the stage's own. It also holds the open session, and decides whether a turn keeps it or gets a new one. It saves picks in `models.json`, and the stages that have escalated and the worker's extra files in `step.json`. The engine keeps the turns, the prompts, the rebase and the usage-limit wait. It asks the seat:
+
+| When | What the engine asks |
+|---|---|
+| A build stage starts, or your message finds no worker of its stage open | `toBuild` |
+| Checks or a review failed | `toFix`, which also escalates the stage and says so in the thread |
+| A worker resolves a rebase's conflict, or fixes the checks after it | `toRebase`, after `toFix` for the checks |
+| Any other turn is about to start | `toPick`, which replaces the worker only when a pick waits |
+| The queue checks a usage limit | `next` |
+| The model picker opens, or you pick | `runs` and `waiting`, then `take` with the pick |
+| A reload | `WorkerSeats.restore` and `rejoin` |
+| The task ends, or its owned paths or sandbox change | `WorkerSeats.close` |
+
+The engine then prompts `WorkerSeats.current`. A seat never closes a session to replace it during a handover, and it starts none while you're being asked about that worker's model: it throws `PickWait`. `Engine.startWorker` opens the session for it. `switchSession` in the same file changes the model and effort on a live session, for reviewers too. `test/worker-seat.test.ts` runs a seat with no engine or git repo.
+
+**Hand-ins** (`src/tasks/hand-in.ts`) is what happens to a piece of work once its agent hands it in: the checks run, what's broken on the base is noted, the round is committed and its tests are proven. It writes `base-broken.json`, `round.json` and `proof.json`. The engine keeps the rounds, the prompts, the turns, stopping a task and what happens after a pass. It asks:
+
+| When | What the engine asks |
+|---|---|
+| A worker's build is in | `checkBuild`. A failed done check is run again, then on the base commit, before it counts |
+| A review fix is in, or you asked for the checks again | `checkOnce`. Failures count as they are |
+| A rebase owes checks, or commits the worker's changes | `checkRebase` and `commit`, through `Rebase` |
+| A spec or report stage hands in | `checkReport`, with the stage's own checks |
+| An agent hands in, or is about to | `keep` with the turn's record, or `forget` |
+| A review round starts | `forgetRound` |
+| `run_checks` failed, or a worker says the sandbox stopped it | `sayRefused`, or `toldRefusals` |
+
+`checkBuild` and `checkOnce` return one of three results: passed, outdated or failed. Outdated means the caller's own question, asked once the checks have ended, said that the hand-in no longer stands. `afterBuild` asks whether you've written to the worker, and `recheck` whether the task was dropped. Nothing is noted or committed then. A failure says whether the checks or the proof failed, the problems' text, and what the sandbox refused the runs that failed. A stop that throws instead carries those refusals in a `ChecksStillFail`. What the module needs from outside is passed in, so `test/hand-in.test.ts` runs it in a temp repo with no engine.
 
 A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `next-job.json`, with `waited` set, so the next worker is told of the work already there ([ADR 0068](adr/0068-keep-a-tasks-owed-job-in-one-record.md)). The stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
 
@@ -261,14 +290,14 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 - **Owned paths.** `ownedPolicy` in `src/guard/owned-policy.ts` turns them into `srt`'s patterns, because `srt` reads some patterns differently from `isOwned`. It never opens a file that `isOwned` refuses, apart from one whose name differs only in case. A test compares the two with `srt`'s own pattern reader. `cantOpen` names the owned paths that `srt` never opens, and `findShut` in the engine says them before the worker starts.
 - **New folders.** `srt` can't say "a new folder may be made here, and no file". `src/guard/new-folders.mjs` is loaded into `srt`'s process with `--import`, and adds that one rule to the policy. If `srt`'s output isn't what it expects, it changes nothing, and `mkdir` is refused.
 - **A check's command.** `sandboxedCheck` wraps it in `srt` with a policy of its own, with no agent's sites or saved sessions. `srt` exits 0 when its command dies from SIGTERM, so a shell inside gives the real result. The checks run in the reloadable part. The worker's session starts in the supervisor.
-- **What it was refused.** `refusals.ts` works as it does for an added agent, below. `buildNote` turns it into the message on `CheckRun.refused` or the session's `refused` event. The engine puts it in the thread, in the `run_checks` reply and in the fix round. When a check was refused something on the base commit, `judgeFailure` creates no main-fix task.
+- **What it was refused.** `refusals.ts` works as it does for an added agent, below. `buildNote` turns it into the message on `CheckRun.refused` or the session's `refused` event. The engine puts it in the thread, in the `run_checks` reply and in the fix round. When a check was refused something on the base commit, `HandIns` creates no main-fix task.
 
 **Turning it off.** `reposWithoutWorkerSandbox`, for workers and checks, and `reposWithoutSandbox`, for every other role, are in the personal config only. `startRuntime` reads both once. It adds `withoutSandbox` to the `SessionOptions` of each sandboxed role, which reach the supervisor with the start, and gives the first to the engine for its checks. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
 
 **Asking to turn it off** (ADR 0077). A stop at build goes through `sandboxQuestion` in the engine before its card is posted. It gives a question when the sandbox was on for the work and one of these is true:
 
 - The worker's `report_blocked` had `stoppedBySandbox`. The grant keeps that field for a worker only.
-- The checks that failed were refused something that `seenRefused` can read back from their note. `failedInSandbox` holds it, and the next agent turn or check run clears it. An error that stops the task counts only when it says the checks still fail, so a worker that didn't start never asks.
+- The checks that failed were refused something that `seenRefused` can read back from their note. They come with the failed result from [`HandIns`](#a-tasks-workers-and-reviewers), or in the `ChecksStillFail` that stopped the task. Any other error carries none, so a worker that didn't start never asks. The spec stage's stop and a rebase at merge never ask either.
 
 `Moves.askSandbox` then saves the question as `sandboxAsk` on the task, beside the status and note the stop would have had, and posts a `sandbox` card. It refuses when another task has the question open, or when `.orbit/state/sandbox-kept.json` says you answered no. The engine posts the usual card then. The orchestrator hears of it with no wake-up, and `ask_user` can't replace it. A restart posts it again from `sandboxAsk`. A task that moves on or ends clears it.
 
@@ -433,36 +462,38 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 
 ### How a queued task gets a worker
 
-`Engine.pump` runs each time a task is queued, is put first in line or gives up its worker. Runs go one at a time. Each fills the free workers, up to `workers.max`, from the ready tasks. A task is ready when its `after` tasks are done and neither halt nor a budget stops it. They go in order: tasks put first with `prioritise`, the latest first, then by ID.
+The queue (`TaskQueue` in `src/tasks/queue.ts`) decides which task starts next and why each of the others waits. The engine acts on it. Each decision is data: start this task, start it without a slot, let it wait with this note, or block it for this reason. `Engine.carryOut` carries them all out, one at a time and in order. The queue asks the engine what it needs to know about a task, such as which model it would start on (`Engine.startLimit`). It never saves a task or starts work itself.
+
+A pass (`TaskQueue.pump`, which `Engine.pump` calls) runs each time a task is queued, is put first in line or gives up its worker. Passes go one at a time. `TaskQueue.betweenPasses` runs a change to a waiting task when no pass is under way. Each pass fills the free workers, up to `workers.max`, from the ready tasks. A task is ready when its `after` tasks are done and neither halt nor a budget stops it. They go in order: tasks put first with `prioritise`, the latest first, then by ID.
 
 1. Tasks that share no owned paths with a running task, or with a task first in line that is waiting.
 2. With `workers.startOverlappingTasks` on, the tasks left over, whatever paths they share ([ADR 0052](adr/0052-let-tasks-that-share-paths-build-at-once.md)). With it off, they wait, and each one's note names the task it waits for.
 
-After a reload or restart, tasks that carry on get their slots before any queued task starts. `Engine.resume` holds every `pump` until it's done:
+After a reload or restart, tasks that carry on get their slots before any queued task starts. `Engine.resume` restores the tasks inside `TaskQueue.whileHeld`, which holds every pass until it's done. So nothing in the restore may wait for a pass:
 
 - A task whose agent session outlived the reload takes its slot back at once, whatever `workers.max` says, because it's already running.
 - A task that was working and has no live session is queued again, ahead of tasks that were only queued. The usual rules still decide whether it can start.
 
 With `workers.maxAcrossRepos` set, a task that could start also needs a place shared with every other open Orbit (`src/tasks/places.ts`, [ADR 0060](adr/0060-share-worker-places-and-check-slots-through-numbered-files.md)):
 
-- The places are in files in `~/.config/orbit/places/`. `Engine.pump` takes one with each worker slot, and `Engine.freeSlot` gives both back.
+- The places are in files in `~/.config/orbit/places/`. A pass takes one with each worker slot, and `TaskQueue.freeSlot` gives both back.
 - With none free, the task stays queued with a note about the shared limit, and this Orbit joins the line. The Orbit that has waited longest goes first.
-- While a task waits, the engine looks for a free place every second and runs `pump` when there is one. No Orbit tells another.
+- While a task waits, the queue looks for a free place every second and runs a pass when there is one. No Orbit tells another.
 - An Orbit whose processes are gone doesn't count, so its places are free again.
-- A reload leaves its tasks' places taken. The first `pump` after `Engine.resume` gives back those of tasks that aren't running.
+- A reload leaves its tasks' places taken. The first pass after the restore gives back those of tasks that aren't running. A reload also keeps this Orbit's spot in line (`TaskQueue.handOver`). A restart gives it up (`TaskQueue.drain`).
 
 With `holdNewWorkWhenMachineBusy` on, a task that could start also needs the machine to have memory (`src/machine.ts`, [ADR 0061](adr/0061-hold-new-work-while-the-machine-is-short-of-cpu-or-memory.md)):
 
 - `Machine` reads CPU and memory every 3 seconds and says which is short. It knows nothing about tasks or checks. There's one only with this setting or `workers.maxAcrossReposWhenQuiet` on.
-- `Engine.pump` asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
-- While a task is held, the engine looks after each reading. It runs `pump` once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
-- `HoldNotice` (`src/tasks/hold-notice.ts`) writes the line in the chat. `Engine.pump` tells it which tasks are held, and `Engine.showCheckWait` which checks. Once something has been held for a minute, it sends one notice through `on.notice`, which doesn't wake the orchestrator. The next one can come only after the machine has been short of neither memory nor CPU. Nothing is saved, so a reload starts afresh.
+- The queue asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
+- While a task is held, the queue looks after each reading. It runs a pass once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
+- `HoldNotice` (`src/tasks/hold-notice.ts`) writes the line in the chat. The queue owns it and tells it which tasks are held. `Engine.showCheckWait` says which checks are, through `TaskQueue.holdCheck`. Once something has been held for a minute, it sends one notice through `on.notice`, which doesn't wake the orchestrator. The next one can come only after the machine has been short of neither memory nor CPU. Nothing is saved, so a reload starts afresh.
 
 With `workers.maxAcrossReposWhenQuiet` set, a task that only `workers.max` or `workers.maxAcrossRepos` holds back can start as an extra ([ADR 0062](adr/0062-go-past-the-worker-limits-while-the-machine-is-quiet.md)):
 
-- `Engine.pump` starts everything the normal limits allow first. Then `Engine.startExtra` tries one more, in the same order. It skips a task when the model of the stage it would start at has a usage limit on record.
+- A pass starts everything the normal limits allow first. Then `TaskQueue.startExtra` tries one more, in the same order. It skips a task when the model of the stage it would start at has a usage limit on record.
 - `Machine.quiet` must say the machine is quiet. `Places.takeExtra` then checks the ceiling, the 2 minutes since any Orbit's last start and the line for a normal place, and takes the place in the same change.
-- While a task could be an extra, the engine looks after each reading, and runs `pump` when one could start. Each start is logged as `extra_start` with the readings.
+- While a task could be an extra, the queue looks after each reading, and runs a pass when one could start. Each start is logged as `extra_start` with the readings.
 - An extra's place is like any other, so it counts towards the normal limits. Nothing stops it when the machine gets busy.
 - With `workers.maxAcrossRepos` unset, the places are only counted. No Orbit stands in line, checks share no slots, and a folder that can't be used stops extras alone.
 
@@ -507,7 +538,7 @@ With `merge.reviewBot` set ([ADR 0037](adr/0037-wait-for-a-review-bot-before-mer
 
 ### Red-green proof
 
-With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/proof.ts`, called from `Engine.proveTests`), so it reads the head the PR will carry. The base side runs in the same clean checkout as `checkOnBase`, set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
+With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/proof.ts`, called from `src/tasks/hand-in.ts`), so it reads the head the PR will carry. The base side runs in the same clean checkout as [a check on the base](#a-check-that-fails-after-a-build), set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
 
 ### The rebase before a build
 
@@ -554,7 +585,7 @@ The orchestrator's servers that start as a program and come from the personal co
 
 The knowledge tools also serve one skill that ships with Orbit, `prompts/skills/saving-knowledge/SKILL.md` (ADR 0044). It says where to save something: the repo's knowledge, project memory, global memory or nowhere. `knowledge_read` with the name `saving-knowledge` returns its body on all three paths, read from Orbit's install and never from the user's repo. It isn't a note, so the list of notes and `knowledge_search` leave it out. The `knowledge_add` and `update_memory` descriptions and the prompts tell an agent to read it before it first saves in a session. Code doesn't check that it did. `orbit run` sessions have no knowledge tools, so they don't get it.
 
-`update_config` is one of the orchestrator's three writes outside the roadmap (ADR 0034). It takes the whole new file as `content`, or `replacements`, a list of `{ find, replace }` (ADR 0042). `newContent` (`src/config/change.ts`) turns replacements into the whole new file, from the file on disk, so everything after it works on whole content. `proposeChange` (`src/config/change.ts`) checks the proposed file with the loaders' parsers and `checkConfig`, and refuses one that can't launch. A good one opens a plan question through `engine.askPlan`, with a diff and yes/no options, and the tool returns at once. The change (file, content, question id) is saved in `.orbit/state/config-change.json`, so a reload or restart keeps it. When the user answers, `answerPlan` in `src/orchestrator/messages.ts` calls `settleChange` through `settlePending`: a yes writes the file, anything else writes nothing, and the pending change is cleared. The chat and the orchestrator's turn get one line saying what Orbit did and when it takes effect. When part of it needs a reload, `settleChange` returns that part, and `ConfigReload.request` owes the reload and words that end of the line. `takesEffect` works the timing out from the top-level keys that changed: read as Orbit runs, read as each stage session starts, or read at start. Entries of `skills` that name `orchestrator` are read at start.
+`update_config` is one of the orchestrator's three writes outside the roadmap (ADR 0034). It takes the whole new file as `content`, or `replacements`, a list of `{ find, replace }` (ADR 0042). `newContent` (`src/config/change.ts`) turns replacements into the whole new file, from the file on disk, so everything after it works on whole content. `proposeChange` (`src/config/change.ts`) checks the proposed file with `checkConfig`, which reads `workflow.yaml` with the same `readWorkflow` (`src/config/workflow-reading.ts`) that a start does, and refuses one that can't launch. A good one opens a plan question through `engine.askPlan`, with a diff and yes/no options, and the tool returns at once. The change (file, content, question id) is saved in `.orbit/state/config-change.json`, so a reload or restart keeps it. When the user answers, `answerPlan` in `src/orchestrator/messages.ts` calls `settleChange` through `settlePending`: a yes writes the file, anything else writes nothing, and the pending change is cleared. The chat and the orchestrator's turn get one line saying what Orbit did and when it takes effect. When part of it needs a reload, `settleChange` returns that part, and `ConfigReload.request` owes the reload and words that end of the line. `takesEffect` works the timing out from the top-level keys that changed: read as Orbit runs, read as each stage session starts, or read at start. Entries of `skills` that name `orchestrator` are read at start.
 
 `update_memory` is the second (ADR 0038, ADR 0048). `changeMemory` (`src/memory.ts`) adds, removes or replaces one `- ` bullet in one level's file, and writes through a symlink. Indented lines straight after a bullet are part of it, unless they start a list item of their own. A move to the other level is two calls, so the chat shows two lines. `project`, the default, is `.orbit/memory.md` in the main repo, never a task's worktree. `global` is `~/.config/orbit/memory.md`, shared by every repo. Before a project change the server calls `ignoreOrbitFiles`, so the file stays out of git in a repo set up before it. It asks nothing. The server posts the chat line, which names the level, through a callback that `src/runtime.ts` passes to `createRouter` or `serveMcp`.
 
@@ -663,10 +694,10 @@ The engine reports what happens to tasks as updates. The runtime passes each one
 When the run goes idle, the orchestrator gets one Wake-up, at every autonomy level (ADR 0055). It says what ended, that nothing is running, and to start agreed work or ask what's next.
 
 1. **Record.** `Moves` adds each task that ends, or stops with news that wakes the orchestrator, to `.orbit/state/idle-wake.json`.
-2. **Judge.** `Engine.pump` judges it once the queue has settled (`judgeIdle`, with `runIsIdle` in `src/tasks/moves.ts`). A blocked task or one that needs you isn't busy, and nor is one queued or held behind it. If anything is busy, the record is discarded. If the run is idle, the engine says so, and the **Orchestrator conversation** queues a turn (`Conversation.runMayBeIdle`).
-3. **Send.** The turn judges again just before its prompt goes (`Engine.idleNow`), then clears the record. So the first prompt to go carries the idle news, whether that's a stop's own Wake-up, your message or the queued turn. A turn that then finds nothing to say sends nothing.
+2. **Judge.** The queue judges it at the end of each pass (`TaskQueue.judgeIdle`, with `runIsIdle` in `src/tasks/moves.ts`). A blocked task or one that needs you isn't busy, and nor is one queued or held behind it. If anything is busy, the record is discarded. If the run is idle, the queue calls `on.idle`, and the **Orchestrator conversation** queues a turn (`Conversation.runMayBeIdle`).
+3. **Send.** The turn judges again just before its prompt goes (`Engine.idleNow`, which asks the queue), then clears the record. So the first prompt to go carries the idle news, whether that's a stop's own Wake-up, your message or the queued turn. A turn that then finds nothing to say sends nothing.
 
-While the run is halted or `budget.totalTokens` is spent, the record is kept and no prompt says the run is idle. Lifting a halt pumps the queue. A raised or reset budget is seen by the runtime's 2-second watcher (`Engine.carryOnIfFree`), which pumps it too. A drain skips the pump, so the next Orbit judges the record when it resumes.
+While the run is halted or `budget.totalTokens` is spent, the record is kept and no prompt says the run is idle. Lifting a halt runs a pass. A raised or reset budget is seen by the runtime's 2-second watcher (`Engine.carryOnIfFree`, which asks the queue), and that runs one too. A drain skips the pass, so the next Orbit judges the record when it resumes.
 
 At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The **Orchestrator conversation** hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, a usage limit that isn't waited out, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
 
@@ -704,7 +735,7 @@ At `hands-on`, a reply in a thread whose task is on a `build` stage goes to the 
 - A worker mid-turn gets the message in the prompt that follows its turn, and hands in again. Orbit sends one turn at a time.
 - A worker between turns gets it first in its next prompt.
 - A task stopped at build gets a turn of its own (`messageTurn`). If the worker changed no files, no hand-in is owed and the task stays as it was. If it did, the checks and flow run as usual.
-- With no worker session left, as after a restart, `startWorker` makes one and the first prompt holds the messages.
+- With no worker session left, as after a restart, the worker's seat starts one and the first prompt holds the messages.
 
 The worker's reply is shown in the thread and never read as a result. The worker still ends with `submit_build` or `report_blocked`. Reviewers, later workers and the held PR's message include what you told the worker. A message uses no send-back and counts no round.
 
@@ -725,7 +756,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check, and so does an Orbit merge. It rebases only a PR GitHub says conflicts, and never one whose branch on origin has commits the task lacks. An approval given meanwhile is kept, and used when the rebase ends. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
-| A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
+| A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. The queue (`src/tasks/queue.ts`) skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
 | A reload | Counters of work in flight (`src/tasks/reload.ts`). Agent turns and checks aren't waited for, but the one after a config change starts only once started check sets have ended. Every queued hook is. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call. None for hooks. Without a supervisor, turns and checks are waited for first, then hooks for at most 10 seconds |
 
@@ -746,7 +777,7 @@ With `holdNewWorkWhenMachineBusy` on, a check that has its slot waits in `git.ru
 
 A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
 
-- **After a hand-in.** The turn has ended, so its record in `step.json` is gone. `Engine.owed` puts it back with the hand-in (`kept`). The new engine takes the session over and runs the checks with no prompt.
+- **After a hand-in.** The turn has ended, so its record in `step.json` is gone. `HandIns` puts it back with the hand-in (`kept`), which the engine gave it with `keep`. The new engine takes the session over and runs the checks with no prompt.
 - **After a rebase's conflict turn.** No record goes back. `rebase.json` already makes the next Orbit run the checks before it pushes.
 - **A small task's brief.** `brief-check` in the task's folder says to try the brief again, not to start a spec agent.
 - **A proof.** It runs after the commit, so `round.json` is marked `stopped` and keeps saying whether the round changed anything.
@@ -754,7 +785,7 @@ A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-chec
 
 `/restart`, a reload with no supervisor and `orbit run` don't abort the signal.
 
-The reload after a config change waits for checks first ([ADR 0079](adr/0079-reload-by-itself-after-a-confirmed-config-change.md)). The unit is a **Check set** (`CheckSet`). `CheckRuns` makes one for each run, and `Engine.inCheckSet` one for each hand-in, around all it runs before the task moves on:
+The reload after a config change waits for checks first ([ADR 0079](adr/0079-reload-by-itself-after-a-confirmed-config-change.md)). The unit is a **Check set** (`CheckSet`). `CheckRuns` makes one for each run, and `HandIns` one for each hand-in, around all it runs before the task moves on:
 
 1. **Hold.** `Reload.holdChecks(true)` holds every set that hasn't started a command. A check of one that's in line leaves it, and one with a slot that waits for the machine gives the slot back. `git.runCheck` then waits, and asks for a slot again if the set is let go.
 2. **Wait.** A set that has started keeps running its commands. `Reload.onChecksEnded` tells `ConfigReload` when one ends.
@@ -770,7 +801,7 @@ A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage
 
 ### A check that fails after a build
 
-`Engine.judgeFailure` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit (`checkOnBase`), set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it.
+`HandIns.checkBuild` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit, set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it.
 
 ### Hooks
 
@@ -800,7 +831,7 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 
 ## The chat view
 
-`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the keys, the input, the tabs and the rail around it.
+`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the tabs, the rail, the key bindings and the input's box around it. What's typed in the input belongs to [`draft.ts`](#the-unsent-message). While a window such as `/model` is open, [`windows.ts`](#windows-that-take-over-the-input) says who gets the keys.
 
 - **What it owns.** The chat's scrollbox, the sections, which of them are mounted, their heights and the scroll position. Also the welcome screen, the spinner, the helper lines, and the open plan question's pin and scrolling. Nothing outside the file reads or calls that scrollbox.
 - **What `App` gives it.** The model, the size, whether the chat is on screen, how many rows the queued messages, the input and the `/` list take under it, the state of the question's picker, and which code block the open key opens.
@@ -808,14 +839,46 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 - **What it asks of `App`.** Only `onTyping`: a new plan question, or a click on its pin, puts you in the input.
 - **When it acts.** Its hooks only note what they saw while a frame draws, and `settleChat` applies it once after the frame. The comment at the top of the file has the timing rules, and [findings.md](findings.md) has why ("The chat: what moves its scroll position").
 
-A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll`), not here.
+A task's thread and the walkthrough scroll in [the thread view](#the-thread-view), not here.
+
+## The thread view
+
+`src/tui/thread-view.tsx` draws the open task's thread and its walkthrough, and scrolls both. The header above them, the cost view and the dock are drawn by `App`. How each item looks is in `src/tui/thread.tsx`.
+
+- **What it owns.** Both scrollboxes, where a landing put an item, and the rows you can comment on while you pick a line. Nothing outside the file scrolls or measures either box.
+- **What `App` gives it.** The model, the open task and its agent, the width, whether the thread ends with the live line, and whether the walkthrough or the cost view covers the thread. The mark, the open items and the line comment are in the model, so the view reads them there.
+- **What `App` asks of it.** The named actions and questions in `ThreadActions`. They scroll, open a thread at its "new" marker, show, land on or fold the marked item, pick a line, and give or restore the place across a reload. `App` decides which item to mark. The key bindings and their guards stay in `App`.
+- **What it asks of `App`.** A click on an item or a review round goes to `onPress` or `onReviews`. When the view closes, `ref` gets `undefined`.
+- **When it acts.** Most scrolls wait for a layout, since an element has no place before one. The comment at the top of the file has the timing rules.
+
+## The unsent message
+
+`src/tui/draft.ts` holds the message you haven't sent. `createInputDraft` works on the textarea itself, so `App` never handles a paste's text, an image or the cursor's place among them.
+
+- **What it owns.** The long pastes, which image each `[Image N]` stands for, the past prompt that up or down put in the input, the draft a line comment's note set aside, and the count that drops a clipboard read which finishes too late. Also the shape of `.orbit/state/draft.json`, and `reloadGate`.
+- **What `App` gives it.** The textarea, once. The past prompts, the model's image count (`nextImage`, `reachImage`), and the textarea's pastes and edits as they come.
+- **What `App` asks of it.** At a send, the text as typed, then the full text and images to send. `App` records the prompt and clears the draft through it. It also asks it to recall a prompt, set the draft aside for a note and put it back, drop an image still being read, and save or restore the draft.
+- **What stays in `App`.** Who a message goes to, which command runs, the `/` list, and the input's focus and height. `App` keeps its own reference to the textarea for those. The module knows nothing of threads, the orchestrator or commands.
+- **When it acts.** OpenTUI sends `content-changed` in a microtask, and one event can cover several keystrokes. So `onEdit` tells where an edit went by the cursor, and `textToSend` runs the same rule first, as Enter can come before the last edit's event.
+
+## Windows that take over the input
+
+Four windows take over the input while they're open: the code view (`ctrl+o`), the `/model` picker (also `/agents` and a task's own), the `/resume` picker and the `?` key list. `src/tui/windows.ts` is the one owner of what they share. A new window that takes over the input gets an entry in `App`'s `createWindows` call.
+
+- **What it owns.** Which window is open, who gets keys and pastes, what `ctrl+c` does to the draft, and how far a tall window is scrolled.
+- **Keys.** `App` has one key intercept for all four. The open window takes every key but `ctrl+c`. With two open, the first in the list above gets them.
+- **Pastes.** A paste while a window is open is dropped, and the clipboard isn't read.
+- **`ctrl+c`.** It leaves the draft and the window alone, and still counts towards quitting. `App` handles it, as it also works with no window open.
+- **What stays outside.** Each window keeps its state, its rows, its own keys and how many rows fit. The pickers' state is in the model, the other two's in `App`.
+
+The lifecycle picker, the `/` list and an open question's picker don't take over the input, so they have no entry.
 
 ## Simple settings
 
 `SETTINGS` in `src/config/settings.ts` holds every simple setting, such as `workers.max` or `tui.icons`: the files that may set it, its check, its default and when a change counts. A new one is one more entry.
 
-- `loadSettings`, `loadWorkflow` and the personal-only readers (`src/config/workflow.ts`) take each value from `resolve`, which also says where it came from.
-- `checkConfig` reports what `settingProblems` finds. `orbit config --verbose` (`src/commands/config.ts`) has a row for each entry. `takesEffect` (`src/config/change.ts`) reads the timing.
+- `loadSettings` and the personal-only readers (`src/config/workflow.ts`), and `readWorkflow` (`src/config/workflow-reading.ts`), take each value from `resolve`, which also says where it came from.
+- `checkConfig` and `readWorkflow` report what `settingProblems` finds. `orbit config --verbose` (`src/commands/config.ts`) has a row for each entry. `takesEffect` (`src/config/change.ts`) reads the timing.
 - Roles, lifecycles, the merge policy, lists merged by name and settings whose bad value stops launch aren't in it. Old names are in `src/config/renamed.ts`.
 
 ### Naming a setting
@@ -831,8 +894,12 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | To change | Start in |
 |---|---|
 | A simple setting: its default, check or timing | `src/config/settings.ts` |
+| What `workflow.yaml` can hold, and what's reported about it | `src/config/workflow-reading.ts`, and `src/config/lifecycle.ts` for a lifecycle's rules |
 | A stage's prompt or what happens after it | `src/tasks/engine.ts` |
+| Which task starts next, why one waits, and whether the run is idle | `src/tasks/queue.ts` |
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
+| What a worker runs and whether it keeps its session: its model pick, `escalate` and a live model change | `src/tasks/worker-seat.ts` |
+| What happens to a hand-in: its checks, reruns, base runs, commit and proof | `src/tasks/hand-in.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
@@ -857,4 +924,7 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
+| How a thread and its walkthrough scroll, and which line or item is in view | `src/tui/thread-view.tsx` |
+| Pastes, images, past prompts and the saved draft in the input | `createInputDraft` in `src/tui/draft.ts` |
+| Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows.ts` |
 | How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |

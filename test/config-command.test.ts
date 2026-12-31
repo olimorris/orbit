@@ -694,3 +694,21 @@ test("config --verbose shows each modelSkills entry's skills and the file it cam
     /skills for claude\/haiku\s+pdf, tdd\s+~\/\.config\/orbit\/config\.json/,
   );
 });
+
+test.each([
+  ["stages:\n  review:\n    reviewers: { agent: codex }\n", "stages.review.reviewers must be a list"],
+  [
+    "stages:\n  build:\n    implement:\n      instructions: { skills: pdf }\n",
+    "stages.build.implement.instructions.skills must be a list",
+  ],
+  ["done:\n  checks: bun run test\n", "done.checks must be a list"],
+  ["stagess: {}\n", "has the unknown top-level key stagess"],
+])("config prints the message for %j, which stops launch", async (workflow, message) => {
+  const dir = await setup({ workflow });
+  try {
+    const report = await configReport(dir, join(dir, "home"));
+    expect(report).toMatchObject({ ok: false, error: expect.stringContaining(`.orbit/workflow.yaml: ${message}`) });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

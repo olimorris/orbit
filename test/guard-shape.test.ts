@@ -130,13 +130,11 @@ test("a mode made for each session is taken before the model, and logged as the 
     ]);
   }
   flushLog();
-  const proofs = async () =>
-    (await Bun.file(file).text())
-      .split("\n")
-      .filter((l) => l.includes('"guard_proof"'))
-      .map((l) => JSON.parse(l));
-  await pollUntil(async () => (await proofs()).length === 2);
-  expect((await proofs()).map((l) => [l.resumed, l.evidence])).toEqual([
+  const proofs = (await Bun.file(file).text())
+    .split("\n")
+    .filter((l) => l.includes('"guard_proof"'))
+    .map((l) => JSON.parse(l));
+  expect(proofs.map((l) => [l.resumed, l.evidence])).toEqual([
     [false, { mode: "orbit-1" }],
     [true, { mode: "orbit-2" }],
   ]);

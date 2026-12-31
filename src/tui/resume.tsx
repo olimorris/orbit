@@ -18,7 +18,7 @@ import { clip } from "./tools.ts";
 /** The rows the window needs besides its list: borders 2, heading, subtitle, a gap, a gap and the footer. */
 const CHROME = 7;
 
-/** The /resume picker. It sits over the chat, and the App handles its keys. It's never taller than the screen: the rows scroll inside it. */
+/** The /resume picker. It sits over the chat, and takes over the input while it's open (windows.ts). It's never taller than the screen: the rows scroll inside it. */
 export function ResumePicker(props: { picker: ResumeState; width: number; height: number }) {
   const width = () => Math.min(PICKER_WIDTH, props.width);
   const inner = () => width() - 2;

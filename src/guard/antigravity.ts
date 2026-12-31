@@ -102,6 +102,18 @@ export type HookFolder = {
   remove(): void;
 };
 
+/** The countdown in the last hook's name. It's kept so the next one is always lower. */
+let lastCountdown = Number.MAX_SAFE_INTEGER;
+
+/**
+ * A number for a new hook's name, lower than every one before it. It counts down with the clock, so it's also lower than
+ * those an earlier Orbit used. Hooks made in the same millisecond, or after the clock goes back, go one lower than the last.
+ */
+function nextCountdown(): number {
+  lastCountdown = Math.min(Number.MAX_SAFE_INTEGER - Date.now(), lastCountdown - 1);
+  return lastCountdown;
+}
+
 /**
  * Writes the hook into a new folder outside any worktree. Its name is random: a repo's own .agents/hooks.json can turn a
  * hook off by naming it (docs/findings.md, Antigravity T208).
@@ -113,8 +125,8 @@ export type HookFolder = {
 export function hookFolder(): HookFolder {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), HOOK_FOLDER));
   const id = randomBytes(12).toString("hex");
-  // Counts down as time passes. The zeros put it before a hook from an Orbit that named it by the random ID alone.
-  const newestFirst = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(24, "0");
+  // The zeros put it before a hook from an Orbit that named it by the random ID alone.
+  const newestFirst = String(nextCountdown()).padStart(24, "0");
   const evidence = join(dir, "evidence.jsonl");
   const target = join(dir, `check-${id}.txt`);
   mkdirSync(join(dir, ".agents"));

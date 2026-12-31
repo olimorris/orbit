@@ -217,16 +217,14 @@ async function start(o: { saved?: typeof night; reply: () => unknown }) {
   const themes = () => {
     flushLog();
     const log = join(dir, ".orbit/state/log.jsonl");
-    if (!existsSync(log)) return [];
-    // The log is appended in the background, so the last line may be only part written.
     return readFileSync(log, "utf8")
       .split("\n")
-      .slice(0, -1)
+      .filter(Boolean)
       .map((l) => JSON.parse(l))
       .filter((l) => l.event === "theme")
       .map((l) => l.palette as string);
   };
-  /** themes(), once n of them have reached the file. */
+  /** themes(), once n of them are logged. */
   const logged = async (n: number) => {
     await until(() => themes().length >= n);
     return themes();

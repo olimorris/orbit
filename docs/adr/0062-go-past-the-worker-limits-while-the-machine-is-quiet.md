@@ -1,7 +1,7 @@
 ---
 date: 2026-12-28
 topics: ["checks", "config"]
-paths: ["src/machine.ts", "src/tasks/places.ts", "src/tasks/engine.ts", "src/runtime.ts"]
+paths: ["src/machine.ts", "src/tasks/places.ts", "src/tasks/engine.ts", "src/tasks/queue.ts", "src/runtime.ts"]
 amends: [60]
 ---
 
@@ -62,7 +62,7 @@ Each Orbit's entry in the shared places holds the time of its last start, `lastS
 
 An extra never stands in line. Its Orbit's own spot stays where it was, and goes when none of its tasks could use a normal place.
 
-While a task could be an extra, the engine looks after each reading, and starts the queue once the machine is quiet and the first three hold. The forced start in 0061 is for held work only, so it never starts an extra.
+While a task could be an extra, the queue looks after each reading, and starts the queue once the machine is quiet and the first three hold. The forced start in 0061 is for held work only, so it never starts an extra.
 
 ### With only this setting
 

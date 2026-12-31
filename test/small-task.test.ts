@@ -3,7 +3,7 @@ import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
-import { initLog, stopLog } from "../src/log.ts";
+import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { serveMcp } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow, loadWorkflow, checkConfig, type Workflow } from "../src/config/workflow.ts";
@@ -66,9 +66,9 @@ async function setup(w: Partial<Workflow["spec"]> = {}) {
   return { repo, store, engine, thread, cards, reports, sessions: () => specSessions };
 }
 
-/** Whether the task's log has the event, once the log's buffer is written. */
+/** Whether the task's log has the event. */
 const logged = async (repo: string, event: string) => {
-  await Bun.sleep(150);
+  flushLog();
   return (
     await Bun.file(logs.get(repo)!)
       .text()

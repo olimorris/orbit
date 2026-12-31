@@ -84,7 +84,6 @@ async function orchestrator(repo = newRepo(), opts: Partial<SessionOptions> = {}
       .filter((l) => l.includes('"session_start"'))
       .map((l) => JSON.parse(l));
   };
-  await pollUntil(() => lines().length > 0);
   const policy = (existsSync(kept) ? JSON.parse(readFileSync(kept, "utf8")) : undefined) as
     | (Policy & { asks?: true })
     | undefined;

@@ -59,7 +59,7 @@ import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
 import { timeStep } from "../starting.ts";
-import { HOLD_MS, waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
+import { waitedFor, waitNote, type Machine, type Short } from "../machine.ts";
 import { limitOf } from "../acp/limits.ts";
 import {
   addAddedPaths,
@@ -76,7 +76,6 @@ import {
   Moves,
   type Holds,
   limitedNote,
-  runIsIdle,
   slotless,
   MAX_ROUNDS,
   APPROVAL,
@@ -86,7 +85,7 @@ import {
   type Approval,
   type CardKind,
 } from "./moves.ts";
-import { HoldNotice } from "./hold-notice.ts";
+import { normPath, overlaps, overTaskBudget, TaskQueue, type Decision } from "./queue.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./checks.ts";
 import {
   combine,
@@ -104,7 +103,6 @@ import {
 } from "./review.ts";
 import {
   FallbackFailed,
-  putPick,
   RETRY_OR_CHANGE,
   ReviewerSeats,
   sameRun,
@@ -112,14 +110,28 @@ import {
   type Outcome,
   type ReviewerSeat,
   type Round,
-  type RunsNow,
   type SeatSession,
 } from "./reviewer-seat.ts";
+import {
+  PickWait,
+  switchSession,
+  WorkerSeats,
+  type FixRound,
+  type OpenWorker,
+  type WorkerSeat,
+} from "./worker-seat.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
-import { errorLines, failureOf } from "./failure.ts";
+import {
+  BROKEN_ON_BASE,
+  checkText,
+  ChecksStillFail,
+  HandIns,
+  ROUND,
+  type Checked,
+  type Round as RoundRecord,
+} from "./hand-in.ts";
 import type { Places } from "./places.ts";
 import {
-  askedNote,
   findSeat,
   isYes,
   offeredPick,
@@ -131,7 +143,6 @@ import {
   type AgentOffers,
   type PendingPick,
 } from "./model-pick.ts";
-import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import {
   buildStageAt,
@@ -168,7 +179,7 @@ import { isProtected } from "../merge/gate.ts";
 import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
-import { Paused, Reload, type CheckSet } from "./reload.ts";
+import { Paused, Reload } from "./reload.ts";
 import {
   wrapSession,
   type Job,
@@ -186,7 +197,7 @@ import {
 } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
 import { takePrDescription, templateLine } from "./pr-template.ts";
-import { buildWalkthrough, takeWalkthrough } from "./walkthrough.ts";
+import { takeWalkthrough } from "./walkthrough.ts";
 const MCP_ROLE: Record<StageRole, McpRole> = {
   spec: "spec",
   research: "report",
@@ -361,13 +372,12 @@ type Join = {
   kept?: Handoff;
   run: () => Promise<void>;
 };
-/** stage: the build stage this worker runs. */
-type Worker = Seat & {
-  stage: string;
-  agent: AgentKind;
-  extra: string[] /** The turn in progress carries the user's messages, so the worker's text is its answer. */;
-  answers?: boolean;
-};
+/** A build stage's worker, as its seat holds it, and its turn. */
+type Worker = Seat &
+  OpenWorker & {
+    /** The turn in progress carries the user's messages, so the worker's text is its answer. */
+    answers?: boolean;
+  };
 /** A task whose step was part way through at a reload, and how to carry it on. */
 /** A stage session's repeat watch. nudge or stop is set when a count hits its threshold. cancel is set while a turn runs. */
 type Loop = { watch: RepeatWatch; stage: string; nudge?: Repeat; stop?: Repeat; cancel?: () => Promise<void> };
@@ -390,8 +400,6 @@ const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: Extrac
     `The ${who} can't go on: ${trim(blockedReason(reason, w.refused), 1000)}`,
     stoppedBySandbox ? { reason, seen: seenRefused(w.refused) } : undefined,
   );
-/** How each error that stops a task because its checks still fail starts, a rebase's (rebase.ts) included. */
-const CHECKS_STILL_FAIL = /^(Checks|The [^:\n]* checks) still fail after /;
 /** What a yes to Orbit's question about the sandbox allows. It comes first there, as the dock folds what's long. */
 const YES_ALLOWS = "Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.";
 /** What the worker that takes over after a yes is told. */
@@ -406,14 +414,7 @@ const nudgeText = (r: Repeat, tool: string) =>
   `You have made the same tool call ${r.count} times: "${r.title}". Orbit interrupted your turn. Try something else, then finish with ${tool} as usual.`;
 
 /** Shortens a token count: 45k, 1.2M. */
-const short = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 
-/** Whether a check passed, and what it printed. */
-type CheckRun = git.CheckRun;
-
-/** How a worker reads a check's result, from run_checks or after a hand-in. */
-const checkText = (r: CheckResult) =>
-  `\`${r.cmd}\` ${r.ok ? "passed" : "failed"}:\n${r.output}${r.refused ? `\n${r.refused}` : ""}`;
 /** Why an agent stopped, with what the sandbox refused it in front, because a long reason is cut short. */
 const blockedReason = (reason: string, refused?: string) => (refused ? `${refused} Its reason: ${reason}` : reason);
 
@@ -430,12 +431,6 @@ class LimitWait extends Error {
     super(limitedNote(limited));
   }
 }
-/** A task needs a new session for a worker or reviewer whose model the user is being asked about, so it waits for the answer. */
-class PickWait extends Error {
-  constructor(who: string) {
-    super(askedNote(who));
-  }
-}
 /** An error no move can clear, so the task's card goes to you at once at every level: a spent budget, a usage limit, a failed worktreeSetup. */
 const unclearable = (e: unknown) =>
   e instanceof BudgetError ||
@@ -447,20 +442,18 @@ export { MAX_ROUNDS };
 
 /** How a thread line about a pick starts. */
 const MODEL_CHANGED = "Model changed: ";
-/** How long a live session gets to take a new model or effort. */
-const SWITCH_MS = 20_000;
 
-/** One of a task's workers or reviewers. key: where its pick is kept. label: its session's name. ref: what it runs with no pick. */
+/** One of a task's workers or reviewers. key: where its pick is kept. label: its session's name. seat: what it runs, and its pick. */
 type TaskSeat = {
   key: string;
-  role: "implement" | "review";
-  stage: BuildStage | ReviewStage;
   label: string;
-  ref: AgentRef;
   open: boolean;
   name: string;
   who: string;
-};
+} & (
+  | { role: "implement"; stage: BuildStage; seat: WorkerSeat<Worker> }
+  | { role: "review"; stage: ReviewStage; seat: ReviewerSeat }
+);
 /** A worker or reviewer whose model you can change. name: its row. who: it in a sentence. next: a pick that waits for its next session. options: its live session's. refused: why an agent can't take it. */
 export type OpenAgent = {
   key: string;
@@ -491,12 +484,6 @@ export function guardRefusal(
 /** The wait before each retry of an outside error. Once they're used up, the task blocks. */
 const RETRY_WAITS = [30_000, 60_000, 120_000];
 
-/** The longest the queue sleeps before it looks at the tasks waiting for a usage limit again. A timer stops while the machine sleeps, so a long one would come late. */
-const LIMIT_POLL = 60_000;
-/** How often the queue looks for a free shared place while a task waits for one, and after an error reading or saving them. */
-const PLACE_POLL = 1_000;
-const PLACE_ERROR_POLL = 30_000;
-
 /** The waits between checks that a merged task's branch has left origin: about a minute in all. */
 const GONE_WAITS = [5_000, 10_000, 20_000, 30_000];
 
@@ -523,8 +510,6 @@ const RECHECK = "recheck";
 const CHECKS_RAN = "checks-ran.json";
 /** What a finished task's worktree was kept for: a hash of its uncommitted changes. The clear-up leaves it alone while they're the same. */
 const WORKTREE_KEPT = "worktree-kept";
-/** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
-const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
 /** The task file there while a small task's brief is checked as its spec. It stays when a reload stops the checks. */
@@ -545,16 +530,17 @@ const REFIX = "review-again";
 const BUILT = "built.json";
 /** from: the task's base before the rebase, so one a reload cut off still knows the rebase moved it. */
 type Due = { branch?: string; from?: string };
-/** Why a task waits when only workers.maxAcrossRepos holds it back. */
-const sharedNote = (max: number) =>
-  `Waiting for the limit shared by your open Orbits. It lets ${max} ${max === 1 ? "task" : "tasks"} run at once.`;
 /** What a worker that takes over after a usage limit is told. */
 const TAKES_OVER =
   "A worker started on this task, then ran out of quota. Its work is in this worktree, so carry on from it.";
 const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrator\n${note}` : "");
 
+/** Re-exported for the callers that had it from here. */
+export { overlaps };
+
 export class Engine {
-  private workers = new Map<string, Worker>();
+  /** Each build stage's worker: its open session, and what it runs. */
+  private readonly workers: WorkerSeats<Worker>;
   /** Report sessions taken over from before a reload, until their stage runs. */
   private steps = new Map<string, Seat>();
   /** The merge stage: from committed work to a merged, held or blocked PR. */
@@ -575,16 +561,7 @@ export class Engine {
   /** Tasks whose step stopped at its next prompt while draining, and retries that came due then. undrain() carries them on. */
   private paused = new Set<string>();
   private retryHeld = new Map<string, Stage>();
-  /** Build stages whose fix rounds run on their escalate agent, as "<task> <stage>". */
-  private escalated = new Set<string>();
   private base = new Map<string, string>();
-  /** Tasks holding a worker slot, from the start of build until they finish, block or need you. */
-  private active = new Set<string>();
-  /** Set while resume() runs. pump() waits for it, so nothing starts before the tasks under way have their slots back. */
-  private resuming?: PromiseWithResolvers<void>;
-  /** Tasks resume() queued again because their worker is gone. They start before tasks that were only queued. */
-  private carriedOn = new Set<string>();
-  private runStopped = false;
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
   private lastBudget: Settings["budget"] = {};
   private agents = new WeakMap<Grant, AgentKind>();
@@ -593,7 +570,6 @@ export class Engine {
   private loops = new WeakMap<Grant, Loop>();
   private warnedUnmetered = new Set<AgentKind>();
   private configError?: string;
-  private pumping: Promise<void> = Promise.resolve();
   /** The retries of outside errors a task's stage has had. timer is set while one waits. In memory, so a restart starts again. */
   private retries = new Map<string, { tries: number; timer?: ReturnType<typeof setTimeout> }>();
   /** What each task's turn in hand is for. When the turn has to be given again, it's saved as the task's next job. */
@@ -602,19 +578,8 @@ export class Engine {
   private forced = new Set<string>();
   /** Tasks that waited for a usage limit, until their next worker is told of the work already there. */
   private pickingUp = new Set<string>();
-  /** Wakes the queue when the first task that waits for a usage limit is due. pump() sets it. */
-  private limitTimer?: ReturnType<typeof setTimeout>;
-  /** Looks for a free shared place while a task waits for one. Another Orbit gives one back without telling this one. */
-  private placeTimer?: ReturnType<typeof setTimeout>;
-  /** Since when low memory has held the queue, and when it last let one task start anyway, by the machine's clock. */
-  private heldSince?: number;
-  private forcedAt?: number;
-  /** Stops looking for memory to free up. Set while low memory holds a task. */
-  private unwatchMemory?: () => void;
-  /** Tells the user when work has been held for a while. Set only when work waits for the machine. */
-  private holdNotice?: HoldNotice;
-  /** Stops looking for the machine to go quiet. Set while a task could start as an extra. */
-  private unwatchQuiet?: () => void;
+  /** Which task starts next, and why each of the others waits. */
+  private readonly taskQueue: TaskQueue;
   /** The spec agent's session for each task still in spec, kept open so the user's replies reach the same agent. */
   private specs = new Map<string, Seat>();
   /** The draft on each task's newest spec card. A revision overwrites spec.md to check it, so a decision puts this back. */
@@ -638,10 +603,8 @@ export class Engine {
   private readonly reviewers: ReviewerSeats;
   /** Each task's latest run_checks, which a hand-in with no change since reuses. */
   private readonly checkRuns: CheckRuns;
-  /** The set of checks each flow is in, by the flow's own copy of its task: a flow that replaces another has one of its own. */
-  private checkSets = new Map<Task, CheckSet>();
-  /** Each task's last hand-in, as the turn record to put back if a handover stops its checks (owed). */
-  private handedIn = new Map<string, { seat: string; turn: TurnRecord }>();
+  /** Checks, commits and proves each hand-in. */
+  private readonly handIns: HandIns;
   /** The handover in progress or done. A stopped run_checks is answered once it resolves. */
   private handing?: Promise<void>;
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
@@ -707,17 +670,20 @@ export class Engine {
       limits.places?.max === undefined ? undefined : limits.places,
       limits.machine,
     );
-    // While nothing may start, freeing up memory or CPU starts nothing.
-    if (limits.machine)
-      this.holdNotice = new HoldNotice(
-        limits.machine,
-        (text) => on.notice(text),
-        (id, held) => {
-          if (this.reload.draining || this.reload.closing || haltRefusal(repo)) return false;
-          const status = store.current(id)?.status;
-          return held === "task" ? status === "queued" : status !== "done" && status !== "dropped";
-        },
-      );
+    this.taskQueue = new TaskQueue({
+      repo,
+      workflow,
+      store,
+      reload: this.reload,
+      limits,
+      on,
+      carryOut: (decision) => this.carryOut(decision),
+      budget: () => this.budget(),
+      runTokens: (all) => this.runTokens(all),
+      askedPick: (id) => this.askedPick(id),
+      startsAsked: (task, asked) => this.startsAsked(task, asked),
+      startLimit: (task) => this.startLimit(task),
+    });
     // A done or dropped task's sessions are never resumed, so their saved IDs go, even when Orbit is quitting. It has no next turn either.
     const forgetEnded = (t: Task) => {
       if (t.status !== "done" && t.status !== "dropped") return;
@@ -751,11 +717,18 @@ export class Engine {
       checks: {
         run: (task, extra) => {
           this.base.set(task.id, task.base!);
-          return this.owed(task, () => this.check(task, extra, undefined, this.builtChecks(task)));
+          return this.handIns.checkRebase(task, this.builtChecks(task), extra);
         },
-        commit: (task, extra) => this.commit(task, extra),
+        commit: (task, extra) => this.handIns.commit(task, extra),
       },
       reload: this.reload,
+    });
+    this.workers = new WorkerSeats({
+      store,
+      reload: this.reload,
+      asked: (id, key) => this.askedPick(id, key)?.who,
+      start: (task, stage, ref, extra) => this.startWorker(task, stage, ref, extra),
+      say: (task, text) => this.threadLine(task, text),
     });
     this.reviewers = new ReviewerSeats({
       store,
@@ -802,6 +775,24 @@ export class Engine {
       (id) => this.checkBuild(id),
       (id) => this.reload.checkSet(id),
     );
+    this.handIns = new HandIns({
+      repo,
+      workflow,
+      store,
+      reload: this.reload,
+      checkRuns: this.checkRuns,
+      checkMinutes: limits.checkMinutes,
+      rebased: this.rebases,
+      owned: (task) => this.ownedNow(task),
+      base: (task) => this.base.get(task.id) ?? task.base!,
+      sandboxPaths: (id) => this.checkBuild(id),
+      onWait: (task, what) => this.showCheckWait(task.id, what, task),
+      stoodDown: (task) => this.stoodDown(task),
+      change: (task, fields) => this.change(task, fields),
+      fixMain: (task, branch, base, cmd) => this.mergeStage.fixMain(task, branch, base, [cmd], true),
+      say: (task, text) => this.threadLine(task, text),
+      update: (...news) => on.update?.(...news),
+    });
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) =>
@@ -864,6 +855,12 @@ export class Engine {
   /** The task's owned paths as they're saved now. A rename on main can change them during the task's own work. */
   private ownedNow(task: Task): string[] {
     return this.store.current(task.id)?.owned ?? task.owned;
+  }
+
+  /** Which of these files in the task's worktree it doesn't own. */
+  private outsideOwned(task: Task, files: string[]): string[] {
+    const owned = this.ownedNow(task);
+    return files.filter((f) => !isOwned(task.worktree!, f, owned));
   }
 
   /** The stages the task walks: the list it started with. */
@@ -1022,13 +1019,6 @@ export class Engine {
     return Math.max(0, (await this.store.lifetimeTokens(all)) - this.store.baseline());
   }
 
-  private overTask(task: Task, budget: number | undefined): string | undefined {
-    const n = spent(task);
-    return budget && n >= budget
-      ? `${task.id} has used ${short(n)} tokens and its budget is ${short(budget)}. Raise budget.tokensPerTask in .orbit/config.json, then retry. Or drop the task.`
-      : undefined;
-  }
-
   /** Adds a turn's tokens to the task under a stage's name. */
   private count(id: string, stage: string, e: AgentEvent) {
     if (e.kind !== "tokens" || (e as LiveEvent).seen) return;
@@ -1051,7 +1041,7 @@ export class Engine {
   private async settle(task: Task) {
     // No field of its own: every change adds what was counted.
     await this.change(task, {});
-    const over = this.overTask(task, (await this.budget()).tokensPerTask);
+    const over = overTaskBudget(task, (await this.budget()).tokensPerTask);
     if (over) throw new BudgetError(over);
   }
 
@@ -1346,8 +1336,7 @@ export class Engine {
       "Orbit added this repo to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json. Its workers and checks now run outside the sandbox.",
     );
     // Its open worker is still inside, and so was its last run_checks.
-    this.workers.get(task.id)?.session.close();
-    this.workers.delete(task.id);
+    this.workers.close(task.id);
     this.checkRuns.forget(task.id);
     const runsChecks = task.status === "needs-you";
     if (runsChecks) await this.store.write(task.id, RECHECK, task.note ?? "Checks still fail");
@@ -1358,30 +1347,20 @@ export class Engine {
     else await this.queue(task, `${task.id} carries on, outside the sandbox.`);
   }
 
-  /** What Orbit saw the sandbox refuse in each task's last failing checks. Gone once an agent takes a turn or the checks run again. */
-  private failedInSandbox = new Map<string, string[]>();
-
-  /** Keeps what the sandbox refused a check whose failure counts. */
-  private noteRefused(task: Task, run: CheckRun) {
-    const seen = run.ok ? "" : seenRefused(run.refused);
-    if (seen) this.failedInSandbox.set(task.id, [...new Set([...(this.failedInSandbox.get(task.id) ?? []), seen])]);
-  }
-
   /**
    * The question to ask in place of a stop's usual message, when the sandbox was on for the work and stopped it. claim:
-   * the worker says it did. Otherwise it's the checks that failed, and Orbit saw the sandbox refuse them something.
+   * the worker says it did. refused: what Orbit saw the sandbox refuse the checks that still fail.
    */
-  private async sandboxQuestion(task: Task, claim?: SandboxClaim): Promise<string | undefined> {
+  private async sandboxQuestion(
+    task: Task,
+    { claim, refused = [] }: { claim?: SandboxClaim; refused?: string[] },
+  ): Promise<string | undefined> {
     if (!this.takeOutWorkers || this.limits.withoutWorkerSandbox) return undefined;
     if (claim) {
-      const agent = this.workers.get(task.id)?.agent;
+      const agent = this.workers.current(task.id)?.agent;
       if (!agent || !spec(agent).guard.sandbox || !(await checkSandbox()).works) return undefined;
       // A failing check's refusals say more than the session's, which hold what the agent tries by itself.
-      const checks = [
-        ...new Set(
-          [...this.toldRefused].flatMap(([key, seen]) => (seen && key.startsWith(`${task.id} `) ? [seen] : [])),
-        ),
-      ];
+      const checks = this.handIns.toldRefusals(task.id);
       const fact = checks.length
         ? `The sandbox refused the checks ${checks.join(", and ")}. `
         : claim.seen
@@ -1389,8 +1368,8 @@ export class Engine {
           : "";
       return `${YES_ALLOWS}\n${fact}The worker says the sandbox stopped it.\n\nThe worker's reason: ${trim(claim.reason, 600)}`;
     }
-    const seen = this.failedInSandbox.get(task.id);
-    return seen && `${YES_ALLOWS}\nThe checks still fail, and the sandbox refused them ${seen.join(", and ")}.`;
+    if (!refused.length) return undefined;
+    return `${YES_ALLOWS}\nThe checks still fail, and the sandbox refused them ${refused.join(", and ")}.`;
   }
 
   /** Runs one thing at a time per task, of those that move it on from spec or switch its lifecycle. */
@@ -1495,9 +1474,9 @@ export class Engine {
     if (!(await this.change(task, { ...also, stage, status: "queued", note: undefined, limited: undefined }))) return;
     const pumped = this.pump(task.id);
     // resume() queues tasks with no message, and pump() waits for resume(), so waiting here would never end.
-    if (said === false && this.resuming) return;
+    if (said === false && this.taskQueue.isHeld) return;
     // A pass already under way may have started it first, and then ours reports that it started nothing.
-    const started = (await pumped) || this.active.has(task.id);
+    const started = (await pumped) || this.taskQueue.hasSlot(task.id);
     if (said === false) return;
     const note = (await this.store.load(task.id))?.note;
     const queued = note
@@ -1507,322 +1486,46 @@ export class Engine {
     this.on.notice([said ?? `Retrying ${task.id}.`, why].filter(Boolean).join(" "));
   }
 
-  /**
-   * Starts every queued task that can run: its dependencies are done, a worker slot is free, and no running task
-   * owns the same paths. With `startOverlappingTasks`, workers still free then take the tasks that share paths (ADR 0052). While the
-   * machine is quiet, one task that only the limits hold back may then start as an extra (ADR 0062).
-   * Runs one at a time, so two calls never start the same task. During resume() it waits for that to end, so resume()
-   * must never wait for it. Returns whether `id` started.
-   */
+  /** Starts every queued task that can run (TaskQueue.pump). resume() holds it, so nothing resume() waits for may wait for it. Returns whether `id` started. */
   pump(id?: string): Promise<boolean> {
-    let started = false;
-    // Counted as work, so a handover can't miss a build it starts.
-    const end = this.reload.begin("flow");
-    this.pumping = this.pumping
-      .then(async () => {
-        await this.resuming?.promise;
-        if (this.reload.draining) return;
-        const places = this.limits.places;
-        /** Set when the places only count for extra tasks and can't be read. The rest of the queue doesn't need them. */
-        let unread = false;
-        try {
-          await places?.refresh();
-        } catch (e) {
-          if (places!.max !== undefined) throw e;
-          unread = true;
-          logError("engine", "read_places", e);
-        }
-        const all = await this.store.list();
-        const byId = new Map(all.map((t) => [t.id, t]));
-        const budget = await this.budget();
-        const runOver = budget.totalTokens !== undefined && (await this.runTokens(all)) >= budget.totalTokens;
-        if (runOver && !this.runStopped)
-          this.on.notice(
-            `The run's token budget (${short(budget.totalTokens!)}) is spent, so no new work starts. Raise budget.totalTokens in .orbit/config.json, or run orbit budget reset, to go on.`,
-            "bad",
-          );
-        this.runStopped = runOver;
-        const halted = haltRefusal(this.repo);
-        // Only a task building or in review holds a slot. Anything that stopped gives it back, so it can't hold the queue.
-        for (const id of [...this.active]) {
-          const t = byId.get(id);
-          if (!t || !(t.status === "queued" || t.status === "working") || t.stage === "merge") {
-            this.freeSlot(id);
-            log("engine", "slot_freed", { status: t?.status, stage: t?.stage }, id);
-          }
-        }
-        const running = all.filter((t) => this.active.has(t.id));
-        for (const id of this.carriedOn) if (byId.get(id)?.status !== "queued") this.carriedOn.delete(id);
-        const carried = (t: Task) => Number(this.carriedOn.has(t.id));
-        // Tasks a reload or restart carried on go first. Then those the orchestrator put first, the latest first. Then by ID.
-        const queued = all
-          .filter((t) => t.status === "queued" && !this.active.has(t.id))
-          .sort(
-            (a, b) =>
-              carried(b) - carried(a) ||
-              (b.priority ?? 0) - (a.priority ?? 0) ||
-              a.id.localeCompare(b.id, undefined, { numeric: true }),
-          );
-        /** Tasks put first that are waiting only for a worker or for paths. Later tasks don't take those paths before them. */
-        const first: Task[] = [];
-        /** With startOverlappingTasks: ready tasks held back only by their paths. They get the workers left once the others have started. */
-        const sharing: Task[] = [];
-        /** Ready tasks that only a limit on workers holds back, in order. */
-        const over: Task[] = [];
-        /** Set once a task is refused a shared place. */
-        let full = false;
-        const machine = this.limits.machine;
-        const lowMemory = !!machine?.isShort("memory");
-        if (!lowMemory) this.forcedAt = undefined;
-        /** Memory has been low for so long that one task starts anyway. */
-        let forced = lowMemory && this.heldSince !== undefined && machine!.now() - this.heldSince >= HOLD_MS;
-        /** The tasks low memory holds. */
-        const heldBack: string[] = [];
-        /** Starts a task, or returns why it waits: memory is low, every shared place is taken, or an Orbit that has waited longer is due the next one. */
-        const start = (task: Task): string | undefined => {
-          // Before it asks for a place, so it doesn't stand in line for one it can't use.
-          if (lowMemory && !forced) {
-            heldBack.push(task.id);
-            return waitNote("memory");
-          }
-          if (places && !places.take(task.id)) {
-            full = true;
-            return sharedNote(places.max!);
-          }
-          if (forced) {
-            forced = false;
-            this.heldSince = this.forcedAt = machine!.now();
-            log("engine", "forced_start", { what: "memory" satisfies Short }, task.id);
-          }
-          begin(task);
-          return undefined;
-        };
-        const begin = (task: Task) => {
-          this.active.add(task.id);
-          this.carriedOn.delete(task.id);
-          running.push(task);
-          if (task.id === id) started = true;
-          void this.build(task);
-        };
-        /** Says why a task still waits. It was read a while ago, so not on one that has left the queue since. */
-        const waits = async (task: Task, note: string) => {
-          if (task.note !== note) await this.change(task, { note }, (saved) => saved.status === "queued");
-        };
-        /** When the first task waiting for a usage limit is due. */
-        let due = Infinity;
-        /** The task waits only for your answer about a model. A usage limit it waited for is over, so its card goes. */
-        const asks = async (task: Task, { who }: PendingPick) => {
-          const note = askedNote(who),
-            limited = !!task.limited;
-          if (task.note === note && task.waitsForPick && !limited) return;
-          if (
-            (await this.change(
-              task,
-              { note, waitsForPick: true, limited: undefined },
-              (saved) => saved.status === "queued",
-            )) &&
-            limited
-          )
-            this.on.answered?.(task.id, note, "orbit", false);
-        };
-        const noWorker = (task: Task) =>
-          running.length >= this.limits.workers
-            ? `Waiting for a free worker. ${running.length} are busy.`
-            : // One a reload carried on kept its place, so it needs no other.
-              full && !places!.has(task.id)
-              ? sharedNote(places!.max!)
-              : undefined;
-        for (const task of queued) {
-          const asked = this.askedPick(task.id);
-          if (task.waitsForPick && !asked)
-            await this.change(task, { waitsForPick: undefined, note: undefined }, (saved) => saved.status === "queued");
-          if (halted) {
-            const note = "Waiting: orbit halt is on. Run orbit halt --lift to carry on.";
-            await waits(task, note);
-            continue;
-          }
-          // It holds no worker and no paths until its agent is due back.
-          if (task.limited && task.limited.until > Date.now()) {
-            due = Math.min(due, task.limited.until);
-            const note = limitedNote(task.limited);
-            await waits(task, note);
-            continue;
-          }
-          const deps = (task.after ?? []).map((d) => byId.get(d));
-          const spent = this.overTask(task, budget.tokensPerTask);
-          if (spent) {
-            await this.blocked(task, spent, { final: true, keepJob: true });
-            continue;
-          }
-          // A spec agent, or a merge's worker, needs no free worker, and waits for no other task and no paths.
-          if (slotless(task)) {
-            if (asked && task.waitsForPick) {
-              await asks(task, asked);
-              continue;
-            }
-            const note = "Waiting: the run's token budget is spent.";
-            if (runOver) {
-              await waits(task, note);
-              continue;
-            }
-            if (task.id === id) started = true;
-            // Looked at again, in case something else had the task.
-            due = Math.min(due, Date.now() + LIMIT_POLL);
-            const end = this.reload.begin("flow", task.id);
-            // Not waited for: a decision on this task can be waiting for this queue.
-            void this.inSpecTurn(task.id, () => this.startWaiting(task.id))
-              .catch((e) => logError("engine", "start_waiting", e, task.id))
-              .finally(end);
-            continue;
-          }
-          const dropped = deps.find((d) => !d || d.status === "dropped");
-          if (dropped) {
-            await this.blocked(
-              task,
-              `${dropped?.id ?? "A task it builds on"} was dropped, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`,
-              { keepJob: true },
-            );
-            continue;
-          }
-          const waiting = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
-          // It takes no worker and no paths, so other tasks still start.
-          if (asked && !runOver && !waiting.length && (await this.startsAsked(task, asked))) {
-            await asks(task, asked);
-            continue;
-          }
-          const clash = running.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-          const ahead = first.find((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-          const busy = runOver || waiting.length ? undefined : noWorker(task);
-          const held = runOver
-            ? "Waiting: the run's token budget is spent."
-            : waiting.length
-              ? `Waiting for ${waiting.join(" and ")} to finish.`
-              : busy;
-          const note = held
-            ? held
-            : clash
-              ? `Waiting for ${clash.id}, which owns some of the same paths.`
-              : ahead
-                ? `Waiting for ${ahead.id}, which is first in line for some of the same paths.`
-                : undefined;
-          // One carried on doesn't wait for tasks that share no paths to take the free workers first.
-          if (note && !(!held && this.limits.startOverlappingTasks && carried(task))) {
-            if (task.priority && !runOver && !waiting.length) first.push(task);
-            if (!held && this.limits.startOverlappingTasks) {
-              sharing.push(task);
-              continue;
-            }
-            if (busy) over.push(task);
-            await waits(task, note);
-            continue;
-          }
-          const wait = start(task);
-          if (!wait) continue;
-          if (task.priority) first.push(task);
-          if (full) over.push(task);
-          await waits(task, wait);
-        }
-        for (const task of sharing) {
-          const busy = noWorker(task);
-          const note = busy ?? start(task);
-          if (busy || (note && full)) over.push(task);
-          if (note) await waits(task, note);
-        }
-        if (this.limits.quiet) {
-          const extra = await this.startExtra(
-            over,
-            running,
-            (t) => first.filter((r) => queued.indexOf(r) < queued.indexOf(t)),
-            unread,
-            begin,
-          );
-          due = Math.min(due, extra.due);
-          if (extra.started) {
-            const left = over.filter((t) => t !== extra.started);
-            for (const task of left) {
-              const note = noWorker(task);
-              if (note) await waits(task, note);
-            }
-            // It leaves the line for a shared place when no task here could take one now.
-            if (!left.length || running.length >= this.limits.workers) full = false;
-          }
-        }
-        if (places) {
-          // What a reload kept for a task that didn't start goes back. Before resume(), it isn't known which ones will.
-          if (this.resumed) places.hold(this.active);
-          if (full && !this.reload.closing && !this.reload.draining) this.watchPlaces();
-          else {
-            this.stopWatchingPlaces();
-            if (!this.reload.handingOver) places.leave();
-          }
-        }
-        this.holdNotice?.holdTasks(heldBack);
-        if (heldBack.length) this.watchMemory();
-        else {
-          this.stopWatchingMemory();
-          // One due to start anyway may still be waiting for a shared place.
-          if (!(forced && full)) this.heldSince = undefined;
-        }
-        clearTimeout(this.limitTimer);
-        if (due < Infinity && !this.reload.closing && !this.reload.draining)
-          this.limitTimer = setTimeout(() => void this.pump(), Math.min(Math.max(due - Date.now(), 0), LIMIT_POLL));
-        if (await this.judgeIdle()) this.on.idle?.();
-      })
-      .catch((e) => {
-        if (this.limits.places?.max !== undefined) this.watchPlaces(PLACE_ERROR_POLL);
-        if (this.limits.quiet) this.watchQuiet(PLACE_ERROR_POLL);
-        if (this.heldSince !== undefined) this.watchMemory(PLACE_ERROR_POLL);
-        logError("engine", "start_queued_tasks", e);
-        this.on.notice("Orbit couldn't start queued tasks: " + String(e), "bad");
-      })
-      .finally(end);
-    return this.pumping.then(() => started);
+    return this.taskQueue.pump(id);
   }
 
-  /**
-   * Starts one of the tasks a limit on workers holds back, if the machine is quiet and the ceiling allows it (ADR 0062).
-   * While one could start later, it watches for that. ahead: the tasks put first that a task mustn't take paths from. due: when a usage limit that holds one back ends.
-   */
-  private async startExtra(
-    over: Task[],
-    running: Task[],
-    ahead: (task: Task) => Task[],
-    unread: boolean,
-    begin: (task: Task) => void,
-  ): Promise<{ started?: Task; due: number }> {
-    this.stopWatchingQuiet();
-    const clashes = (task: Task) =>
-      [...running, ...ahead(task)].some((r) => overlaps(r.owned, task.owned, neverClash(this.workflow)));
-    // Those that share no paths go first, as for a free worker.
-    const [sharing, clear] = [over.filter(clashes), over.filter((t) => !clashes(t))];
-    let due = Infinity;
-    for (const task of [...clear, ...(this.limits.startOverlappingTasks ? sharing : [])]) {
-      const until = await this.startLimit(task);
-      if (until !== undefined) {
-        due = Math.min(due, until);
-        continue;
+  /** Acts on what the queue decided about a task. The queue waits for this, so it waits for no work it starts. */
+  private async carryOut(decision: Decision): Promise<void> {
+    const { task } = decision;
+    // The queue read the task a while ago, so a note doesn't go on one that has left the queue since.
+    const stillQueued: Holds = (saved) => saved.status === "queued";
+    switch (decision.kind) {
+      case "start":
+        void this.build(task);
+        return;
+      case "startWithoutSlot": {
+        const end = this.reload.begin("flow", task.id);
+        // Not waited for: a decision on this task can be waiting for this queue.
+        void this.inSpecTurn(task.id, () => this.startWaiting(task.id))
+          .catch((e) => logError("engine", "start_waiting", e, task.id))
+          .finally(end);
+        return;
       }
-      if (unread) {
-        this.watchQuiet(PLACE_ERROR_POLL);
-        break;
+      case "wait":
+        if (task.note !== decision.note) await this.change(task, { note: decision.note }, stillQueued);
+        return;
+      case "waitForPick": {
+        const { note } = decision;
+        const wasLimited = !!task.limited;
+        if (task.note === note && task.waitsForPick && !wasLimited) return;
+        const saved = await this.change(task, { note, waitsForPick: true, limited: undefined }, stillQueued);
+        // The usage limit it waited for is over, so its card goes.
+        if (saved && wasLimited) this.on.answered?.(task.id, note, "orbit", false);
+        return;
       }
-      const readings = this.limits.quiet!.quiet();
-      let took = false,
-        failed = false;
-      try {
-        took = !!readings && this.limits.places!.takeExtra(task.id);
-      } catch (e) {
-        failed = true;
-        logError("engine", "take_extra_place", e, task.id);
-      }
-      // Another may be next, once this one's load has shown.
-      if (!took || over.length > 1) this.watchQuiet(failed ? PLACE_ERROR_POLL : 0);
-      if (!took) break;
-      log("engine", "extra_start", { ...readings, running: running.length }, task.id);
-      begin(task);
-      return { started: task, due };
+      case "pickSettled":
+        await this.change(task, { waitsForPick: undefined, note: undefined }, stillQueued);
+        return;
+      case "block":
+        return this.blocked(task, decision.reason, { final: decision.final, keepJob: true });
     }
-    return { due };
   }
 
   /** When the model a queued task would start on is due back, if a usage limit on record says it's out of quota. A review needs an agent for every reviewer. */
@@ -1840,7 +1543,7 @@ export class Engine {
         ? (stage as AgentRef)
         : stage.name === this.buildStageOf(task).name
           ? await this.nextAgentOf(task)
-          : this.workerRef(task, stage);
+          : this.workers.of(task.id, stage).next();
     const until = this.store.limits()[refName(ref)];
     return until !== undefined && until > now ? until : undefined;
   }
@@ -1871,7 +1574,7 @@ export class Engine {
       if (workerKey(stage.name) !== key) return false;
       // Your rerun of the checks needs no worker, and a note goes to the session that's still open.
       if (!this.owesNote(task.id)) return !(await this.store.read(task.id, RECHECK));
-      return this.workers.get(task.id)?.stage !== stage.name;
+      return this.workers.current(task.id)?.stage !== stage.name;
     }
     if (stage.kind !== "review" || (await this.reviewsOf(task, stage.name)) >= this.reviewCap(task, stage))
       return false;
@@ -1879,40 +1582,6 @@ export class Engine {
     return (
       !others.length && reviewerKey(stage.name, only!.name) === key && !this.reviewers.session(task.id, only!.name)
     );
-  }
-
-  /** Starts the queue once the machine is quiet and an extra task could take a place. pump() sets it again while one still waits. after: the shortest wait first. */
-  private watchQuiet(after = 0) {
-    this.stopWatchingQuiet();
-    if (this.reload.closing || this.reload.draining) return;
-    const machine = this.limits.quiet!;
-    const from = machine.now();
-    let looking = false;
-    const off = (this.unwatchQuiet = machine.onReading(async () => {
-      if (looking || machine.now() - from < after || !machine.quiet()) return;
-      looking = true;
-      let free = false,
-        failed = false;
-      try {
-        free = await this.limits.places!.freeExtra();
-      } catch (e) {
-        failed = true;
-        logError("engine", "read_places", e);
-      }
-      looking = false;
-      // Something else started the queue meanwhile, or stopped it.
-      if (this.unwatchQuiet !== off) return;
-      if (failed) this.watchQuiet(PLACE_ERROR_POLL);
-      else if (free) {
-        this.stopWatchingQuiet();
-        void this.pump();
-      }
-    }));
-  }
-
-  private stopWatchingQuiet() {
-    this.unwatchQuiet?.();
-    this.unwatchQuiet = undefined;
   }
 
   /**
@@ -1962,101 +1631,14 @@ export class Engine {
     return this.mergeStage.run(task);
   }
 
-  /** The run is idle with news to tell, but a halt or a spent budget holds it back. */
-  private idleHeld = false;
-
-  /**
-   * Whether the orchestrator should be told now that the run is idle. News of a task that ended or stopped while other
-   * work goes on is discarded. While the run is halted or its budget is spent, the news is kept.
-   */
-  private async judgeIdle(): Promise<boolean> {
-    this.idleHeld = false;
-    // Read before the tasks, so one that ends meanwhile isn't discarded.
-    const wake = this.store.idleWake();
-    if (!wake.length) return false;
-    const all = await this.store.list();
-    if (!runIsIdle(all)) {
-      this.store.dropIdleWake(wake);
-      return false;
-    }
-    this.idleHeld = await this.stoppedRun(all);
-    return !this.idleHeld;
-  }
-
-  /** Whether orbit halt or a spent budget.totalTokens stops new work. */
-  private async stoppedRun(all?: Task[]): Promise<boolean> {
-    if (haltRefusal(this.repo)) return true;
-    const { totalTokens } = await this.budget();
-    return totalTokens !== undefined && (await this.runTokens(all)) >= totalTokens;
-  }
-
   /** What ended or stopped, when the run is idle now and the orchestrator hasn't been told. Otherwise nothing. */
-  async idleNow(): Promise<IdleWake[]> {
-    if (!this.store.idleWake().length) return [];
-    await this.pumping;
-    return (await this.judgeIdle()) ? this.store.idleWake() : [];
+  idleNow(): Promise<IdleWake[]> {
+    return this.taskQueue.idleNow();
   }
 
-  /** Carries on after a halt or a spent budget: starts what waited, or tells the orchestrator the run is idle. The runtime calls it on a timer, as raising a budget tells nobody. */
-  async carryOnIfFree(): Promise<void> {
-    if ((this.idleHeld || this.runStopped) && !(await this.stoppedRun())) await this.pump();
-  }
-
-  /** Starts the queue once a shared place is free for this Orbit. pump() sets it again while a task still waits. */
-  private watchPlaces(ms = PLACE_POLL) {
-    this.stopWatchingPlaces();
-    if (this.reload.closing || this.reload.draining) return;
-    const timer = (this.placeTimer = setTimeout(async () => {
-      let free = false,
-        failed = false;
-      try {
-        free = await this.limits.places!.free();
-      } catch (e) {
-        failed = true;
-        logError("engine", "read_places", e);
-      }
-      // Something else started the queue meanwhile, or stopped it.
-      if (this.placeTimer !== timer) return;
-      if (free) void this.pump();
-      else this.watchPlaces(failed ? PLACE_ERROR_POLL : PLACE_POLL);
-    }, ms));
-  }
-
-  private stopWatchingPlaces() {
-    clearTimeout(this.placeTimer);
-    this.placeTimer = undefined;
-  }
-
-  /** Starts the queue once memory frees up, or once it has been held for so long that one task starts anyway. pump() sets it again while a task still waits. after: the shortest wait first. */
-  private watchMemory(after = 0) {
-    if (this.reload.closing || this.reload.draining) return;
-    const machine = this.limits.machine!;
-    const now = machine.now();
-    // A task queued soon after one was let through waits only what's left of the time since.
-    this.heldSince ??= this.forcedAt !== undefined && now - this.forcedAt < HOLD_MS ? this.forcedAt : now;
-    this.unwatchMemory ??= machine.onReading(() => {
-      if (machine.now() - now < after || (machine.isShort("memory") && machine.now() - this.heldSince! < HOLD_MS))
-        return;
-      this.stopWatchingMemory();
-      void this.pump();
-    });
-  }
-
-  private stopWatchingMemory() {
-    this.unwatchMemory?.();
-    this.unwatchMemory = undefined;
-  }
-
-  /** A task's worker slot goes back, with its shared place. False when it had none. */
-  private freeSlot(taskId: string): boolean {
-    if (!this.active.delete(taskId)) return false;
-    this.limits.places?.give(taskId);
-    return true;
-  }
-
-  /** A task gives up its worker slot, so the next one in line can start. */
-  private release(taskId: string) {
-    if (this.freeSlot(taskId)) void this.pump();
+  /** Carries on after a halt or a spent budget, if it's over. The runtime calls it on a timer, as raising a budget tells nobody. */
+  carryOnIfFree(): Promise<void> {
+    return this.taskQueue.carryOnIfFree();
   }
 
   /**
@@ -2267,8 +1849,7 @@ export class Engine {
     if (added.length) await this.editSpec(id, (spec) => addAddedPaths(spec, added, reason));
     const hadQuestion = !!task.question;
     await this.change(task, (saved) => ({ owned: [...new Set([...saved.owned, ...added])], question: undefined }));
-    this.workers.get(id)?.session.close();
-    this.workers.delete(id);
+    this.workers.close(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
     if (delegated)
       await this.recordDecided(
@@ -2720,7 +2301,7 @@ export class Engine {
         });
         if (stoodDown()) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
-        const problems = await this.owed(task, () => this.stageChecks(task, this.repo, spec.checks));
+        const { problems } = await this.handIns.checkReport(task, this.repo, spec.checks);
         if (stoodDown()) return;
         if (!problems.length) break;
         if (round >= MAX_ROUNDS)
@@ -2805,7 +2386,9 @@ export class Engine {
       if (this.stoodDown(task)) return "stood down";
       if (!wrong.length) {
         await this.store.write(task.id, "spec.md", brief.trim());
-        wrong.push(...(await this.stageChecks(task, this.repo, spec.checks)));
+        // The brief is the orchestrator's, so there's no hand-in to put back.
+        this.handIns.forget(task.id);
+        wrong.push(...(await this.handIns.checkReport(task, this.repo, spec.checks)).problems);
       }
       if (this.stoodDown(task)) return "stood down";
       if (wrong.length) {
@@ -3137,7 +2720,7 @@ export class Engine {
   private feed(task: Task, stage: string, worker = false): (e: AgentEvent) => void {
     const taskId = task.id;
     return (e) => {
-      const w = worker ? this.workers.get(taskId) : undefined;
+      const w = worker ? this.workers.current(taskId) : undefined;
       this.count(taskId, stage, e);
       if (e.kind === "text") {
         if (w) w.text += e.text;
@@ -3245,18 +2828,14 @@ export class Engine {
       // With no worktree, there's nothing for a worker to run in. The messages go in its first prompt.
       if (!task?.worktree || !this.canMessage(task) || !(await Bun.file(task.worktree + "/.git").exists())) return;
       const stage = this.buildStageOf(task);
-      const open = this.workers.get(id);
+      const open = this.workers.current(id);
       let text: string;
       if (open?.stage === stage.name) text = this.heardText(this.unsentMessages(id), "idle");
       else {
         // The messages go once the user has said which model that worker runs (afterPick).
         if (this.askedPick(id, workerKey(stage.name))) return;
         // No worker left, as after a restart: a new one gets the usual prompt, which holds the messages.
-        if (open) {
-          open.session.close();
-          this.workers.delete(id);
-        }
-        await this.startWorker(task, stage);
+        await this.workers.of(id, stage).toBuild(task);
         text = `${await this.taskPrompt(task, this.at(task))}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nThe user's messages to you are above. Answer them in your reply. Call submit_build only if you changed files.`;
       }
       this.base.set(id, task.base!);
@@ -3265,11 +2844,10 @@ export class Engine {
         log("engine", "worker_message_answered", { changed: false }, id);
         return;
       }
-      this.active.add(id);
-      this.limits.places?.put([id], true);
+      this.taskQueue.takeSlot(id);
       await this.change(task, { status: "working", note: undefined });
       // It's one more busy worker in the notes of the tasks that wait.
-      if (this.active.size > this.limits.workers) void this.pump();
+      if (this.taskQueue.isOverWorkerLimit) void this.pump();
       this.on.answered?.(id, "The worker changed files after your message, so Orbit runs the checks again.", "orbit");
       await this.afterBuild(task, reply);
     } catch (e) {
@@ -3304,7 +2882,7 @@ export class Engine {
     optional = false,
   ): Promise<string | undefined> {
     text = await this.onPick(task, text, flow, extra);
-    const w = this.workers.get(task.id)!;
+    const w = this.workers.current(task.id)!;
     if (!w.join) {
       // Before the messages below count as sent.
       this.stopIfLimited(task, "worker");
@@ -3353,31 +2931,20 @@ export class Engine {
    * reload whose prompt never went out goes to the new session too.
    */
   private async onPick(task: Task, text: string, flow: WorkerFlow, extra: string[]): Promise<string> {
-    const w = this.workers.get(task.id)!;
+    const w = this.workers.current(task.id)!;
     const unsent = w.join?.attempt === 0 && !flow.putBack ? w.join.unsent : undefined;
-    if ((w.join && !unsent) || !this.owesPick(task.id, workerKey(w.stage), "worker")) return text;
-    if (unsent) text = unsent.text;
+    if (w.join && !unsent) return text;
     const stages = this.stagesOf(task);
     const at = stages.findIndex((s) => s.name === w.stage);
-    const owned = this.ownedNow(task);
-    const outside = extra.filter((f) => !isOwned(task.worktree!, f, owned));
-    w.session.close();
-    this.workers.delete(task.id);
-    await this.startWorker(task, stages[at] as BuildStage, undefined, [...new Set([...w.extra, ...outside])]);
+    const seat = this.workers.of(task.id, stages[at] as BuildStage);
+    if (!(await seat.toPick(task, this.outsideOwned(task, extra)))) return text;
+    if (unsent) text = unsent.text;
     if (text.includes(`# Task ${task.id}: `)) return text;
     const heard = workerMessagesSection(
       "The user's messages to the worker",
       this.store.workerMessages(task.id).filter((m) => m.sent),
     );
     return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}${await this.handed(task, at)}${heard}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nAnother agent worked on this task before you. Its work is in this worktree, so carry on from it.\n\n${text}`;
-  }
-
-  /** Whether a pick waits for this seat's next session: what the seat runs isn't it. Never while draining or while the user is asked about another, when no session starts. */
-  private owesPick(id: string, key: string, label: string): boolean {
-    if (this.reload.draining || this.askedPick(id, key)) return false;
-    const { picks, running } = this.store.models(id);
-    const pick = picks?.[key];
-    return !!pick && !sameRun(running?.[label], pick);
   }
 
   /** Every worker and reviewer in the task's list, and whether each still has work to do where the task is now. */
@@ -3395,7 +2962,7 @@ export class Engine {
             role: "implement",
             stage,
             label: "worker",
-            ref: (this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage,
+            seat: this.workers.of(task.id, stage),
             open,
             name: several ? `Worker (${stage.name})` : "Worker",
             who: several ? `the ${stage.name} worker` : "the worker",
@@ -3408,7 +2975,7 @@ export class Engine {
         role: "review",
         stage,
         label: name,
-        ref,
+        seat: this.reviewers.of(task.id, stage, { name, ref }),
         open: left && at <= i,
         name: `Reviewer ${name}`,
         who: `reviewer ${name}`,
@@ -3417,37 +2984,17 @@ export class Engine {
   }
 
   /** The seat's open session, if it has one. */
-  private sessionOf(id: string, seat: TaskSeat): AgentSession | undefined {
-    if (seat.role === "review") return this.reviewers.session(id, seat.label);
-    const w = this.workers.get(id);
-    return w?.stage === seat.stage.name ? w.session : undefined;
+  private sessionOf(id: string, row: TaskSeat): AgentSession | undefined {
+    return row.role === "review" ? this.reviewers.session(id, row.label) : row.seat.session();
   }
 
-  /** The reviewer a seat in the list is, or undefined for a worker. */
-  private reviewerOf(id: string, { stage, label, ref }: TaskSeat): ReviewerSeat | undefined {
-    return stage.kind === "review" ? this.reviewers.of(id, stage, { name: label, ref }) : undefined;
-  }
-
-  /** What a seat runs now: its open session's own word, else what it ran last, else what its first session will run. */
-  private runs(id: string, seat: TaskSeat): AgentRef {
-    const { picks, running } = this.store.models(id);
-    const last = running?.[seat.label];
-    const ref =
-      this.reviewerOf(id, seat)?.runs() ?? (last?.stage === seat.stage.name ? last : (picks?.[seat.key] ?? seat.ref));
-    const options = this.sessionOf(id, seat)?.options;
+  /** What a worker or reviewer runs now: its open session's own word, else what it ran last, else what its first session will run. */
+  private runs(id: string, row: TaskSeat): AgentRef {
+    const ref = row.seat.runs();
+    const options = this.sessionOf(id, row)?.options;
     const model = modelOption(options)?.current ?? ref.model;
     const effort = (isAgent(ref.agent) ? effortOption(spec(ref.agent), options)?.current : undefined) ?? ref.effort;
     return { agent: ref.agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
-  }
-
-  /** A pick that waits for the seat's next session. */
-  private nextPick(id: string, seat: TaskSeat): AgentRef | undefined {
-    const reviewer = this.reviewerOf(id, seat);
-    if (reviewer) return reviewer.waiting();
-    const { picks, running } = this.store.models(id);
-    const pick = picks?.[seat.key],
-      last = running?.[seat.label];
-    return pick && last?.stage === seat.stage.name && !sameRun(last, pick) ? pick : undefined;
   }
 
   /**
@@ -3485,20 +3032,20 @@ export class Engine {
     if (!task) return { why: `There's no task ${id}` };
     if (task.status === "done" || task.status === "dropped")
       return { why: `${id} is ${task.status}, so its models can't change` };
-    const seats = this.seatsOf(task).filter((s) => s.open);
-    if (!seats.length) return { why: `No worker or reviewer on ${id} has work left` };
+    const rows = this.seatsOf(task).filter((s) => s.open);
+    if (!rows.length) return { why: `No worker or reviewer on ${id} has work left` };
     return {
-      agents: seats.map((seat) => {
-        const now = this.runs(id, seat),
-          next = this.nextPick(id, seat);
+      agents: rows.map((row) => {
+        const now = this.runs(id, row),
+          next = row.seat.waiting();
         return {
-          key: seat.key,
-          name: seat.name,
-          who: seat.who,
+          key: row.key,
+          name: row.name,
+          who: row.who,
           now,
           ...(next ? { next } : {}),
-          options: this.sessionOf(id, seat)?.options,
-          refused: this.refusals(seat),
+          options: this.sessionOf(id, row)?.options,
+          refused: this.refusals(row),
         };
       }),
     };
@@ -3552,27 +3099,27 @@ export class Engine {
   }
 
   /** Asks the user about a checked pick, and saves it. It runs without a pause, so no session for the seat starts in between. */
-  private askPick(task: Task, seat: TaskSeat, pick: PendingPick["pick"]) {
-    const now = this.runs(task.id, seat),
-      next = this.nextPick(task.id, seat);
+  private askPick(task: Task, row: TaskSeat, pick: PendingPick["pick"]) {
+    const now = this.runs(task.id, row),
+      next = row.seat.waiting();
     // As pickFor does.
     const effort = pick.effort ?? (pick.agent === now.agent ? now.effort : undefined);
     pick = { agent: pick.agent, model: pick.model, ...(effort ? { effort } : {}) };
     if (sameRun(next ?? now, pick))
       throw new Error(
-        `${seat.who[0]!.toUpperCase()}${seat.who.slice(1)} runs ${runText(pick)} already, so there's no model to change.`,
+        `${row.who[0]!.toUpperCase()}${row.who.slice(1)} runs ${runText(pick)} already, so there's no model to change.`,
       );
-    const { text, options } = pickQuestion(task, seat.who, now, next, pick);
+    const { text, options } = pickQuestion(task, row.who, now, next, pick);
     this.askPlan(text, options);
     savePendingPick(this.repo, {
       question: this.store.planQuestion()!.id,
       task: task.id,
-      key: seat.key,
-      who: seat.who,
+      key: row.key,
+      who: row.who,
       was: runText(next ?? now),
       pick,
     });
-    log("engine", "model_proposed", { seat: seat.label, stage: seat.stage.name, ...pick }, task.id);
+    log("engine", "model_proposed", { seat: row.label, stage: row.stage.name, ...pick }, task.id);
   }
 
   /**
@@ -3673,45 +3220,23 @@ export class Engine {
       throw new Error("Orbit is reloading or restarting. Pick again once it's back.");
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}.`);
-    const seat = this.seatsOf(task).find((s) => s.key === key);
+    const row = this.seatsOf(task).find((s) => s.key === key);
     if (task.status === "done" || task.status === "dropped")
       throw new Error(`${id} is ${task.status}, so its models can't change.`);
-    if (!seat) throw new Error(`${id} has no such worker or reviewer.`);
-    if (!seat.open) throw new Error(`${id} has finished its ${seat.stage.name} stage, so ${seat.who} can't change.`);
+    if (!row) throw new Error(`${id} has no such worker or reviewer.`);
+    if (!row.open) throw new Error(`${id} has finished its ${row.stage.name} stage, so ${row.who} can't change.`);
     if (!isAgent(pick.agent)) throw new Error(`Orbit doesn't run the agent "${pick.agent}".`);
-    const refused = this.refusals(seat, pick.model)[pick.agent];
+    const refused = this.refusals(row, pick.model)[pick.agent];
     if (refused) throw new Error(refused);
 
-    const now = this.runs(id, seat);
-    const session = this.sessionOf(id, seat);
-    const same = pick.agent === now.agent;
-    let ref: AgentRef = { agent: pick.agent, model: pick.model };
-    const effort = pick.effort ?? (same ? now.effort : undefined);
-    if (effort) ref.effort = effort;
-    const set = session && same ? await this.switchLive(id, session, now, ref) : undefined;
-    // The seat may have moved to another session meanwhile. Then the pick waits for the one after it.
-    const still = this.sessionOf(id, seat) === session;
-    const live = !!set?.ok && still;
-    if (set?.ok) ref = set.ref;
-    const name = liveModelName(ref.agent, session?.options);
-    // A switch that failed half way and couldn't be undone left the session on the new model.
-    const runsNow: RunsNow | undefined =
-      still && set && (live || set.model)
-        ? {
-            live,
-            running: {
-              stage: seat.stage.name,
-              ...(live ? ref : { ...now, model: set.model }),
-              ...(name ? { name } : {}),
-            },
-          }
-        : undefined;
-    const reviewer = this.reviewerOf(id, seat);
-    if (reviewer) await reviewer.take(ref, { now: runsNow, retrying: this.retries.has(id) });
-    else this.store.patchModels(id, (m) => putPick(m, seat, ref, runsNow));
-    const text = `${MODEL_CHANGED}${seat.who} runs ${agentLabel(ref.agent)} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
-    log("engine", "model_changed", { seat: seat.label, stage: seat.stage.name, ...ref, live }, id);
-    await this.store.event(id, { type: "model", seat: seat.label, stage: seat.stage.name, ...ref, live });
+    const now = this.runs(id, row);
+    const effort = pick.effort ?? (pick.agent === now.agent ? now.effort : undefined);
+    const wanted: AgentRef = { agent: pick.agent, model: pick.model, ...(effort ? { effort } : {}) };
+    const { pick: ref, live } =
+      row.role === "review" ? await this.takeReviewerPick(id, row, wanted, now) : await row.seat.take(wanted, now);
+    const text = `${MODEL_CHANGED}${row.who} runs ${agentLabel(ref.agent)} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
+    log("engine", "model_changed", { seat: row.label, stage: row.stage.name, ...ref, live }, id);
+    await this.store.event(id, { type: "model", seat: row.label, stage: row.stage.name, ...ref, live });
     // Read again at once: the task's own flow may have saved it since.
     const saved = this.store.current(id) ?? task;
     this.on.task(saved);
@@ -3721,10 +3246,22 @@ export class Engine {
     return text;
   }
 
+  /** Gives a reviewer a pick, on its open session at once if that can switch. Returns the pick as saved, and whether it's live. */
+  private async takeReviewerPick(
+    id: string,
+    row: Extract<TaskSeat, { role: "review" }>,
+    pick: AgentRef,
+    now: AgentRef,
+  ): Promise<{ pick: AgentRef; live: boolean }> {
+    const switched = await switchSession(id, row.stage.name, () => this.sessionOf(id, row), now, pick);
+    await row.seat.take(switched.pick, { now: switched.runsNow, retrying: this.retries.has(id) });
+    return { pick: switched.pick, live: !!switched.runsNow?.live };
+  }
+
   /** You changed a model while the task waits for a usage limit: it starts now if its worker, or every reviewer, has an agent to go to, else it waits for the right one. */
   private async waitAgain(id: string) {
     // In turn with the pump, which may be starting it.
-    const done = this.pumping.then(async () => {
+    await this.taskQueue.betweenPasses(async () => {
       const task = await this.store.load(id);
       if (!task?.limited || task.status !== "queued") return;
       const wait =
@@ -3737,8 +3274,6 @@ export class Engine {
       await this.change(task, { limited: undefined, note: undefined });
       this.moves.tryingAgain(id, task.stage);
     });
-    this.pumping = done.catch(() => {});
-    await done;
     await this.pump(id);
   }
 
@@ -3747,8 +3282,7 @@ export class Engine {
     if (task.stage === "spec") return this.specStage(task) as AgentRef;
     const stage = this.buildStageOf(task);
     const job = this.store.nextJob(task.id)?.job;
-    // A fix round goes to escalate.
-    return this.workerRef(task, stage, job && "fix" in job ? stage.escalate : undefined);
+    return this.workers.of(task.id, stage).next({ fixing: !!job && "fix" in job });
   }
 
   /** When this agent and model is due back, if a limit on record says it's out of quota. Your retry tries it anyway. */
@@ -3776,52 +3310,6 @@ export class Engine {
     return until === undefined ? e : new LimitWait({ agent: ref.agent, until });
   }
 
-  /**
-   * Sets the model and effort on a live session. ok: it runs ref now. An effort the new model has no option for is left out
-   * of ref. When it fails after the model changed, the old model is put back, and `model` names the new one if that failed too.
-   */
-  private async switchLive(
-    id: string,
-    session: AgentSession,
-    now: AgentRef,
-    ref: AgentRef,
-  ): Promise<{ ok: boolean; ref: AgentRef; model?: string }> {
-    const set = async (what: "model" | "effort", value: string) => {
-      if (!session.setOption) throw new Error("The session can't change it.");
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`The agent didn't answer within ${SWITCH_MS / 1000}s.`)), SWITCH_MS);
-      });
-      try {
-        await Promise.race([session.setOption(what, value), late]);
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-    let changed = false;
-    try {
-      if (ref.model !== now.model) {
-        await set("model", ref.model!);
-        changed = true;
-      }
-      const option = effortOption(spec(ref.agent), session.options);
-      if (changed && session.options?.length && !option)
-        return { ok: true, ref: { agent: ref.agent, model: ref.model } };
-      if (ref.effort && ref.effort !== (option?.current ?? now.effort)) await set("effort", ref.effort);
-      return { ok: true, ref };
-    } catch (e) {
-      log("engine", "model_switch_failed", { ...ref, error: String(e instanceof Error ? e.message : e) }, id);
-      if (!changed) return { ok: false, ref };
-      const back = now.model
-        ? await set("model", now.model).then(
-            () => true,
-            () => false,
-          )
-        : false;
-      return { ok: false, ref, ...(back ? {} : { model: ref.model }) };
-    }
-  }
-
   private async runTurn(
     task: Task,
     text: string,
@@ -3829,7 +3317,7 @@ export class Engine {
     extra: string[],
     optional: boolean,
   ): Promise<string | undefined> {
-    const w = this.workers.get(task.id)!;
+    const w = this.workers.current(task.id)!;
     const joined = w.join ? flow : undefined;
     this.on.feed(task.id, { kind: "text", text: "\n" });
     // Origin first: it can be slow, and the worktree is read as it is when the turn starts.
@@ -4069,7 +3557,7 @@ export class Engine {
     try {
       // Dropped just as the queue started it. The drop's clean-up may have run before it took a slot, so that goes back here.
       if (!(await this.change(task, { stage: "build", status: "working", note: undefined })))
-        return this.release(task.id);
+        return this.taskQueue.release(task.id);
       // A retry reuses the task's worktree and branch.
       if (!task.worktree || !(await Bun.file(task.worktree + "/.git").exists())) {
         // A task that builds on others starts from their branches, so its worker sees their work. A merged one's work is
@@ -4122,7 +3610,7 @@ export class Engine {
       }
       const redo = note ? await this.sentTo(task) : false;
       // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
-      const carry = !!note && this.workers.get(task.id)?.stage === task.step;
+      const carry = !!note && this.workers.current(task.id)?.stage === task.step;
       if (!resume && !carry) {
         // A handover closes no session, so the next engine starts this step.
         this.reload.stopIfHandingOver();
@@ -4193,7 +3681,7 @@ export class Engine {
     }
     const { verdicts } = await this.judged(task);
     // The build is done, so the slot and paths go to the next task while the PR waits on CI.
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     return this.mergeStage.run(task, { why: "deliver", verdicts });
   }
 
@@ -4234,7 +3722,7 @@ export class Engine {
   private async awaitApproval(task: Task, approval: Approval) {
     await this.store.write(task.id, APPROVAL, JSON.stringify(approval));
     this.forgetRetries(task.id);
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     this.forgetStep(task.id);
     await this.moves.awaitApproval(task, approval);
   }
@@ -4278,7 +3766,7 @@ export class Engine {
         (await this.taskPrompt(task, i)) + (redo ? fromOrchestrator(note) : ""),
         back < 0,
       );
-      if (got.problems.length) return this.goBack(task, back, stage.name, got.problems);
+      if (got.problems.length) return this.goBack(task, back, stage.name, got);
       result = got.result;
       await this.store.write(task.id, file, result);
       // Later tasks, and every agent, can search these notes.
@@ -4297,9 +3785,12 @@ export class Engine {
   }
 
   /** A report's checks failed after a build: that build stage's worker fixes them, and the task walks on from there again. */
-  private async goBack(task: Task, to: number, from: string, problems: string[]) {
+  private async goBack(task: Task, to: number, from: string, { problems, refused }: Checked) {
     if ((task.rounds ?? 0) >= MAX_ROUNDS)
-      throw new Error(`The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
+      throw new ChecksStillFail(
+        `The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`,
+        refused,
+      );
     await this.forgetReports(task, to);
     await this.change(task, (saved) => ({ rounds: (saved.rounds ?? 0) + 1, step: this.stagesOf(task)[to]!.name }));
     const fix =
@@ -4307,7 +3798,7 @@ export class Engine {
       problems.join("\n\n") +
       templateLine(task.worktree, true);
     this.unfinished.set(task.id, { fix, then: "build" });
-    const intro = await this.escalate(task, true);
+    const intro = await this.fixIntro(task, { startIfNone: true });
     const reply = await this.turn(task, intro + fix, { then: "build" });
     this.unfinished.delete(task.id);
     await this.afterBuild(task, reply);
@@ -4317,15 +3808,7 @@ export class Engine {
   private async work(task: Task, i: number, stage: BuildStage, note?: string) {
     await this.change(task, { stage: "build", step: stage.name });
     // One that resolved the rebase's conflicts carries on. Another stage's worker is done with.
-    const open = this.workers.get(task.id);
-    if (open?.stage !== stage.name) {
-      if (open) {
-        this.reload.stopIfHandingOver();
-        open.session.close();
-        this.workers.delete(task.id);
-      }
-      await this.startWorker(task, stage);
-    }
+    await this.workers.of(task.id, stage).toBuild(task);
     const reply = await this.turn(
       task,
       `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}${templateLine(task.worktree, !!note)}` +
@@ -4339,10 +3822,7 @@ export class Engine {
 
   /** A retry of a fix round whose turn failed: a new worker gets the same findings, and no new round is counted. */
   private async redoFix(task: Task, owed: Extract<Job, { fix: string }>) {
-    this.reload.stopIfHandingOver();
-    this.workers.get(task.id)?.session.close();
-    this.workers.delete(task.id);
-    const prompt = (await this.escalate(task, true)) + owed.fix;
+    const prompt = (await this.fixIntro(task, { afresh: true })) + owed.fix;
     if (owed.then === "review") {
       if (await this.fixRound(task, prompt, { then: "review" })) await this.review(task);
       return;
@@ -4367,33 +3847,10 @@ export class Engine {
     await this.store.write(task.id, SETUP, "");
   }
 
-  /**
-   * Before a fix round after failed checks or a failed review: with the build stage's escalate set, the first such round
-   * closes the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context
-   * for a worker that's new to it, else "". A pick for the stage's worker takes escalate's place. needsWorker: start a worker if the stage's isn't running (a retry that resumed at review).
-   */
-  private async escalate(task: Task, needsWorker = false, extra: string[] = []): Promise<string> {
-    const stage = this.buildStageOf(task);
-    const ref = this.store.models(task.id).picks?.[workerKey(stage.name)] ? undefined : stage.escalate;
-    const first = ref && !this.escalated.has(`${task.id} ${stage.name}`);
-    if (!first && (this.workers.get(task.id)?.stage === stage.name || !needsWorker)) return "";
-    this.stopIfAsked(task, stage);
-    this.reload.stopIfHandingOver();
-    this.workers.get(task.id)?.session.close();
-    this.workers.delete(task.id);
-    await this.startWorker(task, stage, first ? ref : undefined, extra);
-    if (first) {
-      // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
-      this.escalated.add(`${task.id} ${stage.name}`);
-      this.store.patchState(task.id, (s) => {
-        s.escalated = [...this.escalated]
-          .filter((k) => k.startsWith(task.id + " "))
-          .map((k) => k.slice(task.id.length + 1));
-      });
-      const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
-      this.threadLine(task, text);
-      log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
-    }
+  /** Gets the worker for a fix round after failed checks or a failed review. Returns the task's context for one that's new to it, else "". */
+  private async fixIntro(task: Task, round?: FixRound): Promise<string> {
+    const isNew = await this.workers.of(task.id, this.buildStageOf(task)).toFix(task, round);
+    if (!isNew) return "";
     return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\n`;
   }
 
@@ -4435,26 +3892,8 @@ export class Engine {
       );
   }
 
-  /** What a build stage's next worker runs: your pick for it, else its escalate agent once the stage has escalated. */
-  private workerRef(task: Task, stage: BuildStage, escalateTo?: AgentRef): AgentRef {
-    return (
-      this.store.models(task.id).picks?.[workerKey(stage.name)] ??
-      escalateTo ??
-      ((this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage)
-    );
-  }
-
-  /** Throws PickWait when the user is being asked about this stage's worker: it starts no new session until they answer. */
-  private stopIfAsked(task: Task, stage: BuildStage) {
-    const asked = this.askedPick(task.id, workerKey(stage.name));
-    // A reload stops the start itself.
-    if (asked && !this.reload.draining) throw new PickWait(asked.who);
-  }
-
-  /** Starts a build stage's worker. */
-  private async startWorker(task: Task, stage: BuildStage, escalateTo?: AgentRef, extra: string[] = []) {
-    this.stopIfAsked(task, stage);
-    const ref = this.workerRef(task, stage, escalateTo);
+  /** Starts a build stage's worker, for its seat. */
+  private async startWorker(task: Task, stage: BuildStage, ref: AgentRef, extra: string[]): Promise<Worker> {
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
     await this.findShut(task, ref.agent);
@@ -4468,12 +3907,7 @@ export class Engine {
       headless: true,
       onEvent: this.feed(task, stage.name, true),
     });
-    this.workers.set(task.id, { session, grant, text: "", stage: stage.name, agent: ref.agent, extra: also });
-    if (also.length)
-      this.store.patchState(task.id, (s) => {
-        const seat = s.seats?.worker;
-        if (seat) seat.extra = also;
-      });
+    return { session, grant, text: "", stage: stage.name, agent: ref.agent, extra: also };
   }
 
   /** A worker's run_checks: the done checks in its worktree. It answers within the wait limit, finished or not. */
@@ -4487,7 +3921,7 @@ export class Engine {
     }
     // The call holds until the run ends, but never past the worker's agent's own tool-call timeout.
     // It goes by the worker's agent kind, which survives the supervisor's proxy session (that copies no limit).
-    const agent = this.workers.get(id)?.agent;
+    const agent = this.workers.current(id)?.agent;
     const wait = Math.min(
       this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS,
       agent ? (this.limits.toolCallWait ?? toolCallWaitMs)(agent) : Infinity,
@@ -4509,43 +3943,12 @@ export class Engine {
       id,
     );
     const task = this.store.current(id);
-    if (task) for (const r of ran ?? []) this.sayRefused(task, r.cmd, r);
+    if (task) for (const r of ran ?? []) this.handIns.sayRefused(task, r.cmd, r);
     if (!ran) {
       const minutes = Math.max(1, Math.round(wait / 60_000));
       return `The checks are still running. Call run_checks again now: it waits on the same run, for up to ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
     }
     return ran.map(checkText).join("\n\n");
-  }
-
-  /** Every check the engine runs. A handover stops it with Paused. */
-  private async runCheck(task: Task, cwd: string, cmd: string): Promise<CheckRun> {
-    const run = await this.inCheckSet(task, async () =>
-      git.runCheck(
-        cwd,
-        cmd,
-        task.id,
-        this.limits.checkMinutes,
-        this.reload.checkSignal,
-        (what) => this.showCheckWait(task.id, what, task),
-        await this.checkBuild(task.id),
-        this.checkSets.get(task),
-      ),
-    );
-    this.sayRefused(task, cmd, run);
-    return run;
-  }
-
-  /** Every check run in here is one set, which a reload after a config change waits for whole. One inside another is part of it. */
-  private async inCheckSet<T>(task: Task, checks: () => Promise<T>): Promise<T> {
-    if (this.checkSets.has(task)) return checks();
-    const set = this.reload.checkSet(task.id);
-    this.checkSets.set(task, set);
-    try {
-      return await checks();
-    } finally {
-      this.checkSets.delete(task);
-      set.end();
-    }
   }
 
   /** What a task's checks may write inside the sandbox: all that its worker may. */
@@ -4554,25 +3957,11 @@ export class Engine {
     if (!task) return undefined;
     const owned = [
       ...this.ownedNow(task),
-      ...(this.workers.get(id)?.extra ?? []),
+      ...(this.workers.current(id)?.extra ?? []),
       ...(await this.rebases.resolvedOutside(task)),
       ...this.workflow.owned.alsoEditable,
     ];
     return { owned: [...new Set(owned)], tmp: git.taskTmp(this.repo, id), off: !!this.limits.withoutWorkerSandbox };
-  }
-
-  /** The failed checks whose refusals each task's thread has heard, by task and command, with what Orbit saw refused, or "". */
-  private toldRefused = new Map<string, string>();
-
-  /** Says in the thread that the sandbox may be why a check failed: once, until the check passes. */
-  private sayRefused(task: Task, cmd: string, run: CheckRun) {
-    const key = `${task.id} ${cmd}`;
-    if (run.ok) this.toldRefused.delete(key);
-    if (!run.refused) return;
-    const told = this.toldRefused.has(key);
-    this.toldRefused.set(key, seenRefused(run.refused));
-    if (told) return;
-    this.threadLine(task, `\`${cmd}\` failed. ${run.refused}`);
   }
 
   /** The tasks whose check waits for the machine. Each ends the work a handover waits for, so the note is gone before the next Orbit reads the task. */
@@ -4583,7 +3972,7 @@ export class Engine {
    * waits on you keeps the note that says why. task: the copy of the flow that runs the check. A worker's run_checks has none.
    */
   private async showCheckWait(id: string, what: Short | undefined, task = this.store.current(id)) {
-    this.holdNotice?.holdCheck(id, !!what);
+    this.taskQueue.holdCheck(id, !!what);
     if (what && !this.checkWaits.has(id)) this.checkWaits.set(id, this.reload.begin("flow", id));
     try {
       if (task)
@@ -4602,38 +3991,6 @@ export class Engine {
   }
 
   /**
-   * Runs the checks the task's last hand-in owes, as one set. A handover that stops them puts that turn's record back, so the next
-   * Orbit keeps the session and runs them again without a prompt.
-   */
-  private async owed<T>(task: Task, checks: () => Promise<T>): Promise<T> {
-    const handedIn = this.handedIn.get(task.id);
-    try {
-      return await this.inCheckSet(task, checks);
-    } catch (e) {
-      if (handedIn && this.reload.handedOver(e) && !this.stoodDown(task))
-        this.store.patchState(task.id, (s) => {
-          const seat = s.seats?.[handedIn.seat];
-          if (seat) seat.turn = handedIn.turn;
-        });
-      throw e;
-    } finally {
-      this.handedIn.delete(task.id);
-    }
-  }
-
-  /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
-  private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
-    const ran: CheckResult[] = [];
-    this.failedInSandbox.delete(task.id);
-    await this.inCheckSet(task, async () => {
-      for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) });
-    });
-    for (const r of ran) this.noteRefused(task, r);
-    await this.saveFailure(task, ran);
-    return ran.filter((r) => !r.ok).map(checkText);
-  }
-
-  /**
    * Runs a report stage in its own read-only session, and returns what it hands in with submit_report and the checks that
    * failed in the worktree. ownRounds: the same session gets MAX_ROUNDS to fix them, then this throws.
    */
@@ -4642,7 +3999,7 @@ export class Engine {
     stage: ReadStage,
     prompt: string,
     ownRounds: boolean,
-  ): Promise<{ result: string; problems: string[] }> {
+  ): Promise<{ result: string } & Checked> {
     const { name } = stage;
     let w = this.steps.get(task.id);
     const joined = w ? (w.flow as StepFlow) : undefined;
@@ -4679,10 +4036,13 @@ export class Engine {
         w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(v.report).trim();
-        const problems = await this.owed(task, () => this.stageChecks(task, task.worktree!, stage.checks));
-        if (!problems.length || !ownRounds) return { result, problems };
+        const { problems, refused } = await this.handIns.checkReport(task, task.worktree!, stage.checks);
+        if (!problems.length || !ownRounds) return { result, problems, refused };
         if (round >= MAX_ROUNDS)
-          throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
+          throw new ChecksStillFail(
+            `The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`,
+            refused,
+          );
         prompt =
           `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` +
           problems.join("\n\n");
@@ -4702,44 +4062,26 @@ export class Engine {
       await this.keepBotSummary(task, first);
       const stage = this.buildStageOf(task);
       for (;;) {
-        const broken: string[] = [];
-        const problems = await this.owed(task, async () => {
-          const found = await this.check(
-            task,
-            [],
-            async (cmd, run) => {
-              const judged = await this.judgeFailure(task, cmd, run);
-              if (judged.onBase) broken.push(cmd);
-              return judged;
-            },
-            stage.checks,
-          );
-          // The user wrote to the worker while the checks ran. It answers first, and the checks run again on what it hands in.
-          if (this.unsentMessages(task.id).length && this.workers.get(task.id)?.stage === stage.name) return undefined;
-          if (found.length) return found;
-          await this.store.write(task.id, BROKEN, JSON.stringify(broken));
-          await this.commitRound(task);
-          // The proof reads the committed code, and a failed one is a failed check: the worker gets a fix round.
-          return this.proveTests(task);
-        });
-        if (!problems) {
+        const checked = await this.handIns.checkBuild(task, stage.checks, () => !this.owesAnswer(task, stage));
+        if (checked.kind === "outdated") {
           reply = await this.turn(task, "Finish with submit_build.", { then: "build" });
           continue;
         }
-        if (!problems.length) break;
+        if (checked.kind === "passed") break;
+        const { problems, refused } = checked;
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
         if ((task.rounds ?? 0) >= MAX_ROUNDS) {
           // Running the checks again can pass this round, and its reviewers read the summary.
           await this.store.write(task.id, "build.md", reply);
-          return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
+          return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems, { refused });
         }
         await this.change(task, (saved) => ({ rounds: (saved.rounds ?? 0) + 1 }));
         const fix =
           "Orbit's checks failed. Fix these. Orbit commits for you. Finish with submit_build:\n\n" +
-          problems.join("\n\n") +
+          problems +
           templateLine(task.worktree, true);
         this.unfinished.set(task.id, { fix, then: "build" });
-        const intro = await this.escalate(task);
+        const intro = await this.fixIntro(task);
         reply = await this.turn(task, intro + fix, { then: "build" });
         this.unfinished.delete(task.id);
       }
@@ -4755,29 +4097,26 @@ export class Engine {
     }
   }
 
+  /** Whether the user wrote to this stage's worker while the checks ran. It answers first, and the checks run again on what it hands in. */
+  private owesAnswer(task: Task, stage: BuildStage): boolean {
+    return this.unsentMessages(task.id).length > 0 && this.workers.current(task.id)?.stage === stage.name;
+  }
+
   /** Runs only the checks, with no worker turn and no round counted. title is the stop you answered. */
   private async recheck(task: Task, title: string) {
     this.base.set(task.id, task.base!);
     const stage = this.buildStageOf(task);
     // You asked for the checks to run again, so an earlier run_checks doesn't count.
     this.checkRuns.forget(task.id);
-    const problems = await this.inCheckSet(task, async () => {
-      const found = await this.check(
-        task,
-        [],
-        undefined,
-        this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks,
-      );
-      if ((await this.store.load(task.id))?.status === "dropped") return undefined;
-      if (found.length) return found;
-      // Every check passed this time, so the reviewers hear of none as excused.
-      await this.store.write(task.id, BROKEN, "[]");
-      await this.commitRound(task);
-      return this.proveTests(task);
-    });
-    if (!problems) return;
+    // Nor is there a hand-in for a handover to put back.
+    this.handIns.forget(task.id);
+    const stageChecks = this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks;
+    const notDropped = async () => (await this.store.load(task.id))?.status !== "dropped";
+    const checked = await this.handIns.checkOnce(task, stageChecks, notDropped);
+    if (checked.kind === "outdated") return;
     await this.store.write(task.id, RECHECK, "");
-    if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
+    if (checked.kind === "failed")
+      return this.needsYou(task, "build", title, checked.problems, { refused: checked.refused });
     // A stop after review fixes goes back to review. One in a build stage moves on from it.
     if (this.atReviewStage(task)) return this.review(task);
     await this.passed(
@@ -4801,7 +4140,8 @@ export class Engine {
     const claim = e instanceof StageBlocked ? e.sandbox : undefined;
     const note = String(e instanceof Error ? e.message : e);
     // Any other error, such as a worker that didn't start, isn't down to what the sandbox refused an earlier check.
-    const question = claim || CHECKS_STILL_FAIL.test(note) ? await this.sandboxQuestion(task, claim) : undefined;
+    const refused = e instanceof ChecksStillFail ? e.refused : [];
+    const question = await this.sandboxQuestion(task, { claim, refused });
     await this.blocked(task, note, { final: unclearable(e), keepJob, question });
   }
 
@@ -4833,7 +4173,7 @@ export class Engine {
       });
     if (e instanceof LimitWait) await this.moves.waitForQuota(task, e.limited, this.expects(task));
     else await this.moves.waitForPick(task, e.message, this.expects(task));
-    this.freeSlot(task.id);
+    this.taskQueue.freeSlot(task.id);
     void this.pump();
   }
 
@@ -4861,7 +4201,7 @@ export class Engine {
     if (halted) {
       log("engine", "halted_task", { stage: task.stage }, task.id);
       this.forgetRetries(task.id);
-      this.release(task.id);
+      this.taskQueue.release(task.id);
       // One still saved had no turn yet, or its turn is due again: it's given once the halt is lifted.
       this.forgetStep(task.id, true);
       await this.change(task, {
@@ -4883,7 +4223,7 @@ export class Engine {
         this.forgetStep(task.id);
         // A yes gives the turn again, even after a restart.
         if (job) this.store.setNextJob(task.id, { job });
-        this.release(task.id);
+        this.taskQueue.release(task.id);
         return void this.hook("taskBlocked", task);
       }
     }
@@ -4896,7 +4236,7 @@ export class Engine {
       final = true;
     }
     this.forgetRetries(task.id);
-    this.release(task.id);
+    this.taskQueue.release(task.id);
     this.forgetStep(task.id, keepJob);
     await this.reviewers.leaveFallback(task.id);
     // While closing there's nobody to tell. The next Orbit puts the card back.
@@ -4956,7 +4296,7 @@ export class Engine {
     // As your retry does. A rebase that failed is no longer owed, so without this it would be skipped.
     await this.oweRebase(task);
     // It still holds its slot and paths, so it starts at once.
-    if (this.active.has(id)) void this.build(task);
+    if (this.taskQueue.hasSlot(id)) void this.build(task);
     else await this.queue(task, false);
   }
 
@@ -4979,7 +4319,7 @@ export class Engine {
         : "Halt lifted.",
     );
     // As in queue(): resume() calls this, and pump() waits for resume().
-    if (!this.resuming) await pumped;
+    if (!this.taskQueue.isHeld) await pumped;
   }
 
   /**
@@ -4990,13 +4330,7 @@ export class Engine {
    * No queued task starts until it's done, whatever calls pump() meanwhile.
    */
   async resume(live: LiveSession[] = []) {
-    const resuming = (this.resuming = Promise.withResolvers<void>());
-    try {
-      await timeStep("restore", () => this.restore(live));
-    } finally {
-      this.resuming = undefined;
-      resuming.resolve();
-    }
+    await this.taskQueue.whileHeld(() => timeStep("restore", () => this.restore(live)));
     // Not waited for: a live session can take a while to switch. The worker or reviewer starts no session until it's done.
     void this.applyAnswered();
     await timeStep("first_queue", () => this.pump());
@@ -5022,9 +4356,8 @@ export class Engine {
     await this.restoreChecks();
     const rejoining = live.length ? await this.takeOver(live) : new Map<string, Rejoin>();
     // Their agents are already running, so they take their slots whatever the limit.
-    for (const { task } of rejoining.values())
-      if (task.stage === "build" || task.stage === "review") this.active.add(task.id);
-    if (this.active.size) this.limits.places?.put([...this.active]);
+    const withSlots = [...rejoining.values()].filter(({ task }) => task.stage === "build" || task.stage === "review");
+    this.taskQueue.takeBackSlots(withSlots.map(({ task }) => task.id));
     // Without a live session most of what's saved isn't read, and what's left over would mislead a later reload.
     // The session IDs are kept: the sessions started again can resume them.
     if (!live.length)
@@ -5144,7 +4477,7 @@ export class Engine {
           : this.draftOwed(task));
       else if (task.stage === "merge") void this.mergeOwed(task);
       else {
-        this.carriedOn.add(task.id);
+        this.taskQueue.carryOnFirst(task.id);
         await this.queue(task, false);
       }
     }
@@ -5191,9 +4524,7 @@ export class Engine {
     const tasks = new Map((await this.store.list()).map((t) => [t.id, t]));
     for (const t of tasks.values()) {
       const s = this.store.state(t.id);
-      // true is from an Orbit that escalated a whole task.
-      for (const name of s.escalated === true ? [this.buildStageOf(t).name] : s.escalated || [])
-        this.escalated.add(`${t.id} ${name}`);
+      this.workers.restore(t.id, this.buildStageOf(t).name);
       if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
       if (t.status !== "done" && t.status !== "dropped") await this.reviewers.restore(t.id);
     }
@@ -5236,7 +4567,7 @@ export class Engine {
         this.specs.set(task.id, seat);
         onEvent = this.specEvents(task.id, this.specStage(task).name, seat);
       } else if (role === "implement") {
-        this.workers.set(task.id, Object.assign(seat, { stage, agent, extra: seatOf.extra ?? [] }));
+        this.workers.rejoin(task.id, Object.assign(seat, { stage, agent, extra: seatOf.extra ?? [] }));
         onEvent = this.feed(task, stage, true);
       } else if (role === "review") {
         seat.watch = { cwd: task.worktree! };
@@ -5290,7 +4621,7 @@ export class Engine {
       if (task.status !== "working") continue;
       const spec = this.specs.get(task.id);
       const step = this.steps.get(task.id);
-      const worker = this.workers.get(task.id);
+      const worker = this.workers.current(task.id);
       if (task.stage === "spec") {
         if (spec?.join)
           carry.set(task.id, {
@@ -5356,194 +4687,6 @@ export class Engine {
     });
   }
 
-  /** Saves the check that failed, with its first error lines, on the task. A run that passes clears it. */
-  private async saveFailure(task: Task, ran: CheckResult[], cause?: string) {
-    const failure = failureOf(ran, cause);
-    if (!failure && !task.failure) return;
-    await this.change(task, { failure });
-  }
-
-  /**
-   * A done check failed after a worker's build. Before any fix round, Orbit finds out whether that's the task's doing:
-   * it reruns the command, then tries it on a clean checkout of the task's base commit. One that fails there too goes to
-   * the main-fix task and counts as passed here (onBase). The orchestrator and the thread hear which it was.
-   */
-  private async judgeFailure(task: Task, cmd: string, first: CheckRun): Promise<CheckRun & { onBase?: boolean }> {
-    // A quit stops the running check, which says nothing about the code.
-    if (this.reload.closing) return first;
-    let last = first;
-    const retries = this.workflow.done.checkRetries ?? 1;
-    for (let n = 0; n < retries; n++) {
-      const run = await this.runCheck(task, task.worktree!, cmd);
-      if (this.reload.closing) return last;
-      if (run.ok) {
-        this.sayCheck(task, cmd, last, "It passed on a rerun, so it counts as passed. No fix round.");
-        return run;
-      }
-      last = run;
-    }
-    const next = (task.rounds ?? 0) >= MAX_ROUNDS ? "No fix rounds are left, so it comes to the user." : "Fix round.";
-    // A main-fix task's checks fail on the base by definition.
-    if (task.mainFix) {
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        `It fails on the task's branch, and this task is the one fixing the base. ${next}`,
-      );
-      return last;
-    }
-    const base = this.base.get(task.id)!;
-    const there = await this.checkOnBase(task, cmd, base);
-    if (this.reload.closing) return last;
-    if (!there || there.ok) {
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        there
-          ? `It fails only on the task's branch: it passes on the base commit. ${next}`
-          : `Orbit couldn't run it on the base commit, so it's taken as the task's. ${next}`,
-      );
-      return last;
-    }
-    // The base's code may be fine: outside the sandbox, the same check could pass there.
-    if (there.refused) {
-      log("engine", "check_fails_on_base", { cmd, base, sandbox: there.refused }, task.id);
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        `It fails on the base commit too, but the sandbox may be why, so Orbit created no task to fix the base. ${next}`,
-        there.refused,
-      );
-      return last;
-    }
-    const branch = await git.defaultBranch(this.repo).catch(() => "main");
-    const fix = await this.mergeStage.fixMain(task, branch, base, [cmd], true);
-    if (!fix) {
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        `It fails on the base commit too, but Orbit couldn't create a task to fix it. ${next}`,
-      );
-      return last;
-    }
-    log("engine", "check_fails_on_base", { cmd, base, fix: fix.id }, task.id);
-    this.sayCheck(
-      task,
-      cmd,
-      last,
-      `It fails on the base commit too, so it isn't this task's. ${fix.id} fixes it. No fix round for it.`,
-    );
-    return { ...last, ok: true, onBase: true };
-  }
-
-  /** Runs a check on a clean checkout of the base commit, set up like any worktree. Undefined when it couldn't be run. */
-  private async checkOnBase(task: Task, cmd: string, base: string): Promise<CheckRun | undefined> {
-    try {
-      return await this.onBase(task, base, (path) => this.runCheck(task, path, cmd));
-    } catch (e) {
-      // A reload stopped it, which says nothing about the base.
-      if (this.reload.paused(e)) throw e;
-      logError("engine", "check_on_base", e, task.id);
-      return undefined;
-    }
-  }
-
-  /** Runs f in a clean checkout of the task's base commit, set up with the worktreeSetup hooks. The checkout goes afterwards. */
-  private onBase<T>(task: Task, base: string, f: (path: string) => Promise<T>): Promise<T> {
-    const path = join(this.repo, ".orbit/state/worktrees", `${task.id}-base`);
-    return git.withCheckout(this.repo, path, base, async () => {
-      const failures: string[] = [];
-      await runHooks(
-        path,
-        "worktreeSetup",
-        this.workflow.hooks.worktreeSetup ?? [],
-        { task: task.id, title: task.title },
-        (text) => failures.push(text),
-      );
-      if (failures.length) throw new Error(failures.join("\n\n"));
-      return f(path);
-    });
-  }
-
-  /** One update to the orchestrator and one thread line about a check that failed after a build. */
-  private sayCheck(task: Task, cmd: string, run: CheckRun, outcome: string, refused = run.refused) {
-    const text = [`\`${cmd}\` failed. ${outcome}`, ...errorLines(run.output)].join("\n");
-    this.threadLine(task, text);
-    // The thread has been told what the sandbox refused.
-    this.on.update?.(`${task.id}: ${text}${refused ? `\n${refused}` : ""}`, false, task.id);
-  }
-
-  /**
-   * The diff check backstop and the done checks, then own: the build stage's checks. Returns what failed. judge has the
-   * last word on a done check that failed.
-   */
-  private async check(
-    task: Task,
-    extra: string[] = [],
-    judge?: (cmd: string, run: CheckRun) => Promise<CheckRun>,
-    own: string[] = [],
-  ): Promise<string[]> {
-    const problems: string[] = [];
-    this.failedInSandbox.delete(task.id);
-    // Only commits: each turn already put back what it changed, so other uncommitted files aren't the worker's.
-    const changed = await git.committedFiles(task.worktree!, this.base.get(task.id)!);
-    const allowed = [...extra, ...(await this.rebases.unchecked(task)), ...(await this.rebases.resolvedOutside(task))];
-    const owned = this.ownedNow(task);
-    const outside = changed.filter((f) => !isOwned(task.worktree!, f, owned) && !allowed.includes(f));
-    if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
-    const ran: CheckResult[] = [];
-    const done = this.workflow.done.checks;
-    // The worker's passing run_checks stands for the done checks while no file has changed since.
-    const reused = done.length ? await this.checkRuns.passed(task.id, task.worktree!) : undefined;
-    if (reused) {
-      log("check", "reused", { commands: done, tree: reused.tree }, task.id);
-      ran.push(...reused.ran);
-    } else {
-      // This run says more than an earlier run_checks.
-      this.checkRuns.forget(task.id);
-      for (const c of done) {
-        let r = await this.runCheck(task, task.worktree!, c);
-        if (!r.ok && judge) r = await judge(c, r);
-        ran.push({ cmd: c, ...r });
-        if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
-      }
-    }
-    for (const c of own) {
-      const r = await this.runCheck(task, task.worktree!, c);
-      ran.push({ cmd: c, ...r });
-      if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
-    }
-    for (const r of ran) this.noteRefused(task, r);
-    await this.saveFailure(
-      task,
-      ran,
-      outside.length
-        ? `${outside.length} file${outside.length === 1 ? "" : "s"} changed outside the owned paths: ${outside.join(", ")}`
-        : undefined,
-    );
-    return problems;
-  }
-
-  /**
-   * Commits what the worker changed within the task's owned paths and the files a rebase resolved outside them, with a message from the task's title. Workers
-   * don't commit: the user's own Claude Code rules can deny `git commit`, so Orbit's code does it. Other files outside
-   * the owned paths are never committed.
-   */
-  private async commit(task: Task, extra: string[] = []) {
-    const allowed = [...extra, ...(await this.rebases.resolvedOutside(task))];
-    const dirty = await git.dirtyFiles(task.worktree!);
-    const owned = this.ownedNow(task);
-    const files = dirty.filter((f) => isOwned(task.worktree!, f, owned) || allowed.includes(f));
-    const message = git.taskMessage(task, this.workflow.commits);
-    const committed = await git.commitFiles(task.worktree!, files, message);
-    if (committed) log("engine", "commit", { message, files }, task.id);
-    return committed;
-  }
-
   /**
    * Runs the review stage the task is on, with its fix rounds, then moves on. After a fix, the first review stage runs
    * again. rejoined: the round was part way through when Orbit reloaded. A round counts only once its verdicts are in.
@@ -5569,7 +4712,7 @@ export class Engine {
         });
         await this.change(task, { stage: "review", status: "working", step: stage.name });
         // An earlier round's record says nothing about the fix for this review.
-        await this.forgetRound(task);
+        await this.handIns.forgetRound(task);
       }
       const verdicts = await this.runRound(task, stage, i, rejoined || goesOn);
       rejoined = false;
@@ -5602,7 +4745,9 @@ export class Engine {
         .join("\n\n");
       // The cap holds for the task's life: a send-back, a failed check or another review stage doesn't start it again.
       if ((task.rounds ?? 0) >= MAX_ROUNDS)
-        return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
+        return this.needsYou(task, "review", "Reviewers still want changes", findings, {
+          forOrchestrator: verdictText(verdicts),
+        });
       await this.store.write(task.id, REFIX, "1");
       await this.change(task, (saved) => ({ stage: "build", status: "working", rounds: (saved.rounds ?? 0) + 1 }));
       const fix =
@@ -5611,7 +4756,7 @@ export class Engine {
         templateLine(task.worktree, true);
       this.unfinished.set(task.id, { fix, then: "review" });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
-      const prompt = (await this.escalate(task, true)) + fix;
+      const prompt = (await this.fixIntro(task, { startIfNone: true })) + fix;
       if (!(await this.fixRound(task, prompt, { then: "review" }))) return;
     }
   }
@@ -5621,105 +4766,11 @@ export class Engine {
     const fixed = await this.turn(task, prompt, flow, flow.extra);
     this.forgetRetries(task.id);
     await this.store.write(task.id, "build.md", fixed);
-    return this.owed(task, async () => {
-      const problems = await this.check(task, [], undefined, this.ownChecks(task, this.at(task)));
-      if (problems.length) {
-        await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n"));
-        return false;
-      }
-      await this.store.write(task.id, BROKEN, "[]");
-      await this.commitRound(task);
-      const unproven = await this.proveTests(task);
-      if (unproven.length) {
-        await this.needsYou(task, "build", "Red-green proof fails after review fixes", unproven.join("\n\n"));
-        return false;
-      }
-      return true;
-    });
-  }
-
-  /**
-   * Red-green proof of the task's new and changed tests, on its latest commit, when workflow.yaml turns it on. Saves the
-   * result in the task's folder and says it in the thread. Returns what failed, for a fix round. A proof already saved as
-   * passed or exempt for this commit stands, so a reload or retry doesn't run it again.
-   */
-  private async proveTests(task: Task): Promise<string[]> {
-    const config = this.workflow.proof;
-    if (!config || !task.worktree) return [];
-    const head = await git.revParse(task.worktree, "HEAD");
-    const saved = parseProof(await this.store.read(task.id, PROOF_FILE));
-    if (saved && saved.head === head && saved.status !== "fail") return [];
-    const base = this.base.get(task.id) ?? task.base!;
-    let result: Awaited<ReturnType<typeof prove>>;
-    try {
-      result = await prove({
-        config,
-        commits: this.workflow.commits,
-        task,
-        worktree: task.worktree,
-        head,
-        base,
-        onBase: (f) => this.onBase(task, base, f),
-        run: async (cwd, cmd) => {
-          const run = await this.runCheck(task, cwd, cmd),
-            { ok, output, refused } = run;
-          // The base's run is meant to fail.
-          if (cwd === task.worktree) this.noteRefused(task, run);
-          return { ok, output: refused ? `${output}\n${refused}` : output };
-        },
-      });
-    } catch (e) {
-      // The round is committed already, so running it again commits nothing. Its first record is kept.
-      if (this.reload.handedOver(e))
-        await this.store.write(
-          task.id,
-          "round.json",
-          JSON.stringify({ ...JSON.parse((await this.store.read(task.id, "round.json")) || "{}"), stopped: true }),
-        );
-      throw e;
-    }
-    // A quit stopped the runs, which says nothing about the tests.
-    if (this.reload.closing) return [];
-    await this.store.write(task.id, PROOF_FILE, JSON.stringify(result, null, 2));
-    log(
-      "engine",
-      "proof",
-      {
-        status: result.status,
-        head,
-        files: result.files.map((f) => ({ file: f.file, ok: f.ok })),
-        reason: result.reason,
-      },
-      task.id,
-    );
-    this.threadLine(task, proofLine(result));
-    return result.status === "fail"
-      ? [
-          `Red-green proof failed. Your new and changed tests must fail on the base commit for a real reason and pass on your branch, every time.\n${result.reason}`,
-        ]
-      : [];
-  }
-
-  /** Commits a worker's round, and records whether it changed anything. A retry can reach the review cap after a restart. */
-  private async commitRound(task: Task) {
-    // stopped: a reload stopped this round's proof after it was committed.
-    const first = JSON.parse((await this.store.read(task.id, "round.json")) || "{}") as {
-      changed?: boolean;
-      stopped?: boolean;
-    };
-    // Closing between the commit and the record leaves no record, never a stale one.
-    await this.forgetRound(task);
-    const committed = await this.commit(task);
-    await this.store.write(
-      task.id,
-      "round.json",
-      JSON.stringify({ changed: committed || !!(first.stopped && first.changed) }),
-    );
-    await buildWalkthrough(this.store, task);
-  }
-
-  private forgetRound(task: Task) {
-    return this.store.write(task.id, "round.json", "{}");
+    const checked = await this.handIns.checkOnce(task, this.ownChecks(task, this.at(task)));
+    if (checked.kind !== "failed") return true;
+    const what = checked.by === "checks" ? "Checks fail" : "Red-green proof fails";
+    await this.needsYou(task, "build", `${what} after review fixes`, checked.problems, { refused: checked.refused });
+    return false;
   }
 
   /** The stage has no reviews left: it doesn't judge again, so the task moves on and its PR waits for you. */
@@ -5735,7 +4786,7 @@ export class Engine {
       task.id,
     );
     // No record: a reload or restart cut the fix round off, or an older Orbit ran it. build.md may be from before the review.
-    const { changed } = JSON.parse((await this.store.read(task.id, "round.json")) ?? "{}") as { changed?: boolean };
+    const { changed } = JSON.parse((await this.store.read(task.id, ROUND)) ?? "{}") as RoundRecord;
     let did = "Orbit has no record of a fix round after it";
     if (changed !== undefined)
       did = changed
@@ -5802,7 +4853,7 @@ export class Engine {
         ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.`
         : "");
     // The reviewers mustn't hear that a check passed when it was only excused.
-    const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
+    const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN_ON_BASE)) ?? "[]");
     const passed = [
       ...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task, i)]),
     ];
@@ -5917,9 +4968,16 @@ export class Engine {
     return (this.retries.get(id)?.tries ?? 0) < (this.limits.retryWaits ?? RETRY_WAITS).length;
   }
 
-  private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
-    const question = stage === "build" ? await this.sandboxQuestion(task) : undefined;
-    this.release(task.id);
+  /** The task waits for the user. refused: what the sandbox refused the checks that stopped it, which can become Orbit's question about the sandbox. */
+  private async needsYou(
+    task: Task,
+    stage: Stage,
+    title: string,
+    summary: string,
+    { forOrchestrator = summary, refused }: { forOrchestrator?: string; refused?: string[] },
+  ) {
+    const question = await this.sandboxQuestion(task, { refused });
+    this.taskQueue.release(task.id);
     this.forgetStep(task.id);
     if (
       question &&
@@ -5954,7 +5012,7 @@ export class Engine {
       release: (id) => {
         this.forgetRetries(id);
         this.store.clearNextJob(id);
-        this.release(id);
+        this.taskQueue.release(id);
       },
       createTask: (input, mark) => this.createTask(input, mark),
       done: async (task) => {
@@ -5986,7 +5044,7 @@ export class Engine {
         const merge = this.mergeStage.flow(task.id) ?? { path: "open" as const, verdicts: [] };
         if (t.flow.then === "conflict") {
           const intro = t.joined ? "" : await this.mergeWorker(task, t.extra);
-          const w = this.workers.get(task.id)!;
+          const w = this.workers.current(task.id)!;
           w.flow = { ...t.flow, merge, job: this.unfinished.get(task.id) };
           return String(
             (await this.submission(task, "worker", w, intro ? await this.pickUp(task, intro + t.prompt) : t.prompt))
@@ -5994,9 +5052,8 @@ export class Engine {
           );
         }
         if (t.joined) return this.turn(task, "", { ...t.flow, merge }, t.extra);
-        const owned = this.ownedNow(task);
-        const outside = t.extra.filter((f) => !isOwned(task.worktree!, f, owned));
-        const intro = (await this.escalate(task, false, outside)) || (await this.mergeWorker(task, t.extra));
+        const outside = this.outsideOwned(task, t.extra);
+        const intro = (await this.fixIntro(task, { extra: outside })) || (await this.mergeWorker(task, t.extra));
         return this.turn(task, intro + t.prompt, { ...t.flow, merge }, t.extra);
       },
     };
@@ -6007,22 +5064,9 @@ export class Engine {
    * conflicted file is outside what the session's guard lets it edit. Returns the task's context for a new session.
    */
   private async mergeWorker(task: Task, files: string[]): Promise<string> {
-    const w = this.workers.get(task.id);
-    const owned = this.ownedNow(task);
-    const outside = files.filter((f) => !isOwned(task.worktree!, f, owned));
-    const stage = this.buildStageOf(task);
-    if (
-      w &&
-      w.stage === stage.name &&
-      outside.every((f) => w.extra.includes(f)) &&
-      !this.owesPick(task.id, workerKey(stage.name), "worker")
-    )
-      return "";
-    this.stopIfAsked(task, stage);
-    this.reload.stopIfHandingOver();
-    w?.session.close();
-    this.workers.delete(task.id);
-    await this.startWorker(task, stage, undefined, outside);
+    const outside = this.outsideOwned(task, files);
+    const isNew = await this.workers.of(task.id, this.buildStageOf(task)).toRebase(task, outside);
+    if (!isNew) return "";
     return await this.context(task, outside);
   }
 
@@ -6138,8 +5182,7 @@ export class Engine {
     this.steps.delete(taskId);
     this.specs.get(taskId)?.session.close();
     this.specs.delete(taskId);
-    this.workers.get(taskId)?.session.close();
-    this.workers.delete(taskId);
+    this.workers.close(taskId);
     this.reviewers.close(taskId);
   }
 
@@ -6206,7 +5249,7 @@ export class Engine {
     this.checkRuns.forget(task.id);
     this.forgetRetries(task.id);
     // Tasks waiting on this one hear it's done or dropped, even if it never held a worker.
-    this.freeSlot(task.id);
+    this.taskQueue.freeSlot(task.id);
     if (task.mainFix) void this.mergeStage.release(task);
     this.removeTmp(task.id);
     // The next task starts after the branch is gone, so none builds on a branch about to be deleted.
@@ -6283,11 +5326,7 @@ export class Engine {
 
   private async stopWork(): Promise<void> {
     this.unwatch();
-    clearTimeout(this.limitTimer);
-    // Its spot in line is kept for the next engine.
-    this.stopWatchingPlaces();
-    this.stopWatchingMemory();
-    this.stopWatchingQuiet();
+    this.taskQueue.handOver();
     log("engine", "hand_over", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     // Checks are held only for a config change's reload. It mustn't make a hand-in or a run_checks call run again what it waited for.
     const ran = this.reload.released ? this.checkRuns.toHandOn() : [];
@@ -6311,10 +5350,7 @@ export class Engine {
    */
   drain(): Promise<void> {
     this.unwatch();
-    this.stopWatchingPlaces();
-    this.stopWatchingMemory();
-    this.stopWatchingQuiet();
-    this.limits.places?.leave();
+    this.taskQueue.drain();
     this.paused.clear();
     log("engine", "drain", { turns: this.reload.count("turn"), busy: this.reload.waitingFor });
     return this.reload.drain();
@@ -6548,7 +5584,7 @@ export class Engine {
       });
     };
     const tell = () => void (w.session as StageSession).setMeta?.(w.grant.meta());
-    // What owed() puts back if a handover stops the checks on this hand-in. A rebase's conflict turn owes none: the rebase
+    // What goes back if a handover stops the checks on this hand-in. A rebase's conflict turn owes none: the rebase
     // has moved on, and rebase.json already has the next Orbit run its checks.
     const keep = (got: Handoff, attempt: number) => {
       const flow = w.flow;
@@ -6560,18 +5596,17 @@ export class Engine {
       )
         return;
       // The branch was compared after the turn. Orbit's own commit may move it before the next Orbit looks.
-      this.handedIn.set(task.id, {
+      this.handIns.keep(task.id, {
         seat: w.grant.session,
         turn: { attempt, flow: flow && "then" in flow ? { ...flow, codex: undefined } : flow, kept: got },
       });
     };
-    if (w.grant.role !== "review") this.handedIn.delete(task.id);
+    if (w.grant.role !== "review") this.handIns.forget(task.id);
     if (join?.kept) {
       at(() => undefined);
       keep(join.kept, join.attempt);
       return join.kept;
     }
-    this.failedInSandbox.delete(task.id);
     const loop = this.loops.get(w.grant);
     const waits = w.grant.role === "implement" || w.grant.role === "spec";
     // The nudge the next prompt carries in place of the reminder.
@@ -6768,7 +5803,7 @@ export class Engine {
     this.quitting = true;
     // A turn in hand is cut off by this. Its record goes when the session closes, so the restart is told here.
     for (const id of new Set([
-      ...this.workers.keys(),
+      ...this.workers.open(),
       ...this.specs.keys(),
       ...this.reviewers.open(),
       ...this.steps.keys(),
@@ -6777,15 +5812,11 @@ export class Engine {
         for (const seat of Object.values(s.seats ?? {})) if (seat.turn) seat.cutOff = true;
       });
     }
-    clearTimeout(this.limitTimer);
-    this.stopWatchingPlaces();
-    this.stopWatchingMemory();
-    this.stopWatchingQuiet();
-    this.holdNotice?.stop();
+    this.taskQueue.close();
     this.unwatch();
     this.reload.close();
     for (const r of this.retries.values()) clearTimeout(r.timer);
-    for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()])
+    for (const id of [...this.workers.open(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()])
       this.finish(id);
   }
 }
@@ -6814,48 +5845,4 @@ function recordSynced(repo: string, head: string, task: string) {
   } catch (e) {
     logError("engine", "synced_record_failed", e, task);
   }
-}
-
-const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
-
-/** Glob syntax other than `*`. One of these can match a literal `*`, so a glob's text no longer stands for its files. */
-const OTHER_GLOB_SYNTAX = /[?[\]{}!\\]/;
-
-/**
- * Whether a shared entry covers every file an owned path can match. Both are normalised. A shared entry with a `*` is a
- * glob, as in `isOwned`. An owned glob whose cover is hard to prove counts as not covered, so its task may wait.
- */
-function sharedCovers(shared: string, owned: string): boolean {
-  if (shared === owned) return true;
-  const ownsWholeRepo = owned === "" || owned === ".";
-  if (!shared.includes("*") || ownsWholeRepo) return false;
-
-  const matchesShared = (path: string) => new Bun.Glob(shared).match(path);
-  // `docs/guide/**` covers the folder `docs/guide` too, though the glob doesn't match that text.
-  const sharedFolder = shared.endsWith("/**") ? shared.slice(0, -"/**".length) : undefined;
-  const coversFolder = (folder: string) =>
-    sharedFolder !== undefined && (matchesShared(folder) || new Bun.Glob(sharedFolder).match(folder));
-
-  if (!owned.includes("*")) return matchesShared(owned) || coversFolder(owned);
-  if (OTHER_GLOB_SYNTAX.test(shared) || OTHER_GLOB_SYNTAX.test(owned)) return false;
-  if (!owned.includes("**")) return matchesShared(owned);
-  // `**` reaches any depth, so the whole folder above it has to be covered.
-  const [folderAbove] = owned.split("/**", 1);
-  return !folderAbove!.includes("**") && coversFolder(folderAbove!);
-}
-
-/**
- * Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs never clash,
- * whether named, like docs/GLOSSARY.md, or covered by a glob, like docs/guide/*.
- */
-export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
-  const own = (l: string[]) => l.filter((p) => !shared.some((s) => sharedCovers(normPath(s), normPath(p))));
-  return own(a).some((x) =>
-    own(b).some((y) => {
-      const [p, q] = [normPath(x), normPath(y)];
-      return (
-        p === q || p === "" || q === "" || p === "." || q === "." || q.startsWith(p + "/") || p.startsWith(q + "/")
-      );
-    }),
-  );
 }

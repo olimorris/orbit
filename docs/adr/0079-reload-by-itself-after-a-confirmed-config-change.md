@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["config", "checks", "orchestrator", "supervisor"]
-paths: ["src/tasks/reload.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts", "src/config/change.ts", "src/orchestrator/messages.ts", "src/runtime.ts", "src/tui/draft.ts"]
+paths: ["src/tasks/reload.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts", "src/tasks/hand-in.ts", "src/config/change.ts", "src/orchestrator/messages.ts", "src/runtime.ts", "src/tui/draft.ts"]
 amends: [34, 36]
 ---
 

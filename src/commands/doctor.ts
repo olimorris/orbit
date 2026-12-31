@@ -3,7 +3,6 @@ import { keepAwakeProblem } from "../awake.ts";
 import { systemReadings, unreadable } from "../machine.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parse } from "yaml";
 import { MAX_SOCKET, serveFiles } from "../reload.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
@@ -37,6 +36,7 @@ import {
   type Stage,
   type Workflow,
   type WorkflowStep,
+  workflowReading,
 } from "../config/workflow.ts";
 import { isListed, offBy } from "../config/without-sandbox.ts";
 
@@ -60,48 +60,39 @@ const run: Exec = async (cmd, cwd) => {
 /** Starts an agent far enough to read the config options it offers. `orbit doctor` passes the real one, tests pass a fake. */
 export type Probe = (agent: AgentKind) => Promise<Probed | OfferedOption[]>;
 
-/** at: where the role is written in workflow.yaml, as a path. A `lifecycle:` list is read by `orbit config` from the same path under stages. */
 export type Role = {
   label: string;
   ref: AgentRef;
   access: "read-only" | "workspace-write";
-  at?: (
-    | string
-    | number
-  )[] /** The role a skills entry names for it. A helper has none: it gets only the skills start_helper names. */;
+  /** The key of a role written in config.json. Unset, it's in workflow.yaml. */
+  configKey?: "orchestrator" | "helper";
+  /** The role a skills entry names for it. A helper has none: it gets only the skills start_helper names. */
   skill?: SkillRole /** What the stage's instructions.skills names: Orbit turns those on for it too. */;
   instructions?: string;
 };
 
 /** The roles of one named lifecycle's stages. A stage not named after its kind adds its name, so no two labels match. */
 function stageRoles(lifecycle: string, stages: (Stage | WorkflowStep)[]): Role[] {
-  return stages.flatMap((s, n): Role[] => {
+  return stages.flatMap((s): Role[] => {
     if (s.kind === "merge") return [];
-    const base = ["lifecycles", lifecycle, "stages", n];
     const skill: SkillRole =
       s.kind === "build" ? "worker" : s.kind === "review" ? "reviewer" : s.kind === "spec" ? "spec" : "report";
-    const role = (
-      label: string,
-      ref: AgentRef,
-      access: Role["access"] = "read-only",
-      sub: (string | number)[] = [],
-    ): Role => ({
+    const role = (label: string, ref: AgentRef, access: Role["access"] = "read-only"): Role => ({
       label: `${lifecycle}: ${label}${s.kind === "report" || s.name === s.kind ? "" : ` (${s.name})`}`,
       ref,
       access,
-      at: [...base, ...sub],
       skill,
       instructions: (s as { instructions?: string }).instructions,
     });
     if (s.kind === "build")
       return [
         role("Implement", s, "workspace-write"),
-        ...(s.escalate ? [role("Escalate", s.escalate, "workspace-write", ["escalate"])] : []),
+        ...(s.escalate ? [role("Escalate", s.escalate, "workspace-write")] : []),
       ];
     if (s.kind === "review")
       return [
-        ...s.reviewers.map((ref, i) => role(`Reviewer ${i + 1}`, ref, "read-only", ["reviewers", i])),
-        ...(s.fallback ? [role("Review fallback", s.fallback, "read-only", ["fallback"])] : []),
+        ...s.reviewers.map((ref, i) => role(`Reviewer ${i + 1}`, ref)),
+        ...(s.fallback ? [role("Review fallback", s.fallback)] : []),
       ];
     return [role(s.kind === "spec" ? "Spec agent" : s.name.charAt(0).toUpperCase() + s.name.slice(1), s)];
   });
@@ -113,10 +104,10 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
     label: "Orchestrator",
     ref: s.orchestrator,
     access: "read-only",
-    at: ["orchestrator"],
+    configKey: "orchestrator",
     skill: "orchestrator",
   };
-  const helper: Role = { label: "Helper", ref: s.helper, access: "read-only", at: ["helper"] };
+  const helper: Role = { label: "Helper", ref: s.helper, access: "read-only", configKey: "helper" };
   const named = Object.entries(w.lifecycles ?? {}).flatMap(([name, l]) => stageRoles(name, l.stages));
   if (named.length) return [orchestrator, helper, ...named];
   return [
@@ -126,7 +117,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
       label: "Spec agent",
       ref: w.spec,
       access: "read-only",
-      at: ["stages", "spec"],
       skill: "spec",
       instructions: w.spec.instructions,
     },
@@ -136,7 +126,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
             label: "Research",
             ref: w.research,
             access: "read-only" as const,
-            at: ["stages", "build", "research"],
             skill: "report" as const,
             instructions: w.research.instructions,
           },
@@ -148,7 +137,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
             label: "Design",
             ref: w.design,
             access: "read-only" as const,
-            at: ["stages", "build", "design"],
             skill: "report" as const,
             instructions: w.design.instructions,
           },
@@ -158,7 +146,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
       label: "Implement",
       ref: w.implement,
       access: "workspace-write",
-      at: ["stages", "build", "implement"],
       skill: "worker" as const,
       instructions: w.implement.instructions,
     },
@@ -168,7 +155,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
             label: "Escalate",
             ref: w.implement.escalate,
             access: "workspace-write" as const,
-            at: ["stages", "build", "implement", "escalate"],
             skill: "worker" as const,
             instructions: w.implement.instructions,
           },
@@ -178,7 +164,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
       label: `Reviewer ${i + 1}`,
       ref,
       access: "read-only" as const,
-      at: ["stages", "review", "reviewers", i],
       skill: "reviewer" as const,
     })),
     ...(w.reviewFallback
@@ -187,7 +172,6 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
             label: "Review fallback",
             ref: w.reviewFallback,
             access: "read-only" as const,
-            at: ["stages", "review", "fallback"],
             skill: "reviewer" as const,
           },
         ]
@@ -284,6 +268,9 @@ export async function doctor(
   let skills: Settings["skills"];
   let models: Settings["modelSkills"];
   let plugins: Settings["plugins"];
+  const reading = await workflowReading(repo, home);
+  // Undefined when it or a config.json doesn't parse.
+  const workflow = await loadWorkflow(repo, home).catch(() => undefined);
   try {
     const settings = await loadSettings(repo, home);
     orchestrator = settings.orchestrator;
@@ -297,22 +284,13 @@ export async function doctor(
     skills = settings.skills;
     models = settings.modelSkills;
     plugins = settings.plugins;
-    const workflow = await loadWorkflow(repo, home);
-    roles = rolesOf(workflow, settings);
-    agentsUsed = agentsUsedBy(workflow, roles);
+    if (workflow) {
+      roles = rolesOf(workflow, settings);
+      agentsUsed = agentsUsedBy(workflow, roles);
+    }
   } catch {}
-  const yaml = await Bun.file(join(repo, ".orbit/workflow.yaml"))
-    .text()
-    .catch(() => "");
-  // Parsed, so a comment names nobody. It still counts the agents of a workflow that parses but can't be loaded.
-  const written = new Set<unknown>();
-  try {
-    parse(yaml, (key, value) => {
-      if (key === "agent") written.add(value);
-      return value;
-    });
-  } catch {}
-  const kindsUsed = agentKinds().filter((kind) => agentsUsed.has(kind) || written.has(kind));
+  // The agents the file names count too, even when no role could be worked out.
+  const kindsUsed = agentKinds().filter((kind) => agentsUsed.has(kind) || reading.agentsWritten.has(kind));
   const capabilities = new Map<AgentKind, Capability>();
   // Each agent is started once, however many lines need what it offers.
   const probes = new Map<AgentKind, Promise<Probed | OfferedOption[] | Error>>();
@@ -611,24 +589,12 @@ export async function doctor(
     );
   const problems = await checkConfig(repo, home);
   const wf = Bun.file(join(repo, ".orbit/workflow.yaml"));
-  let y: any = {};
-  let invalid: string | undefined;
-  try {
-    y = parse(await wf.text().catch(() => "")) ?? {};
-  } catch (e) {
-    invalid = String(e instanceof Error ? e.message : e).split("\n")[0];
-  }
-  // Read as loadWorkflow does: stages.merge, else a top-level merge.
-  const merge = y.stages?.merge ?? y.merge ?? {};
+  const { merge } = reading.workflow;
+  // The policy under stages: or a top-level merge:, with a maxRisk of its own and not the level's.
+  const writesMaxRisk =
+    reading.sourceOf(reading.workflow, "merge") === "workflow" && reading.sourceOf(merge, "maxRisk") === "workflow";
   // Merging is off at maxRisk none, and merge.requiredChecks names the checks itself, so GitHub's list only matters otherwise.
-  if (
-    !origin &&
-    !scratch &&
-    merge.maxRisk &&
-    merge.maxRisk !== "none" &&
-    !merge.requiredChecks &&
-    !merge.withoutChecks
-  ) {
+  if (!origin && !scratch && writesMaxRisk && merge.maxRisk !== "none" && !merge.required && !merge.withoutChecks) {
     const base = await defaultBranch(repo).catch((e: Error) => e);
     const required = base instanceof Error ? undefined : await forge.required(repo, base);
     if (base instanceof Error) add("warn", "Required checks", "can't read GitHub's required checks", base.message);
@@ -665,7 +631,7 @@ export async function doctor(
   const labelOf = (file: string) => (file.endsWith(".yaml") ? "Workflow" : "Settings");
   if (!(await wf.exists()))
     add("warn", "workflow", "No .orbit/workflow.yaml, so Orbit uses its defaults. Run `orbit init` to write one.");
-  else if (invalid) add(false, "Workflow", "isn't valid YAML", invalid);
+  else if (reading.invalidYaml) add(false, "Workflow", "isn't valid YAML", reading.invalidYaml.message.split("\n")[0]!);
   else if (!problems.lifecycle.length && !problems.unknownAgents.some((p) => labelOf(p.file) === "Workflow"))
     add(true, "Workflow", ".orbit/workflow.yaml");
   for (const p of problems.lifecycle) add(false, labelOf(p.file), p.message, "Orbit won't launch until this is fixed.");
@@ -686,56 +652,50 @@ export async function doctor(
       add(false, "Settings", ".orbit/config.json isn't valid JSON", String(e instanceof Error ? e.message : e));
     }
   }
-  // A merge: block that can't be read turns merging off.
-  if (!invalid && !problems.lifecycle.length) {
-    const off = await loadWorkflow(repo, home)
-      .then((w) => w.merge.problem)
-      .catch(() => undefined);
-    if (off) add("warn", "merge", off, "Merging is off until this is fixed.");
+  if (workflow && !problems.lifecycle.length) {
+    // A merge: block that can't be read turns merging off.
+    if (workflow.merge.problem) add("warn", "merge", workflow.merge.problem, "Merging is off until this is fixed.");
     // withoutReview drops a guarantee, so say so wherever it's on.
-    const w = await loadWorkflow(repo, home).catch(() => undefined);
-    if (w) {
-      const on = w.lifecycles
-        ? Object.entries(w.lifecycles)
-            .filter(([, l]) => l.stages.some((s) => s.kind === "merge" && s.policy.withoutReview))
-            .map(([n]) => n)
-        : undefined;
-      const single = !w.lifecycles && w.merge.withoutReview;
-      if (on?.length || single)
-        add(
-          "warn",
-          "Merge without review",
-          `merge.withoutReview is on${on?.length ? ` (${on.join(", ")})` : ""}`,
-          "PRs with no review stage merge when the other merge rules pass. Set it to false to hold them for you.",
-        );
-      const lifes: { name?: string; stages: { kind: string }[]; merge: any }[] = w.lifecycles
-        ? Object.entries(w.lifecycles).map(([name, l]) => ({
-            name,
-            stages: l.stages,
-            merge: (l.stages.find((s) => s.kind === "merge") as any)?.policy ?? {},
-          }))
-        : [{ stages: w.lifecycle, merge: w.merge }];
-      const blocked = lifes.map((l) => ({ l, b: withoutReviewBlocks(l.stages, l.merge) })).filter((x) => x.b);
-      for (const { l, b } of blocked) {
-        const why = [
-          b!.review && "the lifecycle has a review stage",
-          b!.risk && "maxRisk is none, so every PR waits for you",
-        ]
-          .filter(Boolean)
-          .join(" and ");
-        const fixes = [
-          b!.review && "Write a `lifecycle:` with no review stage.",
-          b!.risk && "Set `maxRisk: medium` or higher.",
-        ]
-          .filter(Boolean)
-          .join(" ");
-        add(
-          "warn",
-          "Merge without review",
-          `merge.withoutReview has no effect${l.name ? ` in ${l.name}` : ""} because ${why}`,
-          fixes,
-        );
-      }
+    const on = workflow.lifecycles
+      ? Object.entries(workflow.lifecycles)
+          .filter(([, l]) => l.stages.some((s) => s.kind === "merge" && s.policy.withoutReview))
+          .map(([n]) => n)
+      : undefined;
+    const single = !workflow.lifecycles && workflow.merge.withoutReview;
+    if (on?.length || single)
+      add(
+        "warn",
+        "Merge without review",
+        `merge.withoutReview is on${on?.length ? ` (${on.join(", ")})` : ""}`,
+        "PRs with no review stage merge when the other merge rules pass. Set it to false to hold them for you.",
+      );
+    const lifes: { name?: string; stages: { kind: string }[]; merge: any }[] = workflow.lifecycles
+      ? Object.entries(workflow.lifecycles).map(([name, l]) => ({
+          name,
+          stages: l.stages,
+          merge: (l.stages.find((s) => s.kind === "merge") as any)?.policy ?? {},
+        }))
+      : [{ stages: workflow.lifecycle, merge: workflow.merge }];
+    const blocked = lifes.map((l) => ({ l, b: withoutReviewBlocks(l.stages, l.merge) })).filter((x) => x.b);
+    for (const { l, b } of blocked) {
+      const why = [
+        b!.review && "the lifecycle has a review stage",
+        b!.risk && "maxRisk is none, so every PR waits for you",
+      ]
+        .filter(Boolean)
+        .join(" and ");
+      const fixes = [
+        b!.review && "Write a `lifecycle:` with no review stage.",
+        b!.risk && "Set `maxRisk: medium` or higher.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      add(
+        "warn",
+        "Merge without review",
+        `merge.withoutReview has no effect${l.name ? ` in ${l.name}` : ""} because ${why}`,
+        fixes,
+      );
     }
   }
   return checks;

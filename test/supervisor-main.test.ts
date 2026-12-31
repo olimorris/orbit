@@ -17,6 +17,7 @@ import { startAgent, type AgentSession, type SessionOptions } from "../src/acp/s
 import { remote } from "../src/commands/remote.ts";
 import { runningOrbit } from "../src/commands/reset.ts";
 import { halt } from "../src/halt/state.ts";
+import { flushLog } from "../src/log.ts";
 import { markReloaded, runningServe, takeReloaded } from "../src/reload.ts";
 import { supervise } from "../src/supervisor/main.ts";
 import { receiver, sender, type ClientMessage, type SupervisorMessage } from "../src/supervisor/wire.ts";
@@ -148,6 +149,7 @@ async function onlyOpens(url: string, old: string[] = []) {
 async function nowhere(dir: string, sessions: Fake[], url: string) {
   const token = url.split("/").at(-1)!;
   expect(token).toMatch(/^[0-9a-f]{48}$/);
+  flushLog();
   expect(readFileSync(join(dir, ".orbit/state/log.jsonl"), "utf8")).toContain("supervisor_child");
   expect((await $`grep -rl ${token} ${join(dir, ".orbit")}`.nothrow().quiet()).stdout.toString()).toBe("");
   const told = sessions.map(({ options: o, prompts }) => [o.instructions, o.instructionsBySandbox, prompts]);

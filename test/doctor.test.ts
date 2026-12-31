@@ -227,6 +227,16 @@ test("doctor fails the Workflow line for each lifecycle problem, and passes none
     expect(await lines("lifecycle:\n  - kind: build\n")).toEqual([failed("no spec stage"), failed("no merge stage")]);
     expect(await lines(`${valid}stages:\n  spec: {}\n`)).toEqual([failed("both lifecycle: and stages:")]);
     expect(await lines("stages:\n  spec: {}\n")).toEqual([[true, ".orbit/workflow.yaml"]]);
+    for (const [workflow, message] of [
+      ["stages:\n  review:\n    reviewers: { agent: codex }\n", "stages.review.reviewers must be a list"],
+      [
+        "stages:\n  build:\n    implement:\n      instructions: { skills: pdf }\n",
+        "stages.build.implement.instructions.skills must be a list",
+      ],
+      ["done:\n  checks: bun run test\n", "done.checks must be a list"],
+      ["stagess: {}\n", "has the unknown top-level key stagess"],
+    ] as const)
+      expect(await lines(workflow)).toEqual([failed(`.orbit/workflow.yaml: ${message}`)]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

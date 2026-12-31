@@ -1,10 +1,9 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parse } from "yaml";
 import { DEFAULT_AGENT } from "../acp/agents.ts";
 import { readAddedAgents } from "../config/added-agents.ts";
 import { autonomyOf, autonomyTable } from "../config/autonomy.ts";
-import { isKind, isMap, type Stage } from "../config/lifecycle.ts";
+import type { Stage } from "../config/lifecycle.ts";
 import {
   FILES,
   resolve,
@@ -17,12 +16,12 @@ import {
 import {
   checkConfig,
   loadSettings,
-  loadWorkflow,
   mergeModels,
   mergePlugins,
   mergeRoleServers,
   mergeServers,
   mergeSkills,
+  workflowReading,
   type ProofConfig,
 } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
@@ -189,10 +188,8 @@ export async function configReport(repo: string, home = homedir(), editor = proc
   try {
     const team = await readJson(join(repo, REPO_CONFIG), REPO_CONFIG);
     const mine = await readJson(join(home, ".config/orbit/config.json"), MY_CONFIG);
-    const text = await Bun.file(join(repo, REPO_WORKFLOW))
-      .text()
-      .catch(() => "");
-    const y = obj(text ? parse(text) : {});
+    const reading = await workflowReading(repo, home);
+    if (reading.invalidYaml) throw reading.invalidYaml;
     const problems = await checkConfig(repo, home);
     const stops = [...problems.unknownAgents, ...problems.lifecycle];
     if (stops.length)
@@ -200,7 +197,7 @@ export async function configReport(repo: string, home = homedir(), editor = proc
         ok: false,
         error: `${stops.map((p) => p.message).join(" ")}\nOrbit won't launch until this is fixed. Run \`orbit doctor\` to see what's wrong.`,
       };
-    const w = await loadWorkflow(repo, home);
+    const { workflow: w, sourceOf } = reading;
     const settings = await loadSettings(repo, home);
     const level = autonomyOf(team, mine);
     const byLevel = `autonomy ${level}`;
@@ -225,10 +222,13 @@ export async function configReport(repo: string, home = homedir(), editor = proc
       default: DEFAULT,
       bad: "used for a bad value",
     };
+    /** Where a value the file can hold came from. field is the key as the file writes it. */
+    const from = (owner: object, field: string) => sources[sourceOf(owner, field)];
     /** The rows of the simple settings, each as Orbit resolves it. */
     const simple = (names: SettingName[]) =>
       names.map((name) => {
-        const { value, from } = resolve(name, { workflow: y, team, mine }, { level: autonomyTable[level], editor });
+        const { value, from } =
+          reading.settings.get(name) ?? resolve(name, { team, mine }, { level: autonomyTable[level], editor });
         const { show: own }: Setting<any> = SETTINGS[name];
         return row(LABELS[name] ?? name, own ? own(value) : value, sources[from]);
       });
@@ -236,32 +236,13 @@ export async function configReport(repo: string, home = homedir(), editor = proc
 
     // Roles. The agent comes from the role's own entry, else defaultAgent, else claude.
     const roles = rolesOf(w, settings);
-    /** The key of a role written in config.json, not workflow.yaml. */
-    const configKey = (r: Role) => (r.at?.[0] === "orchestrator" || r.at?.[0] === "helper" ? r.at[0] : undefined);
-    const node = (r: Role) => {
-      let at = r.at ?? [];
-      // A lifecycle: list holds the stages the flat settings came from.
-      if (at[0] === "stages" && Array.isArray(y.lifecycle)) {
-        const list = y.lifecycle as any[];
-        const find = (kind: string, name?: string) =>
-          list.findIndex(
-            (s) => isKind(s?.kind) && s.kind === kind && (name === undefined || (s.name ?? s.kind) === name),
-          );
-        const named = at[1] === "build" && (at[2] === "research" || at[2] === "design");
-        const i = named ? find("report", at[2] as string) : find(at[1] as string);
-        at = i < 0 ? [] : ["lifecycle", i, ...at.slice(named || at[1] === "build" ? 3 : 2)];
-      }
-      return at.reduce<any>((n, k) => n?.[k], configKey(r) ? undefined : y);
-    };
     const roleRows: Row[] = [];
     for (const r of roles) {
-      const written = (field: "agent" | "model" | "effort") =>
-        !configKey(r) && isSet(r.ref[field]) && node(r)?.[field] === r.ref[field];
       const source = (field: "agent" | "model" | "effort") => {
         const value = r.ref[field];
-        if (written(field)) return REPO_WORKFLOW;
-        const key = configKey(r);
-        const own = key ? fromFiles((c) => obj(c[key])[field], value, "") : "";
+        const { configKey } = r;
+        if (!configKey && sourceOf(r.ref, field) === "workflow") return REPO_WORKFLOW;
+        const own = configKey ? fromFiles((c) => obj(c[configKey])[field], value, "") : "";
         if (own) return own;
         return field === "agent" ? fromFiles((c) => c.defaultAgent, value) : DEFAULT;
       };
@@ -278,15 +259,8 @@ export async function configReport(repo: string, home = homedir(), editor = proc
           ? REPO_CONFIG
           : DEFAULT;
     const autonomy: Row[] = [row("level", level, levelFrom)];
-    const wroteList = Array.isArray(y.lifecycle) ? y.lifecycle.filter((s: any) => isKind(s?.kind)) : undefined;
-    const named = y.lifecycles !== undefined ? obj(y.lifecycles)[w.defaultLifecycle ?? ""]?.stages : undefined;
-    const written: any[] | undefined =
-      wroteList ?? (Array.isArray(named) ? named.filter((s: any) => isKind(s?.kind)) : undefined);
-    w.lifecycle.forEach((s, i) => {
-      if (s.kind === "merge") return;
-      const own = isSet(written ? written[i]?.advance : s.kind === "spec" ? y.stages?.spec?.advance : undefined);
-      autonomy.push(row(`${s.name} advance`, s.advance ?? "approve", own ? REPO_WORKFLOW : byLevel));
-    });
+    for (const s of w.lifecycle)
+      if (s.kind !== "merge") autonomy.push(row(`${s.name} advance`, s.advance ?? "approve", from(s, "advance")));
     autonomy.push(...simple(settingNames.filter(setByLevel)));
 
     // Lifecycles, each stage by name in order.
@@ -296,45 +270,29 @@ export async function configReport(repo: string, home = homedir(), editor = proc
       for (const [name, l] of Object.entries(w.lifecycles))
         lifecycles.push(row(name, stagesOf(l.stages), REPO_WORKFLOW));
       lifecycles.push(row("default", w.defaultLifecycle, REPO_WORKFLOW));
-    } else {
-      const own =
-        y.lifecycle !== undefined || y.stages?.build?.research !== undefined || y.stages?.build?.design !== undefined;
-      lifecycles.push(row("lifecycle", stagesOf(w.lifecycle), own ? REPO_WORKFLOW : DEFAULT));
-    }
-    /** What each stage runs, with the entries it was read from. An entry is missing for what `stages:` can't set. */
-    const stageRows = (stages: Stage[], entryOf: (s: Stage, i: number) => any, prefix = "") =>
-      stages.forEach((s, i) => {
-        if (s.kind === "merge") return;
-        const entry = obj(entryOf(s, i)),
-          from = (set: boolean) => (set ? REPO_WORKFLOW : DEFAULT),
-          label = `${prefix}${s.name}`;
+    } else lifecycles.push(row("lifecycle", stagesOf(w.lifecycle), from(w, "lifecycle")));
+    /** What each stage runs. */
+    const stageRows = (stages: Stage[], prefix = "") => {
+      for (const s of stages) {
+        if (s.kind === "merge") continue;
+        const label = `${prefix}${s.name}`;
         if (s.kind === "spec")
           lifecycles.push(
-            row(`${label} useBriefForSmallTasks`, s.smallTasks ?? true, from(isSet(entry.useBriefForSmallTasks))),
+            row(`${label} useBriefForSmallTasks`, s.smallTasks ?? true, from(s, "useBriefForSmallTasks")),
           );
         lifecycles.push(
-          row(`${label} checks`, s.checks, from(isSet(entry.checks))),
-          row(`${label} instructions`, s.instructions ? "set" : "none", from(!!s.instructions)),
+          row(`${label} checks`, s.checks, from(s, "checks")),
+          row(`${label} instructions`, s.instructions ? "set" : "none", from(s, "instructions")),
         );
-      });
-    const kindsOf = (list: unknown) => (Array.isArray(list) ? list.filter((s: any) => isKind(s?.kind)) : []);
-    if (w.lifecycles)
-      for (const [name, l] of Object.entries(w.lifecycles)) {
-        const list = kindsOf(obj(y.lifecycles)[name]?.stages);
-        stageRows(l.stages, (_, i) => list[i], `${name}: `);
       }
-    else if (wroteList) stageRows(w.lifecycle, (_, i) => wroteList[i]);
-    else
-      stageRows(w.lifecycle, (s) =>
-        s.kind === "spec" ? y.stages?.spec : s.kind === "report" ? y.stages?.build?.[s.name] : undefined,
-      );
+    };
+    if (w.lifecycles) for (const [name, l] of Object.entries(w.lifecycles)) stageRows(l.stages, `${name}: `);
+    else stageRows(w.lifecycle);
 
     // Merge policy, key by key. The level sets some keys. The rest are the defaults.
     const merge: Row[] = [];
     if (w.merge.problem) merge.push(row("merge", `off - ${w.merge.problem}`, REPO_WORKFLOW));
     else {
-      const entry = written ? written.find((s: any) => s.kind === "merge") : (y.stages?.merge ?? y.merge);
-      const own = obj(entry);
       for (const key of [
         "maxRisk",
         "protect",
@@ -352,38 +310,27 @@ export async function configReport(repo: string, home = homedir(), editor = proc
             : key === "cooldownMinutes"
               ? w.merge.cooldown
               : w.merge[key];
-        const set = ["maxRisk", "protect", "maxLines", "maxFiles"].includes(key);
-        // maxRisk written empty is none, the level's value never.
-        merge.push(
-          row(
-            key,
-            value,
-            key in own && (own[key] !== undefined || key === "maxRisk") ? REPO_WORKFLOW : set ? byLevel : DEFAULT,
-          ),
-        );
+        merge.push(row(key, value, from(w.merge, key)));
       }
       const bot = w.merge.reviewBot;
       if (bot)
         merge.push(
           row("reviewBot.check", bot.check, REPO_WORKFLOW),
           row("reviewBot.login", bot.login, REPO_WORKFLOW),
-          row("reviewBot.rounds", bot.rounds, obj(own.reviewBot).rounds !== undefined ? REPO_WORKFLOW : DEFAULT),
+          row("reviewBot.rounds", bot.rounds, from(bot, "rounds")),
         );
     }
 
     const fmt = w.commits;
-    const from = isSet(y.commits) ? REPO_WORKFLOW : DEFAULT;
-    /** A block may set some of its keys. */
-    const fromKey = (key: string) => (isMap(y.commits) && !isSet(y.commits[key]) ? DEFAULT : from);
     const sample = taskMessage(
       { id: "T7", title: "Series 2: add a --json flag", ...(fmt.scopes[0] ? { scope: fmt.scopes[0] } : {}) },
       fmt,
     );
     const commits: Row[] = [
-      row("format", fmt.format, fromKey("format")),
-      row("types", fmt.types, fromKey("types")),
-      row("scopes", fmt.scopes.length ? fmt.scopes : "any", fromKey("scopes")),
-      row("example", sample, from),
+      row("format", fmt.format, from(fmt, "format")),
+      row("types", fmt.types, from(fmt, "types")),
+      row("scopes", fmt.scopes.length ? fmt.scopes : "any", from(fmt, "scopes")),
+      row("example", sample, from(w, "commits")),
     ];
 
     const defaultAgent = mine.defaultAgent ?? team.defaultAgent ?? DEFAULT_AGENT;
@@ -468,7 +415,7 @@ export async function configReport(repo: string, home = homedir(), editor = proc
           myModels.some((x) => x.agent === m.agent && x.model === m.model) ? MY_CONFIG : REPO_CONFIG,
         ),
       );
-    const proofFrom = isSet(y.proof) ? REPO_WORKFLOW : DEFAULT;
+    const proofFrom = from(w, "proof");
     if (w.proof)
       other.push(
         row("proof.command", w.proof.command, proofFrom),
@@ -476,12 +423,11 @@ export async function configReport(repo: string, home = homedir(), editor = proc
         row(
           "proof.exemptCommitTypes",
           w.proof.exemptCommitTypes.length ? w.proof.exemptCommitTypes : "none",
-          isSet(y.proof?.exemptCommitTypes) ? REPO_WORKFLOW : DEFAULT,
+          from(w.proof, "exemptCommitTypes"),
         ),
       );
     else other.push(row("proof", "off", proofFrom));
-    // A written lifecycle has it on its review stage.
-    const reviewStage = written ? written.find((s: any) => s.kind === "review") : y.stages?.review;
+    const reviewStage = w.lifecycle.find((s) => s.kind === "review");
     const names = Object.keys(w.workflows);
     other.push(
       row(
@@ -494,8 +440,8 @@ export async function configReport(repo: string, home = homedir(), editor = proc
         settings.budget.totalTokens,
         fromFiles((c) => obj(c.budget).totalTokens, settings.budget.totalTokens),
       ),
-      row("review.maxReviews", w.maxReviews, reviewStage?.maxReviews === w.maxReviews ? REPO_WORKFLOW : DEFAULT),
-      row("done.checks", w.done.checks, isSet(y.done?.checks) ? REPO_WORKFLOW : DEFAULT),
+      row("review.maxReviews", w.maxReviews, reviewStage ? from(reviewStage, "maxReviews") : DEFAULT),
+      row("done.checks", w.done.checks, from(w.done, "checks")),
       row("workflows", names, names.length ? REPO_WORKFLOW : DEFAULT),
     );
 
