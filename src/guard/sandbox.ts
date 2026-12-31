@@ -502,12 +502,69 @@ export const cantHold = (agent: string, check: Extract<SandboxCheck, { works: fa
     .filter(Boolean)
     .join(" ");
 
-/** A folder for one process: its policy, and a temp folder beside it that it can write. It can't write the policy. */
-function makeBox() {
+/** Every folder this process made and hasn't deleted yet, with what to do before it's deleted. Quitting Orbit deletes them all. */
+const boxes = new Map<string, () => void>();
+
+/**
+ * A folder for one process: its policy, and a temp folder beside it that it can write. It can't write the policy.
+ * beforeDelete runs once, before removeBox or removeSandboxes deletes the folder.
+ */
+function makeBox(beforeDelete: () => void) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "orbit-sandbox-"));
+  boxes.set(dir, beforeDelete);
   const tmp = join(dir, "tmp");
   mkdirSync(tmp);
   return { dir, tmp, policy: join(dir, "policy.json") };
+}
+
+/** Deletes a folder, and says whether it's gone. Bun's rmSync can leave one that a process is writing in, and throw nothing. */
+function deleteFolder(dir: string): boolean {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* whether it's still there is what counts */
+  }
+  return !existsSync(dir);
+}
+
+/** Runs what comes before a folder is deleted, once. An error there mustn't keep the folder. */
+function closeBox(dir: string) {
+  const beforeDelete = boxes.get(dir);
+  boxes.set(dir, () => {});
+  try {
+    beforeDelete?.();
+  } catch {
+    /* the folder still has to go */
+  }
+}
+
+/** Deletes one folder. One that's still being written in stays in `boxes`, so quitting deletes it. */
+function removeBox(dir: string) {
+  // Quitting may have done it already.
+  if (!boxes.has(dir)) return;
+  closeBox(dir);
+  if (deleteFolder(dir)) boxes.delete(dir);
+}
+
+/** How long quitting keeps trying to delete the folders. */
+const DELETE_MS = 2000;
+
+/**
+ * Deletes every folder that's left once Orbit has told every agent to stop. An agent or its srt can still be writing in one as
+ * it ends, so each is tried until it's gone. A policy is read as srt starts, so its file isn't needed after.
+ */
+export function removeSandboxes() {
+  stopRefusals();
+  for (const dir of boxes.keys()) closeBox(dir);
+  const until = Date.now() + DELETE_MS;
+  for (;;) {
+    for (const dir of boxes.keys()) {
+      if (deleteFolder(dir)) boxes.delete(dir);
+    }
+    if (!boxes.size || Date.now() >= until) return;
+    // This runs as the process exits, when nothing asynchronous does.
+    Bun.sleepSync(10);
+  }
 }
 
 /** srt gives the agent its TMPDIR from the first. It keeps its own sockets in the second, and leaves them when it's stopped. */
@@ -564,6 +621,7 @@ export async function tryShippedSrt(
   const failed = (why: string): SandboxCheck => ({ works: false, reason: "failed", why });
   const github = reachesGitHub(sites);
   let box: ReturnType<typeof makeBox> | undefined;
+  const running = new Set<ReturnType<typeof Bun.spawn>>();
   try {
     const shipped = shippedSrt();
     if ("why" in shipped) return { works: false, reason: "missing", why: shipped.why };
@@ -581,7 +639,9 @@ export async function tryShippedSrt(
         ...(onLinux() ? [LINUX, RELAY] : []),
       ],
     };
-    box = makeBox();
+    box = makeBox(() => {
+      for (const p of running) p.kill();
+    });
     const cwd = join(box.dir, `repo${WORKTREES}check`);
     mkdirSync(cwd, { recursive: true });
     const needs = { sites: github ? TRIED_SITES : [] };
@@ -611,8 +671,10 @@ export async function tryShippedSrt(
         timeout: CHECK_TIMEOUT_MS,
         killSignal: "SIGKILL",
       });
+      running.add(p);
       const [printed, said] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
       await p.exited;
+      running.delete(p);
       return { printed, said: errorLine(said) };
     };
     const [write, , toGitHub] = await Promise.all([
@@ -634,20 +696,8 @@ export async function tryShippedSrt(
   } catch (e) {
     return failed(`srt couldn't be checked: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
-    if (box) rmSync(box.dir, { recursive: true, force: true });
+    if (box) removeBox(box.dir);
   }
-}
-
-/** Every session's folder still on disk, with what clears up the rest of what it left, so quitting Orbit removes them too. */
-const boxes = new Map<string, () => void>();
-/** Deletes what's left once Orbit has stopped every agent. A policy is read as srt starts, so its file isn't needed after. */
-export function removeSandboxes() {
-  stopRefusals();
-  for (const [dir, close] of boxes) {
-    close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-  boxes.clear();
 }
 
 export type Sandboxed = {
@@ -686,16 +736,13 @@ export function sandboxed(
     onRefused?: () => void;
   },
 ): Sandboxed {
-  const box = makeBox();
   let refusals: Refusals | undefined, owned: OpenOwned | undefined;
+  const box = makeBox(() => owned?.close());
   const linux = onLinux();
   let ports: number[] = [];
-  boxes.set(box.dir, () => owned?.close());
   const remove = () => {
     refusals?.stop();
-    // Quitting may have done it already.
-    if (boxes.delete(box.dir)) owned?.close();
-    rmSync(box.dir, { recursive: true, force: true });
+    removeBox(box.dir);
   };
   const id = randomBytes(12).toString("hex");
   try {
