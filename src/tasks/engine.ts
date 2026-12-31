@@ -103,7 +103,6 @@ import {
 } from "./review.ts";
 import {
   FallbackFailed,
-  putPick,
   RETRY_OR_CHANGE,
   ReviewerSeats,
   sameRun,
@@ -111,14 +110,20 @@ import {
   type Outcome,
   type ReviewerSeat,
   type Round,
-  type RunsNow,
   type SeatSession,
 } from "./reviewer-seat.ts";
+import {
+  PickWait,
+  switchSession,
+  WorkerSeats,
+  type FixRound,
+  type OpenWorker,
+  type WorkerSeat,
+} from "./worker-seat.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import type { Places } from "./places.ts";
 import {
-  askedNote,
   findSeat,
   isYes,
   offeredPick,
@@ -360,13 +365,12 @@ type Join = {
   kept?: Handoff;
   run: () => Promise<void>;
 };
-/** stage: the build stage this worker runs. */
-type Worker = Seat & {
-  stage: string;
-  agent: AgentKind;
-  extra: string[] /** The turn in progress carries the user's messages, so the worker's text is its answer. */;
-  answers?: boolean;
-};
+/** A build stage's worker, as its seat holds it, and its turn. */
+type Worker = Seat &
+  OpenWorker & {
+    /** The turn in progress carries the user's messages, so the worker's text is its answer. */
+    answers?: boolean;
+  };
 /** A task whose step was part way through at a reload, and how to carry it on. */
 /** A stage session's repeat watch. nudge or stop is set when a count hits its threshold. cancel is set while a turn runs. */
 type Loop = { watch: RepeatWatch; stage: string; nudge?: Repeat; stop?: Repeat; cancel?: () => Promise<void> };
@@ -428,12 +432,6 @@ class LimitWait extends Error {
     super(limitedNote(limited));
   }
 }
-/** A task needs a new session for a worker or reviewer whose model the user is being asked about, so it waits for the answer. */
-class PickWait extends Error {
-  constructor(who: string) {
-    super(askedNote(who));
-  }
-}
 /** An error no move can clear, so the task's card goes to you at once at every level: a spent budget, a usage limit, a failed worktreeSetup. */
 const unclearable = (e: unknown) =>
   e instanceof BudgetError ||
@@ -445,20 +443,18 @@ export { MAX_ROUNDS };
 
 /** How a thread line about a pick starts. */
 const MODEL_CHANGED = "Model changed: ";
-/** How long a live session gets to take a new model or effort. */
-const SWITCH_MS = 20_000;
 
-/** One of a task's workers or reviewers. key: where its pick is kept. label: its session's name. ref: what it runs with no pick. */
+/** One of a task's workers or reviewers. key: where its pick is kept. label: its session's name. seat: what it runs, and its pick. */
 type TaskSeat = {
   key: string;
-  role: "implement" | "review";
-  stage: BuildStage | ReviewStage;
   label: string;
-  ref: AgentRef;
   open: boolean;
   name: string;
   who: string;
-};
+} & (
+  | { role: "implement"; stage: BuildStage; seat: WorkerSeat<Worker> }
+  | { role: "review"; stage: ReviewStage; seat: ReviewerSeat }
+);
 /** A worker or reviewer whose model you can change. name: its row. who: it in a sentence. next: a pick that waits for its next session. options: its live session's. refused: why an agent can't take it. */
 export type OpenAgent = {
   key: string;
@@ -546,7 +542,8 @@ const fromOrchestrator = (note?: string) => (note ? `\n\n## From the orchestrato
 export { overlaps };
 
 export class Engine {
-  private workers = new Map<string, Worker>();
+  /** Each build stage's worker: its open session, and what it runs. */
+  private readonly workers: WorkerSeats<Worker>;
   /** Report sessions taken over from before a reload, until their stage runs. */
   private steps = new Map<string, Seat>();
   /** The merge stage: from committed work to a merged, held or blocked PR. */
@@ -567,8 +564,6 @@ export class Engine {
   /** Tasks whose step stopped at its next prompt while draining, and retries that came due then. undrain() carries them on. */
   private paused = new Set<string>();
   private retryHeld = new Map<string, Stage>();
-  /** Build stages whose fix rounds run on their escalate agent, as "<task> <stage>". */
-  private escalated = new Set<string>();
   private base = new Map<string, string>();
   /** The last budget read from a config that parsed, and the parse error already posted, if any. */
   private lastBudget: Settings["budget"] = {};
@@ -733,6 +728,13 @@ export class Engine {
       },
       reload: this.reload,
     });
+    this.workers = new WorkerSeats({
+      store,
+      reload: this.reload,
+      asked: (id, key) => this.askedPick(id, key)?.who,
+      start: (task, stage, ref, extra) => this.startWorker(task, stage, ref, extra),
+      say: (task, text) => this.threadLine(task, text),
+    });
     this.reviewers = new ReviewerSeats({
       store,
       reload: this.reload,
@@ -840,6 +842,12 @@ export class Engine {
   /** The task's owned paths as they're saved now. A rename on main can change them during the task's own work. */
   private ownedNow(task: Task): string[] {
     return this.store.current(task.id)?.owned ?? task.owned;
+  }
+
+  /** Which of these files in the task's worktree it doesn't own. */
+  private outsideOwned(task: Task, files: string[]): string[] {
+    const owned = this.ownedNow(task);
+    return files.filter((f) => !isOwned(task.worktree!, f, owned));
   }
 
   /** The stages the task walks: the list it started with. */
@@ -1315,8 +1323,7 @@ export class Engine {
       "Orbit added this repo to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json. Its workers and checks now run outside the sandbox.",
     );
     // Its open worker is still inside, and so was its last run_checks.
-    this.workers.get(task.id)?.session.close();
-    this.workers.delete(task.id);
+    this.workers.close(task.id);
     this.checkRuns.forget(task.id);
     const runsChecks = task.status === "needs-you";
     if (runsChecks) await this.store.write(task.id, RECHECK, task.note ?? "Checks still fail");
@@ -1343,7 +1350,7 @@ export class Engine {
   private async sandboxQuestion(task: Task, claim?: SandboxClaim): Promise<string | undefined> {
     if (!this.takeOutWorkers || this.limits.withoutWorkerSandbox) return undefined;
     if (claim) {
-      const agent = this.workers.get(task.id)?.agent;
+      const agent = this.workers.current(task.id)?.agent;
       if (!agent || !spec(agent).guard.sandbox || !(await checkSandbox()).works) return undefined;
       // A failing check's refusals say more than the session's, which hold what the agent tries by itself.
       const checks = [
@@ -1533,7 +1540,7 @@ export class Engine {
         ? (stage as AgentRef)
         : stage.name === this.buildStageOf(task).name
           ? await this.nextAgentOf(task)
-          : this.workerRef(task, stage);
+          : this.workers.of(task.id, stage).next();
     const until = this.store.limits()[refName(ref)];
     return until !== undefined && until > now ? until : undefined;
   }
@@ -1564,7 +1571,7 @@ export class Engine {
       if (workerKey(stage.name) !== key) return false;
       // Your rerun of the checks needs no worker, and a note goes to the session that's still open.
       if (!this.owesNote(task.id)) return !(await this.store.read(task.id, RECHECK));
-      return this.workers.get(task.id)?.stage !== stage.name;
+      return this.workers.current(task.id)?.stage !== stage.name;
     }
     if (stage.kind !== "review" || (await this.reviewsOf(task, stage.name)) >= this.reviewCap(task, stage))
       return false;
@@ -1839,8 +1846,7 @@ export class Engine {
     if (added.length) await this.editSpec(id, (spec) => addAddedPaths(spec, added, reason));
     const hadQuestion = !!task.question;
     await this.change(task, (saved) => ({ owned: [...new Set([...saved.owned, ...added])], question: undefined }));
-    this.workers.get(id)?.session.close();
-    this.workers.delete(id);
+    this.workers.close(id);
     await this.choice(task, "add_owned_paths", reason, { paths: added });
     if (delegated)
       await this.recordDecided(
@@ -2709,7 +2715,7 @@ export class Engine {
   private feed(task: Task, stage: string, worker = false): (e: AgentEvent) => void {
     const taskId = task.id;
     return (e) => {
-      const w = worker ? this.workers.get(taskId) : undefined;
+      const w = worker ? this.workers.current(taskId) : undefined;
       this.count(taskId, stage, e);
       if (e.kind === "text") {
         if (w) w.text += e.text;
@@ -2817,18 +2823,14 @@ export class Engine {
       // With no worktree, there's nothing for a worker to run in. The messages go in its first prompt.
       if (!task?.worktree || !this.canMessage(task) || !(await Bun.file(task.worktree + "/.git").exists())) return;
       const stage = this.buildStageOf(task);
-      const open = this.workers.get(id);
+      const open = this.workers.current(id);
       let text: string;
       if (open?.stage === stage.name) text = this.heardText(this.unsentMessages(id), "idle");
       else {
         // The messages go once the user has said which model that worker runs (afterPick).
         if (this.askedPick(id, workerKey(stage.name))) return;
         // No worker left, as after a restart: a new one gets the usual prompt, which holds the messages.
-        if (open) {
-          open.session.close();
-          this.workers.delete(id);
-        }
-        await this.startWorker(task, stage);
+        await this.workers.of(id, stage).toBuild(task);
         text = `${await this.taskPrompt(task, this.at(task))}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nThe user's messages to you are above. Answer them in your reply. Call submit_build only if you changed files.`;
       }
       this.base.set(id, task.base!);
@@ -2875,7 +2877,7 @@ export class Engine {
     optional = false,
   ): Promise<string | undefined> {
     text = await this.onPick(task, text, flow, extra);
-    const w = this.workers.get(task.id)!;
+    const w = this.workers.current(task.id)!;
     if (!w.join) {
       // Before the messages below count as sent.
       this.stopIfLimited(task, "worker");
@@ -2924,31 +2926,20 @@ export class Engine {
    * reload whose prompt never went out goes to the new session too.
    */
   private async onPick(task: Task, text: string, flow: WorkerFlow, extra: string[]): Promise<string> {
-    const w = this.workers.get(task.id)!;
+    const w = this.workers.current(task.id)!;
     const unsent = w.join?.attempt === 0 && !flow.putBack ? w.join.unsent : undefined;
-    if ((w.join && !unsent) || !this.owesPick(task.id, workerKey(w.stage), "worker")) return text;
-    if (unsent) text = unsent.text;
+    if (w.join && !unsent) return text;
     const stages = this.stagesOf(task);
     const at = stages.findIndex((s) => s.name === w.stage);
-    const owned = this.ownedNow(task);
-    const outside = extra.filter((f) => !isOwned(task.worktree!, f, owned));
-    w.session.close();
-    this.workers.delete(task.id);
-    await this.startWorker(task, stages[at] as BuildStage, undefined, [...new Set([...w.extra, ...outside])]);
+    const seat = this.workers.of(task.id, stages[at] as BuildStage);
+    if (!(await seat.toPick(task, this.outsideOwned(task, extra)))) return text;
+    if (unsent) text = unsent.text;
     if (text.includes(`# Task ${task.id}: `)) return text;
     const heard = workerMessagesSection(
       "The user's messages to the worker",
       this.store.workerMessages(task.id).filter((m) => m.sent),
     );
     return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}${await this.handed(task, at)}${heard}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\nAnother agent worked on this task before you. Its work is in this worktree, so carry on from it.\n\n${text}`;
-  }
-
-  /** Whether a pick waits for this seat's next session: what the seat runs isn't it. Never while draining or while the user is asked about another, when no session starts. */
-  private owesPick(id: string, key: string, label: string): boolean {
-    if (this.reload.draining || this.askedPick(id, key)) return false;
-    const { picks, running } = this.store.models(id);
-    const pick = picks?.[key];
-    return !!pick && !sameRun(running?.[label], pick);
   }
 
   /** Every worker and reviewer in the task's list, and whether each still has work to do where the task is now. */
@@ -2966,7 +2957,7 @@ export class Engine {
             role: "implement",
             stage,
             label: "worker",
-            ref: (this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage,
+            seat: this.workers.of(task.id, stage),
             open,
             name: several ? `Worker (${stage.name})` : "Worker",
             who: several ? `the ${stage.name} worker` : "the worker",
@@ -2979,7 +2970,7 @@ export class Engine {
         role: "review",
         stage,
         label: name,
-        ref,
+        seat: this.reviewers.of(task.id, stage, { name, ref }),
         open: left && at <= i,
         name: `Reviewer ${name}`,
         who: `reviewer ${name}`,
@@ -2988,37 +2979,17 @@ export class Engine {
   }
 
   /** The seat's open session, if it has one. */
-  private sessionOf(id: string, seat: TaskSeat): AgentSession | undefined {
-    if (seat.role === "review") return this.reviewers.session(id, seat.label);
-    const w = this.workers.get(id);
-    return w?.stage === seat.stage.name ? w.session : undefined;
+  private sessionOf(id: string, row: TaskSeat): AgentSession | undefined {
+    return row.role === "review" ? this.reviewers.session(id, row.label) : row.seat.session();
   }
 
-  /** The reviewer a seat in the list is, or undefined for a worker. */
-  private reviewerOf(id: string, { stage, label, ref }: TaskSeat): ReviewerSeat | undefined {
-    return stage.kind === "review" ? this.reviewers.of(id, stage, { name: label, ref }) : undefined;
-  }
-
-  /** What a seat runs now: its open session's own word, else what it ran last, else what its first session will run. */
-  private runs(id: string, seat: TaskSeat): AgentRef {
-    const { picks, running } = this.store.models(id);
-    const last = running?.[seat.label];
-    const ref =
-      this.reviewerOf(id, seat)?.runs() ?? (last?.stage === seat.stage.name ? last : (picks?.[seat.key] ?? seat.ref));
-    const options = this.sessionOf(id, seat)?.options;
+  /** What a worker or reviewer runs now: its open session's own word, else what it ran last, else what its first session will run. */
+  private runs(id: string, row: TaskSeat): AgentRef {
+    const ref = row.seat.runs();
+    const options = this.sessionOf(id, row)?.options;
     const model = modelOption(options)?.current ?? ref.model;
     const effort = (isAgent(ref.agent) ? effortOption(spec(ref.agent), options)?.current : undefined) ?? ref.effort;
     return { agent: ref.agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
-  }
-
-  /** A pick that waits for the seat's next session. */
-  private nextPick(id: string, seat: TaskSeat): AgentRef | undefined {
-    const reviewer = this.reviewerOf(id, seat);
-    if (reviewer) return reviewer.waiting();
-    const { picks, running } = this.store.models(id);
-    const pick = picks?.[seat.key],
-      last = running?.[seat.label];
-    return pick && last?.stage === seat.stage.name && !sameRun(last, pick) ? pick : undefined;
   }
 
   /**
@@ -3056,20 +3027,20 @@ export class Engine {
     if (!task) return { why: `There's no task ${id}` };
     if (task.status === "done" || task.status === "dropped")
       return { why: `${id} is ${task.status}, so its models can't change` };
-    const seats = this.seatsOf(task).filter((s) => s.open);
-    if (!seats.length) return { why: `No worker or reviewer on ${id} has work left` };
+    const rows = this.seatsOf(task).filter((s) => s.open);
+    if (!rows.length) return { why: `No worker or reviewer on ${id} has work left` };
     return {
-      agents: seats.map((seat) => {
-        const now = this.runs(id, seat),
-          next = this.nextPick(id, seat);
+      agents: rows.map((row) => {
+        const now = this.runs(id, row),
+          next = row.seat.waiting();
         return {
-          key: seat.key,
-          name: seat.name,
-          who: seat.who,
+          key: row.key,
+          name: row.name,
+          who: row.who,
           now,
           ...(next ? { next } : {}),
-          options: this.sessionOf(id, seat)?.options,
-          refused: this.refusals(seat),
+          options: this.sessionOf(id, row)?.options,
+          refused: this.refusals(row),
         };
       }),
     };
@@ -3123,27 +3094,27 @@ export class Engine {
   }
 
   /** Asks the user about a checked pick, and saves it. It runs without a pause, so no session for the seat starts in between. */
-  private askPick(task: Task, seat: TaskSeat, pick: PendingPick["pick"]) {
-    const now = this.runs(task.id, seat),
-      next = this.nextPick(task.id, seat);
+  private askPick(task: Task, row: TaskSeat, pick: PendingPick["pick"]) {
+    const now = this.runs(task.id, row),
+      next = row.seat.waiting();
     // As pickFor does.
     const effort = pick.effort ?? (pick.agent === now.agent ? now.effort : undefined);
     pick = { agent: pick.agent, model: pick.model, ...(effort ? { effort } : {}) };
     if (sameRun(next ?? now, pick))
       throw new Error(
-        `${seat.who[0]!.toUpperCase()}${seat.who.slice(1)} runs ${runText(pick)} already, so there's no model to change.`,
+        `${row.who[0]!.toUpperCase()}${row.who.slice(1)} runs ${runText(pick)} already, so there's no model to change.`,
       );
-    const { text, options } = pickQuestion(task, seat.who, now, next, pick);
+    const { text, options } = pickQuestion(task, row.who, now, next, pick);
     this.askPlan(text, options);
     savePendingPick(this.repo, {
       question: this.store.planQuestion()!.id,
       task: task.id,
-      key: seat.key,
-      who: seat.who,
+      key: row.key,
+      who: row.who,
       was: runText(next ?? now),
       pick,
     });
-    log("engine", "model_proposed", { seat: seat.label, stage: seat.stage.name, ...pick }, task.id);
+    log("engine", "model_proposed", { seat: row.label, stage: row.stage.name, ...pick }, task.id);
   }
 
   /**
@@ -3244,45 +3215,23 @@ export class Engine {
       throw new Error("Orbit is reloading or restarting. Pick again once it's back.");
     const task = await this.store.load(id);
     if (!task) throw new Error(`There's no task ${id}.`);
-    const seat = this.seatsOf(task).find((s) => s.key === key);
+    const row = this.seatsOf(task).find((s) => s.key === key);
     if (task.status === "done" || task.status === "dropped")
       throw new Error(`${id} is ${task.status}, so its models can't change.`);
-    if (!seat) throw new Error(`${id} has no such worker or reviewer.`);
-    if (!seat.open) throw new Error(`${id} has finished its ${seat.stage.name} stage, so ${seat.who} can't change.`);
+    if (!row) throw new Error(`${id} has no such worker or reviewer.`);
+    if (!row.open) throw new Error(`${id} has finished its ${row.stage.name} stage, so ${row.who} can't change.`);
     if (!isAgent(pick.agent)) throw new Error(`Orbit doesn't run the agent "${pick.agent}".`);
-    const refused = this.refusals(seat, pick.model)[pick.agent];
+    const refused = this.refusals(row, pick.model)[pick.agent];
     if (refused) throw new Error(refused);
 
-    const now = this.runs(id, seat);
-    const session = this.sessionOf(id, seat);
-    const same = pick.agent === now.agent;
-    let ref: AgentRef = { agent: pick.agent, model: pick.model };
-    const effort = pick.effort ?? (same ? now.effort : undefined);
-    if (effort) ref.effort = effort;
-    const set = session && same ? await this.switchLive(id, session, now, ref) : undefined;
-    // The seat may have moved to another session meanwhile. Then the pick waits for the one after it.
-    const still = this.sessionOf(id, seat) === session;
-    const live = !!set?.ok && still;
-    if (set?.ok) ref = set.ref;
-    const name = liveModelName(ref.agent, session?.options);
-    // A switch that failed half way and couldn't be undone left the session on the new model.
-    const runsNow: RunsNow | undefined =
-      still && set && (live || set.model)
-        ? {
-            live,
-            running: {
-              stage: seat.stage.name,
-              ...(live ? ref : { ...now, model: set.model }),
-              ...(name ? { name } : {}),
-            },
-          }
-        : undefined;
-    const reviewer = this.reviewerOf(id, seat);
-    if (reviewer) await reviewer.take(ref, { now: runsNow, retrying: this.retries.has(id) });
-    else this.store.patchModels(id, (m) => putPick(m, seat, ref, runsNow));
-    const text = `${MODEL_CHANGED}${seat.who} runs ${agentLabel(ref.agent)} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
-    log("engine", "model_changed", { seat: seat.label, stage: seat.stage.name, ...ref, live }, id);
-    await this.store.event(id, { type: "model", seat: seat.label, stage: seat.stage.name, ...ref, live });
+    const now = this.runs(id, row);
+    const effort = pick.effort ?? (pick.agent === now.agent ? now.effort : undefined);
+    const wanted: AgentRef = { agent: pick.agent, model: pick.model, ...(effort ? { effort } : {}) };
+    const { pick: ref, live } =
+      row.role === "review" ? await this.takeReviewerPick(id, row, wanted, now) : await row.seat.take(wanted, now);
+    const text = `${MODEL_CHANGED}${row.who} runs ${agentLabel(ref.agent)} ${ref.model}${ref.effort ? ` at ${ref.effort} effort` : ""} ${live ? "now" : "from its next session"}.`;
+    log("engine", "model_changed", { seat: row.label, stage: row.stage.name, ...ref, live }, id);
+    await this.store.event(id, { type: "model", seat: row.label, stage: row.stage.name, ...ref, live });
     // Read again at once: the task's own flow may have saved it since.
     const saved = this.store.current(id) ?? task;
     this.on.task(saved);
@@ -3290,6 +3239,18 @@ export class Engine {
     if (!told) this.on.update?.(`The user changed a model on ${id}. ${text}`, false, id);
     if (saved.limited) await this.waitAgain(id);
     return text;
+  }
+
+  /** Gives a reviewer a pick, on its open session at once if that can switch. Returns the pick as saved, and whether it's live. */
+  private async takeReviewerPick(
+    id: string,
+    row: Extract<TaskSeat, { role: "review" }>,
+    pick: AgentRef,
+    now: AgentRef,
+  ): Promise<{ pick: AgentRef; live: boolean }> {
+    const switched = await switchSession(id, row.stage.name, () => this.sessionOf(id, row), now, pick);
+    await row.seat.take(switched.pick, { now: switched.runsNow, retrying: this.retries.has(id) });
+    return { pick: switched.pick, live: !!switched.runsNow?.live };
   }
 
   /** You changed a model while the task waits for a usage limit: it starts now if its worker, or every reviewer, has an agent to go to, else it waits for the right one. */
@@ -3316,8 +3277,7 @@ export class Engine {
     if (task.stage === "spec") return this.specStage(task) as AgentRef;
     const stage = this.buildStageOf(task);
     const job = this.store.nextJob(task.id)?.job;
-    // A fix round goes to escalate.
-    return this.workerRef(task, stage, job && "fix" in job ? stage.escalate : undefined);
+    return this.workers.of(task.id, stage).next({ fixing: !!job && "fix" in job });
   }
 
   /** When this agent and model is due back, if a limit on record says it's out of quota. Your retry tries it anyway. */
@@ -3345,52 +3305,6 @@ export class Engine {
     return until === undefined ? e : new LimitWait({ agent: ref.agent, until });
   }
 
-  /**
-   * Sets the model and effort on a live session. ok: it runs ref now. An effort the new model has no option for is left out
-   * of ref. When it fails after the model changed, the old model is put back, and `model` names the new one if that failed too.
-   */
-  private async switchLive(
-    id: string,
-    session: AgentSession,
-    now: AgentRef,
-    ref: AgentRef,
-  ): Promise<{ ok: boolean; ref: AgentRef; model?: string }> {
-    const set = async (what: "model" | "effort", value: string) => {
-      if (!session.setOption) throw new Error("The session can't change it.");
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`The agent didn't answer within ${SWITCH_MS / 1000}s.`)), SWITCH_MS);
-      });
-      try {
-        await Promise.race([session.setOption(what, value), late]);
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-    let changed = false;
-    try {
-      if (ref.model !== now.model) {
-        await set("model", ref.model!);
-        changed = true;
-      }
-      const option = effortOption(spec(ref.agent), session.options);
-      if (changed && session.options?.length && !option)
-        return { ok: true, ref: { agent: ref.agent, model: ref.model } };
-      if (ref.effort && ref.effort !== (option?.current ?? now.effort)) await set("effort", ref.effort);
-      return { ok: true, ref };
-    } catch (e) {
-      log("engine", "model_switch_failed", { ...ref, error: String(e instanceof Error ? e.message : e) }, id);
-      if (!changed) return { ok: false, ref };
-      const back = now.model
-        ? await set("model", now.model).then(
-            () => true,
-            () => false,
-          )
-        : false;
-      return { ok: false, ref, ...(back ? {} : { model: ref.model }) };
-    }
-  }
-
   private async runTurn(
     task: Task,
     text: string,
@@ -3398,7 +3312,7 @@ export class Engine {
     extra: string[],
     optional: boolean,
   ): Promise<string | undefined> {
-    const w = this.workers.get(task.id)!;
+    const w = this.workers.current(task.id)!;
     const joined = w.join ? flow : undefined;
     this.on.feed(task.id, { kind: "text", text: "\n" });
     // Origin first: it can be slow, and the worktree is read as it is when the turn starts.
@@ -3691,7 +3605,7 @@ export class Engine {
       }
       const redo = note ? await this.sentTo(task) : false;
       // Sent back with a note: the worker carries on in its own session, so it keeps what it knew.
-      const carry = !!note && this.workers.get(task.id)?.stage === task.step;
+      const carry = !!note && this.workers.current(task.id)?.stage === task.step;
       if (!resume && !carry) {
         // A handover closes no session, so the next engine starts this step.
         this.reload.stopIfHandingOver();
@@ -3876,7 +3790,7 @@ export class Engine {
       problems.join("\n\n") +
       templateLine(task.worktree, true);
     this.unfinished.set(task.id, { fix, then: "build" });
-    const intro = await this.escalate(task, true);
+    const intro = await this.fixIntro(task, { startIfNone: true });
     const reply = await this.turn(task, intro + fix, { then: "build" });
     this.unfinished.delete(task.id);
     await this.afterBuild(task, reply);
@@ -3886,15 +3800,7 @@ export class Engine {
   private async work(task: Task, i: number, stage: BuildStage, note?: string) {
     await this.change(task, { stage: "build", step: stage.name });
     // One that resolved the rebase's conflicts carries on. Another stage's worker is done with.
-    const open = this.workers.get(task.id);
-    if (open?.stage !== stage.name) {
-      if (open) {
-        this.reload.stopIfHandingOver();
-        open.session.close();
-        this.workers.delete(task.id);
-      }
-      await this.startWorker(task, stage);
-    }
+    await this.workers.of(task.id, stage).toBuild(task);
     const reply = await this.turn(
       task,
       `${await this.taskPrompt(task, i)}\n\n${this.ownLine(task)}${templateLine(task.worktree, !!note)}` +
@@ -3908,10 +3814,7 @@ export class Engine {
 
   /** A retry of a fix round whose turn failed: a new worker gets the same findings, and no new round is counted. */
   private async redoFix(task: Task, owed: Extract<Job, { fix: string }>) {
-    this.reload.stopIfHandingOver();
-    this.workers.get(task.id)?.session.close();
-    this.workers.delete(task.id);
-    const prompt = (await this.escalate(task, true)) + owed.fix;
+    const prompt = (await this.fixIntro(task, { afresh: true })) + owed.fix;
     if (owed.then === "review") {
       if (await this.fixRound(task, prompt, { then: "review" })) await this.review(task);
       return;
@@ -3936,33 +3839,10 @@ export class Engine {
     await this.store.write(task.id, SETUP, "");
   }
 
-  /**
-   * Before a fix round after failed checks or a failed review: with the build stage's escalate set, the first such round
-   * closes the worker and starts a new one on the escalate agent, and later rounds reuse it. Returns the task's context
-   * for a worker that's new to it, else "". A pick for the stage's worker takes escalate's place. needsWorker: start a worker if the stage's isn't running (a retry that resumed at review).
-   */
-  private async escalate(task: Task, needsWorker = false, extra: string[] = []): Promise<string> {
-    const stage = this.buildStageOf(task);
-    const ref = this.store.models(task.id).picks?.[workerKey(stage.name)] ? undefined : stage.escalate;
-    const first = ref && !this.escalated.has(`${task.id} ${stage.name}`);
-    if (!first && (this.workers.get(task.id)?.stage === stage.name || !needsWorker)) return "";
-    this.stopIfAsked(task, stage);
-    this.reload.stopIfHandingOver();
-    this.workers.get(task.id)?.session.close();
-    this.workers.delete(task.id);
-    await this.startWorker(task, stage, first ? ref : undefined, extra);
-    if (first) {
-      // Marked only once the session is open, so a failed start leaves the next try to escalate and say so.
-      this.escalated.add(`${task.id} ${stage.name}`);
-      this.store.patchState(task.id, (s) => {
-        s.escalated = [...this.escalated]
-          .filter((k) => k.startsWith(task.id + " "))
-          .map((k) => k.slice(task.id.length + 1));
-      });
-      const text = `Escalated to ${ref.agent}/${ref.model ?? "default model"}`;
-      this.threadLine(task, text);
-      log("engine", "escalated", { agent: ref.agent, model: ref.model, effort: ref.effort }, task.id);
-    }
+  /** Gets the worker for a fix round after failed checks or a failed review. Returns the task's context for one that's new to it, else "". */
+  private async fixIntro(task: Task, round?: FixRound): Promise<string> {
+    const isNew = await this.workers.of(task.id, this.buildStageOf(task)).toFix(task, round);
+    if (!isNew) return "";
     return `# Task ${task.id}: ${task.title}\n\n${(await this.store.read(task.id, "spec.md")) ?? ""}\n\n${this.ownLine(task)}${templateLine(task.worktree)}\n\n`;
   }
 
@@ -4004,26 +3884,8 @@ export class Engine {
       );
   }
 
-  /** What a build stage's next worker runs: your pick for it, else its escalate agent once the stage has escalated. */
-  private workerRef(task: Task, stage: BuildStage, escalateTo?: AgentRef): AgentRef {
-    return (
-      this.store.models(task.id).picks?.[workerKey(stage.name)] ??
-      escalateTo ??
-      ((this.escalated.has(`${task.id} ${stage.name}`) && stage.escalate) || stage)
-    );
-  }
-
-  /** Throws PickWait when the user is being asked about this stage's worker: it starts no new session until they answer. */
-  private stopIfAsked(task: Task, stage: BuildStage) {
-    const asked = this.askedPick(task.id, workerKey(stage.name));
-    // A reload stops the start itself.
-    if (asked && !this.reload.draining) throw new PickWait(asked.who);
-  }
-
-  /** Starts a build stage's worker. */
-  private async startWorker(task: Task, stage: BuildStage, escalateTo?: AgentRef, extra: string[] = []) {
-    this.stopIfAsked(task, stage);
-    const ref = this.workerRef(task, stage, escalateTo);
+  /** Starts a build stage's worker, for its seat. */
+  private async startWorker(task: Task, stage: BuildStage, ref: AgentRef, extra: string[]): Promise<Worker> {
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
     await this.findShut(task, ref.agent);
@@ -4037,12 +3899,7 @@ export class Engine {
       headless: true,
       onEvent: this.feed(task, stage.name, true),
     });
-    this.workers.set(task.id, { session, grant, text: "", stage: stage.name, agent: ref.agent, extra: also });
-    if (also.length)
-      this.store.patchState(task.id, (s) => {
-        const seat = s.seats?.worker;
-        if (seat) seat.extra = also;
-      });
+    return { session, grant, text: "", stage: stage.name, agent: ref.agent, extra: also };
   }
 
   /** A worker's run_checks: the done checks in its worktree. It answers within the wait limit, finished or not. */
@@ -4056,7 +3913,7 @@ export class Engine {
     }
     // The call holds until the run ends, but never past the worker's agent's own tool-call timeout.
     // It goes by the worker's agent kind, which survives the supervisor's proxy session (that copies no limit).
-    const agent = this.workers.get(id)?.agent;
+    const agent = this.workers.current(id)?.agent;
     const wait = Math.min(
       this.limits.runChecksWait ?? RUN_CHECKS_WAIT_MS,
       agent ? (this.limits.toolCallWait ?? toolCallWaitMs)(agent) : Infinity,
@@ -4123,7 +3980,7 @@ export class Engine {
     if (!task) return undefined;
     const owned = [
       ...this.ownedNow(task),
-      ...(this.workers.get(id)?.extra ?? []),
+      ...(this.workers.current(id)?.extra ?? []),
       ...(await this.rebases.resolvedOutside(task)),
       ...this.workflow.owned.alsoEditable,
     ];
@@ -4284,7 +4141,8 @@ export class Engine {
             stage.checks,
           );
           // The user wrote to the worker while the checks ran. It answers first, and the checks run again on what it hands in.
-          if (this.unsentMessages(task.id).length && this.workers.get(task.id)?.stage === stage.name) return undefined;
+          if (this.unsentMessages(task.id).length && this.workers.current(task.id)?.stage === stage.name)
+            return undefined;
           if (found.length) return found;
           await this.store.write(task.id, BROKEN, JSON.stringify(broken));
           await this.commitRound(task);
@@ -4308,7 +4166,7 @@ export class Engine {
           problems.join("\n\n") +
           templateLine(task.worktree, true);
         this.unfinished.set(task.id, { fix, then: "build" });
-        const intro = await this.escalate(task);
+        const intro = await this.fixIntro(task);
         reply = await this.turn(task, intro + fix, { then: "build" });
         this.unfinished.delete(task.id);
       }
@@ -4753,9 +4611,7 @@ export class Engine {
     const tasks = new Map((await this.store.list()).map((t) => [t.id, t]));
     for (const t of tasks.values()) {
       const s = this.store.state(t.id);
-      // true is from an Orbit that escalated a whole task.
-      for (const name of s.escalated === true ? [this.buildStageOf(t).name] : s.escalated || [])
-        this.escalated.add(`${t.id} ${name}`);
+      this.workers.restore(t.id, this.buildStageOf(t).name);
       if (s.draft !== undefined) this.drafts.set(t.id, s.draft);
       if (t.status !== "done" && t.status !== "dropped") await this.reviewers.restore(t.id);
     }
@@ -4798,7 +4654,7 @@ export class Engine {
         this.specs.set(task.id, seat);
         onEvent = this.specEvents(task.id, this.specStage(task).name, seat);
       } else if (role === "implement") {
-        this.workers.set(task.id, Object.assign(seat, { stage, agent, extra: seatOf.extra ?? [] }));
+        this.workers.rejoin(task.id, Object.assign(seat, { stage, agent, extra: seatOf.extra ?? [] }));
         onEvent = this.feed(task, stage, true);
       } else if (role === "review") {
         seat.watch = { cwd: task.worktree! };
@@ -4852,7 +4708,7 @@ export class Engine {
       if (task.status !== "working") continue;
       const spec = this.specs.get(task.id);
       const step = this.steps.get(task.id);
-      const worker = this.workers.get(task.id);
+      const worker = this.workers.current(task.id);
       if (task.stage === "spec") {
         if (spec?.join)
           carry.set(task.id, {
@@ -5173,7 +5029,7 @@ export class Engine {
         templateLine(task.worktree, true);
       this.unfinished.set(task.id, { fix, then: "review" });
       // A retry that resumed at review has no worker yet, so it starts one and gives it the task's context.
-      const prompt = (await this.escalate(task, true)) + fix;
+      const prompt = (await this.fixIntro(task, { startIfNone: true })) + fix;
       if (!(await this.fixRound(task, prompt, { then: "review" }))) return;
     }
   }
@@ -5548,7 +5404,7 @@ export class Engine {
         const merge = this.mergeStage.flow(task.id) ?? { path: "open" as const, verdicts: [] };
         if (t.flow.then === "conflict") {
           const intro = t.joined ? "" : await this.mergeWorker(task, t.extra);
-          const w = this.workers.get(task.id)!;
+          const w = this.workers.current(task.id)!;
           w.flow = { ...t.flow, merge, job: this.unfinished.get(task.id) };
           return String(
             (await this.submission(task, "worker", w, intro ? await this.pickUp(task, intro + t.prompt) : t.prompt))
@@ -5556,9 +5412,8 @@ export class Engine {
           );
         }
         if (t.joined) return this.turn(task, "", { ...t.flow, merge }, t.extra);
-        const owned = this.ownedNow(task);
-        const outside = t.extra.filter((f) => !isOwned(task.worktree!, f, owned));
-        const intro = (await this.escalate(task, false, outside)) || (await this.mergeWorker(task, t.extra));
+        const outside = this.outsideOwned(task, t.extra);
+        const intro = (await this.fixIntro(task, { extra: outside })) || (await this.mergeWorker(task, t.extra));
         return this.turn(task, intro + t.prompt, { ...t.flow, merge }, t.extra);
       },
     };
@@ -5569,22 +5424,9 @@ export class Engine {
    * conflicted file is outside what the session's guard lets it edit. Returns the task's context for a new session.
    */
   private async mergeWorker(task: Task, files: string[]): Promise<string> {
-    const w = this.workers.get(task.id);
-    const owned = this.ownedNow(task);
-    const outside = files.filter((f) => !isOwned(task.worktree!, f, owned));
-    const stage = this.buildStageOf(task);
-    if (
-      w &&
-      w.stage === stage.name &&
-      outside.every((f) => w.extra.includes(f)) &&
-      !this.owesPick(task.id, workerKey(stage.name), "worker")
-    )
-      return "";
-    this.stopIfAsked(task, stage);
-    this.reload.stopIfHandingOver();
-    w?.session.close();
-    this.workers.delete(task.id);
-    await this.startWorker(task, stage, undefined, outside);
+    const outside = this.outsideOwned(task, files);
+    const isNew = await this.workers.of(task.id, this.buildStageOf(task)).toRebase(task, outside);
+    if (!isNew) return "";
     return await this.context(task, outside);
   }
 
@@ -5700,8 +5542,7 @@ export class Engine {
     this.steps.delete(taskId);
     this.specs.get(taskId)?.session.close();
     this.specs.delete(taskId);
-    this.workers.get(taskId)?.session.close();
-    this.workers.delete(taskId);
+    this.workers.close(taskId);
     this.reviewers.close(taskId);
   }
 
@@ -6323,7 +6164,7 @@ export class Engine {
     this.quitting = true;
     // A turn in hand is cut off by this. Its record goes when the session closes, so the restart is told here.
     for (const id of new Set([
-      ...this.workers.keys(),
+      ...this.workers.open(),
       ...this.specs.keys(),
       ...this.reviewers.open(),
       ...this.steps.keys(),
@@ -6336,7 +6177,7 @@ export class Engine {
     this.unwatch();
     this.reload.close();
     for (const r of this.retries.values()) clearTimeout(r.timer);
-    for (const id of [...this.workers.keys(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()])
+    for (const id of [...this.workers.open(), ...this.specs.keys(), ...this.reviewers.open(), ...this.steps.keys()])
       this.finish(id);
   }
 }

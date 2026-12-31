@@ -61,7 +61,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 `/model` in a thread opens the same picker on a first view, the task's workers and reviewers. It's one of the thread's own slash commands (`TASK_COMMANDS`), which the TUI runs itself with the same code as their keys. None of them reaches an agent or `Runtime`'s chat commands. `Runtime.changeModelCommand` asks `Engine.openAgents` for them: each one's key, what it runs, a pick that waits, and the agents its role refuses with why. A pick then carries the task and key, and `Runtime.pickModel` hands it to `Engine.changeModel`. The engine checks it again, since the stage may have finished while the picker was open. A model the user names in the chat ends in the same call, after a plan question (see "A model named in the chat").
 
 - **In place.** The same agent, and its live session has `setOption`: the engine sets the model and effort on it, mid-turn or not. If the effort fails after the model changed, it puts the model back.
-- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before the next prompt, `Engine.owesPick` checks for one for a worker, and a reviewer's seat checks its own. If there is one, the session closes and another opens on the pick, with the spec or the full review prompt.
+- **Waiting.** Any other case. The turn in hand runs to its end. A pick waits while it differs from what the session runs, and nothing else marks it. Before the next prompt, the worker's or reviewer's seat checks for one. If there is one, the session closes and another opens on the pick, with the spec or the full review prompt.
 
 Picks are in the task's `models.json`: `picks` by stage and reviewer, `running` by session label, and the models each stage `ran`. It's its own file so that a pick is on disk at once, with no task change to wait for. `TaskStore` merges the file onto the task at each load and save.
 
@@ -94,6 +94,21 @@ A **Reviewer seat** (`src/tasks/reviewer-seat.ts`) is one reviewer of one task's
 Before each session or prompt the seat chooses the picked or set agent, else the fallback, else a wait. It reads the known limits, so a limit one task met counts for all ([ADR 0056](adr/0056-wait-out-a-reviewers-usage-limit.md)). A reviewer that hits its limit goes to `fallback`, and an older pick doesn't pull it back before the limit resets. A newer one does. A reviewer that fails twice or fails its guard check goes to `fallback` too (ADR 0057), and no reset time brings it back. `fallback.json` keeps each handover's cause and error. A reload reads it back, and a block or a restart clears it. A failed guard check reaches the seat as a `GuardError`: the supervisor's `failed` message carries `guard: true` beside the text, and `client.ts` rebuilds the error. Switching the lifecycle clears the picks.
 
 `saveLimitHit` in the same file turns any role's limit message into the saved time: what `resetTime` in `src/acp/limits.ts` reads, but at least a minute from now.
+
+A **Worker seat** (`src/tasks/worker-seat.ts`) is the worker of one build stage of one task. It decides which agent and model that worker runs: your pick, else `escalate` for a fix round or once the stage has escalated, else the stage's own. It also holds the open session, and decides whether a turn keeps it or gets a new one. It saves picks in `models.json`, and the stages that have escalated and the worker's extra files in `step.json`. The engine keeps the turns, the prompts, the rebase and the usage-limit wait. It asks the seat:
+
+| When | What the engine asks |
+|---|---|
+| A build stage starts, or your message finds no worker of its stage open | `toBuild` |
+| Checks or a review failed | `toFix`, which also escalates the stage and says so in the thread |
+| A worker resolves a rebase's conflict, or fixes the checks after it | `toRebase`, after `toFix` for the checks |
+| Any other turn is about to start | `toPick`, which replaces the worker only when a pick waits |
+| The queue checks a usage limit | `next` |
+| The model picker opens, or you pick | `runs` and `waiting`, then `take` with the pick |
+| A reload | `WorkerSeats.restore` and `rejoin` |
+| The task ends, or its owned paths or sandbox change | `WorkerSeats.close` |
+
+The engine then prompts `WorkerSeats.current`. A seat never closes a session to replace it during a handover, and it starts none while you're being asked about that worker's model: it throws `PickWait`. `Engine.startWorker` opens the session for it. `switchSession` in the same file changes the model and effort on a live session, for reviewers too. `test/worker-seat.test.ts` runs a seat with no engine or git repo.
 
 A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `next-job.json`, with `waited` set, so the next worker is told of the work already there ([ADR 0068](adr/0068-keep-a-tasks-owed-job-in-one-record.md)). The stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
 
@@ -706,7 +721,7 @@ At `hands-on`, a reply in a thread whose task is on a `build` stage goes to the 
 - A worker mid-turn gets the message in the prompt that follows its turn, and hands in again. Orbit sends one turn at a time.
 - A worker between turns gets it first in its next prompt.
 - A task stopped at build gets a turn of its own (`messageTurn`). If the worker changed no files, no hand-in is owed and the task stays as it was. If it did, the checks and flow run as usual.
-- With no worker session left, as after a restart, `startWorker` makes one and the first prompt holds the messages.
+- With no worker session left, as after a restart, the worker's seat starts one and the first prompt holds the messages.
 
 The worker's reply is shown in the thread and never read as a result. The worker still ends with `submit_build` or `report_blocked`. Reviewers, later workers and the held PR's message include what you told the worker. A message uses no send-back and counts no round.
 
@@ -857,6 +872,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | A stage's prompt or what happens after it | `src/tasks/engine.ts` |
 | Which task starts next, why one waits, and whether the run is idle | `src/tasks/queue.ts` |
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
+| What a worker runs and whether it keeps its session: its model pick, `escalate` and a live model change | `src/tasks/worker-seat.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
