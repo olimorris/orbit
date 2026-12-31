@@ -110,6 +110,20 @@ A **Worker seat** (`src/tasks/worker-seat.ts`) is the worker of one build stage 
 
 The engine then prompts `WorkerSeats.current`. A seat never closes a session to replace it during a handover, and it starts none while you're being asked about that worker's model: it throws `PickWait`. `Engine.startWorker` opens the session for it. `switchSession` in the same file changes the model and effort on a live session, for reviewers too. `test/worker-seat.test.ts` runs a seat with no engine or git repo.
 
+**Hand-ins** (`src/tasks/hand-in.ts`) is what happens to a piece of work once its agent hands it in: the checks run, what's broken on the base is noted, the round is committed and its tests are proven. It writes `base-broken.json`, `round.json` and `proof.json`. The engine keeps the rounds, the prompts, the turns, stopping a task and what happens after a pass. It asks:
+
+| When | What the engine asks |
+|---|---|
+| A worker's build is in | `checkBuild`. A failed done check is run again, then on the base commit, before it counts |
+| A review fix is in, or you asked for the checks again | `checkOnce`. Failures count as they are |
+| A rebase owes checks, or commits the worker's changes | `checkRebase` and `commit`, through `Rebase` |
+| A spec or report stage hands in | `checkReport`, with the stage's own checks |
+| An agent hands in, or is about to | `keep` with the turn's record, or `forget` |
+| A review round starts | `forgetRound` |
+| `run_checks` failed, or a worker says the sandbox stopped it | `sayRefused`, or `toldRefusals` |
+
+`checkBuild` and `checkOnce` return one of three results: passed, outdated or failed. Outdated means the caller's own question, asked once the checks have ended, said that the hand-in no longer stands. `afterBuild` asks whether you've written to the worker, and `recheck` whether the task was dropped. Nothing is noted or committed then. A failure says whether the checks or the proof failed, the problems' text, and what the sandbox refused the runs that failed. A stop that throws instead carries those refusals in a `ChecksStillFail`. What the module needs from outside is passed in, so `test/hand-in.test.ts` runs it in a temp repo with no engine.
+
 A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wait-out-a-workers-or-spec-agents-usage-limit.md)). `Engine.openSession` and `Engine.handoff` check the known limits before a session or a prompt, and turn a limit with a reset time into `LimitWait`. What the turn was for goes in the task's `next-job.json`, with `waited` set, so the next worker is told of the work already there ([ADR 0068](adr/0068-keep-a-tasks-owed-job-in-one-record.md)). The stage reads it when it starts again. A limit in a merge's rebase reaches the engine through `MergeWork.waits`.
 
 ## How Orbit starts
@@ -276,14 +290,14 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 - **Owned paths.** `ownedPolicy` in `src/guard/owned-policy.ts` turns them into `srt`'s patterns, because `srt` reads some patterns differently from `isOwned`. It never opens a file that `isOwned` refuses, apart from one whose name differs only in case. A test compares the two with `srt`'s own pattern reader. `cantOpen` names the owned paths that `srt` never opens, and `findShut` in the engine says them before the worker starts.
 - **New folders.** `srt` can't say "a new folder may be made here, and no file". `src/guard/new-folders.mjs` is loaded into `srt`'s process with `--import`, and adds that one rule to the policy. If `srt`'s output isn't what it expects, it changes nothing, and `mkdir` is refused.
 - **A check's command.** `sandboxedCheck` wraps it in `srt` with a policy of its own, with no agent's sites or saved sessions. `srt` exits 0 when its command dies from SIGTERM, so a shell inside gives the real result. The checks run in the reloadable part. The worker's session starts in the supervisor.
-- **What it was refused.** `refusals.ts` works as it does for an added agent, below. `buildNote` turns it into the message on `CheckRun.refused` or the session's `refused` event. The engine puts it in the thread, in the `run_checks` reply and in the fix round. When a check was refused something on the base commit, `judgeFailure` creates no main-fix task.
+- **What it was refused.** `refusals.ts` works as it does for an added agent, below. `buildNote` turns it into the message on `CheckRun.refused` or the session's `refused` event. The engine puts it in the thread, in the `run_checks` reply and in the fix round. When a check was refused something on the base commit, `HandIns` creates no main-fix task.
 
 **Turning it off.** `reposWithoutWorkerSandbox`, for workers and checks, and `reposWithoutSandbox`, for every other role, are in the personal config only. `startRuntime` reads both once. It adds `withoutSandbox` to the `SessionOptions` of each sandboxed role, which reach the supervisor with the start, and gives the first to the engine for its checks. `orbit run` passes nothing, so `launch()` looks the repo up itself with `listedNow`. Both are in `src/config/without-sandbox.ts`, a small file, because the supervisor loads it.
 
 **Asking to turn it off** (ADR 0077). A stop at build goes through `sandboxQuestion` in the engine before its card is posted. It gives a question when the sandbox was on for the work and one of these is true:
 
 - The worker's `report_blocked` had `stoppedBySandbox`. The grant keeps that field for a worker only.
-- The checks that failed were refused something that `seenRefused` can read back from their note. `failedInSandbox` holds it, and the next agent turn or check run clears it. An error that stops the task counts only when it says the checks still fail, so a worker that didn't start never asks.
+- The checks that failed were refused something that `seenRefused` can read back from their note. They come with the failed result from [`HandIns`](#a-tasks-workers-and-reviewers), or in the `ChecksStillFail` that stopped the task. Any other error carries none, so a worker that didn't start never asks. The spec stage's stop and a rebase at merge never ask either.
 
 `Moves.askSandbox` then saves the question as `sandboxAsk` on the task, beside the status and note the stop would have had, and posts a `sandbox` card. It refuses when another task has the question open, or when `.orbit/state/sandbox-kept.json` says you answered no. The engine posts the usual card then. The orchestrator hears of it with no wake-up, and `ask_user` can't replace it. A restart posts it again from `sandboxAsk`. A task that moves on or ends clears it.
 
@@ -524,7 +538,7 @@ With `merge.reviewBot` set ([ADR 0037](adr/0037-wait-for-a-review-bot-before-mer
 
 ### Red-green proof
 
-With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/proof.ts`, called from `Engine.proveTests`), so it reads the head the PR will carry. The base side runs in the same clean checkout as `checkOnBase`, set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
+With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/proof.ts`, called from `src/tasks/hand-in.ts`), so it reads the head the PR will carry. The base side runs in the same clean checkout as [a check on the base](#a-check-that-fails-after-a-build), set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
 
 ### The rebase before a build
 
@@ -763,7 +777,7 @@ With `holdNewWorkWhenMachineBusy` on, a check that has its slot waits in `git.ru
 
 A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-checks-on-a-reload.md)). `Engine.handOver()` aborts `Reload.checkSignal`, which the engine gives every `git.runCheck`: a running check's process group is killed, a waiting one leaves the line, none starts, and each call rejects with `Paused`. Nothing is saved as a result. The new Orbit runs the checks again:
 
-- **After a hand-in.** The turn has ended, so its record in `step.json` is gone. `Engine.owed` puts it back with the hand-in (`kept`). The new engine takes the session over and runs the checks with no prompt.
+- **After a hand-in.** The turn has ended, so its record in `step.json` is gone. `HandIns` puts it back with the hand-in (`kept`), which the engine gave it with `keep`. The new engine takes the session over and runs the checks with no prompt.
 - **After a rebase's conflict turn.** No record goes back. `rebase.json` already makes the next Orbit run the checks before it pushes.
 - **A small task's brief.** `brief-check` in the task's folder says to try the brief again, not to start a spec agent.
 - **A proof.** It runs after the commit, so `round.json` is marked `stopped` and keeps saying whether the round changed anything.
@@ -771,7 +785,7 @@ A reload stops checks instead of waiting for them ([ADR 0036](adr/0036-stop-chec
 
 `/restart`, a reload with no supervisor and `orbit run` don't abort the signal.
 
-The reload after a config change waits for checks first ([ADR 0079](adr/0079-reload-by-itself-after-a-confirmed-config-change.md)). The unit is a **Check set** (`CheckSet`). `CheckRuns` makes one for each run, and `Engine.inCheckSet` one for each hand-in, around all it runs before the task moves on:
+The reload after a config change waits for checks first ([ADR 0079](adr/0079-reload-by-itself-after-a-confirmed-config-change.md)). The unit is a **Check set** (`CheckSet`). `CheckRuns` makes one for each run, and `HandIns` one for each hand-in, around all it runs before the task moves on:
 
 1. **Hold.** `Reload.holdChecks(true)` holds every set that hasn't started a command. A check of one that's in line leaves it, and one with a slot that waits for the machine gives the slot back. `git.runCheck` then waits, and asks for a slot again if the set is let go.
 2. **Wait.** A set that has started keeps running its commands. `Reload.onChecksEnded` tells `ConfigReload` when one ends.
@@ -787,7 +801,7 @@ A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage
 
 ### A check that fails after a build
 
-`Engine.judgeFailure` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit (`checkOnBase`), set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it.
+`HandIns.checkBuild` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit, set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it.
 
 ### Hooks
 
@@ -883,6 +897,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Which task starts next, why one waits, and whether the run is idle | `src/tasks/queue.ts` |
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
 | What a worker runs and whether it keeps its session: its model pick, `escalate` and a live model change | `src/tasks/worker-seat.ts` |
+| What happens to a hand-in: its checks, reruns, base runs, commit and proof | `src/tasks/hand-in.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |

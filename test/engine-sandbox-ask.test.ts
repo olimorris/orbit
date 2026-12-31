@@ -1,7 +1,7 @@
 // Orbit's question when the sandbox stops a task: turn it off for this repo's workers?
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { defaultWorkflow } from "../src/config/workflow.ts";
+import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
 import type { Autonomy } from "../src/config/autonomy.ts";
 import type { Card, StartAgent } from "../src/tasks/engine.ts";
@@ -29,6 +29,9 @@ type Options = {
   takeOut?: (() => void) | null;
   repo?: string;
   verdict?: "approve" | "changes";
+  workflow?: Partial<Workflow>;
+  /** The worker's session that doesn't start: 1 is its first. */
+  failsToStart?: number;
 };
 async function setUp(o: Options = {}) {
   const repo = o.repo ?? (await tempRepo()),
@@ -47,8 +50,18 @@ async function setUp(o: Options = {}) {
   });
   const agents: StartAgent = async (opts) => {
     const s = await fakes(opts);
+    if (opts.instructions?.includes("You are designing"))
+      return {
+        ...s,
+        prompt: async (t: string) => {
+          prompts.push(t);
+          await callTool(opts, "submit_report", { report: "THE DESIGN" });
+          opts.onEvent({ kind: "done", stopReason: "end_turn" });
+        },
+      };
     if (opts.role !== "implement") return s;
     sessions.push(1);
+    if (sessions.length === o.failsToStart) throw new Error("The worker didn't start");
     if (o.lastRound)
       await (h.engine as unknown as { moves: { change(t: Task, f: Partial<Task>): Promise<boolean> } }).moves.change(
         (await h.store.load("T1"))!,
@@ -69,6 +82,7 @@ async function setUp(o: Options = {}) {
   };
   const h = harness(repo, agents, 3, undefined, { advance: "auto" }, offline, thread, {
     done: { ...defaultWorkflow.done, checks: [o.check ?? "true"], checkRetries: 0 },
+    ...o.workflow,
   });
   if (o.takeOut !== null)
     h.engine.takeOutWorkers =
@@ -281,43 +295,58 @@ test("checks that fail with nothing seen refused never ask, even when their outp
 test("an error between a refused check and its fix round isn't put down to the sandbox", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
   skipSandboxWaits(true);
-  const h = await setUp({ check: insideFails(await runsFile()) });
-  // The checks have failed and the sandbox refused them something. The fix round then never gets its turn.
-  const engine = h.engine as unknown as {
-    failedInSandbox: Map<string, string[]>;
-    handoff: (...a: unknown[]) => Promise<unknown>;
-  };
-  const handoff = engine.handoff.bind(h.engine);
-  let seen: string[] | undefined;
-  engine.handoff = async (...a) => {
-    seen = engine.failedInSandbox.get("T1");
-    if (seen) throw new Error("The worker didn't start");
-    return handoff(...a);
-  };
+  // The checks have failed and the sandbox refused them something. The fix round goes to a stronger agent, which never
+  // gets its turn.
+  const h = await setUp({
+    check: insideFails(await runsFile()),
+    workflow: { implement: { ...defaultWorkflow.implement, escalate: { agent: "claude", model: "opus" } } },
+    failsToStart: 2,
+  });
   await h.add();
   expect((await h.card("blocked")).summary).toContain("The worker didn't start");
-  expect(seen).toEqual(["a write to /elsewhere/x"]);
+  expect(h.thread.join("\n")).toContain("it refused a write to /elsewhere/x");
+  expect(h.sessions).toHaveLength(2);
   expect(h.cards.some((c) => c.id.includes("-sandbox-"))).toBe(false);
 });
 
 test("checks that still fail after a report stage's fix rounds ask too, though they stop with an error", async () => {
   onMachine("darwin", "installed", { reported: [REFUSED] });
   skipSandboxWaits(true);
-  const h = await setUp();
-  const engine = h.engine as unknown as {
-    failedInSandbox: Map<string, string[]>;
-    handoff: (...a: unknown[]) => Promise<unknown>;
-  };
-  const handoff = engine.handoff.bind(h.engine);
-  engine.handoff = async (...a) => {
-    if (a[1] !== "worker") return handoff(...a);
-    engine.failedInSandbox.set("T1", ["a write to /elsewhere/x"]);
-    throw new Error("The design step's checks still fail after 2 rounds:\n`true` failed");
-  };
+  const design = { agent: "claude" as const, checks: [insideFails(await runsFile())] };
+  const h = await setUp({ workflow: { design } });
   await h.add();
-  expect((await h.card("sandbox")).summary).toBe(
-    `${YES}\nThe checks still fail, and the sandbox refused them a write to /elsewhere/x.`,
-  );
+  expect((await h.card("sandbox")).summary).toBe(CHECKS_ASK);
+  expect((await h.store.load("T1"))!.note).toStartWith("The design step's checks still fail after 2 rounds:");
+  // The design and its 2 fix rounds. No worker started.
+  expect([h.prompts.length, h.sessions.length]).toEqual([3, 0]);
+});
+
+test("a report stage after a build asks too, once the build's fix rounds are spent", async () => {
+  onMachine("darwin", "installed", { reported: [REFUSED] });
+  skipSandboxWaits(true);
+  const design = { agent: "claude" as const, checks: [insideFails(await runsFile())] };
+  const h = await setUp({
+    lastRound: true,
+    workflow: {
+      lifecycle: [
+        { kind: "spec", name: "spec", agent: "claude", checks: [], advance: "auto" },
+        { kind: "build", name: "build", agent: "claude", checks: [], advance: "auto" },
+        { kind: "report", name: "design", ...design, advance: "auto" },
+        {
+          kind: "review",
+          name: "review",
+          reviewers: [{ agent: "claude" }],
+          maxReviews: 3,
+          checks: [],
+          advance: "auto",
+        },
+        { kind: "merge", name: "merge", policy: defaultWorkflow.merge },
+      ],
+    },
+  });
+  await h.add();
+  expect((await h.card("sandbox")).summary).toBe(CHECKS_ASK);
+  expect((await h.store.load("T1"))!.note).toStartWith("The design stage's checks still fail after 2 rounds:");
 });
 
 test("at hands-off it goes straight to the user, and wakes no orchestrator", async () => {

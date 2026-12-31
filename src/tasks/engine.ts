@@ -121,7 +121,15 @@ import {
   type WorkerSeat,
 } from "./worker-seat.ts";
 import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
-import { errorLines, failureOf } from "./failure.ts";
+import {
+  BROKEN_ON_BASE,
+  checkText,
+  ChecksStillFail,
+  HandIns,
+  ROUND,
+  type Checked,
+  type Round as RoundRecord,
+} from "./hand-in.ts";
 import type { Places } from "./places.ts";
 import {
   findSeat,
@@ -135,7 +143,6 @@ import {
   type AgentOffers,
   type PendingPick,
 } from "./model-pick.ts";
-import { parseProof, prove, proofLine, PROOF_FILE } from "./proof.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import {
   buildStageAt,
@@ -172,7 +179,7 @@ import { isProtected } from "../merge/gate.ts";
 import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
-import { Paused, Reload, type CheckSet } from "./reload.ts";
+import { Paused, Reload } from "./reload.ts";
 import {
   wrapSession,
   type Job,
@@ -190,7 +197,7 @@ import {
 } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
 import { takePrDescription, templateLine } from "./pr-template.ts";
-import { buildWalkthrough, takeWalkthrough } from "./walkthrough.ts";
+import { takeWalkthrough } from "./walkthrough.ts";
 const MCP_ROLE: Record<StageRole, McpRole> = {
   spec: "spec",
   research: "report",
@@ -393,8 +400,6 @@ const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: Extrac
     `The ${who} can't go on: ${trim(blockedReason(reason, w.refused), 1000)}`,
     stoppedBySandbox ? { reason, seen: seenRefused(w.refused) } : undefined,
   );
-/** How each error that stops a task because its checks still fail starts, a rebase's (rebase.ts) included. */
-const CHECKS_STILL_FAIL = /^(Checks|The [^:\n]* checks) still fail after /;
 /** What a yes to Orbit's question about the sandbox allows. It comes first there, as the dock folds what's long. */
 const YES_ALLOWS = "Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.";
 /** What the worker that takes over after a yes is told. */
@@ -410,12 +415,6 @@ const nudgeText = (r: Repeat, tool: string) =>
 
 /** Shortens a token count: 45k, 1.2M. */
 
-/** Whether a check passed, and what it printed. */
-type CheckRun = git.CheckRun;
-
-/** How a worker reads a check's result, from run_checks or after a hand-in. */
-const checkText = (r: CheckResult) =>
-  `\`${r.cmd}\` ${r.ok ? "passed" : "failed"}:\n${r.output}${r.refused ? `\n${r.refused}` : ""}`;
 /** Why an agent stopped, with what the sandbox refused it in front, because a long reason is cut short. */
 const blockedReason = (reason: string, refused?: string) => (refused ? `${refused} Its reason: ${reason}` : reason);
 
@@ -511,8 +510,6 @@ const RECHECK = "recheck";
 const CHECKS_RAN = "checks-ran.json";
 /** What a finished task's worktree was kept for: a hash of its uncommitted changes. The clear-up leaves it alone while they're the same. */
 const WORKTREE_KEPT = "worktree-kept";
-/** The task file naming the done checks the last build left failing, because they fail on its base commit too. */
-const BROKEN = "base-broken.json";
 /** The task file there until the worktreeSetup commands have all passed. */
 const SETUP = "setup-pending";
 /** The task file there while a small task's brief is checked as its spec. It stays when a reload stops the checks. */
@@ -606,10 +603,8 @@ export class Engine {
   private readonly reviewers: ReviewerSeats;
   /** Each task's latest run_checks, which a hand-in with no change since reuses. */
   private readonly checkRuns: CheckRuns;
-  /** The set of checks each flow is in, by the flow's own copy of its task: a flow that replaces another has one of its own. */
-  private checkSets = new Map<Task, CheckSet>();
-  /** Each task's last hand-in, as the turn record to put back if a handover stops its checks (owed). */
-  private handedIn = new Map<string, { seat: string; turn: TurnRecord }>();
+  /** Checks, commits and proves each hand-in. */
+  private readonly handIns: HandIns;
   /** The handover in progress or done. A stopped run_checks is answered once it resolves. */
   private handing?: Promise<void>;
   /** Every open stage agent session's way to hand in its work. The MCP server finds the caller's here. */
@@ -722,9 +717,9 @@ export class Engine {
       checks: {
         run: (task, extra) => {
           this.base.set(task.id, task.base!);
-          return this.owed(task, () => this.check(task, extra, undefined, this.builtChecks(task)));
+          return this.handIns.checkRebase(task, this.builtChecks(task), extra);
         },
-        commit: (task, extra) => this.commit(task, extra),
+        commit: (task, extra) => this.handIns.commit(task, extra),
       },
       reload: this.reload,
     });
@@ -780,6 +775,24 @@ export class Engine {
       (id) => this.checkBuild(id),
       (id) => this.reload.checkSet(id),
     );
+    this.handIns = new HandIns({
+      repo,
+      workflow,
+      store,
+      reload: this.reload,
+      checkRuns: this.checkRuns,
+      checkMinutes: limits.checkMinutes,
+      rebased: this.rebases,
+      owned: (task) => this.ownedNow(task),
+      base: (task) => this.base.get(task.id) ?? task.base!,
+      sandboxPaths: (id) => this.checkBuild(id),
+      onWait: (task, what) => this.showCheckWait(task.id, what, task),
+      stoodDown: (task) => this.stoodDown(task),
+      change: (task, fields) => this.change(task, fields),
+      fixMain: (task, branch, base, cmd) => this.mergeStage.fixMain(task, branch, base, [cmd], true),
+      say: (task, text) => this.threadLine(task, text),
+      update: (...news) => on.update?.(...news),
+    });
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
     this.stages.onHandoff = (grant, got) =>
@@ -1334,30 +1347,20 @@ export class Engine {
     else await this.queue(task, `${task.id} carries on, outside the sandbox.`);
   }
 
-  /** What Orbit saw the sandbox refuse in each task's last failing checks. Gone once an agent takes a turn or the checks run again. */
-  private failedInSandbox = new Map<string, string[]>();
-
-  /** Keeps what the sandbox refused a check whose failure counts. */
-  private noteRefused(task: Task, run: CheckRun) {
-    const seen = run.ok ? "" : seenRefused(run.refused);
-    if (seen) this.failedInSandbox.set(task.id, [...new Set([...(this.failedInSandbox.get(task.id) ?? []), seen])]);
-  }
-
   /**
    * The question to ask in place of a stop's usual message, when the sandbox was on for the work and stopped it. claim:
-   * the worker says it did. Otherwise it's the checks that failed, and Orbit saw the sandbox refuse them something.
+   * the worker says it did. refused: what Orbit saw the sandbox refuse the checks that still fail.
    */
-  private async sandboxQuestion(task: Task, claim?: SandboxClaim): Promise<string | undefined> {
+  private async sandboxQuestion(
+    task: Task,
+    { claim, refused = [] }: { claim?: SandboxClaim; refused?: string[] },
+  ): Promise<string | undefined> {
     if (!this.takeOutWorkers || this.limits.withoutWorkerSandbox) return undefined;
     if (claim) {
       const agent = this.workers.current(task.id)?.agent;
       if (!agent || !spec(agent).guard.sandbox || !(await checkSandbox()).works) return undefined;
       // A failing check's refusals say more than the session's, which hold what the agent tries by itself.
-      const checks = [
-        ...new Set(
-          [...this.toldRefused].flatMap(([key, seen]) => (seen && key.startsWith(`${task.id} `) ? [seen] : [])),
-        ),
-      ];
+      const checks = this.handIns.toldRefusals(task.id);
       const fact = checks.length
         ? `The sandbox refused the checks ${checks.join(", and ")}. `
         : claim.seen
@@ -1365,8 +1368,8 @@ export class Engine {
           : "";
       return `${YES_ALLOWS}\n${fact}The worker says the sandbox stopped it.\n\nThe worker's reason: ${trim(claim.reason, 600)}`;
     }
-    const seen = this.failedInSandbox.get(task.id);
-    return seen && `${YES_ALLOWS}\nThe checks still fail, and the sandbox refused them ${seen.join(", and ")}.`;
+    if (!refused.length) return undefined;
+    return `${YES_ALLOWS}\nThe checks still fail, and the sandbox refused them ${refused.join(", and ")}.`;
   }
 
   /** Runs one thing at a time per task, of those that move it on from spec or switch its lifecycle. */
@@ -2298,7 +2301,7 @@ export class Engine {
         });
         if (stoodDown()) return;
         await this.store.write(task.id, "spec.md", String(markdown).trim());
-        const problems = await this.owed(task, () => this.stageChecks(task, this.repo, spec.checks));
+        const { problems } = await this.handIns.checkReport(task, this.repo, spec.checks);
         if (stoodDown()) return;
         if (!problems.length) break;
         if (round >= MAX_ROUNDS)
@@ -2383,7 +2386,9 @@ export class Engine {
       if (this.stoodDown(task)) return "stood down";
       if (!wrong.length) {
         await this.store.write(task.id, "spec.md", brief.trim());
-        wrong.push(...(await this.stageChecks(task, this.repo, spec.checks)));
+        // The brief is the orchestrator's, so there's no hand-in to put back.
+        this.handIns.forget(task.id);
+        wrong.push(...(await this.handIns.checkReport(task, this.repo, spec.checks)).problems);
       }
       if (this.stoodDown(task)) return "stood down";
       if (wrong.length) {
@@ -3761,7 +3766,7 @@ export class Engine {
         (await this.taskPrompt(task, i)) + (redo ? fromOrchestrator(note) : ""),
         back < 0,
       );
-      if (got.problems.length) return this.goBack(task, back, stage.name, got.problems);
+      if (got.problems.length) return this.goBack(task, back, stage.name, got);
       result = got.result;
       await this.store.write(task.id, file, result);
       // Later tasks, and every agent, can search these notes.
@@ -3780,9 +3785,12 @@ export class Engine {
   }
 
   /** A report's checks failed after a build: that build stage's worker fixes them, and the task walks on from there again. */
-  private async goBack(task: Task, to: number, from: string, problems: string[]) {
+  private async goBack(task: Task, to: number, from: string, { problems, refused }: Checked) {
     if ((task.rounds ?? 0) >= MAX_ROUNDS)
-      throw new Error(`The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
+      throw new ChecksStillFail(
+        `The ${from} stage's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`,
+        refused,
+      );
     await this.forgetReports(task, to);
     await this.change(task, (saved) => ({ rounds: (saved.rounds ?? 0) + 1, step: this.stagesOf(task)[to]!.name }));
     const fix =
@@ -3935,43 +3943,12 @@ export class Engine {
       id,
     );
     const task = this.store.current(id);
-    if (task) for (const r of ran ?? []) this.sayRefused(task, r.cmd, r);
+    if (task) for (const r of ran ?? []) this.handIns.sayRefused(task, r.cmd, r);
     if (!ran) {
       const minutes = Math.max(1, Math.round(wait / 60_000));
       return `The checks are still running. Call run_checks again now: it waits on the same run, for up to ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
     }
     return ran.map(checkText).join("\n\n");
-  }
-
-  /** Every check the engine runs. A handover stops it with Paused. */
-  private async runCheck(task: Task, cwd: string, cmd: string): Promise<CheckRun> {
-    const run = await this.inCheckSet(task, async () =>
-      git.runCheck(
-        cwd,
-        cmd,
-        task.id,
-        this.limits.checkMinutes,
-        this.reload.checkSignal,
-        (what) => this.showCheckWait(task.id, what, task),
-        await this.checkBuild(task.id),
-        this.checkSets.get(task),
-      ),
-    );
-    this.sayRefused(task, cmd, run);
-    return run;
-  }
-
-  /** Every check run in here is one set, which a reload after a config change waits for whole. One inside another is part of it. */
-  private async inCheckSet<T>(task: Task, checks: () => Promise<T>): Promise<T> {
-    if (this.checkSets.has(task)) return checks();
-    const set = this.reload.checkSet(task.id);
-    this.checkSets.set(task, set);
-    try {
-      return await checks();
-    } finally {
-      this.checkSets.delete(task);
-      set.end();
-    }
   }
 
   /** What a task's checks may write inside the sandbox: all that its worker may. */
@@ -3985,20 +3962,6 @@ export class Engine {
       ...this.workflow.owned.alsoEditable,
     ];
     return { owned: [...new Set(owned)], tmp: git.taskTmp(this.repo, id), off: !!this.limits.withoutWorkerSandbox };
-  }
-
-  /** The failed checks whose refusals each task's thread has heard, by task and command, with what Orbit saw refused, or "". */
-  private toldRefused = new Map<string, string>();
-
-  /** Says in the thread that the sandbox may be why a check failed: once, until the check passes. */
-  private sayRefused(task: Task, cmd: string, run: CheckRun) {
-    const key = `${task.id} ${cmd}`;
-    if (run.ok) this.toldRefused.delete(key);
-    if (!run.refused) return;
-    const told = this.toldRefused.has(key);
-    this.toldRefused.set(key, seenRefused(run.refused));
-    if (told) return;
-    this.threadLine(task, `\`${cmd}\` failed. ${run.refused}`);
   }
 
   /** The tasks whose check waits for the machine. Each ends the work a handover waits for, so the note is gone before the next Orbit reads the task. */
@@ -4028,38 +3991,6 @@ export class Engine {
   }
 
   /**
-   * Runs the checks the task's last hand-in owes, as one set. A handover that stops them puts that turn's record back, so the next
-   * Orbit keeps the session and runs them again without a prompt.
-   */
-  private async owed<T>(task: Task, checks: () => Promise<T>): Promise<T> {
-    const handedIn = this.handedIn.get(task.id);
-    try {
-      return await this.inCheckSet(task, checks);
-    } catch (e) {
-      if (handedIn && this.reload.handedOver(e) && !this.stoodDown(task))
-        this.store.patchState(task.id, (s) => {
-          const seat = s.seats?.[handedIn.seat];
-          if (seat) seat.turn = handedIn.turn;
-        });
-      throw e;
-    } finally {
-      this.handedIn.delete(task.id);
-    }
-  }
-
-  /** Runs a stage's own checks, which add to its built-in check. Returns what failed. */
-  private async stageChecks(task: Task, cwd: string, commands: string[]): Promise<string[]> {
-    const ran: CheckResult[] = [];
-    this.failedInSandbox.delete(task.id);
-    await this.inCheckSet(task, async () => {
-      for (const c of commands) ran.push({ cmd: c, ...(await this.runCheck(task, cwd, c)) });
-    });
-    for (const r of ran) this.noteRefused(task, r);
-    await this.saveFailure(task, ran);
-    return ran.filter((r) => !r.ok).map(checkText);
-  }
-
-  /**
    * Runs a report stage in its own read-only session, and returns what it hands in with submit_report and the checks that
    * failed in the worktree. ownRounds: the same session gets MAX_ROUNDS to fix them, then this throws.
    */
@@ -4068,7 +3999,7 @@ export class Engine {
     stage: ReadStage,
     prompt: string,
     ownRounds: boolean,
-  ): Promise<{ result: string; problems: string[] }> {
+  ): Promise<{ result: string } & Checked> {
     const { name } = stage;
     let w = this.steps.get(task.id);
     const joined = w ? (w.flow as StepFlow) : undefined;
@@ -4105,10 +4036,13 @@ export class Engine {
         w.flow = { round };
         const v = await this.submission(task, `${name} agent`, w, prompt);
         const result = String(v.report).trim();
-        const problems = await this.owed(task, () => this.stageChecks(task, task.worktree!, stage.checks));
-        if (!problems.length || !ownRounds) return { result, problems };
+        const { problems, refused } = await this.handIns.checkReport(task, task.worktree!, stage.checks);
+        if (!problems.length || !ownRounds) return { result, problems, refused };
         if (round >= MAX_ROUNDS)
-          throw new Error(`The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`);
+          throw new ChecksStillFail(
+            `The ${name} step's checks still fail after ${MAX_ROUNDS} rounds:\n${problems.join("\n\n")}`,
+            refused,
+          );
         prompt =
           `The checks on your ${name} failed. Fix these and call ${w.grant.tool} again with the full result:\n\n` +
           problems.join("\n\n");
@@ -4128,42 +4062,23 @@ export class Engine {
       await this.keepBotSummary(task, first);
       const stage = this.buildStageOf(task);
       for (;;) {
-        const broken: string[] = [];
-        const problems = await this.owed(task, async () => {
-          const found = await this.check(
-            task,
-            [],
-            async (cmd, run) => {
-              const judged = await this.judgeFailure(task, cmd, run);
-              if (judged.onBase) broken.push(cmd);
-              return judged;
-            },
-            stage.checks,
-          );
-          // The user wrote to the worker while the checks ran. It answers first, and the checks run again on what it hands in.
-          if (this.unsentMessages(task.id).length && this.workers.current(task.id)?.stage === stage.name)
-            return undefined;
-          if (found.length) return found;
-          await this.store.write(task.id, BROKEN, JSON.stringify(broken));
-          await this.commitRound(task);
-          // The proof reads the committed code, and a failed one is a failed check: the worker gets a fix round.
-          return this.proveTests(task);
-        });
-        if (!problems) {
+        const checked = await this.handIns.checkBuild(task, stage.checks, () => !this.owesAnswer(task, stage));
+        if (checked.kind === "outdated") {
           reply = await this.turn(task, "Finish with submit_build.", { then: "build" });
           continue;
         }
-        if (!problems.length) break;
+        if (checked.kind === "passed") break;
+        const { problems, refused } = checked;
         // The task's rounds hold across send-backs and reviews, so a task can't loop.
         if ((task.rounds ?? 0) >= MAX_ROUNDS) {
           // Running the checks again can pass this round, and its reviewers read the summary.
           await this.store.write(task.id, "build.md", reply);
-          return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems.join("\n\n"));
+          return this.needsYou(task, "build", `Checks still fail after ${MAX_ROUNDS} rounds`, problems, { refused });
         }
         await this.change(task, (saved) => ({ rounds: (saved.rounds ?? 0) + 1 }));
         const fix =
           "Orbit's checks failed. Fix these. Orbit commits for you. Finish with submit_build:\n\n" +
-          problems.join("\n\n") +
+          problems +
           templateLine(task.worktree, true);
         this.unfinished.set(task.id, { fix, then: "build" });
         const intro = await this.fixIntro(task);
@@ -4182,29 +4097,26 @@ export class Engine {
     }
   }
 
+  /** Whether the user wrote to this stage's worker while the checks ran. It answers first, and the checks run again on what it hands in. */
+  private owesAnswer(task: Task, stage: BuildStage): boolean {
+    return this.unsentMessages(task.id).length > 0 && this.workers.current(task.id)?.stage === stage.name;
+  }
+
   /** Runs only the checks, with no worker turn and no round counted. title is the stop you answered. */
   private async recheck(task: Task, title: string) {
     this.base.set(task.id, task.base!);
     const stage = this.buildStageOf(task);
     // You asked for the checks to run again, so an earlier run_checks doesn't count.
     this.checkRuns.forget(task.id);
-    const problems = await this.inCheckSet(task, async () => {
-      const found = await this.check(
-        task,
-        [],
-        undefined,
-        this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks,
-      );
-      if ((await this.store.load(task.id))?.status === "dropped") return undefined;
-      if (found.length) return found;
-      // Every check passed this time, so the reviewers hear of none as excused.
-      await this.store.write(task.id, BROKEN, "[]");
-      await this.commitRound(task);
-      return this.proveTests(task);
-    });
-    if (!problems) return;
+    // Nor is there a hand-in for a handover to put back.
+    this.handIns.forget(task.id);
+    const stageChecks = this.atReviewStage(task) ? this.ownChecks(task, this.at(task)) : stage.checks;
+    const notDropped = async () => (await this.store.load(task.id))?.status !== "dropped";
+    const checked = await this.handIns.checkOnce(task, stageChecks, notDropped);
+    if (checked.kind === "outdated") return;
     await this.store.write(task.id, RECHECK, "");
-    if (problems.length) return this.needsYou(task, "build", title, problems.join("\n\n"));
+    if (checked.kind === "failed")
+      return this.needsYou(task, "build", title, checked.problems, { refused: checked.refused });
     // A stop after review fixes goes back to review. One in a build stage moves on from it.
     if (this.atReviewStage(task)) return this.review(task);
     await this.passed(
@@ -4228,7 +4140,8 @@ export class Engine {
     const claim = e instanceof StageBlocked ? e.sandbox : undefined;
     const note = String(e instanceof Error ? e.message : e);
     // Any other error, such as a worker that didn't start, isn't down to what the sandbox refused an earlier check.
-    const question = claim || CHECKS_STILL_FAIL.test(note) ? await this.sandboxQuestion(task, claim) : undefined;
+    const refused = e instanceof ChecksStillFail ? e.refused : [];
+    const question = await this.sandboxQuestion(task, { claim, refused });
     await this.blocked(task, note, { final: unclearable(e), keepJob, question });
   }
 
@@ -4774,194 +4687,6 @@ export class Engine {
     });
   }
 
-  /** Saves the check that failed, with its first error lines, on the task. A run that passes clears it. */
-  private async saveFailure(task: Task, ran: CheckResult[], cause?: string) {
-    const failure = failureOf(ran, cause);
-    if (!failure && !task.failure) return;
-    await this.change(task, { failure });
-  }
-
-  /**
-   * A done check failed after a worker's build. Before any fix round, Orbit finds out whether that's the task's doing:
-   * it reruns the command, then tries it on a clean checkout of the task's base commit. One that fails there too goes to
-   * the main-fix task and counts as passed here (onBase). The orchestrator and the thread hear which it was.
-   */
-  private async judgeFailure(task: Task, cmd: string, first: CheckRun): Promise<CheckRun & { onBase?: boolean }> {
-    // A quit stops the running check, which says nothing about the code.
-    if (this.reload.closing) return first;
-    let last = first;
-    const retries = this.workflow.done.checkRetries ?? 1;
-    for (let n = 0; n < retries; n++) {
-      const run = await this.runCheck(task, task.worktree!, cmd);
-      if (this.reload.closing) return last;
-      if (run.ok) {
-        this.sayCheck(task, cmd, last, "It passed on a rerun, so it counts as passed. No fix round.");
-        return run;
-      }
-      last = run;
-    }
-    const next = (task.rounds ?? 0) >= MAX_ROUNDS ? "No fix rounds are left, so it comes to the user." : "Fix round.";
-    // A main-fix task's checks fail on the base by definition.
-    if (task.mainFix) {
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        `It fails on the task's branch, and this task is the one fixing the base. ${next}`,
-      );
-      return last;
-    }
-    const base = this.base.get(task.id)!;
-    const there = await this.checkOnBase(task, cmd, base);
-    if (this.reload.closing) return last;
-    if (!there || there.ok) {
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        there
-          ? `It fails only on the task's branch: it passes on the base commit. ${next}`
-          : `Orbit couldn't run it on the base commit, so it's taken as the task's. ${next}`,
-      );
-      return last;
-    }
-    // The base's code may be fine: outside the sandbox, the same check could pass there.
-    if (there.refused) {
-      log("engine", "check_fails_on_base", { cmd, base, sandbox: there.refused }, task.id);
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        `It fails on the base commit too, but the sandbox may be why, so Orbit created no task to fix the base. ${next}`,
-        there.refused,
-      );
-      return last;
-    }
-    const branch = await git.defaultBranch(this.repo).catch(() => "main");
-    const fix = await this.mergeStage.fixMain(task, branch, base, [cmd], true);
-    if (!fix) {
-      this.sayCheck(
-        task,
-        cmd,
-        last,
-        `It fails on the base commit too, but Orbit couldn't create a task to fix it. ${next}`,
-      );
-      return last;
-    }
-    log("engine", "check_fails_on_base", { cmd, base, fix: fix.id }, task.id);
-    this.sayCheck(
-      task,
-      cmd,
-      last,
-      `It fails on the base commit too, so it isn't this task's. ${fix.id} fixes it. No fix round for it.`,
-    );
-    return { ...last, ok: true, onBase: true };
-  }
-
-  /** Runs a check on a clean checkout of the base commit, set up like any worktree. Undefined when it couldn't be run. */
-  private async checkOnBase(task: Task, cmd: string, base: string): Promise<CheckRun | undefined> {
-    try {
-      return await this.onBase(task, base, (path) => this.runCheck(task, path, cmd));
-    } catch (e) {
-      // A reload stopped it, which says nothing about the base.
-      if (this.reload.paused(e)) throw e;
-      logError("engine", "check_on_base", e, task.id);
-      return undefined;
-    }
-  }
-
-  /** Runs f in a clean checkout of the task's base commit, set up with the worktreeSetup hooks. The checkout goes afterwards. */
-  private onBase<T>(task: Task, base: string, f: (path: string) => Promise<T>): Promise<T> {
-    const path = join(this.repo, ".orbit/state/worktrees", `${task.id}-base`);
-    return git.withCheckout(this.repo, path, base, async () => {
-      const failures: string[] = [];
-      await runHooks(
-        path,
-        "worktreeSetup",
-        this.workflow.hooks.worktreeSetup ?? [],
-        { task: task.id, title: task.title },
-        (text) => failures.push(text),
-      );
-      if (failures.length) throw new Error(failures.join("\n\n"));
-      return f(path);
-    });
-  }
-
-  /** One update to the orchestrator and one thread line about a check that failed after a build. */
-  private sayCheck(task: Task, cmd: string, run: CheckRun, outcome: string, refused = run.refused) {
-    const text = [`\`${cmd}\` failed. ${outcome}`, ...errorLines(run.output)].join("\n");
-    this.threadLine(task, text);
-    // The thread has been told what the sandbox refused.
-    this.on.update?.(`${task.id}: ${text}${refused ? `\n${refused}` : ""}`, false, task.id);
-  }
-
-  /**
-   * The diff check backstop and the done checks, then own: the build stage's checks. Returns what failed. judge has the
-   * last word on a done check that failed.
-   */
-  private async check(
-    task: Task,
-    extra: string[] = [],
-    judge?: (cmd: string, run: CheckRun) => Promise<CheckRun>,
-    own: string[] = [],
-  ): Promise<string[]> {
-    const problems: string[] = [];
-    this.failedInSandbox.delete(task.id);
-    // Only commits: each turn already put back what it changed, so other uncommitted files aren't the worker's.
-    const changed = await git.committedFiles(task.worktree!, this.base.get(task.id)!);
-    const allowed = [...extra, ...(await this.rebases.unchecked(task)), ...(await this.rebases.resolvedOutside(task))];
-    const owned = this.ownedNow(task);
-    const outside = changed.filter((f) => !isOwned(task.worktree!, f, owned) && !allowed.includes(f));
-    if (outside.length) problems.push("These files are outside your owned paths. Revert them: " + outside.join(", "));
-    const ran: CheckResult[] = [];
-    const done = this.workflow.done.checks;
-    // The worker's passing run_checks stands for the done checks while no file has changed since.
-    const reused = done.length ? await this.checkRuns.passed(task.id, task.worktree!) : undefined;
-    if (reused) {
-      log("check", "reused", { commands: done, tree: reused.tree }, task.id);
-      ran.push(...reused.ran);
-    } else {
-      // This run says more than an earlier run_checks.
-      this.checkRuns.forget(task.id);
-      for (const c of done) {
-        let r = await this.runCheck(task, task.worktree!, c);
-        if (!r.ok && judge) r = await judge(c, r);
-        ran.push({ cmd: c, ...r });
-        if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
-      }
-    }
-    for (const c of own) {
-      const r = await this.runCheck(task, task.worktree!, c);
-      ran.push({ cmd: c, ...r });
-      if (!r.ok) problems.push(checkText({ cmd: c, ...r }));
-    }
-    for (const r of ran) this.noteRefused(task, r);
-    await this.saveFailure(
-      task,
-      ran,
-      outside.length
-        ? `${outside.length} file${outside.length === 1 ? "" : "s"} changed outside the owned paths: ${outside.join(", ")}`
-        : undefined,
-    );
-    return problems;
-  }
-
-  /**
-   * Commits what the worker changed within the task's owned paths and the files a rebase resolved outside them, with a message from the task's title. Workers
-   * don't commit: the user's own Claude Code rules can deny `git commit`, so Orbit's code does it. Other files outside
-   * the owned paths are never committed.
-   */
-  private async commit(task: Task, extra: string[] = []) {
-    const allowed = [...extra, ...(await this.rebases.resolvedOutside(task))];
-    const dirty = await git.dirtyFiles(task.worktree!);
-    const owned = this.ownedNow(task);
-    const files = dirty.filter((f) => isOwned(task.worktree!, f, owned) || allowed.includes(f));
-    const message = git.taskMessage(task, this.workflow.commits);
-    const committed = await git.commitFiles(task.worktree!, files, message);
-    if (committed) log("engine", "commit", { message, files }, task.id);
-    return committed;
-  }
-
   /**
    * Runs the review stage the task is on, with its fix rounds, then moves on. After a fix, the first review stage runs
    * again. rejoined: the round was part way through when Orbit reloaded. A round counts only once its verdicts are in.
@@ -4987,7 +4712,7 @@ export class Engine {
         });
         await this.change(task, { stage: "review", status: "working", step: stage.name });
         // An earlier round's record says nothing about the fix for this review.
-        await this.forgetRound(task);
+        await this.handIns.forgetRound(task);
       }
       const verdicts = await this.runRound(task, stage, i, rejoined || goesOn);
       rejoined = false;
@@ -5020,7 +4745,9 @@ export class Engine {
         .join("\n\n");
       // The cap holds for the task's life: a send-back, a failed check or another review stage doesn't start it again.
       if ((task.rounds ?? 0) >= MAX_ROUNDS)
-        return this.needsYou(task, "review", "Reviewers still want changes", findings, verdictText(verdicts));
+        return this.needsYou(task, "review", "Reviewers still want changes", findings, {
+          forOrchestrator: verdictText(verdicts),
+        });
       await this.store.write(task.id, REFIX, "1");
       await this.change(task, (saved) => ({ stage: "build", status: "working", rounds: (saved.rounds ?? 0) + 1 }));
       const fix =
@@ -5039,105 +4766,11 @@ export class Engine {
     const fixed = await this.turn(task, prompt, flow, flow.extra);
     this.forgetRetries(task.id);
     await this.store.write(task.id, "build.md", fixed);
-    return this.owed(task, async () => {
-      const problems = await this.check(task, [], undefined, this.ownChecks(task, this.at(task)));
-      if (problems.length) {
-        await this.needsYou(task, "build", "Checks fail after review fixes", problems.join("\n\n"));
-        return false;
-      }
-      await this.store.write(task.id, BROKEN, "[]");
-      await this.commitRound(task);
-      const unproven = await this.proveTests(task);
-      if (unproven.length) {
-        await this.needsYou(task, "build", "Red-green proof fails after review fixes", unproven.join("\n\n"));
-        return false;
-      }
-      return true;
-    });
-  }
-
-  /**
-   * Red-green proof of the task's new and changed tests, on its latest commit, when workflow.yaml turns it on. Saves the
-   * result in the task's folder and says it in the thread. Returns what failed, for a fix round. A proof already saved as
-   * passed or exempt for this commit stands, so a reload or retry doesn't run it again.
-   */
-  private async proveTests(task: Task): Promise<string[]> {
-    const config = this.workflow.proof;
-    if (!config || !task.worktree) return [];
-    const head = await git.revParse(task.worktree, "HEAD");
-    const saved = parseProof(await this.store.read(task.id, PROOF_FILE));
-    if (saved && saved.head === head && saved.status !== "fail") return [];
-    const base = this.base.get(task.id) ?? task.base!;
-    let result: Awaited<ReturnType<typeof prove>>;
-    try {
-      result = await prove({
-        config,
-        commits: this.workflow.commits,
-        task,
-        worktree: task.worktree,
-        head,
-        base,
-        onBase: (f) => this.onBase(task, base, f),
-        run: async (cwd, cmd) => {
-          const run = await this.runCheck(task, cwd, cmd),
-            { ok, output, refused } = run;
-          // The base's run is meant to fail.
-          if (cwd === task.worktree) this.noteRefused(task, run);
-          return { ok, output: refused ? `${output}\n${refused}` : output };
-        },
-      });
-    } catch (e) {
-      // The round is committed already, so running it again commits nothing. Its first record is kept.
-      if (this.reload.handedOver(e))
-        await this.store.write(
-          task.id,
-          "round.json",
-          JSON.stringify({ ...JSON.parse((await this.store.read(task.id, "round.json")) || "{}"), stopped: true }),
-        );
-      throw e;
-    }
-    // A quit stopped the runs, which says nothing about the tests.
-    if (this.reload.closing) return [];
-    await this.store.write(task.id, PROOF_FILE, JSON.stringify(result, null, 2));
-    log(
-      "engine",
-      "proof",
-      {
-        status: result.status,
-        head,
-        files: result.files.map((f) => ({ file: f.file, ok: f.ok })),
-        reason: result.reason,
-      },
-      task.id,
-    );
-    this.threadLine(task, proofLine(result));
-    return result.status === "fail"
-      ? [
-          `Red-green proof failed. Your new and changed tests must fail on the base commit for a real reason and pass on your branch, every time.\n${result.reason}`,
-        ]
-      : [];
-  }
-
-  /** Commits a worker's round, and records whether it changed anything. A retry can reach the review cap after a restart. */
-  private async commitRound(task: Task) {
-    // stopped: a reload stopped this round's proof after it was committed.
-    const first = JSON.parse((await this.store.read(task.id, "round.json")) || "{}") as {
-      changed?: boolean;
-      stopped?: boolean;
-    };
-    // Closing between the commit and the record leaves no record, never a stale one.
-    await this.forgetRound(task);
-    const committed = await this.commit(task);
-    await this.store.write(
-      task.id,
-      "round.json",
-      JSON.stringify({ changed: committed || !!(first.stopped && first.changed) }),
-    );
-    await buildWalkthrough(this.store, task);
-  }
-
-  private forgetRound(task: Task) {
-    return this.store.write(task.id, "round.json", "{}");
+    const checked = await this.handIns.checkOnce(task, this.ownChecks(task, this.at(task)));
+    if (checked.kind !== "failed") return true;
+    const what = checked.by === "checks" ? "Checks fail" : "Red-green proof fails";
+    await this.needsYou(task, "build", `${what} after review fixes`, checked.problems, { refused: checked.refused });
+    return false;
   }
 
   /** The stage has no reviews left: it doesn't judge again, so the task moves on and its PR waits for you. */
@@ -5153,7 +4786,7 @@ export class Engine {
       task.id,
     );
     // No record: a reload or restart cut the fix round off, or an older Orbit ran it. build.md may be from before the review.
-    const { changed } = JSON.parse((await this.store.read(task.id, "round.json")) ?? "{}") as { changed?: boolean };
+    const { changed } = JSON.parse((await this.store.read(task.id, ROUND)) ?? "{}") as RoundRecord;
     let did = "Orbit has no record of a fix round after it";
     if (changed !== undefined)
       did = changed
@@ -5220,7 +4853,7 @@ export class Engine {
         ? `\n- Each of these docs must change in the same PR as any change it describes: ${docs.join(", ")}.`
         : "");
     // The reviewers mustn't hear that a check passed when it was only excused.
-    const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN)) ?? "[]");
+    const broken: string[] = JSON.parse((await this.store.read(task.id, BROKEN_ON_BASE)) ?? "[]");
     const passed = [
       ...new Set([...this.workflow.done.checks.filter((c) => !broken.includes(c)), ...this.ownChecks(task, i)]),
     ];
@@ -5335,8 +4968,15 @@ export class Engine {
     return (this.retries.get(id)?.tries ?? 0) < (this.limits.retryWaits ?? RETRY_WAITS).length;
   }
 
-  private async needsYou(task: Task, stage: Stage, title: string, summary: string, forOrchestrator = summary) {
-    const question = stage === "build" ? await this.sandboxQuestion(task) : undefined;
+  /** The task waits for the user. refused: what the sandbox refused the checks that stopped it, which can become Orbit's question about the sandbox. */
+  private async needsYou(
+    task: Task,
+    stage: Stage,
+    title: string,
+    summary: string,
+    { forOrchestrator = summary, refused }: { forOrchestrator?: string; refused?: string[] },
+  ) {
+    const question = await this.sandboxQuestion(task, { refused });
     this.taskQueue.release(task.id);
     this.forgetStep(task.id);
     if (
@@ -5944,7 +5584,7 @@ export class Engine {
       });
     };
     const tell = () => void (w.session as StageSession).setMeta?.(w.grant.meta());
-    // What owed() puts back if a handover stops the checks on this hand-in. A rebase's conflict turn owes none: the rebase
+    // What goes back if a handover stops the checks on this hand-in. A rebase's conflict turn owes none: the rebase
     // has moved on, and rebase.json already has the next Orbit run its checks.
     const keep = (got: Handoff, attempt: number) => {
       const flow = w.flow;
@@ -5956,18 +5596,17 @@ export class Engine {
       )
         return;
       // The branch was compared after the turn. Orbit's own commit may move it before the next Orbit looks.
-      this.handedIn.set(task.id, {
+      this.handIns.keep(task.id, {
         seat: w.grant.session,
         turn: { attempt, flow: flow && "then" in flow ? { ...flow, codex: undefined } : flow, kept: got },
       });
     };
-    if (w.grant.role !== "review") this.handedIn.delete(task.id);
+    if (w.grant.role !== "review") this.handIns.forget(task.id);
     if (join?.kept) {
       at(() => undefined);
       keep(join.kept, join.attempt);
       return join.kept;
     }
-    this.failedInSandbox.delete(task.id);
     const loop = this.loops.get(w.grant);
     const waits = w.grant.role === "implement" || w.grant.role === "spec";
     // The nudge the next prompt carries in place of the reminder.
