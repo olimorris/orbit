@@ -4,6 +4,7 @@ import * as git from "./git.ts";
 import { isOwned } from "../guard/owned.ts";
 import { log } from "../log.ts";
 import type { Listener } from "./engine.ts";
+import { ChecksStillFail, type Checked } from "./hand-in.ts";
 import type { RebaseFlow, TurnMarks } from "./live.ts";
 import type { Moves } from "./moves.ts";
 import type { Reload } from "./reload.ts";
@@ -51,11 +52,11 @@ export type RebaseDeps = {
   moves: Pick<Moves, "change">;
   on: Pick<Listener, "notice" | "thread">;
   worker: RebaseWorker;
-  /** The engine's done checks and its commit of the worker's changes. extra: files outside the owned paths they allow. */
   /** Keeps the files that match owned.alsoEditable, adding them to the task's owned paths. Returns the rest. */
   widen(task: Task, files: string[]): Promise<string[]>;
+  /** The done checks and the commit of the worker's changes (HandIns). extra: files outside the owned paths they allow. */
   checks: {
-    run(task: Task, extra: string[]): Promise<string[]>;
+    run(task: Task, extra: string[]): Promise<Checked>;
     commit(task: Task, extra: string[]): Promise<unknown>;
   };
   reload: RebaseReload;
@@ -170,12 +171,13 @@ export class Rebase {
       from = rejoin.round + 1;
     }
     for (let round = from; ; round++) {
-      const problems = await this.d.checks.run(task, extra);
+      const { problems, refused } = await this.d.checks.run(task, extra);
       await this.d.checks.commit(task, extra);
       if (!problems.length) break;
       if (round >= this.d.maxRounds)
-        throw new Error(
+        throw new ChecksStillFail(
           `Checks still fail after rebasing ${task.branch} and ${this.d.maxRounds} fix rounds:\n${problems.join("\n\n")}`,
+          refused,
         );
       const prompt =
         "Orbit rebased your branch, and its checks now fail. Fix these. Don't run git: Orbit commits for you. Finish with submit_build:\n\n" +
