@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import type { Status } from "../src/commands/serve.ts";
 import { checkSandbox, type Srt, sandboxed } from "../src/guard/sandbox.ts";
 import { taskTmpOf } from "../src/guard/scratch.ts";
+import { describeBox, savedAs, withoutPrivateText } from "../test/fixtures/left-boxes.ts";
 import { scaffoldNew } from "./scaffold.ts";
 
 /**
@@ -60,17 +61,9 @@ function makeTemp() {
 const temp = realpathSync(makeTemp());
 const repo = join(temp, "t"),
   mark = `orbit-live-${randomBytes(4).toString("hex")}`;
-/** Claude Code's name for the folder a session's transcript is in. */
-const savedAs = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 
 /** Nothing printed names this user or where their files are. */
-const clean = (text: string) =>
-  text
-    .replaceAll(temp, "<temp>")
-    .replaceAll(home, "~")
-    .replaceAll(userInfo().username, "<user>")
-    .replace(/sk-ant-[\w-]+/g, "<token>");
-const say = (text: string) => console.log(clean(text));
+const say = (text: string) => console.log(withoutPrivateText(text, { temp, home, username: userInfo().username }));
 let failures = 0;
 const result = (ok: boolean, text: string) => {
   if (!ok) failures++;
@@ -439,6 +432,7 @@ async function leftovers() {
     (f) => statSync(join(worktree, f)).isDirectory() && !readdirSync(join(worktree, f)).length,
   );
   const boxes = readdirSync(env.TMPDIR!).filter((f) => f.startsWith("orbit-sandbox-"));
+  for (const name of boxes) say(`info  ${name} was left behind. Kind: ${describeBox(join(env.TMPDIR!, name))}`);
   const extra = [...(dirty ? dirty.split("\n") : []), ...empty, ...boxes];
   result(!extra.length, `no file is left behind${extra.length ? `: ${extra.slice(0, 5).join(", ")}` : ""}`);
 }

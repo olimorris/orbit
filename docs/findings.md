@@ -798,7 +798,7 @@ Claude Sonnet in every role, claude-agent-acp 0.120.1, `srt` 0.0.84, macOS 27.3.
 - **Design never ran that script.** Claude Code's own auto mode refused it as "Unauthorized Access", in every run. That isn't the sandbox. Design has the same policy as research.
 - **Resume.** A spec session and a research session were resumed after `orbit stop` and a new `orbit serve`, both sandboxed. The spec session still knew its word. The research one was cut off mid-turn, and began by saying what its earlier turn had and hadn't done.
 - **`git` warns that it can't write `xcrun_db`** in the Mac's own temp folder. It works anyway.
-- **`orbit stop` can leave an empty `orbit-sandbox-*` folder** when it ends a live session. Seen once, with no policy in it.
+- **`orbit stop` can leave an empty `orbit-sandbox-*` folder** when it ends a live session. Seen once, with no policy in it. Fixed in T422: [the cause](#a-sandbox-folder-left-behind-t422-31-dec-2026).
 
 ### Saved Claude sessions
 
@@ -1776,6 +1776,15 @@ When a new test should fake the sandbox's waits:
 - A resumed orchestrator was inside, with its conversation. No process or file was left.
 - A made-up Claude login that had run out gave `Failed to authenticate. API Error: 401 OAuth access token is invalid.`, and `srt` blocked no other site. It doesn't show what happens when a real login runs out in the middle of a session.
 
-**Changed since that run, and not run again on Linux:** a new path owned by its bare name is now a file and never a folder, and at most 700 paths are open, down from 1,000. Tests run both through the real `srt` with stand-ins.
+**A second run, on the head of PR #601,** had the changes made in T418's review: a new path owned by its bare name is a file and never a folder, and at most 700 paths are open, down from 1,000. Every role was held and did its job. No process was left, but one `orbit-sandbox-*` folder was, so the run ended in FAIL. Nobody saw what was in it. The likely cause is [below](#a-sandbox-folder-left-behind-t422-31-dec-2026).
 
 **Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a task that owns over 700 files, and a rebase in the middle of a real worker's session.
+
+### A sandbox folder left behind (T422, 31 Dec 2026)
+
+Two faults could each leave an `orbit-sandbox-*` folder when Orbit quit. Both were reproduced on a Mac, in `test/sandbox-quit.test.ts`, and fixed. Which one left the folder on Linux isn't known.
+
+- **Bun's `rmSync` can leave a folder and throw nothing.** With `recursive` and `force`, on Bun 1.4.5, it returned as normal while another process made and deleted files in the folder, and the folder was still there in 18 of 30 tries. Orbit deletes a session's folder right after it signals the agent, while `srt` is still removing its sockets from it. That fits both folders seen, and the empty one on a Mac. Orbit now tries again until the folder is gone, for up to 2 seconds.
+- **`process.exit` skips a `finally`.** A check of the sandbox deleted its folder only there, so a quit in the middle of one left it. That folder is now on the same list as a session's.
+
+`scripts/sandbox-live-test.ts` now says what kind of folder was left, and names the files in it.

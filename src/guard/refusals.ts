@@ -128,7 +128,13 @@ const UNTIL_CLOSED = `exec 3<&0; "$@" </dev/null 3<&- & log=$!; trap '' HUP INT 
 /** What closes the pipe of each log reader still running. */
 const readers = new Set<() => void>();
 export function stopRefusals() {
-  for (const close of readers) close();
+  for (const close of readers) {
+    try {
+      close();
+    } catch {
+      /* its pipe is closed already, and the others still have to be */
+    }
+  }
   readers.clear();
 }
 

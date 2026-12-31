@@ -374,14 +374,20 @@ export function killAgents() {
   killOutside();
 }
 process.on("exit", () => {
-  killAgents();
-  removeSandboxes();
+  try {
+    killAgents();
+  } finally {
+    removeSandboxes();
+  }
 });
 // Closing the terminal sends SIGHUP. Quit then too, so no agent outlives Orbit.
 for (const sig of ["SIGHUP", "SIGTERM"] as const)
   process.on(sig, () => {
-    killAgents();
-    process.exit(0);
+    try {
+      killAgents();
+    } finally {
+      process.exit(0);
+    }
   });
 
 /** How long starting an agent may take, and how long a turn may go quiet. */
