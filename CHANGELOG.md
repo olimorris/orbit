@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.3](https://github.com/olimorris/orbit/compare/v0.1.2...v0.1.3) (2026-12-31)
+
+
+### Features
+
+* keep a Linux machine awake while tasks run ([#598](https://github.com/olimorris/orbit/issues/598)) ([09a011a](https://github.com/olimorris/orbit/commit/09a011a08df00c525042b3ee44055e85b257b5f8))
+* run agents inside the sandbox on Linux ([#601](https://github.com/olimorris/orbit/issues/601)) ([1c8e6c7](https://github.com/olimorris/orbit/commit/1c8e6c7677f5ffeeca337a3ae89edf8c3fbb631f))
+
+
+### Bug Fixes
+
+* always delete the sandbox's temp folders when Orbit quits ([#602](https://github.com/olimorris/orbit/issues/602)) ([a278164](https://github.com/olimorris/orbit/commit/a27816472703d5c8900efa145a223378cc70fcdb))
+* only show doctor warnings that matter to this setup ([#599](https://github.com/olimorris/orbit/issues/599)) ([37fccd7](https://github.com/olimorris/orbit/commit/37fccd7bc6a647d4c1cecf1a84edfffa6ec2b150))
+
 ## [0.1.2](https://github.com/olimorris/orbit/compare/v0.1.1...v0.1.2) (2026-12-31)
 
 
