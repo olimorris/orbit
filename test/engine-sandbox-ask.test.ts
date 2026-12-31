@@ -173,7 +173,7 @@ test("a claim after a failed check cites what the sandbox refused the check, not
 
 test("a worker that doesn't say so, whatever its reason, gets the usual message, and so does one with no sandbox around it", async () => {
   skipSandboxWaits();
-  const usual = async (o: Options, platform: "darwin" | "linux" = "darwin", off = false) => {
+  const usual = async (o: Options, platform: "darwin" | "none" = "darwin", off = false) => {
     onMachine(platform, "installed");
     const h = await setUp(o);
     (h.engine as unknown as { limits: { withoutWorkerSandbox?: boolean } }).limits.withoutWorkerSandbox = off;
@@ -183,7 +183,7 @@ test("a worker that doesn't say so, whatever its reason, gets the usual message,
   };
   await usual({ says: { reason: "The sandbox stopped me." } });
   await usual({ says: { ...CLAIM, stoppedBySandbox: false } });
-  await usual({ says: CLAIM }, "linux");
+  await usual({ says: CLAIM }, "none");
   await usual({ says: CLAIM }, "darwin", true);
   await usual({ says: CLAIM, takeOut: null });
 });

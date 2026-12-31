@@ -2,8 +2,8 @@
 
 Orbit runs any ACP agent in the roles its guard covers. Claude and Codex cover every role, and Antigravity can only review. There are two ways to add one:
 
-- **In your config.** Any ACP agent can review inside the sandbox on macOS, with an entry in `addedAgents` and no change to Orbit ([ADR 0072](adr/0072-let-any-acp-agent-review-inside-the-sandbox.md)). The [guide](guide/agents.md#add-another-agent) says how.
-- **In the registry.** It takes a guard checked live. Do this when the agent should have another role, run on Linux, or work for everyone with no config. The rest of this page is about it.
+- **In your config.** Any ACP agent can review inside the sandbox, with an entry in `addedAgents` and no change to Orbit ([ADR 0072](adr/0072-let-any-acp-agent-review-inside-the-sandbox.md)). The [guide](guide/agents.md#add-another-agent) says how.
+- **In the registry.** It takes a guard checked live. Do this when the agent should have another role, or work for everyone with no config. The rest of this page is about it.
 
 An agent in the registry can't be added in config too. When you add one that people may already have in `addedAgents`, say so in the release notes: Orbit skips their entry and tells them.
 
@@ -66,11 +66,11 @@ Never write a guard from docs or `--help` alone. A guard counts only when a **li
 
 ## The sandbox
 
-On macOS, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit, in every role it can have (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). The data says what the agent itself needs. Orbit adds what a worker needs to build, such as its owned paths and the package registries. Checks run in the sandbox whichever agent wrote the code. Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+Where the sandbox works, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit, in every role it can have, on macOS and Linux (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). The data says what the agent itself needs. Orbit adds what a worker needs to build, such as its owned paths and the package registries. Checks run in the sandbox whichever agent wrote the code. Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
 
 - `sites`: the domains it reaches for its model and login. A reviewer is refused all others, and a worker all but those and the package registries. The other sandboxed roles also reach any site, or the ones the user listed.
-- `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. For the orchestrator, open all of its own session's folder too, and deny what earlier sessions saved. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder Orbit makes first.
-- `weakerNetwork`: it finds no model, or TLS fails, without macOS's trust service. By `srt`'s own docs, this opens a way to leak data.
+- `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. For the orchestrator, open all of its own session's folder too, and deny what earlier sessions saved. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder, or a list of them, that Orbit makes first. On Linux a path has to exist before the sandbox can open or shut it, so list each one there. `exact` says none of the paths is a pattern.
+- `weakerNetwork`: it finds no model, or TLS fails, without macOS's trust service. It changes nothing on Linux. By `srt`'s own docs, this opens a way to leak data.
 - `localBinding`: it runs its own server on localhost. This opens every port there.
 - `pty`: it needs a terminal.
 - `worksWithout`: what it tries by itself in every session and works without. A worker's message about what the sandbox refused leaves these out, and so does the chat's about the orchestrator.

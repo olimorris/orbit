@@ -280,6 +280,7 @@ export async function doctor(
   let reposWithoutSandbox: string[] = [],
     reposWithoutWorkerSandbox: string[] = [];
   let anySite = true;
+  let sockets: string[] | undefined;
   let skills: Settings["skills"];
   let models: Settings["modelSkills"];
   let plugins: Settings["plugins"];
@@ -290,6 +291,7 @@ export async function doctor(
     holdNewWorkWhenMachineBusy = settings.holdNewWorkWhenMachineBusy;
     maxAcrossReposWhenQuiet = settings.workers.maxAcrossReposWhenQuiet;
     reposWithoutSandbox = settings.reposWithoutSandbox;
+    sockets = settings.orchestrator.sandboxAllows?.unixSockets;
     anySite = !settings.allowedSitesForAllButWorkersAndReviewers;
     reposWithoutWorkerSandbox = settings.reposWithoutWorkerSandbox;
     skills = settings.skills;
@@ -351,10 +353,14 @@ export async function doctor(
   // Each role's agent, model and effort, and whether the agent offers what the role needs: what its guard needs, the model and the effort.
   // A role with an unknown agent has nothing to probe. It fails under Config below.
   roles = roles.filter((r) => isAgent(r.ref.agent));
-  const sandbox = await sandboxLine(sandboxedRoles(roles), withoutSandbox, anySite, linuxReady, {
-    workers: workerAgents(roles),
-    off: isListed(repo, reposWithoutWorkerSandbox, home),
-  });
+  const sandbox = await sandboxLine(
+    sandboxedRoles(roles),
+    withoutSandbox,
+    anySite,
+    linuxReady,
+    { workers: workerAgents(roles), off: isListed(repo, reposWithoutWorkerSandbox, home) },
+    sockets,
+  );
   if (sandbox) add(sandbox.ok, sandbox.label, sandbox.detail, sandbox.fix);
   if (roles.length) {
     const found = new Map<AgentKind, OfferedOption[] | Error>();

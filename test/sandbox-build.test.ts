@@ -196,7 +196,7 @@ test("a temp folder that was swapped for a link is never opened", async () => {
 });
 
 for (const [what, platform, opts, why] of [
-  ["where the sandbox can't run", "linux", {}, "it hasn't been tested on Linux yet"],
+  ["where the sandbox can't run", "none", {}, "it hasn't been tested on this system yet"],
   [
     "when srt lets a write through",
     "darwin",
@@ -215,7 +215,7 @@ for (const [what, platform, opts, why] of [
     { agent: "codex", env: { FAKE_MODES: "read-only,workspace-write" } },
     "Orbit has no sandbox settings for Codex",
   ],
-] as [string, "darwin" | "linux", Partial<SessionOptions>, string][]) {
+] as [string, "darwin" | "none", Partial<SessionOptions>, string][]) {
   test(`a worker starts with its lock alone ${what}, and the log says why`, async () => {
     onMachine(platform, "installed");
     const s = setUp();
@@ -507,11 +507,11 @@ test("doctor's line covers workers and checks, and says when the setting has tak
     detail:
       "off · srt's files are missing. Claude's reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes",
   });
-  onMachine("linux");
+  onMachine("none");
   expect(await line(["claude"])).toMatchObject({
     ok: true,
     detail: expect.stringContaining(
-      "it hasn't been tested on Linux yet, so Claude's reviewer sessions are held only by their own locks, and Claude workers and checks run outside it",
+      "it hasn't been tested on this system yet, so Claude's reviewer sessions are held only by their own locks, and Claude workers and checks run outside it",
     ),
   });
 });

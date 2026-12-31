@@ -27,7 +27,7 @@ Orbit checks a worker against its owned paths, but some edits get past it. The n
 
 ## What agents can do on your machine
 
-**Orbit's guard isn't a sandbox.** On a Mac, some agents have [one](#the-sandbox) as well. The rest run on your machine as you, with the guard alone. The guard catches mistakes and the obvious ways round the rules. It can't stop everything an agent might run, so use Orbit only on a repo where you'd run the agent by itself.
+**Orbit's guard isn't a sandbox.** Most agents have [one](#the-sandbox) as well, where it works. The rest run on your machine as you, with the guard alone. The guard catches mistakes and the obvious ways round the rules. It can't stop everything an agent might run, so use Orbit only on a repo where you'd run the agent by itself.
 
 What holds an agent depends on which one it is:
 
@@ -38,7 +38,7 @@ What holds an agent depends on which one it is:
 | Antigravity | It can only review. A hook allows it to read files and use Orbit's own tools, with no edits and no shell | The hook doesn't limit which files it reads |
 | [One you added](agents.md#add-another-agent) | It can only review. The sandbox holds it and nothing else does, so it never starts without one. Commands it asks to run are checked against the forbidden list | Everything the sandbox [doesn't stop](#the-sandbox) |
 
-On a Mac, Claude and Antigravity have [a sandbox](#the-sandbox) as well, in every role. It stops what a script writes too. On Linux, the table is all there is.
+Claude and Antigravity have [a sandbox](#the-sandbox) as well, in every role, where it works. It stops what a script writes too.
 
 **The forbidden list** blocks git and GitHub commands that commit, push or merge. It also blocks obvious writes outside the worktree, such as an `rm` or a redirect. It's a best effort: Orbit reads the command line, not the scripts it runs.
 
@@ -57,7 +57,7 @@ Inside the sandbox, a worker can still use the knowledge notes. It can't open th
 
 ## The sandbox
 
-On a Mac, most agents and the checks Orbit runs for a task are inside a [sandbox that comes with Orbit](agents.md#sandbox). For an agent, it's on top of the guard. It covers everything the agent or check starts, such as a hook, a test or a script in the repo.
+On a Mac, and on Linux once it's set up, most agents and the checks Orbit runs for a task are inside a [sandbox that comes with Orbit](agents.md#sandbox). For an agent, it's on top of the guard. It covers everything the agent or check starts, such as a hook, a test or a script in the repo.
 
 | Role | In the sandbox |
 | --- | --- |
@@ -69,7 +69,7 @@ On a Mac, most agents and the checks Orbit runs for a task are inside a [sandbox
 
 Codex has its own sandbox mode instead, in every role.
 
-On Linux nothing is in the sandbox, until a real agent has been tested in it. [`orbit sandbox setup`](commands.md#sandbox) installs what it needs and adds an AppArmor profile, so that Ubuntu lets it run. It doesn't turn the sandbox on.
+On Linux, run [`orbit sandbox setup`](commands.md#sandbox) once. It installs what the sandbox needs and adds an AppArmor profile, so that Ubuntu lets it run. The guide lists [what doesn't work on Linux](agents.md#what-doesnt-work-on-linux).
 
 If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-for-a-repo), Claude and Antigravity have their guard alone and checks run as you. An agent you added doesn't start. With no sandbox, nothing below applies, and a script can change things on GitHub with your login.
 
@@ -98,17 +98,17 @@ If it can't run, or you've [turned it off for the repo](agents.md#turn-it-off-fo
 
 **It doesn't stop a worker or a check:**
 
-- reaching every port on your machine, such as a local database or a dev server
+- on a Mac, reaching every port on your machine, such as a local database or a dev server. On Linux it reaches only Orbit's
 - writing through a hard link that was already in an owned folder or `node_modules`. The file it shares can be anywhere. pnpm links packages this way to a store that all your projects share
 - changing `node_modules`. A hook of yours that uses it then runs that code outside the sandbox
 
 **It doesn't stop any other agent in it:**
 
-- as the orchestrator, a spec, research or design agent or a helper, reaching any other site, and sending what it can read there. That includes your GitHub token: a hostile script can read it from the macOS keychain and send it to another site, where it can be used as you. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
+- as the orchestrator, a spec, research or design agent or a helper, reaching any other site, and sending what it can read there. That includes your GitHub token: a hostile script can read it from the macOS keychain, or from `gh`'s file on Linux, and send it to another site, where it can be used as you. The same is true without the sandbox. [Limit the sites](agents.md#limit-the-sites-agents-can-reach) to close most of this
 - in those same roles, reaching other machines on your network
 - in the orchestrator's case, using what you opened for its tools. A script it runs can use that too
-- in Antigravity's case, reaching every port on your machine, such as a local database, and changing its other saved conversations
-- in an added agent's case, reaching those ports with `allowLocalPorts`, and changing settings or code in a folder you opened, which can run later with no sandbox
+- in Antigravity's case, changing its other saved conversations and, on a Mac, reaching every port on your machine, such as a local database
+- in an added agent's case, reaching those ports with `allowLocalPorts` on a Mac, and changing settings or code in a folder you opened, which can run later with no sandbox
 
 **Your hooks and Orbit's own git commands run outside it.** So a `worktreeSetup` that runs a script from the repo runs it as you.
 

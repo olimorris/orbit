@@ -203,8 +203,10 @@ test("it starts with its hook alone where the sandbox can't run or the user took
     ok: "warn",
     detail: expect.stringContaining("Claude's orchestrator and spec sessions still run"),
   });
-  onMachine("linux", "installed");
-  expect(await outside()).toEqual({ on: false, why: "it hasn't been tested on Linux yet" });
+  onMachine("none", "installed");
+  expect(await outside()).toEqual({ on: false, why: "it hasn't been tested on this system yet" });
+  onMachine("linux");
+  expect(await outside()).toEqual({ on: false, why: "srt's files are missing" });
 });
 
 type Starts = {
@@ -220,7 +222,9 @@ test.each<Starts>([
   { runs: "outside", when: "new, in a repo the user took out", opts: { withoutSandbox: true } },
   { runs: "outside", when: "resumed there", opts: { withoutSandbox: true, resume: randomUUID() } },
   { runs: "outside", when: "new, with srt's files missing", machine: ["darwin"] },
-  { runs: "none", when: "new, on Linux", machine: ["linux", "installed"] },
+  { runs: "none", when: "new, on a system with no sandbox", machine: ["none", "installed"] },
+  { runs: "inside", when: "new, on Linux", machine: ["linux", "installed"] },
+  { runs: "outside", when: "new, on Linux with srt's files missing", machine: ["linux"] },
   // It has no sandbox settings, so there's nothing to check.
   { runs: "none", when: "new, on Codex", opts: { agent: "codex" }, checks: 0 },
 ])("one check picks the instructions of a session that runs $runs: $when", async (row) => {

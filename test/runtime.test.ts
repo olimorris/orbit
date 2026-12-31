@@ -2232,6 +2232,14 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
     expect.stringMatching(/^Sandbox off · srt's files are missing\. Checks still run/),
   ]);
   onMachine("linux");
+  const [linux, ...more] = await warned(await start(await repo(), undefined, orchestrator));
+  expect(more).toEqual([]);
+  expect(linux).toStartWith(
+    "Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks. Run `bun install`",
+  );
+  expect(linux).toMatch(/orbit sandbox setup/);
+  expect(linux).not.toContain("macOS");
+  onMachine("none");
   expect(await warned(await start(await repo(), undefined, orchestrator))).toEqual([]);
   onMachine("darwin", "installed");
   expect(await warned(await start(await repo(), undefined, orchestrator))).toEqual([]);
@@ -2318,6 +2326,8 @@ test("under a supervisor that can't pick, the orchestrator is told it's in the s
   onMachine("darwin");
   expect(await told()).toBe("outside");
   onMachine("linux", "installed");
+  expect(await told()).toBe("inside");
+  onMachine("none", "installed");
   expect(await told()).toBeUndefined();
 });
 

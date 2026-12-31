@@ -17,8 +17,16 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
 import { offBy } from "../config/without-sandbox.ts";
+import { isPlaceholder, removePlaceholders } from "../guard/placeholders.ts";
 import { buildNote } from "../guard/refusals.ts";
-import { checkSandbox, sandboxedCheck, type Build, type SandboxCheck, type Sandboxed } from "../guard/sandbox.ts";
+import {
+  checkSandbox,
+  onLinux,
+  sandboxedCheck,
+  type Build,
+  type SandboxCheck,
+  type Sandboxed,
+} from "../guard/sandbox.ts";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { HOLD_MS, type Machine, type Short } from "../machine.ts";
@@ -227,6 +235,8 @@ export async function worktreeTree(worktree: string): Promise<string> {
     // From HEAD, so a tracked file that an ignore rule matches still counts.
     await logged(worktree, "git read-tree HEAD", $`git read-tree HEAD`.cwd(worktree).env(env).quiet());
     await logged(worktree, "git add -A", $`git add -A`.cwd(worktree).env(env).quiet());
+    const leave = onLinux() ? (await untracked(worktree)).filter((f) => isPlaceholder(worktree, f)) : [];
+    if (leave.length) await $`git rm -q --cached --ignore-unmatch -- ${leave}`.cwd(worktree).env(env).quiet();
     return (await logged(worktree, "git write-tree", $`git write-tree`.cwd(worktree).env(env).quiet())).text().trim();
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -281,13 +291,20 @@ export async function restoreContents(worktree: string, held: Contents): Promise
   }
 }
 
+/** On Linux, whether an untracked file is one the sandbox put there and nothing has written (src/guard/placeholders.ts). */
+const notTheTasks = (worktree: string, file: string) => onLinux() && isPlaceholder(worktree, file);
+
+/** Every untracked file, but for ignored ones. */
+const untracked = async (worktree: string) =>
+  (await $`git ls-files --others --exclude-standard -z`.cwd(worktree).quiet().text()).split("\0").filter(Boolean);
+
 /** Every file with changes not yet committed, untracked ones too. A rename lists both paths. */
 export async function dirtyFiles(worktree: string): Promise<string[]> {
   const out = (await $`git status --porcelain -z -uall`.cwd(worktree).quiet().text()).split("\0");
   const files: string[] = [];
   for (let i = 0; i < out.length; i++) {
     const entry = out[i]!;
-    if (entry.length < 4) continue;
+    if (entry.length < 4 || (entry.startsWith("??") && notTheTasks(worktree, entry.slice(3)))) continue;
     files.push(entry.slice(3));
     // A rename or copy is followed by the path it came from.
     if (/[RC]/.test(entry.slice(0, 2)) && out[i + 1]) files.push(out[++i]!);
@@ -313,7 +330,7 @@ export async function headAndDirty(worktree: string): Promise<{ head?: string; d
     // "(initial)" in a repo with no commits.
     if (fields[0] === "#" && fields[1] === "branch.oid" && fields[2] !== "(initial)") head = fields[2];
     const skip = before[fields[0]!];
-    if (!skip) continue;
+    if (!skip || (fields[0] === "?" && notTheTasks(worktree, fields.slice(1).join(" ")))) continue;
     dirty.push(fields.slice(skip).join(" "));
     // A rename or copy is followed by the path it came from.
     if (fields[0] === "2") dirty.push(out[++i]!);
@@ -324,8 +341,8 @@ export async function headAndDirty(worktree: string): Promise<{ head?: string; d
 /** Files changed in the worktree but not staged, untracked ones too. */
 export async function unstagedFiles(worktree: string): Promise<string[]> {
   const changed = await $`git diff --name-only -z`.cwd(worktree).quiet().text();
-  const untracked = await $`git ls-files --others --exclude-standard -z`.cwd(worktree).quiet().text();
-  return [...new Set((changed + untracked).split("\0").filter(Boolean))];
+  const others = (await untracked(worktree)).filter((f) => !notTheTasks(worktree, f));
+  return [...new Set([...changed.split("\0").filter(Boolean), ...others])];
 }
 
 /**
@@ -806,7 +823,7 @@ async function spawnIn(
     const output = (out + err + note).slice(-4000);
     const exit = timedOut ? "timeout" : code;
     const ok = !timedOut && code === 0;
-    const refused = !ok && box ? buildNote((await box.refusals?.settled("")) ?? "", out + err) : "";
+    const refused = !ok && box ? buildNote((await box.refusals?.settled("")) ?? "", out + err, onLinux()) : "";
     log(
       "check",
       "run",
@@ -835,6 +852,8 @@ async function spawnIn(
  * while another is half removed. The other way round the removal can fail, so aside is for one that's tried again later.
  */
 export async function removeWorktree(repo: string, path: string, { aside = false } = {}): Promise<boolean> {
+  // Git keeps one with a file it doesn't know, and a session that was killed can leave an empty one.
+  if (onLinux() && existsSync(path)) removePlaceholders(path, await untracked(path).catch(() => []));
   const remove = async () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow();
   const r = await logged(repo, `git worktree remove ${path}`, aside ? remove() : oneAtATime(repo, remove));
   return r.exitCode === 0;
@@ -1357,6 +1376,8 @@ export async function sitsOn(cwd: string, onto: string): Promise<boolean> {
  */
 export async function rebaseOnto(cwd: string, onto: string, from: string): Promise<{ conflicts: string[] }> {
   await rebaseAbort(cwd);
+  // Git won't write over a file it doesn't know. A session that had one open starts again (session.ts).
+  if (onLinux()) removePlaceholders(cwd, await untracked(cwd));
   const r = await logged(
     cwd,
     `git rebase --onto ${onto} ${from}`,

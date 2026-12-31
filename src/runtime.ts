@@ -6,6 +6,7 @@ import { sandboxLine } from "./acp/capability.ts";
 import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";
 import { autoPrune } from "./commands/prune.ts";
+import { linuxReady } from "./commands/sandbox.ts";
 import {
   checkConfig,
   loadAddedAgents,
@@ -596,10 +597,14 @@ export async function startRuntime(opts: {
   // Once for each start. In the background, because the check runs srt. Where the user can do nothing about it, only doctor says so.
   else if (!opts.demo)
     void timeStep("check_sandbox", () =>
-      sandboxLine(sandboxedRoles(rolesOf(workflow, settings)), withoutSandbox, allowedSites === "any", undefined, {
-        workers: workerAgents(rolesOf(workflow, settings)),
-        off: withoutWorkerSandbox,
-      }),
+      sandboxLine(
+        sandboxedRoles(rolesOf(workflow, settings)),
+        withoutSandbox,
+        allowedSites === "any",
+        linuxReady,
+        { workers: workerAgents(rolesOf(workflow, settings)), off: withoutWorkerSandbox },
+        settings.orchestrator.sandboxAllows?.unixSockets,
+      ),
     )
       .then((s) => {
         if (s?.ok === "warn") note(`Sandbox ${s.detail}. ${s.fix}`, "bad");

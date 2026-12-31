@@ -373,7 +373,8 @@ for (const [what, command, opts, whys] of [
 for (const [platform, srt, why] of [
   ["darwin", undefined, "srt's files are missing"],
   ["darwin", "installed", "srt let through a write"],
-  ["linux", "installed", "hasn't been tested on Linux"],
+  ["none", "installed", "hasn't been tested on this system"],
+  ["linux", undefined, "srt's files are missing on Linux"],
 ] as const) {
   test(`with no working sandbox (${why}) no process of it starts for a review, whatever the environment says`, async () => {
     const mark = join(temp(), "ran"),
@@ -384,8 +385,8 @@ for (const [platform, srt, why] of [
     // A GuardError sends the review to the fallback at once.
     expect(e).toBeInstanceOf(GuardError);
     expect(e.message).toContain("my-agent can't start, because only the sandbox holds it");
-    expect(e.message).toContain(why);
-    if (platform === "darwin") expect(e.message).toContain("Run `bun install` in Orbit's folder.");
+    expect(e.message).toContain(why.replace(" on Linux", ""));
+    if (platform !== "none") expect(e.message).toContain("Run `bun install` in Orbit's folder.");
     expect(existsSync(mark)).toBe(false);
   });
 }
@@ -655,7 +656,7 @@ test("doctor has no line for an added agent no role uses, and doesn't start it",
 
 const stops = [
   { on: () => onMachine("darwin"), a: added(fake(1)), detail: "srt's files are missing", fix: "Run `bun install`" },
-  { on: () => onMachine("linux"), a: added(fake(1)), detail: "hasn't been tested on Linux", fix: "another agent" },
+  { on: () => onMachine("none"), a: added(fake(1)), detail: "hasn't been tested on this system", fix: "another agent" },
   {
     on: () => onMachine("darwin", "installed"),
     a: added(["orbit-no-such-program"]),

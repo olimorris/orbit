@@ -376,7 +376,7 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, Bun 1.4.5, claude-agent-acp 
 
 ### Setting up the sandbox on Ubuntu (T379, 29 Dec 2026)
 
-**`orbit sandbox setup` has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed.** No agent has been tested in the sandbox there. The rest of this section comes from reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
+**`orbit sandbox setup` has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed.** Agents were tested in it there later ([T418](#the-sandbox-on-linux-t418-31-dec-2026)). The rest of this section comes from reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
 
 **`srt`'s helper needs no profile of its own.** The reasons are read from source.
 
@@ -1753,3 +1753,29 @@ When a new test should fake the sandbox's waits:
 - It only bites in a linked worktree. There `git rev-parse --git-dir` is absolute. In a plain clone it's `.git`, and `join(undefined, ".git")` throws first, so a clone can't reproduce it.
 - The test log goes elsewhere, so `.orbit/state/log.jsonl` shows nothing. `GIT_TRACE2_EVENT=<file> bun test` records every git command and the repo it ran in.
 - Rule for tests: never run git code where the cwd could fall through to the enclosing repo. Give every task that can reach a git step a `worktree` in a repo the test made.
+
+## The sandbox on Linux (T418, 31 Dec 2026)
+
+`srt` 0.0.84. The first list comes from its code and from running the real `srt` on a Mac, told it was on Linux, with stand-ins for `bwrap` and `socat`.
+
+- **The worktree is mounted to read, over what may be written.** `srt` mounts the allowed writes, hides `.orbit/`, mounts the writes again, then mounts the working folder read-only on top. A worker in `.orbit/` can then write nothing.
+- **`allowLocalPorts` does nothing.** The sandbox has a `localhost` of its own, and `srt`'s proxy refuses `localhost`.
+- **It leaves empty files behind when it's killed,** such as `.bashrc` and `.mcp.json`, one for each name it shuts that wasn't there.
+- **`bwrap` takes 9,000 words, and `srt` counts them before Orbit adds its own.** Measured with stand-ins: each owned path takes 9, each committed `.vscode` kept shut 15, each saved session kept shut 3, and `srt`'s own arguments about 150. A command longer than about 127KB has its mounts in a file.
+- **A mounted file can't be replaced, deleted or renamed.** Writing in it works. A file that's replaced from outside, as a rebase does, leaves the sandbox with the old one.
+
+**Through Orbit on a Mac** (`scripts/sandbox-live-test.ts`, with Claude in every role, then with Antigravity reviewing): both passed. Every role ran inside and did its job. A resumed orchestrator was inside, with its conversation. No process or file was left.
+
+- **Claude Code's permission check refused the test's own script.** It tries writes the sandbox should refuse, and the spec agent and the worker were told `Permission denied: [Unauthorized Access]`. So no agent is asked to run it. The test runs it in a second sandbox with a copy of the session's policy. That shows what the policy refuses, not what the agent tried.
+- **A failed command's output can be missing from Orbit's log.** The orchestrator's `tool_update` had `detail: ""`, though its output reached the agent.
+
+**Through Orbit on a real Linux machine:** the same script passed on Ubuntu 24.04.5, x86_64, run by the user with Claude in every role.
+
+- The orchestrator, spec agent, worker, check and reviewer each ran inside and did their job. An agent hands in through Orbit's port, so the relay works.
+- All 7 tries under each one's policy were refused, the local port included, which a Mac leaves open to a worker and a check. Nothing that was tried was on the disk.
+- A resumed orchestrator was inside, with its conversation. No process or file was left.
+- A made-up Claude login that had run out gave `Failed to authenticate. API Error: 401 OAuth access token is invalid.`, and `srt` blocked no other site. It doesn't show what happens when a real login runs out in the middle of a session.
+
+**Changed since that run, and not run again on Linux:** a new path owned by its bare name is now a file and never a folder, and at most 700 paths are open, down from 1,000. Tests run both through the real `srt` with stand-ins.
+
+**Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a task that owns over 700 files, and a rebase in the middle of a real worker's session.

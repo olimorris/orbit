@@ -3,6 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions"]
 paths: ["src/commands/sandbox.ts", "src/commands/apparmor.ts", "src/guard/sandbox.ts", "src/guard/commands.ts", "src/acp/capability.ts"]
 amends: [70]
+amended_by: [84]
 ---
 
 # Set up the Linux sandbox with one command the user runs
@@ -17,7 +18,7 @@ Changes part of [0070](0070-ship-the-sandbox-with-orbit-on-by-default.md): on Li
 
 The other way is an AppArmor profile for `bwrap`. Writing one by hand means editing system files as root.
 
-Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. No agent has been tested in the sandbox there. [The findings](../findings.md#setting-up-the-sandbox-on-ubuntu-t379-29-dec-2026) say what the design rests on.
+Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. Claude and a check have since been tested in it there ([0084](0084-run-agents-and-checks-inside-the-sandbox-on-linux.md)). [The findings](../findings.md#setting-up-the-sandbox-on-ubuntu-t379-29-dec-2026) say what the design rests on.
 
 ## Decision
 

@@ -87,7 +87,7 @@ Orbit also prunes each time it starts, without asking. Set `pruneTasksAfterDays`
 
 ## Sandbox
 
-`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox). It has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. No agent has been tested in the sandbox there. On Linux everything stays outside the sandbox for now, even once it's done.
+`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox). Once its check passes, agents and checks run inside from their next start. The orchestrator needs a `/restart`. Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. Claude has been tested in the sandbox there, in the orchestrator, spec, worker and reviewer roles, and so has a check.
 
 It shows every command it will run and the full text of any profile it will add, then asks you to type `yes`.
 

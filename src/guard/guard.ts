@@ -78,7 +78,9 @@ export type SandboxNeeds = {
     orchestrator?: boolean;
     /** The folders the user opened, by their real paths. One can hold where sessions are saved, so the others' have to be shut again. */
     opened?: string[];
-  }): { allow: string[]; deny?: string[]; make?: string };
+    /** Every path has to be one that's there, never a glob: Linux mounts each. */
+    exact?: boolean;
+  }): { allow: string[]; deny?: string[]; make?: string | string[] };
   /**
    * Folders it may write in every session and probe, in full, that the user picked. They can hold the repo or Orbit's own
    * files, so the policy shuts those again.

@@ -6,7 +6,7 @@ import type { WorksWithout } from "./guard.ts";
 /**
  * What the sandbox refused one session or check. It's watched for a build (a worker or a check), which the user can take
  * out of the sandbox, for the orchestrator, whose tools the user can open more for, and for an added agent, the same. srt says which sites on stderr, when it's
- * asked to. macOS says which writes in its log, under a tag that holds the start of the command, so a session's ID there
+ * asked to. macOS says which writes in its log (Linux says nothing), under a tag that holds the start of the command, so a session's ID there
  * tells its own from any other's. Neither is asked for when the needs are
  * fixed.
  */
@@ -29,6 +29,8 @@ const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: (.*?) deny\(\d+\) (\S+
 export type Refusals = {
   /** Reads one line of stderr. True when it's srt's own, not the agent's. */
   line(line: string): boolean;
+  /** Reads what a tool said as it failed. Only Linux needs it, because nothing there reports a refused write. */
+  failed(output: string): void;
   /** The refusals so far in a sentence or two, or "" when nothing was reported. */
   note(agent: string): string;
   /** The same, once macOS has had time to report the last ones. */
@@ -150,6 +152,10 @@ export function seenRefused(note = ""): string {
 /** What a program says when the system refused it. macOS doesn't tag every refusal, such as `ps` or a sandbox inside this one. */
 const REFUSED = /operation not permitted|\bEPERM\b|permission denied[^\n]*docker|bootstrap_check_in/i;
 
+/** The same on Linux, where a path that's shut is mounted to be read, one that's open can't be replaced, and there's no network but srt's proxy. */
+const REFUSED_ON_LINUX =
+  /operation not permitted|\bEPERM\b|read-only file system|\bEROFS\b|device or resource busy|\bEBUSY\b|network is unreachable|\bENETUNREACH\b|\bEAI_AGAIN\b|temporary failure in name resolution|permission denied[^\n]*docker/i;
+
 /**
  * What common tools try on every run and don't miss: mise's list of its config files, Go's usage counts and pytest's record
  * of the last run. Naming one would blame the sandbox for a test that failed by itself.
@@ -174,10 +180,10 @@ const SHARED = ["/private/tmp", "/private/var/tmp"];
 const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){0,3}|\[?::1\]?)$/i;
 
 /** The message for a build that failed, or "" when nothing says the sandbox had a part in it. note: what was refused, when that's known. */
-export const buildNote = (note: string, output = "") =>
+export const buildNote = (note: string, output = "", linux = false) =>
   note ||
-  (output.split("\n").some((l) => REFUSED.test(l) && !NOT_MISSED.test(l))
-    ? `${MAY_BE_WHY}: something it ran was refused by macOS. ${TAKE_OUT}`
+  (output.split("\n").some((l) => (linux ? REFUSED_ON_LINUX : REFUSED).test(l) && !NOT_MISSED.test(l))
+    ? `${MAY_BE_WHY}: something it ran was refused${linux ? "" : " by macOS"}. ${TAKE_OUT}`
     : "");
 
 /**
@@ -187,6 +193,7 @@ export const buildNote = (note: string, output = "") =>
  * build: the folder a build works in. Everything it was refused is named, since one setting takes it all out. breaks: how
  * many line breaks its command has, because srt says the command back. without: for a worker and the orchestrator, what its agent
  * works without. opens: for the orchestrator, the settings that open more. The rest it was refused is said too, with none.
+ * linux: there's no log to read, so only sites are known, and a build's own output is what hints at the rest.
  */
 export function watchRefusals({
   id,
@@ -200,6 +207,7 @@ export function watchRefusals({
   without,
   onNew,
   log = "/usr/bin/log",
+  linux = false,
 }: {
   opens?: Opens;
   id: string;
@@ -212,7 +220,10 @@ export function watchRefusals({
   without?: WorksWithout;
   onNew?: () => void;
   log?: string;
+  linux?: boolean;
 }): Refusals {
+  /** What a build's failed tools hint at. */
+  let hint = "";
   const sites = new Set<string>(),
     paths = new Set<string>(),
     other = new Set<string>();
@@ -226,7 +237,8 @@ export function watchRefusals({
     fresh.push({ what, ...(setting ? { setting } : {}), ...(only ? { only } : {}) });
     onNew?.();
   };
-  const port = (n: string) => tell(`a connection to port \`${n}\``, opens!.ports, "if it's on this Mac");
+  const port = (n: string) =>
+    tell(`a connection to port \`${n}\``, opens!.ports, `if it's on this ${linux ? "machine" : "Mac"}`);
   const site = (host: string, at: string, setting?: string) =>
     tell(`the site \`${host}${at === "443" || at === "80" ? "" : `:${at}`}\``, setting);
   const isShut = (path: string) => shut.some((s) => inside(path, s));
@@ -362,7 +374,7 @@ export function watchRefusals({
       /* with no log to read, only srt's sites are known */
     }
   };
-  read();
+  if (!linux) read();
 
   /** A path as a build's own output would show it. */
   const short = (path: string) => (build && inside(path, build) ? path.slice(build.length + 1) || "." : home(path));
@@ -378,7 +390,7 @@ export function watchRefusals({
         ...(paths.size ? [`a write to ${some([...paths].map(short))}`] : []),
         ...(other.size ? [some([...other])] : []),
       ];
-      return [...shutNote, ...(what.length ? [refusedNote(what.join(", and "))] : [])].join(" ");
+      return [...shutNote, ...(what.length ? [refusedNote(what.join(", and "))] : hint ? [hint] : [])].join(" ");
     }
     const all = [...new Set([...paths].map(folderOf))];
     const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);
@@ -418,6 +430,11 @@ export function watchRefusals({
       } else if (host && missed(host) && !shutSite?.(host, at!)) add(sites, host);
       return true;
     },
+    failed(output) {
+      if (!linux || !build || hint) return;
+      hint = buildNote("", output, true);
+      if (hint) onNew?.();
+    },
     note,
     news() {
       const all = fresh;
@@ -430,7 +447,7 @@ export function watchRefusals({
       return all;
     },
     async settled(agent) {
-      await Bun.sleep(LATE_MS);
+      if (!linux) await Bun.sleep(LATE_MS);
       return note(agent);
     },
     // Orbit quitting before then stops it too.

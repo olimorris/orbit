@@ -45,7 +45,7 @@ Usage:
                      worktrees and local branches, after you confirm (--yes skips it). Refuses while Orbit runs here
   orbit sandbox setup
                      Get Linux ready for Orbit's sandbox. Shows each change and asks first, then checks that it works.
-                     Linux reviewers stay outside it for now. On a Mac it only checks
+                     On a Mac it only checks
   orbit sandbox undo
                      Remove what setup added, after you confirm
 

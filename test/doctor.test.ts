@@ -1160,11 +1160,17 @@ test("doctor says whether the sandbox is on when any role can use it, and a miss
   onMachine("linux");
   expect(await line("claude")).toMatchObject([
     {
+      ok: "warn",
+      detail:
+        "off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks",
+      fix: "Run `bun install` in Orbit's folder. Then run `orbit sandbox setup`.",
+    },
+  ]);
+  onMachine("linux", "installed");
+  expect(await line("claude")).toMatchObject([
+    {
       ok: true,
-      detail: expect.stringMatching(
-        /^off · this machine isn't ready for it: .*Run `orbit sandbox setup`.* Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks stay outside it on Linux/,
-      ),
-      fix: undefined,
+      detail: "on · Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks run inside it",
     },
   ]);
   // A repo the user listed is off by choice, so it isn't a warning.
