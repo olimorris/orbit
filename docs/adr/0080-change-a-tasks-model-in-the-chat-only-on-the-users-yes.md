@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["agents", "permissions", "orchestrator"]
-paths: ["src/tasks/engine.ts", "src/tasks/queue.ts", "src/tasks/model-pick.ts", "src/mcp/server.ts", "src/guard/commands.ts", "src/orchestrator/messages.ts"]
+paths: ["src/tasks/engine.ts", "src/tasks/queue.ts", "src/tasks/model-pick.ts", "src/tasks/worker-seat.ts", "src/mcp/server.ts", "src/guard/commands.ts", "src/orchestrator/messages.ts"]
 ---
 
 # Change a task's model in the chat only on the user's yes

@@ -40,6 +40,10 @@ _Avoid_: checker, judge
 One **Reviewer**'s place in one **Task**'s **Review** stage. It keeps its name whoever judges for it: the reviewer's own **Agent**, your **Model pick**, or the stage's `fallback`.
 _Avoid_: slot, reviewer session
 
+**Worker seat**:
+One **Worker**'s place in one **Task**'s `build` stage. It decides whether the worker runs your **Model pick**, the stage's `escalate` or the stage's own **Agent**, and whether it keeps its open session. It has no fallback.
+_Avoid_: slot, worker session
+
 **Added agent**:
 An ACP **Agent** the **User** adds in their personal config, under `addedAgents`. Orbit has no lock for it, so only the **Sandbox** holds it and it can only be a **Reviewer** (ADR 0072).
 _Avoid_: custom agent, third-party agent, unknown agent
