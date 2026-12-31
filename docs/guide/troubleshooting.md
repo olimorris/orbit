@@ -186,7 +186,7 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 
 > The sandbox doesn't work on this machine: srt didn't run a write it should allow: the system refused it a user namespace.
 
-**Why.** Something on this Linux machine still stops the sandbox. Your tasks aren't affected: on Linux, everything runs outside it for now. Setup hasn't been run on a real Linux machine yet, so there may be causes that aren't listed here.
+**Why.** Something on this Linux machine still stops the sandbox. Your tasks aren't affected: on Linux, everything runs outside it for now. Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. No agent has been tested in the sandbox there. Other machines may have causes that aren't listed here.
 
 **What to do.** It depends on what setup says:
 
@@ -194,13 +194,13 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 | --- | --- |
 | `... already has an AppArmor profile for /usr/bin/bwrap` | Ubuntu, another program or you added a profile. Orbit never changes it, and the sandbox may not work with it. Ubuntu's own `bwrap-userns-restrict` probably stops it. Find out what needs that profile before you change it |
 | `Orbit can't read ..., so it can't tell whether bwrap already has an AppArmor profile` | A file in `/etc/apparmor.d` is closed to you. Look in it with `sudo`. If it has nothing for `bwrap`, make it readable and run setup again |
-| `The bwrap on your PATH is ...` | Orbit only writes a profile for `/usr/bin/bwrap`. Put `/usr/bin` first on your PATH, or remove the other one |
-| `apt can't install ...` | Run `sudo apt-get update`, then setup again |
+| `The bwrap on your PATH is ...` | Orbit only adds a profile for `/usr/bin/bwrap`. Put `/usr/bin` first on your PATH, or remove the other one |
+| `apt can't install ...` | Its package lists may be out of date. Run `sudo apt-get update`, then setup again |
 | `apt would remove ...` | The packages clash with something you have. Sort that out with `apt` first |
-| `This step failed: ...` | `sudo` or the command itself failed, and its own message is above. Setup lists what was changed. Fix the cause and run it again |
+| `This step failed:` | `sudo` or the command itself failed, and its own message is above. Setup lists what it completed and what it didn't run. Fix the cause and run it again |
 | `... still not on your PATH` | `apt` put it in `/usr/bin`. Add that to your PATH |
-| `Orbit can only set a machine up with apt` | Install what it names in your system's own way, then run setup again to check |
-| `the system refused it a user namespace` | With no profile named, load Orbit's again: run `orbit sandbox undo`, then `orbit sandbox setup` |
+| `Orbit can only set up a Linux machine that has apt` | Install what it names in your system's own way, then run setup again to check |
+| `the system refused it a user namespace` | If setup named no other profile, reinstall Orbit's: run `orbit sandbox undo`, then `orbit sandbox setup` |
 | A message about `srt's files` or Node.js | The same fix as on a [Mac](#the-sandbox-is-off) |
 
 **To go back,** run `orbit sandbox undo`. It removes the profile and the packages that setup added, after you type `yes`. If you've edited the profile, it stays. Unload it with `sudo apparmor_parser -R /etc/apparmor.d/orbit-bwrap`, then delete the file.

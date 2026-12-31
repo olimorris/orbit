@@ -17,21 +17,21 @@ Changes part of [0070](0070-ship-the-sandbox-with-orbit-on-by-default.md): on Li
 
 The other way is an AppArmor profile for `bwrap`. Writing one by hand means editing system files as root.
 
-None of this has been run on Linux. [The findings](../findings.md#setting-up-the-sandbox-on-ubuntu-t379-29-dec-2026) say what it rests on.
+Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. No agent has been tested in the sandbox there. [The findings](../findings.md#setting-up-the-sandbox-on-ubuntu-t379-29-dec-2026) say what the design rests on.
 
 ## Decision
 
-**The user runs `orbit sandbox setup`.** It installs the missing packages with `apt` and adds an AppArmor profile, then checks that `srt` really holds a command. `orbit sandbox undo` takes back what it added.
+**The user runs `orbit sandbox setup`.** It installs the missing packages with `apt` and adds an AppArmor profile, then checks that `srt` really holds a command. `orbit sandbox undo` reverts what it added.
 
 **Orbit never changes the kernel setting, and never tells the user to.** An error from `srt` or `bwrap` that suggests it is replaced with a plain cause.
 
 **The profile is for `/usr/bin/bwrap` alone.** It lets `bwrap` make a user namespace and limits nothing else. What `bwrap` starts stays in the profile, so `srt`'s own helper needs none.
 
-**The profile gives something away, and setup says so before it asks.** Any program on the machine can start `bwrap` and get the same permission.
+**Setup states the profile's risk before it asks.** Any program can then create unprivileged user namespaces through `bwrap`. Ubuntu restricts them because they've been used in kernel attacks.
 
 **A profile that's already there is never changed**, in any file. Setup names the file and carries on without one of its own. The sandbox may then not work, and the user decides what to do.
 
-**Only a person at a terminal runs either command.** They show every command first and ask once, and no flag skips that. `sudo` asks for the password itself. The command guard refuses both to every role. Nothing in Orbit starts them.
+**Only a person at a terminal runs either command.** They show every command first and ask once, and no flag skips that. The command guard refuses both to every role. Nothing in Orbit starts them.
 
 **Setup records what it added** in `~/.config/orbit/sandbox-setup.json`, and undo removes only that. A package something else now needs stays, and so does an edited profile.
 
@@ -54,4 +54,4 @@ None of this has been run on Linux. [The findings](../findings.md#setting-up-the
 - Harder: newer Ubuntu releases may come with their own profile for `bwrap`. Setup then leaves it alone, and the sandbox probably won't work there.
 - The command guard is a best effort. It reads the command line, so a script can get past it. The terminal check and `sudo`'s password are the other two barriers.
 - The record is the user's own file, so another program can edit it. Undo takes only package names from it, never a path, and shows its commands before it asks.
-- Before a Linux reviewer goes in the sandbox: run setup on a real Ubuntu, then a review with each agent. That needs its own decision.
+- Before a Linux reviewer goes in the sandbox: run a review with each agent on a real Ubuntu. That needs its own decision.
