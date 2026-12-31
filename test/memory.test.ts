@@ -3,7 +3,6 @@ import { lstatSync, readFileSync, readdirSync, symlinkSync, existsSync, mkdirSyn
 import { dirname, join } from "node:path";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { changeMemory, memoryPath, memoryUpdate, projectMemoryPath, readMemory } from "../src/memory.ts";
-import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";
 
 const tmp = () => tempDir("orbit-memory-");
@@ -83,10 +82,8 @@ test("a memory that can't be read says so and logs it, and a change doesn't writ
   initLog(repo, {}, log);
   onTestFinished(stopLog);
   expect(readMemory(repo, home)).toBe(`For every repo (~/.config/orbit/memory.md):\n\n${UNREADABLE}`);
-  const logged = () => existsSync(log) && readFileSync(log, "utf8").includes("read_memory");
   flushLog();
-  await pollUntil(logged);
-  expect(logged()).toBe(true);
+  expect(readFileSync(log, "utf8")).toContain("read_memory");
   expect(() => global({ add: "Use tabs" }, home)).toThrow();
   expect(() => global({ remove: "Use tabs" }, home)).toThrow();
   expect(readdirSync(memoryPath(home))).toEqual([]);

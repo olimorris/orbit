@@ -77,16 +77,13 @@ async function review(agent: "claude" | "antigravity" | "codex", opts: Partial<S
       ...opts,
       env: { FAKE_SRT_KEEP: kept, FAKE_MODES: "read-only,workspace-write", ...opts.env },
     });
-  const started = async () => {
+  const started = () => {
     flushLog();
-    const line = () =>
-      (existsSync(file) ? readFileSync(file, "utf8") : "")
-        .split("\n")
-        .filter((l) => l.includes('"session_start"'))
-        .map((l) => JSON.parse(l))
-        .at(-1);
-    await pollUntil(() => !!line());
-    return line();
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((l) => l.includes('"session_start"'))
+      .map((l) => JSON.parse(l))
+      .at(-1);
   };
   return {
     repo,
@@ -238,7 +235,7 @@ for (const agent of ["claude", "antigravity"] as const)
       // Antigravity's start is its proof: with no evidence from its hook, this throws.
       const session = await r.start();
       expect(session.resumed).toBe(!!resume);
-      expect(await r.started()).toMatchObject({ agent, role: "review", sandbox: { on: true } });
+      expect(r.started()).toMatchObject({ agent, role: "review", sandbox: { on: true } });
       const policy = r.policy();
       expect(policy.filesystem.denyRead[0]).toBe(join(r.repo, ".orbit"));
       expect(policy.filesystem.allowRead[0]).toBe(r.cwd);
@@ -290,7 +287,7 @@ test("the policy and the temp folder go once the process has exited, and closing
   });
   const session = await r.start();
   // First, so that a check that failed says why. Without the sandbox there's no policy to look at.
-  expect((await r.started()).sandbox).toEqual({ on: true });
+  expect(r.started().sandbox).toEqual({ on: true });
   const [pid, tmp] = readFileSync(pidFile, "utf8").trim().split(" ");
   // The agent's TMPDIR is the session's own, and the policy is beside it, where the agent can't write.
   expect(r.policy().filesystem.allowWrite[0]).toBe(tmp);
@@ -320,7 +317,7 @@ test("without a working srt a reviewer still starts with its own lock, and the l
     const r = await review(agent, { env });
     (await r.start()).close();
     expect(r.policy()).toBeUndefined();
-    return (await r.started()).sandbox;
+    return r.started().sandbox;
   };
   onMachine("none", "installed");
   expect(await why("claude")).toEqual({ on: false, why: "it hasn't been tested on this system yet" });
@@ -369,7 +366,7 @@ for (const [role, inTask] of LOOKING)
       });
       const session = await r.start();
       expect(session.resumed).toBe(!!resume);
-      expect(await r.started()).toMatchObject({ role, resumed: !!resume, sandbox: { on: true } });
+      expect(r.started()).toMatchObject({ role, resumed: !!resume, sandbox: { on: true } });
       if (!resume) {
         await session.prompt("params");
         const { settings } = JSON.parse(said).session._meta.claudeCode.options;
@@ -532,7 +529,7 @@ test("when only opening every site is broken, the session stays in the sandbox w
   rmSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/sandbox/address.js"));
   const r = await review("claude", { role: "research", allowedSites: "any" });
   (await r.start()).close();
-  expect((await r.started()).sandbox).toEqual({
+  expect(r.started().sandbox).toEqual({
     on: true,
     onlyListedSites: expect.stringContaining("srt didn't run a write it should allow"),
   });
@@ -574,7 +571,7 @@ test("without a working srt the other roles start with their own lock too, and C
     const r = await review(agent, { role, ...opts });
     (await r.start()).close();
     expect(r.policy()).toBeUndefined();
-    return (await r.started()).sandbox;
+    return r.started().sandbox;
   };
   for (const [role] of LOOKING.slice(0, 3)) {
     onMachine("darwin");
@@ -724,7 +721,7 @@ test("in a repo the user listed, a reviewer starts with its own lock alone, and 
     const r = await review(agent, { withoutSandbox: true });
     (await r.start()).close();
     expect(r.policy()).toBeUndefined();
-    expect((await r.started()).sandbox).toEqual(why);
+    expect(r.started().sandbox).toEqual(why);
   }
   // `orbit run` passes nothing, so the session looks in the personal config itself.
   const home = temp("orbit-home-"),
@@ -739,17 +736,17 @@ test("in a repo the user listed, a reviewer starts with its own lock alone, and 
     writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ reposWithoutSandbox: repos }));
   list([r.repo]);
   (await r.start()).close();
-  expect((await r.started()).sandbox).toEqual(why);
+  expect(r.started().sandbox).toEqual(why);
   // What the runtime read when it started wins over the file as it is now.
   const told = await review("claude", { withoutSandbox: false });
   list([told.repo]);
   (await told.start()).close();
-  expect((await told.started()).sandbox).toEqual({ on: true });
+  expect(told.started().sandbox).toEqual({ on: true });
   for (const bad of ["everything", [3, "relative"]]) {
     list(bad);
     const still = await review("claude");
     (await still.start()).close();
-    expect((await still.started()).sandbox).toEqual({ on: true });
+    expect(still.started().sandbox).toEqual({ on: true });
   }
 });
 

@@ -21,7 +21,6 @@ import { forbiddenCommand } from "../src/guard/commands.ts";
 import { tryShippedSrt, type SandboxCheck } from "../src/guard/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
-import { pollUntil } from "./poll.ts";
 
 const temp = (name: string) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), name)));
@@ -695,7 +694,6 @@ test("no session on Linux starts inside where the sandbox doesn't work, and one 
         env: { FAKE_SRT: srt, FAKE_SRT_KEEP: kept, FAKE_MODES: "read-only,workspace-write" },
       });
       session.close();
-      await pollUntil(() => started().length > n);
       expect(started()[n++].sandbox).toEqual(
         srt ? { on: false, why: "srt let through a write it should refuse" } : { on: true },
       );
