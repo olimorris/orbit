@@ -19,7 +19,7 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 | `ctrl+t` | `toggleTools` | Show tool calls, or fold them to one line | Everywhere |
 | `ctrl+r` | `toggleTaskList` | Show or hide the task list, from 96 columns | Chat, Chat input, Thread, Reply, Task list |
 | `ctrl+g` | `toggleDone` | Show or fold done and dropped tasks, which start folded. A click on the Done heading does the same | Chat, Chat input, Thread, Reply, Task list |
-| `ctrl+c` | - | Clear the input. When it's empty, press twice to quit | Everywhere |
+| `ctrl+c` | - | Clear the input. When it's empty, press twice to quit. While the model picker, `/resume`, the code view or the key list is open, it leaves the input's text alone and still counts towards quitting | Everywhere |
 | `enter` | - | Send | Chat input, Orbit input, Reply |
 | `shift+enter`, `alt+enter` or `ctrl+j` | - | Start a new line | Chat input, Orbit input, Reply |
 | `ctrl+v` | `pasteImage` | Paste an image from the clipboard | Chat input, Orbit input, Reply |

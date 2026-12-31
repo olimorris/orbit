@@ -5,6 +5,7 @@ import {
   type ScrollBoxRenderable,
   type TextareaRenderable,
   type KeyBinding,
+  type KeyEvent,
   type MouseEvent,
 } from "@opentui/core";
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
@@ -83,6 +84,7 @@ import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
 import { Picker } from "./picker.tsx";
 import { ResumePicker } from "./resume.tsx";
+import { createWindows } from "./windows.ts";
 import type { Pick } from "./picker.ts";
 import { askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
 import { FOLD_LINES, isOpen, setOpen } from "./fold.ts";
@@ -520,8 +522,7 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
   const tall = () => fit().tall;
   const oneColumn = () => fit().oneColumn;
   const pad = () => fit().pad;
-  const top = () => Math.min(Math.max(0, props.scroll), fit().max);
-  const below = () => fit().total - top() - fit().visible;
+  const below = () => fit().total - props.scroll - fit().visible;
   const col2 = () => {
     const rest = oneColumn() ? [] : lines().slice(split());
     return rest[0]?.kind === "gap" ? rest.slice(1) : rest;
@@ -544,13 +545,15 @@ function Help(props: { groups: HelpGroup[]; width: number; height: number; id: O
     >
       <Show when={tall()}>
         <text fg={colour.dim} wrapMode="none">
-          {top() ? `↑ ${top()} more line${top() === 1 ? "" : "s"}` : " "}
+          {props.scroll ? `↑ ${props.scroll} more line${props.scroll === 1 ? "" : "s"}` : " "}
         </text>
       </Show>
       <box flexDirection="row">
         <HelpColumn
           lines={
-            oneColumn() ? lines().slice(top(), tall() ? top() + fit().visible : undefined) : lines().slice(0, split())
+            oneColumn()
+              ? lines().slice(props.scroll, tall() ? props.scroll + fit().visible : undefined)
+              : lines().slice(0, split())
           }
           width={oneColumn() ? boxWidth() - 4 : colWidth()}
           pad={pad()}
@@ -622,9 +625,8 @@ const rowFg = (kind: ViewRow["kind"]) =>
 /** A folded or collapsed block, in full. c copies it, esc closes it, and a tall one scrolls. */
 function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; height: number; scroll: number }) {
   const fit = () => codeFit(props.rows.length, props.height);
-  const top = () => Math.min(Math.max(0, props.scroll), fit().max);
-  const below = () => props.rows.length - top() - fit().visible;
-  const shown = () => props.rows.slice(top(), top() + fit().visible);
+  const below = () => props.rows.length - props.scroll - fit().visible;
+  const shown = () => props.rows.slice(props.scroll, props.scroll + fit().visible);
   const inks = createMemo(() =>
     shown().flatMap((r, i): (Ink & { attributes?: number })[] => [
       ...(i ? [{ text: "\n" }] : []),
@@ -657,7 +659,7 @@ function CodeView(props: { rows: CodeViewRow[]; heading: string; width: number; 
       </text>
       <Show when={fit().tall}>
         <text fg={colour.dim} wrapMode="none">
-          {top() ? `↑ ${more(top())}` : " "}
+          {props.scroll ? `↑ ${more(props.scroll)}` : " "}
         </text>
       </Show>
       <text fg={colour.dim} wrapMode="none">
@@ -844,6 +846,10 @@ export function App(props: AppProps) {
     insert(`[Image ${n}]`);
   };
   const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
+    if (windows.takePaste()) {
+      e.preventDefault();
+      return;
+    }
     const text = new TextDecoder().decode(e.bytes);
     // A long text goes in as a placeholder. The agent gets the whole text when the message is sent.
     const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").length;
@@ -1121,7 +1127,6 @@ export function App(props: AppProps) {
   );
   /** The code view's content while it's open. */
   const [code, setCode] = createSignal<CodeShown>();
-  const [codeScroll, setCodeScroll] = createSignal(0);
   const codeRowsShown = createMemo(() => (code() ? viewRows(code()!, dims().width) : []));
   const codeHeading = () => {
     const c = code();
@@ -1133,7 +1138,6 @@ export function App(props: AppProps) {
   const openCode = () => {
     const f = newestFold();
     if (!f) return false;
-    setCodeScroll(0);
     setCode(f.shown);
   };
   const copyOut = (text: string) => {
@@ -1146,12 +1150,7 @@ export function App(props: AppProps) {
   const [tooNarrow, setTooNarrow] = createSignal(false);
   let tooNarrowTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(tooNarrowTimer));
-  const [help, setHelpOpen] = createSignal(false);
-  const [helpScroll, setHelpScroll] = createSignal(0);
-  const setHelp = (v: boolean) => {
-    setHelpScroll(0);
-    setHelpOpen(v);
-  };
+  const [help, setHelp] = createSignal(false);
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
@@ -1399,9 +1398,9 @@ export function App(props: AppProps) {
   const [armed, setArmed] = createSignal(false);
   let disarm: ReturnType<typeof setTimeout> | undefined;
   const ctrlC = () => {
-    // Text in the input is cleared first, and that press doesn't count toward quitting. Not while the key list or the
-    // too-small screen hides the input.
-    if (input?.plainText && !help() && !tooSmall()) {
+    // Text in the input is cleared first, and that press doesn't count toward quitting. Not while a window has
+    // the input or the too-small screen hides it.
+    if (input?.plainText && !windows.keepsDraft() && !tooSmall()) {
       clearTimeout(disarm);
       setArmed(false);
       clearInput();
@@ -2409,6 +2408,66 @@ export function App(props: AppProps) {
           },
           [s.screen === "orbit" ? "Orbit" : "Chat", "Anywhere"],
         );
+  /** The arrows, tab, digits and enter act, and esc closes it. A task's own model picker is this one too. */
+  const onModelPickerKey = ({ name, shift }: KeyEvent) => {
+    if (name === "up") m.moveModelPicker(-1);
+    else if (name === "down") m.moveModelPicker(1);
+    else if (name === "left") m.closePickerModels();
+    else if (name === "right") m.openPickerModels();
+    else if (name === "tab") m.cycleModelEffort(shift ? -1 : 1);
+    else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
+    else if (name === "escape") m.closeModelPicker();
+    else if (name === "return" || name === "enter") enterModelPicker();
+  };
+  const enterModelPicker = () => {
+    if (m.state.modelPicker?.view !== "models") {
+      m.openPickerModels();
+      return;
+    }
+    const picked = m.enterPickerRow();
+    if (!picked) return;
+    m.closeModelPicker();
+    props.onPick?.(picked);
+  };
+  /** The up and down arrows move, enter resumes, and esc closes it. */
+  const onResumePickerKey = ({ name }: KeyEvent) => {
+    if (name === "up") m.moveResumePicker(-1);
+    else if (name === "down") m.moveResumePicker(1);
+    else if (name === "escape") m.closeResumePicker();
+    else if (name === "return" || name === "enter") resumePicked();
+  };
+  const resumePicked = () => {
+    const picker = m.state.resumePicker;
+    const conversation = picker?.chats[picker.row];
+    if (!conversation) return;
+    m.closeResumePicker();
+    props.onResume?.(conversation.acp);
+  };
+  /** c copies, and esc closes it. */
+  const onCodeViewKey = ({ name, ctrl, meta }: KeyEvent) => {
+    const shown = code();
+    if (name === "escape") setCode(undefined);
+    else if (shown && name === "c" && !ctrl && !meta)
+      copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
+  };
+  // Who gets keys and pastes while a window is open. The first one listed gets them first.
+  const windows = createWindows([
+    {
+      name: "codeView",
+      isOpen: () => code() !== undefined,
+      onKey: onCodeViewKey,
+      maxScroll: () => codeFit(codeRowsShown().length, dims().height).max,
+    },
+    { name: "modelPicker", isOpen: () => m.state.modelPicker !== undefined, onKey: onModelPickerKey },
+    { name: "resumePicker", isOpen: () => m.state.resumePicker !== undefined, onKey: onResumePickerKey },
+    {
+      name: "keyList",
+      isOpen: help,
+      // Any key that doesn't scroll it closes it.
+      onKey: () => setHelp(false),
+      maxScroll: () => helpFit(helpGroups(), dims().width, dims().height).max,
+    },
+  ]);
   const keymap = createDefaultOpenTuiKeymap(renderer);
   const disposers = [
     // Any key but its letter ends a doubled jumpToTop, even one a picker or view takes.
@@ -2419,74 +2478,12 @@ export function App(props: AppProps) {
       },
       { priority: 130 },
     ),
-    // Any key closes the key list, and does nothing else. Ctrl+C still counts toward quitting.
-    // The /model and /agents picker, a task's too, takes every key while it's open: the arrows, tab, digits and enter act, esc closes it, the rest do nothing.
     keymap.intercept(
       "key",
       (ctx) => {
-        if (!m.state.modelPicker || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const name = ctx.event.name;
-        if (name === "up") m.moveModelPicker(-1);
-        else if (name === "down") m.moveModelPicker(1);
-        else if (name === "left") m.closePickerModels();
-        else if (name === "right") m.openPickerModels();
-        else if (name === "tab") m.cycleModelEffort(ctx.event.shift ? -1 : 1);
-        else if (/^[1-9]$/.test(name)) m.jumpModelPicker(Number(name));
-        else if (name === "escape") m.closeModelPicker();
-        else if (name === "return" || name === "enter") {
-          if (m.state.modelPicker.view !== "models") m.openPickerModels();
-          else {
-            const pick = m.enterPickerRow();
-            if (pick) {
-              m.closeModelPicker();
-              props.onPick?.(pick);
-            }
-          }
-        }
-        ctx.consume();
+        if (windows.takeKey(ctx.event)) ctx.consume();
       },
       { priority: 110 },
-    ),
-    // The /resume picker takes every key too: ↑/↓ move, enter resumes, esc closes.
-    keymap.intercept(
-      "key",
-      (ctx) => {
-        const p = m.state.resumePicker;
-        if (!p || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const name = ctx.event.name;
-        if (name === "up") m.moveResumePicker(-1);
-        else if (name === "down") m.moveResumePicker(1);
-        else if (name === "escape") m.closeResumePicker();
-        else if (name === "return" || name === "enter") {
-          const pick = p.chats[p.row];
-          if (pick) {
-            m.closeResumePicker();
-            props.onResume?.(pick.acp);
-          }
-        }
-        ctx.consume();
-      },
-      { priority: 110 },
-    ),
-    // The code view takes every key: c copies, esc closes, and a tall block scrolls.
-    keymap.intercept(
-      "key",
-      (ctx) => {
-        const shown = code();
-        if (!shown || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const e = ctx.event,
-          name = e.name;
-        if (name === "escape") setCode(undefined);
-        else if (name === "c" && !e.ctrl && !e.meta)
-          copyOut("blocks" in shown ? blockText(shown.blocks) : shown.lines.join("\n"));
-        else {
-          const step = name === "down" || name === "j" ? 1 : name === "up" || name === "k" ? -1 : 0;
-          if (step && !e.ctrl && !e.meta)
-            setCodeScroll((n) => Math.min(codeFit(codeRowsShown().length, dims().height).max, Math.max(0, n + step)));
-        }
-        ctx.consume();
-      },
-      { priority: 120 },
     ),
     // An open question's picker takes its keys before the rest: the arrows, enter, and every key on the row you write on. In a thread, j and k and the option letters too.
     keymap.intercept(
@@ -2495,27 +2492,6 @@ export function App(props: AppProps) {
         if (pickerKey(ctx.event)) ctx.consume();
       },
       { priority: 90 },
-    ),
-    keymap.intercept(
-      "key",
-      (ctx) => {
-        if (!help() || (ctx.event.ctrl && ctx.event.name === "c")) return;
-        const fit = helpFit(helpGroups(), dims().width, dims().height);
-        const step =
-          ctx.event.name === "down" || ctx.event.name === "j"
-            ? 1
-            : ctx.event.name === "up" || ctx.event.name === "k"
-              ? -1
-              : 0;
-        if (fit.tall && step && !ctx.event.ctrl && !ctx.event.meta) {
-          setHelpScroll((n) => Math.min(fit.max, Math.max(0, n + step)));
-          ctx.consume();
-          return;
-        }
-        setHelp(false);
-        ctx.consume();
-      },
-      { priority: 100 },
     ),
     ...layers.map((l) =>
       keymap.registerLayer({
@@ -2964,12 +2940,12 @@ export function App(props: AppProps) {
                 heading={codeHeading()}
                 width={dims().width}
                 height={dims().height}
-                scroll={codeScroll()}
+                scroll={windows.scrollOf("codeView")}
               />
             </Show>
             <Show when={help()}>
               <Help
-                scroll={helpScroll()}
+                scroll={windows.scrollOf("keyList")}
                 groups={helpGroups()}
                 width={dims().width}
                 height={dims().height}
