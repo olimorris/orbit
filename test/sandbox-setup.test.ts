@@ -68,6 +68,7 @@ function ubuntu(
   const sys: System = {
     platform: "linux",
     terminal: true,
+    colour: false,
     uid: 1000,
     home: join(dir, "home"),
     profiles,
@@ -140,7 +141,9 @@ function ubuntu(
     },
     say: (t) => said.push(t),
     ...Object.fromEntries(
-      Object.entries(opts).filter(([k]) => ["platform", "terminal", "uid", "restricted", "find", "helper"].includes(k)),
+      Object.entries(opts).filter(([k]) =>
+        ["platform", "terminal", "colour", "uid", "restricted", "find", "helper"].includes(k),
+      ),
     ),
   };
   const record = join(sys.home, ".config/orbit/sandbox-setup.json");
@@ -178,8 +181,15 @@ test("setup shows every change first, asks once, then runs only what it showed a
   expect(m.ran[0]).toEqual(["apt-get", "install", "-y", "--no-install-recommends", "bubblewrap", "socat"]);
   expect(before).toContain(m.profile);
   for (const line of PROFILE.trim().split("\n")) expect(before).toContain(line);
-  expect(before).toContain("only root can install packages and change AppArmor's profiles");
-  expect(before).toContain("any program on this machine could then use bwrap to get the same permission");
+  const own = before.replace(PROFILE.trimEnd().replace(/^(?=.)/gm, "    "), "");
+  expect(own).not.toBe(before);
+  for (const once of [
+    "any program could create unprivileged user namespaces through bwrap",
+    "Ubuntu restricts them because they've been used in kernel attacks",
+    "`orbit sandbox undo` reverts these changes.",
+  ])
+    expect(own.split(once)).toHaveLength(2);
+  expect(before).not.toMatch(/password|only root|gives something away/);
   expect(before).toContain("apt also installs libwrap0");
   expect(readFileSync(m.profile, "utf8")).toBe(PROFILE);
   // The draft the profile was copied from is gone.
@@ -246,7 +256,7 @@ test("an existing profile is named and left alone, whatever file it's in and how
     expect(said).toContain(
       `${join(m.profiles, file)} already has an AppArmor profile for /usr/bin/bwrap, named ${name}`,
     );
-    expect(said).toContain(`The AppArmor profile in ${join(m.profiles, file)} may be what stops it.`);
+    expect(said).toContain(`The AppArmor profile in ${join(m.profiles, file)} may be blocking it.`);
   }
 });
 
@@ -256,7 +266,7 @@ test("a profile for srt's helper is named too, and one that's turned off says so
   symlinkSync("../helper", join(m.profiles, "disable/helper"));
   await sandboxSetup(m.sys);
   expect(m.text()).toContain(
-    `${join(m.profiles, "helper")} already has an AppArmor profile for ${HELPER}, named helper. It's turned off. Orbit leaves it as it is.`,
+    `${join(m.profiles, "helper")} already has an AppArmor profile for ${HELPER}, named helper. It's disabled. Orbit won't change it.`,
   );
   expect(m.ran.map((c) => c[0])).toEqual(["install", "apparmor_parser"]);
   // One that can't be read could be bwrap's.
@@ -301,15 +311,15 @@ test("a step that fails stops setup there, and it says what was and wasn't chang
   expect(await sandboxSetup(apt.sys)).toBe(1);
   expect(apt.ran).toHaveLength(1);
   let said = apt.text();
-  expect(said).toContain("This step failed: sudo apt-get install");
-  expect(said).toContain("It installed nothing.\nNo earlier step changed anything.\nNot done: sudo install");
+  expect(said).toContain("This step failed:\n\n    sudo apt-get install");
+  expect(said).toContain("apt installed nothing.\nNo other changes were made.\nNot run:\n\n    sudo install");
   expect(apt.saved()).toBeUndefined();
 
   const load = ubuntu({ fails: "apparmor_parser -r" });
   expect(await sandboxSetup(load.sys)).toBe(1);
   said = load.text();
-  expect(said).toContain("This step failed: sudo apparmor_parser -r");
-  expect(said).toContain(`Changed: installed bubblewrap, socat and ripgrep, added ${load.profile}.`);
+  expect(said).toContain("This step failed:\n\n    sudo apparmor_parser -r");
+  expect(said).toContain(`Completed: installed bubblewrap, socat and ripgrep, added ${load.profile}.`);
   expect(load.saved().profile.loaded).toBe(false);
   // The next run only loads it, and undo doesn't try to unload what never was.
   const { sudo } = load.sys;
@@ -326,7 +336,7 @@ test("a step that fails stops setup there, and it says what was and wasn't chang
   const swapped = ubuntu({ packages: ALL, swap: "profile evil /** flags=(unconfined) {\n}\n" });
   expect(await sandboxSetup(swapped.sys)).toBe(1);
   expect(swapped.ran.map((c) => c[0])).toEqual(["install"]);
-  expect(swapped.text()).toContain("isn't what Orbit wrote");
+  expect(swapped.text()).toContain("doesn't match what Orbit wrote");
 });
 
 test("a sandbox that still doesn't work exits 1 and says why, and what no change would help is said first", async () => {
@@ -396,6 +406,113 @@ test("undo leaves an edited profile, a package something else needs now, and any
   expect(said).toContain("libwrap0 and socat are needed by something installed since, so they stay.");
 });
 
+/** What setup added at first. Machines set up then still have it. */
+const OLD_PROFILE = `# Added by \`orbit sandbox setup\`. \`orbit sandbox undo\` removes it.
+# It lets bwrap make a user namespace, which Orbit's sandbox needs. It limits nothing.
+# Any program can start bwrap to get the same permission.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile orbit-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+`;
+/** A machine that has the old profile, as setup's record says. */
+function oldMachine(loaded: boolean, opts: Parameters<typeof ubuntu>[0]) {
+  const m = ubuntu(opts);
+  writeFileSync(m.profile, OLD_PROFILE);
+  if (loaded) m.loaded.add(m.profile);
+  mkdirSync(join(m.sys.home, ".config/orbit"), { recursive: true });
+  writeFileSync(m.record, JSON.stringify({ packages: [], profile: { text: OLD_PROFILE, loaded } }));
+  return m;
+}
+
+test("a profile with the old text is still Orbit's: setup keeps it, and undo removes it unless it was edited", async () => {
+  for (const loaded of [true, false])
+    for (const edited of [false, true]) {
+      const m = oldMachine(loaded, { packages: ["bubblewrap", "socat"] });
+      expect(await sandboxSetup(m.sys)).toBe(0);
+      expect(m.ran.map((c) => c[0])).toEqual(loaded ? ["apt-get"] : ["apt-get", "apparmor_parser"]);
+      expect(m.text()).not.toMatch(/already has an AppArmor profile|Contents of/);
+      expect(readFileSync(m.profile, "utf8")).toBe(OLD_PROFILE);
+      expect(m.saved().profile).toEqual({ text: OLD_PROFILE, loaded: true });
+
+      m.ran.length = 0;
+      if (edited) writeFileSync(m.profile, OLD_PROFILE + "# mine\n");
+      expect(await sandboxUndo(m.sys)).toBe(0);
+      expect(m.ran.map((c) => c.slice(0, 2).join(" "))).toEqual([
+        ...(edited ? [] : ["apparmor_parser -R", `rm ${m.profile}`]),
+        "apt-get remove",
+      ]);
+      expect([existsSync(m.profile), m.loaded.has(m.profile)]).toEqual([edited, edited]);
+    }
+  // With nothing to install or load, setup changes nothing. Undo then works from the old record.
+  const m = oldMachine(true, { packages: ALL, check: async () => refused });
+  expect(await sandboxSetup(m.sys)).toBe(1);
+  expect(m.ran).toEqual([]);
+  expect(m.text()).toContain("Orbit's own AppArmor profile is installed.");
+  expect(await sandboxUndo(m.sys)).toBe(0);
+  expect([existsSync(m.profile), m.loaded.size, existsSync(m.record)]).toEqual([false, 0, false]);
+});
+
+test("each command stands alone, indented between blank lines, and is styled only with colour on", async () => {
+  for (const colour of [false, true]) {
+    const alone = (said: string, commands: string[][]) => {
+      expect(said.includes("\x1b")).toBe(colour);
+      const lines = Bun.stripANSI(said).split("\n");
+      expect(lines.filter((l) => l.includes("sudo "))).toEqual(commands.map((c) => `    sudo ${c.join(" ")}`));
+      for (const c of commands) {
+        const at = lines.indexOf(`    sudo ${c.join(" ")}`);
+        expect([lines[at - 1], lines[at + 1]]).toEqual(["", ""]);
+      }
+    };
+    const m = ubuntu({ colour });
+    for (const run of [sandboxSetup, sandboxUndo]) {
+      m.ran.length = 0;
+      let before = "";
+      m.sys.ask = (q) => {
+        before = `${m.text()}\n${q}`;
+        return "yes";
+      };
+      expect(await run(m.sys)).toBe(0);
+      expect(m.ran).toHaveLength(3);
+      alone(before, m.ran);
+      expect(before).not.toContain("\n\n\n");
+      expect(m.text()).not.toContain("sudo ");
+    }
+    // A failure lists the command that failed, then those that never ran.
+    const failed = ubuntu({ colour, fails: "apt-get install" });
+    let planned: string[][] = [];
+    failed.sys.ask = () => {
+      planned = Bun.stripANSI(failed.text())
+        .split("\n")
+        .filter((l) => l.startsWith("    sudo "))
+        .map((l) => l.trim().split(" ").slice(1));
+      return "yes";
+    };
+    expect(await sandboxSetup(failed.sys)).toBe(1);
+    expect(planned).toHaveLength(3);
+    alone(failed.text(), planned);
+  }
+});
+
+test("NO_COLOR, or output that isn't a terminal, turns style codes off", () => {
+  const { NO_COLOR } = process.env,
+    { isTTY } = process.stdout;
+  onTestFinished(() => {
+    process.stdout.isTTY = isTTY;
+    if (NO_COLOR === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = NO_COLOR;
+  });
+  const colour = (terminal: boolean, noColor?: string) => {
+    process.stdout.isTTY = terminal;
+    if (noColor) process.env.NO_COLOR = noColor;
+    else delete process.env.NO_COLOR;
+    return thisSystem().colour;
+  };
+  expect([colour(true), colour(true, "1"), colour(false)]).toEqual([true, false, false]);
+});
+
 test("on a Mac setup only checks, and gives the warning's cause and fix", async () => {
   onMachine("darwin", "installed");
   const real = thisSystem(),
@@ -441,7 +558,7 @@ test("without a terminal or as root both refuse, and the command takes no flag",
       const m = ubuntu(opts);
       expect(await run(m.sys)).toBe(1);
       expect([m.ran, m.asked]).toEqual([[], []]);
-      expect(m.text()).toContain("terminal" in opts ? "Run it yourself in a terminal" : "as yourself");
+      expect(m.text()).toContain("terminal" in opts ? "needs a terminal" : "as your own user");
     }
   const cli = join(import.meta.dir, "../src/cli.ts");
   const orbit = async (...args: string[]) => {
@@ -464,8 +581,7 @@ test("without a terminal or as root both refuse, and the command takes no flag",
     orbit("--yes", "undo"),
     orbit(),
   ]);
-  for (const r of [setup!, undo!])
-    expect(r).toEqual({ code: 1, said: expect.stringContaining("Run it yourself in a terminal") });
+  for (const r of [setup!, undo!]) expect(r).toEqual({ code: 1, said: expect.stringContaining("needs a terminal") });
   for (const r of flags) expect(r).toEqual({ code: 1, said: expect.stringContaining("Usage: orbit sandbox setup") });
 });
 

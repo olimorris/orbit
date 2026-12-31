@@ -376,9 +376,9 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, Bun 1.4.5, claude-agent-acp 
 
 ### Setting up the sandbox on Ubuntu (T379, 29 Dec 2026)
 
-**Nothing here has been run on Linux.** `orbit sandbox setup` rests on reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
+**`orbit sandbox setup` has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed.** No agent has been tested in the sandbox there. The rest of this section comes from reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
 
-**`srt`'s helper needs no profile of its own.** This is read, not run.
+**`srt`'s helper needs no profile of its own.** The reasons are read from source.
 
 - `srt` starts `bwrap`, which starts a shell, which starts `vendor/seccomp/<x64|arm64>/apply-seccomp`. Both `bwrap` and the helper make a user namespace and need admin rights inside it.
 - Orbit's profile has `flags=(unconfined)`. In Linux 6.8, a program started from such a profile keeps that profile unless it has one of its own (`profile_transition` in `security/apparmor/domain.c`). So the helper runs in `bwrap`'s profile and has its `userns` permission.
@@ -409,7 +409,7 @@ To see on a real machine: `ls /etc/apparmor.d/bwrap-userns-restrict`.
 
 **Run on macOS 27.3:** `orbit sandbox setup` in a terminal said the sandbox works and exited 0. With no terminal it refused and exited 1.
 
-**Not checked:** every system change, the apt output Orbit reads, the check on Linux, and any agent in the sandbox there.
+**Not checked:** any agent in the sandbox on Linux. No run of `orbit sandbox undo` on Linux, or of setup on another Ubuntu release, is recorded here.
 
 ### An agent added in config (T375, 29 Dec 2026)
 

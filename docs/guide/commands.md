@@ -87,21 +87,22 @@ Orbit also prunes each time it starts, without asking. Set `pruneTasksAfterDays`
 
 ## Sandbox
 
-`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox). It hasn't been run on a real Linux machine yet. On Linux everything stays outside the sandbox for now, even once it's done.
+`orbit sandbox setup` gets a Linux machine ready for the [sandbox](agents.md#sandbox). It has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. No agent has been tested in the sandbox there. On Linux everything stays outside the sandbox for now, even once it's done.
 
-It shows every command it will run and why it needs `sudo`, then asks you to type `yes`. `sudo` asks for your password itself, and Orbit never sees it.
+It shows every command it will run and the full text of any profile it will add, then asks you to type `yes`.
 
 - **Installs** whichever of `bubblewrap`, `socat` and `ripgrep` are missing, with `apt`.
-- **Adds** an AppArmor profile for `bwrap`, when Ubuntu blocks it and it has no profile. Any program on the machine could then use `bwrap` to get the same permission: a user namespace with its own admin rights.
+- **Adds** an AppArmor profile for `bwrap`, when Ubuntu blocks it and it has no profile. Any program could then create unprivileged user namespaces through `bwrap`. Ubuntu restricts them because they've been used in kernel attacks.
 - **Checks** that the sandbox works, and says so or says why not. It exits 0 only when it works.
 
 If everything is already in place, it only runs the check. On a Mac it only ever runs the check. On a Linux without `apt` it names what's missing and changes nothing.
 
-`orbit sandbox undo` removes what setup added, after you type `yes`. These stay:
+`orbit sandbox undo` shows its commands too, and removes what setup added after you type `yes`. These stay:
 
 - a package you already had
 - a package that something else now needs
 - the profile, if you've edited it
+- an update `apt` made to a package you already had. Setup names these before it asks
 
 Both need a terminal, and no flag skips the question. Orbit refuses them to every agent, so run them yourself. That refusal reads the command line, so a script could get past it. [If setup fails](troubleshooting.md#orbit-sandbox-setup-fails) says what each message means.
 
@@ -112,7 +113,7 @@ All of these are optional. Set them in the shell you start Orbit from.
 | Variable | What setting it does |
 | --- | --- |
 | `EDITOR` | Opens a task's files with this command when [`editor`](tui.md#your-editor) isn't set |
-| `NO_COLOR` | Turns colour off in `orbit doctor`, `orbit config` and `orbit summary` |
+| `NO_COLOR` | Turns colour off in `orbit doctor`, `orbit config` and `orbit summary`, and bold off in `orbit sandbox setup` and `undo` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Logs Claude in with a token from `claude setup-token` |
 | `CLAUDE_CONFIG_DIR` | Looks for Claude's skills and plugins in this folder, not `~/.claude` |
 | `CLAUDE_CODE_PLUGIN_CACHE_DIR` | Looks for Claude's plugins in this folder. It wins over `CLAUDE_CONFIG_DIR` |

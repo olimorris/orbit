@@ -35,8 +35,7 @@ const HELP = "https://github.com/olimorris/orbit/blob/main/docs/guide/troublesho
 
 /** The profile setup adds. A program that bwrap starts stays in it, so srt's helper needs none of its own (docs/findings.md, T379). */
 export const PROFILE = `# Added by \`orbit sandbox setup\`. \`orbit sandbox undo\` removes it.
-# It lets bwrap make a user namespace, which Orbit's sandbox needs. It limits nothing.
-# Any program can start bwrap to get the same permission.
+# Lets bwrap create user namespaces, which Orbit's sandbox needs.
 abi <abi/4.0>,
 include <tunables/global>
 
@@ -44,12 +43,28 @@ profile orbit-bwrap ${BWRAP} flags=(unconfined) {
   userns,
 }
 `;
+/** Every text setup has ever added. A machine keeps the one it got, so when PROFILE changes, add its old text here. */
+const PROFILES = [
+  PROFILE,
+  `# Added by \`orbit sandbox setup\`. \`orbit sandbox undo\` removes it.
+# It lets bwrap make a user namespace, which Orbit's sandbox needs. It limits nothing.
+# Any program can start bwrap to get the same permission.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile orbit-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+`,
+];
 
 /** Everything the two commands touch outside this file. Tests pass a fake. */
 export type System = {
   platform: string;
   /** Whether a person is at a terminal. */
   terminal: boolean;
+  /** Whether to print style codes. */
+  colour: boolean;
   uid: number;
   home: string;
   /** AppArmor's folder of profiles. */
@@ -81,6 +96,7 @@ const find = (program: string) => {
 export const thisSystem = (): System => ({
   platform: machine.platform,
   terminal: !!process.stdin.isTTY && !!process.stdout.isTTY,
+  colour: !!process.stdout.isTTY && !process.env.NO_COLOR,
   uid: process.getuid?.() ?? -1,
   home: homedir(),
   profiles: "/etc/apparmor.d",
@@ -126,6 +142,8 @@ const missing = (at: (program: string) => string | undefined) =>
   PROGRAMS.filter(([program]) => !at(program)).map(([, name]) => name);
 const shown = (command: string[]) =>
   ["sudo", ...command].map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", "'\\''")}'`)).join(" ");
+/** A command on a line of its own, indented, with a blank line on each side once it's printed. */
+const block = (sys: System, command: string) => `\n    ${sys.colour ? `\x1b[1m${command}\x1b[0m` : command}\n`;
 const yes = (answer: string | null) => answer?.trim().toLowerCase() === "yes";
 
 /** Whether this Linux machine could run srt, for doctor. It turns nothing on. */
@@ -148,7 +166,7 @@ function readAdded(sys: System): Added {
   try {
     saved = JSON.parse(readFileSync(recordOf(sys), "utf8"));
   } catch {
-    throw new Error(`Orbit can't read ${recordOf(sys)}, which says what setup added. Nothing was changed.`);
+    throw new Error(`Orbit can't read ${recordOf(sys)}, which records what setup added. Nothing was changed.`);
   }
   const packages = (Array.isArray(saved?.packages) ? saved.packages : []).filter(
     (p: unknown) => typeof p === "string" && PACKAGE.test(p),
@@ -231,33 +249,48 @@ function profilesFor(sys: System, programs: string[]): { found: Found[]; unread:
   return { found, unread };
 }
 
-type Step = { why: string; command: string[]; run(): Promise<{ ok: boolean; note?: string }>; done: string };
+type Step = {
+  /** What the command is for. Left out when the step before it already says. */
+  why?: string;
+  command: string[];
+  /** Something the command doesn't show, printed below it. */
+  also?: string;
+  run(): Promise<{ ok: boolean; note?: string }>;
+  done: string;
+};
 
 /** Prints a plan's steps, so what's shown is what runs. */
-const showSteps = (sys: System, steps: Step[]) =>
-  steps.forEach((s, i) => sys.say(`  ${i + 1}. ${s.why}\n     ${shown(s.command)}\n`));
+function showSteps(sys: System, steps: Step[]) {
+  sys.say("\nOrbit will run these commands.\n");
+  for (const s of steps) {
+    const command = block(sys, shown(s.command));
+    // With no label, the step before has already printed the blank line above.
+    sys.say(s.why ? `${s.why}:\n${command}` : command.slice(1));
+    if (s.also) sys.say(`${s.also}\n`);
+  }
+}
 
 /** Runs each step, and stops at the first that fails, saying what was and wasn't changed. */
 async function runSteps(sys: System, steps: Step[]): Promise<boolean> {
   for (const [i, step] of steps.entries()) {
     const r = await step.run();
     if (r.ok) continue;
-    sys.say(`\nThis step failed: ${shown(step.command)}`);
+    sys.say(`\nThis step failed:\n${block(sys, shown(step.command))}`);
     if (r.note) sys.say(r.note);
     sys.say(
       i
-        ? `Changed: ${steps
+        ? `Completed: ${steps
             .slice(0, i)
             .map((s) => s.done)
             .join(", ")}.`
-        : "No earlier step changed anything.",
+        : "No other changes were made.",
     );
     if (i + 1 < steps.length)
       sys.say(
-        `Not done: ${steps
+        `Not run:\n${steps
           .slice(i + 1)
-          .map((s) => shown(s.command))
-          .join(", ")}.`,
+          .map((s) => block(sys, shown(s.command)))
+          .join("")}`,
       );
     return false;
   }
@@ -266,11 +299,9 @@ async function runSteps(sys: System, steps: Step[]): Promise<boolean> {
 
 function refused(sys: System, command: "setup" | "undo"): boolean {
   if (!sys.terminal)
-    sys.say(`orbit sandbox ${command} has to ask you first. Run it yourself in a terminal. Nothing was changed.`);
+    sys.say(`\`orbit sandbox ${command}\` needs a terminal to ask for confirmation. Nothing was changed.`);
   else if (sys.platform === "linux" && sys.uid === 0)
-    sys.say(
-      `Run orbit sandbox ${command} as yourself, not as root or with sudo. It uses sudo for the steps that need it. Nothing was changed.`,
-    );
+    sys.say(`Run \`orbit sandbox ${command}\` as your own user, not as root or with sudo. Nothing was changed.`);
   else return false;
   return true;
 }
@@ -304,7 +335,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
   // No change to the system helps with these, so none is made.
   if (!before.works && (before.reason === "missing" || before.reason === "node")) {
     say(
-      `The sandbox can't run: ${before.why}.\n${sandboxFix(before)}\nNothing was changed. Run orbit sandbox setup again after that.`,
+      `The sandbox can't run: ${before.why}.\n${sandboxFix(before)}\nThen run \`orbit sandbox setup\` again. Nothing was changed.`,
     );
     return 1;
   }
@@ -313,7 +344,10 @@ export async function sandboxSetup(sys: System): Promise<number> {
     added = readAdded(sys);
   const bwrap = sys.find("bwrap") ?? BWRAP;
   const { found, unread } = profilesFor(sys, [bwrap]);
-  const ours = found.some((f) => f.file === profile) && readFileSync(profile, "utf8") === PROFILE;
+  /** The text of the profile that's there, when it's one of Orbit's. */
+  const ours = found.some((f) => f.file === profile)
+    ? PROFILES.find((text) => text === readFileSync(profile, "utf8"))
+    : undefined;
   const theirs = found.filter((f) => f.file !== profile || !ours);
   const helpers = sys.helper
     ? profilesFor(sys, [sys.helper]).found.filter((f) => !theirs.some((t) => t.file === f.file && t.name === f.name))
@@ -324,49 +358,49 @@ export async function sandboxSetup(sys: System): Promise<number> {
   ];
   for (const f of left)
     say(
-      `${f.file} already has an AppArmor profile for ${f.program}, named ${f.name}${f.off ? ". It's turned off" : ""}. Orbit leaves it as it is.`,
+      `${f.file} already has an AppArmor profile for ${f.program}, named ${f.name}${f.off ? ". It's disabled" : ""}. Orbit won't change it.`,
     );
 
   /** Says it doesn't work and why, with what's most likely behind it. */
   const fails = (why: string) => {
     say(`\nThe sandbox doesn't work on this machine: ${why}.`);
-    if (left.length)
-      say(
-        `The AppArmor profile in ${list([...new Set(left.map((f) => f.file))])} may be what stops it. Orbit won't change that file. What to do with it is up to you.`,
-      );
+    if (left.length) say(`The AppArmor profile in ${list([...new Set(left.map((f) => f.file))])} may be blocking it.`);
     else if (ours)
       say(
-        "Orbit's own AppArmor profile is in place. To add it again, run orbit sandbox undo and then orbit sandbox setup.",
+        "Orbit's own AppArmor profile is installed. To reinstall it, run `orbit sandbox undo`, then `orbit sandbox setup`.",
       );
     say(`See ${HELP}`);
     return 1;
   };
 
   if (!sys.find("apt-get")) {
-    say("Orbit can only set a machine up with apt, which this one doesn't have. Nothing was changed.");
+    say("Orbit can only set up a Linux machine that has apt. Nothing was changed.");
     return fails(gone.length ? `${are(gone)} missing` : before.works ? "it couldn't be checked" : before.why);
   }
 
-  const steps: Step[] = [],
-    notes: string[] = [];
+  const steps: Step[] = [];
+  let updates: string[] = [];
   if (gone.length) {
     const args = ["install", "--no-install-recommends", ...gone];
     const plan = await pretend(sys, args);
     if (!plan.ok || plan.removes.length) {
       say(
         plan.ok
-          ? `apt would remove ${list(plan.removes)} to install ${list(gone)}, so Orbit won't. Nothing was changed.`
-          : `apt can't install ${list(gone)}. Its package lists may be out of date: run \`sudo apt-get update\`, then orbit sandbox setup again. Nothing was changed.`,
+          ? `apt would remove ${list(plan.removes)} to install ${list(gone)}, so setup stopped. Nothing was changed.`
+          : `apt can't install ${list(gone)}. Nothing was changed.\nIf its package lists are out of date, update them and run \`orbit sandbox setup\` again:\n${block(sys, "sudo apt-get update")}`,
       );
       return 1;
     }
     const extra = plan.adds.filter((p) => !(gone as string[]).includes(p));
-    if (extra.length) notes.push(`apt also installs ${list(extra)}, which they need.`);
-    if (plan.updates.length) notes.push(`apt also updates ${list(plan.updates)}. Undo doesn't take that back.`);
+    updates = plan.updates;
+    const also = [extra.length && `installs ${list(extra)}`, updates.length && `updates ${list(updates)}`].filter(
+      Boolean,
+    );
     const command = ["apt-get", args[0]!, "-y", ...args.slice(1)];
     steps.push({
-      why: `Install what the sandbox runs on: ${list(gone)}`,
+      why: "Install the sandbox's dependencies",
       command,
+      also: also.length ? `apt also ${also.join(", and ")}.` : undefined,
       done: `installed ${list(gone)}`,
       async run() {
         const had = added.packages;
@@ -377,7 +411,8 @@ export async function sandboxSetup(sys: System): Promise<number> {
         added.packages = [...new Set([...had, ...now])];
         saveAdded(sys, added);
         const still = missing(sys.find);
-        if (code !== 0) return { ok: false, note: now.length ? `It installed ${list(now)}.` : "It installed nothing." };
+        if (code !== 0)
+          return { ok: false, note: now.length ? `apt installed ${list(now)}.` : "apt installed nothing." };
         return still.length
           ? { ok: false, note: `apt finished, but ${are(still)} still not on your PATH.` }
           : { ok: true };
@@ -386,18 +421,19 @@ export async function sandboxSetup(sys: System): Promise<number> {
   }
 
   const load: Step = {
-    why: "Load the profile now. The system loads it by itself after a restart",
+    why: "Load the AppArmor profile",
     command: ["apparmor_parser", "-r", profile],
     done: "loaded the profile",
     async run() {
-      added.profile = { text: PROFILE, loaded: true };
+      // What's in the file, which can be an older text. Undo compares the two.
+      added.profile = { text: ours ?? PROFILE, loaded: true };
       saveAdded(sys, added);
       if ((await sys.sudo(load.command)) === 0) return { ok: true };
       added.profile.loaded = false;
       saveAdded(sys, added);
       return {
         ok: false,
-        note: `The profile is at ${profile} and isn't loaded. To remove it, run orbit sandbox undo.`,
+        note: `${profile} isn't loaded. \`orbit sandbox undo\` removes it.`,
       };
     },
   };
@@ -410,7 +446,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
     }
     if (bwrap !== BWRAP) {
       say(
-        `The bwrap on your PATH is ${bwrap}. Orbit only writes a profile for ${BWRAP}, which only root can change. Put that one first on your PATH, or remove the other. Nothing was changed.`,
+        `The bwrap on your PATH is ${bwrap}. Orbit only adds a profile for ${BWRAP}. Put /usr/bin first on your PATH, or remove the other bwrap. Nothing was changed.`,
       );
       return 1;
     }
@@ -421,7 +457,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
       const command = ["install", "-o", "root", "-g", "root", "-m", "644", draft, profile];
       steps.push(
         {
-          why: `Add an AppArmor profile for ${BWRAP} at ${profile}`,
+          why: "Add an AppArmor profile that lets bwrap create user namespaces",
           command,
           done: `added ${profile}`,
           async run() {
@@ -433,7 +469,10 @@ export async function sandboxSetup(sys: System): Promise<number> {
               }
             };
             if (there())
-              return { ok: false, note: `${profile} has appeared since you were asked, so Orbit left it alone.` };
+              return {
+                ok: false,
+                note: `${profile} was created while Orbit waited for your answer, so Orbit left it alone.`,
+              };
             try {
               writeFileSync(draft, PROFILE, { flag: "wx", mode: 0o600 });
               added.profile = { text: PROFILE, loaded: false };
@@ -450,7 +489,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
                 : {
                     ok: false,
                     note: there()
-                      ? `${profile} is there, but it isn't what Orbit wrote. It isn't loaded. Check it and delete it yourself.`
+                      ? `${profile} doesn't match what Orbit wrote, so it wasn't loaded. Check it, then delete it yourself.`
                       : `${profile} wasn't added.`,
                   };
             } finally {
@@ -460,21 +499,20 @@ export async function sandboxSetup(sys: System): Promise<number> {
         },
         load,
       );
-      notes.push(
-        `The full text of ${profile}:\n\n${PROFILE.trimEnd().replace(/^(?=.)/gm, "    ")}\n`,
-        "This profile gives something away: any program on this machine could then use bwrap to get the same permission, a user namespace with its own admin rights. AppArmor holds that back today because it has been used to attack the kernel.",
-      );
     }
   }
   if (!steps.length) return fails(before.works ? "it couldn't be checked" : before.why);
 
-  say("\nTo get this machine ready for Orbit's sandbox, Orbit will run:\n");
   showSteps(sys, steps);
-  for (const n of notes) say(n);
+  if (steps.includes(load) && !ours) {
+    say(`Contents of ${profile}:\n\n${PROFILE.trimEnd().replace(/^(?=.)/gm, "    ")}\n`);
+    say(
+      "With this profile, any program could create unprivileged user namespaces through bwrap. Ubuntu restricts them because they've been used in kernel attacks.\n",
+    );
+  }
   say(
-    `\nThey need sudo because only root can ${[gone.length && "install packages", steps.includes(load) && "change AppArmor's profiles"].filter(Boolean).join(" and ")}. sudo asks for your password itself, and Orbit never sees it.`,
+    `\`orbit sandbox undo\` reverts these changes${updates.length ? `, except the update${updates.length === 1 ? "" : "s"} to ${list(updates)}` : ""}.`,
   );
-  say("orbit sandbox undo takes these back.");
   if (!yes(sys.ask("\nType yes to make these changes:"))) {
     say("Nothing was changed.");
     return 1;
@@ -484,7 +522,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
     return 1;
   }
 
-  say(`\nDone: ${steps.map((s) => s.done).join(", ")}. Checking the sandbox...`);
+  say("\nDone. Checking the sandbox...");
   const after = await sys.check();
   if (!after.works) return fails(after.why);
   say(`The sandbox works on this machine.\n${OUTSIDE}`);
@@ -510,12 +548,12 @@ async function removable(sys: System, packages: string[]): Promise<string[] | un
   return go;
 }
 
-/** Takes back what setup added. Gives the exit code. */
+/** Reverts what setup added. Gives the exit code. */
 export async function sandboxUndo(sys: System): Promise<number> {
   const { say } = sys;
   if (refused(sys, "undo")) return 1;
   if (sys.platform !== "linux") {
-    say("Nothing to undo. orbit sandbox setup only changes Linux.");
+    say("Nothing to undo. `orbit sandbox setup` only makes changes on Linux.");
     return 0;
   }
   const added = readAdded(sys),
@@ -542,7 +580,7 @@ export async function sandboxUndo(sys: System): Promise<number> {
         remove = ["rm", profile];
       if (added.profile.loaded)
         steps.push({
-          why: "Unload the AppArmor profile",
+          why: "Unload and delete the AppArmor profile",
           command: unload,
           done: "unloaded the profile",
           async run() {
@@ -553,7 +591,7 @@ export async function sandboxUndo(sys: System): Promise<number> {
           },
         });
       steps.push({
-        why: "Delete the profile",
+        why: added.profile.loaded ? undefined : "Delete the AppArmor profile",
         command: remove,
         done: `deleted ${profile}`,
         async run() {
@@ -582,7 +620,7 @@ export async function sandboxUndo(sys: System): Promise<number> {
   if (go?.length) {
     const command = ["apt-get", "remove", "-y", "--no-auto-remove", ...go];
     steps.push({
-      why: `Remove what setup installed: ${list(go)}`,
+      why: "Remove the packages that setup installed",
       command,
       done: `removed ${list(go)}`,
       async run() {
@@ -601,16 +639,12 @@ export async function sandboxUndo(sys: System): Promise<number> {
     say("Nothing to undo.");
     return 0;
   }
-  say("\nTo take back what orbit sandbox setup added, Orbit will run:\n");
   showSteps(sys, steps);
-  say(
-    "They need sudo because only root can change the system. sudo asks for your password itself, and Orbit never sees it.",
-  );
-  if (!yes(sys.ask("\nType yes to remove these:"))) {
+  if (!yes(sys.ask("Type yes to remove these:"))) {
     say("Nothing was changed.");
     return 0;
   }
   if (!(await runSteps(sys, steps))) return 1;
-  say(`\nDone: ${steps.map((s) => s.done).join(", ")}.`);
+  say("\nDone.");
   return 0;
 }
