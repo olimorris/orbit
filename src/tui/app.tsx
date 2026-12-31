@@ -14,9 +14,8 @@ import { TextAttributes } from "@opentui/core";
 import { runShell } from "./shell.ts";
 import { log, timed } from "../log.ts";
 import type { Image } from "../acp/session.ts";
-import type { Draft } from "./draft.ts";
+import { createInputDraft, type Draft } from "./draft.ts";
 import type { Place as ViewPlace, Scroll } from "./handover.ts";
-import { mayBeImage, pastedImage } from "./clipboard.ts";
 import { overlayId, type OverlayId } from "./overlays.ts";
 import {
   answered,
@@ -247,10 +246,6 @@ const INPUT_HELP: [string, string][] = [
 ];
 /** The message box grows with what you type, up to this many lines. */
 const MAX_INPUT_LINES = 6;
-/** A text paste over this many lines goes in as [Pasted Text #N]. */
-const PASTE_LINES = 10;
-const pastePlaceholder = (n: number) => `[Pasted Text #${n}]`;
-const PASTE_PLACEHOLDERS = /\[Pasted Text #([1-9]\d*)\]/g;
 
 /** Under these the screen only says to make the terminal bigger. */
 export const MIN_COLUMNS = 60;
@@ -690,13 +685,13 @@ export function App(props: AppProps) {
   const [bang, setBang] = createSignal(false);
   /** The input's text, for the slash commands it could mean, shown above it. */
   const [line, setLine] = createSignal("");
-  const prompts = props.prompts ?? memoryPrompts();
-  /** The past prompt up or down put in the input, and the draft it replaced. Any edit makes it the draft. */
-  const [recalled, setRecalled] = createSignal<{
-    at: number;
-    text: string;
-    draft: { text: string; pasted: Map<number, Image>; longPastes: string[] };
-  }>();
+  /** The unsent message: its pastes and images, past prompts, and the draft a note puts aside. */
+  const draft = createInputDraft({
+    prompts: props.prompts ?? memoryPrompts(),
+    nextImage: () => m.nextImage(),
+    reachImage: (n) => m.reachImage(n),
+    readImage: props.pasteImage,
+  });
   // A memo, so a new list from the agent shows while you're typing. A recalled / command doesn't open the list, so
   // up and down carry on through past prompts.
   const [cursor, setCursor] = createSignal(0);
@@ -708,7 +703,7 @@ export function App(props: AppProps) {
   const runnable = (text: string) => taskMatches(text).filter((c) => taskCommands[c.name].can());
   const slash = createMemo((): SlashMatch[] => {
     if (dismissed() || !line()) return [];
-    if (s.screen !== "tasks") return recalled() ? [] : slashMatches(line(), s.commands, cursor());
+    if (s.screen !== "tasks") return draft.isRecalled() ? [] : slashMatches(line(), s.commands, cursor());
     return replyingTo() ? runnable(line()) : [];
   });
   /** How far up / down have moved the highlight. Any edit puts it back. */
@@ -718,157 +713,17 @@ export function App(props: AppProps) {
     const n = slash().length;
     return n ? (((picked(line(), slash()) + moved()) % n) + n) % n : 0;
   };
-  // Images pasted into the message in hand, by the N in their [Image N] placeholder. Cleared when the message is sent or the input empties.
-  let pasted = new Map<number, Image>();
-  // Counts drafts, so a clipboard read that finishes after the message was sent, cleared or moved to another thread is dropped.
-  let draft = 0;
-  // Text pastes over PASTE_LINES lines, by the N in their [Pasted Text #N] placeholder. Cleared like the images.
-  // A number whose placeholder is only words in the message stands for itself, so it's sent as it reads, after a reload too.
-  let longPastes: string[] = [];
   const clearInput = () => {
-    draft++;
-    setRecalled(undefined);
-    input?.setText("");
-    pasted = new Map();
-    longPastes = [];
+    draft.clear();
     props.onDraftChange?.();
-  };
-  /** The text pastes whose placeholders are still in the text, put back. A number with no paste stays as typed. */
-  const pastesIn = (text: string) => text.replace(PASTE_PLACEHOLDERS, (all, n) => longPastes[Number(n) - 1] ?? all);
-  /** Keeps a long paste and returns its placeholder, with a number that `around` doesn't already mention. */
-  const keepPaste = (text: string, around: string) => {
-    while (around.includes(pastePlaceholder(longPastes.length + 1)))
-      longPastes.push(pastePlaceholder(longPastes.length + 1));
-    return pastePlaceholder(longPastes.push(text));
-  };
-  /**
-   * The same long text pasted again right after its placeholder: selects the placeholder, so the paste replaces it with
-   * the text. False when it's any other paste.
-   */
-  const selectPasted = (text: string) => {
-    if (!input || input.hasSelection()) return false;
-    let end = input.cursorOffset;
-    const own = /\[Pasted Text #([1-9]\d*)\]$/.exec(input.getTextRange(Math.max(0, end - 40), end));
-    if (!own || longPastes[Number(own[1]) - 1] !== text) return false;
-    const start = end - own[0].length;
-    // The text may hold words like [Pasted Text #2]. They must stay words, so a real #2 beside it takes a new number first.
-    // Last to first, so the places still to come don't move.
-    const words = new Set([...text.matchAll(PASTE_PLACEHOLDERS)].map(([, n]) => Number(n)));
-    const before = input.plainText;
-    const renamed = new Map<number, string>();
-    for (const found of [...before.matchAll(PASTE_PLACEHOLDERS)].reverse()) {
-      const n = Number(found[1]);
-      const held = longPastes[n - 1];
-      const at = input.editBuffer.stringIndexToCellOffset(found.index);
-      if (at === start || !words.has(n) || held === undefined || held === found[0]) continue;
-      const name = renamed.get(n) ?? keepPaste(held, before + text);
-      renamed.set(n, name);
-      input.setSelection(at, at + found[0].length);
-      input.insertText(name);
-      if (at < start) end += name.length - found[0].length;
-    }
-    for (const n of words) if (n <= longPastes.length) longPastes[n - 1] = pastePlaceholder(n);
-    input.setSelection(end - own[0].length, end);
-    return true;
-  };
-  /** The long pastes to save with a prompt. A number whose placeholder is gone stands for itself, so a deleted paste isn't saved. */
-  const pastesToSave = (text: string) => {
-    const named = new Set([...text.matchAll(PASTE_PLACEHOLDERS)].map(([all]) => all));
-    const kept = longPastes.map((paste, i) => (named.has(pastePlaceholder(i + 1)) ? paste : pastePlaceholder(i + 1)));
-    return kept.slice(0, kept.findLastIndex((paste, i) => paste !== pastePlaceholder(i + 1)) + 1);
-  };
-  /**
-   * Run on each edit. A paste whose placeholder is gone was deleted, so the same placeholder typed later is only words.
-   * When an edit adds a real paste's placeholder a second time, you typed that one, so it must stay words. The real one
-   * takes a new number.
-   */
-  const keepTypedWords = () => {
-    if (!input || !longPastes.length) return;
-    const before = line();
-    const now = input.plainText;
-    for (let i = 0; i < longPastes.length; i++)
-      if (!now.includes(pastePlaceholder(i + 1))) longPastes[i] = pastePlaceholder(i + 1);
-    const cells = (index: number) => input!.editBuffer.stringIndexToCellOffset(index);
-    const real = longPastes.flatMap((held, i) => {
-      const name = pastePlaceholder(i + 1);
-      const was = before.indexOf(name);
-      if (held === name || was < 0 || was !== before.lastIndexOf(name) || now.indexOf(name) === now.lastIndexOf(name))
-        return [];
-      // The cursor is where you typed. An edit before the real one moved it along.
-      const moved = was + now.length - before.length;
-      const at = now.startsWith(name, moved) && input!.cursorOffset <= cells(moved) ? moved : was;
-      return now.startsWith(name, at) ? [{ i, held, name, at }] : [];
-    });
-    // Last to first, so the places still to come don't move.
-    for (const { i, held, name, at } of real.sort((a, b) => b.at - a.at)) {
-      const renamed = keepPaste(held, now);
-      longPastes[i] = name;
-      const cursor = input.cursorOffset;
-      const start = cells(at);
-      input.setSelection(start, start + name.length);
-      input.insertText(renamed);
-      input.cursorOffset = cursor > start ? cursor + renamed.length - name.length : cursor;
-    }
-  };
-  /** The images whose placeholders are still in the text, in the order they appear. The numbers stay as the user saw them. A deleted placeholder drops its image. */
-  const imagesIn = (text: string) => {
-    const used = new Set<number>();
-    const images: Image[] = [];
-    for (const [, n] of text.matchAll(/\[Image (\d+)\]/g)) {
-      const image = pasted.get(Number(n));
-      if (image && !used.has(Number(n))) {
-        used.add(Number(n));
-        images.push(image);
-      }
-    }
-    return { text, images };
-  };
-  /** A paste, or ctrl+v (no text): an image from the file it names or the clipboard goes in as [Image N]. Otherwise the text goes in as typed. */
-  const pasteInto = async (text: string) => {
-    const mine = draft;
-    const at = input?.cursorOffset ?? 0;
-    /** Puts it where the cursor was when you pasted, and leaves a cursor you've since moved with the text it was beside. */
-    const insert = (s: string) => {
-      const now = input!.cursorOffset;
-      input!.cursorOffset = at;
-      input!.insertText(s);
-      if (now !== at) input!.cursorOffset = now > at ? now + s.length : now;
-    };
-    const image = await (props.pasteImage ?? pastedImage)(text).catch(() => undefined);
-    if (!input || input.isDestroyed || mine !== draft) return;
-    if (!image) {
-      if (text) insert(text);
-      return;
-    }
-    const n = m.nextImage();
-    pasted.set(n, image);
-    log("tui", "paste_image", { n, mimeType: image.mimeType, bytes: image.data.length });
-    insert(`[Image ${n}]`);
   };
   const onPaste = (e: { bytes: Uint8Array; preventDefault(): void }) => {
     if (windows.takePaste()) {
       e.preventDefault();
       return;
     }
-    const text = new TextDecoder().decode(e.bytes);
-    // A long text goes in as a placeholder. The agent gets the whole text when the message is sent.
-    const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").length;
-    if (lines > PASTE_LINES) {
-      // Pasted again, the text takes its placeholder's place as an ordinary paste.
-      const expanded = selectPasted(text);
-      log("tui", "paste_text", { lines, chars: text.length, ...(expanded ? { expanded } : {}) });
-      if (expanded) return;
-      e.preventDefault();
-      input?.insertText(keepPaste(text, input.plainText));
-      return;
-    }
-    // Text that isn't an image's path pastes as usual.
-    if (!mayBeImage(text)) return;
-    e.preventDefault();
-    void pasteInto(text);
+    draft.onPaste(e);
   };
-  /** What was in the input before a comment's note took it, put back after. */
-  let beside: { text: string; pasted: Map<number, Image>; longPastes: string[] } | undefined;
   // A memo, as this must run only when you start or stop typing a note, and not on every change to the comment.
   const typingNote = createMemo(() => !!s.comment?.typing);
   createEffect(
@@ -876,27 +731,18 @@ export function App(props: AppProps) {
       typingNote,
       (typing) => {
         if (!input) return;
-        if (typing) beside = { text: input.plainText, pasted, longPastes };
-        const kept = typing ? undefined : beside;
-        if (!typing) beside = undefined;
-        clearInput();
-        if (kept) {
-          input.setText(kept.text);
-          pasted = kept.pasted;
-          longPastes = kept.longPastes;
-          input.gotoBufferEnd();
-        }
+        if (typing) draft.setAside();
+        else draft.putBack();
+        props.onDraftChange?.();
         measureInput();
       },
       { defer: true },
     ),
   );
   const send = () => {
-    // Enter can come before the last edit's own event.
-    keepTypedWords();
     // A /word mid-line completes to the highlighted agent command first, in the input's own text, where the cursor offset
     // is right. The line then goes as a message. A ! shell line is left alone, and so is a word whose list esc closed.
-    let raw = input?.plainText ?? "";
+    let raw = draft.textToSend();
     const mid =
       talking() && !/^\s*\/(mcp\s|restart\s+cancel\s*$)/.test(raw) ? slashWord(raw, input?.cursorOffset) : undefined;
     const pick =
@@ -908,9 +754,8 @@ export function App(props: AppProps) {
     if (!typed) return;
     if (replyingTo() && runTyped(raw)) return;
     // As typed, placeholders and all. A ! on its own sends nothing.
-    if (talking() && typed !== "!") prompts.add(typed, pastesToSave(typed));
-    const { text: shown, images } = imagesIn(typed);
-    const text = pastesIn(shown);
+    if (talking() && typed !== "!") draft.recordPrompt(typed);
+    const { text, images } = draft.messageFor(typed);
     // /mcp is the one command of Orbit's that takes arguments. Its line is never a message.
     const mcpArgs = talking() ? /^\/mcp\s+([\s\S]*)$/.exec(text)?.[1] : undefined;
     // /restart cancel is the other: it ends a restart that waits.
@@ -1014,15 +859,8 @@ export function App(props: AppProps) {
   let walkScroll: ScrollBoxRenderable | undefined;
   /** The scrollbox the keys move: the walkthrough when it's open, else the thread. */
   const scroller = () => (s.walkOpen ? walkScroll : threadScroll);
-  /** An input you emptied is a new draft. */
   const onEdit = () => {
-    if (!input?.plainText) {
-      pasted = new Map();
-      longPastes = [];
-      draft++;
-    }
-    keepTypedWords();
-    if (input?.plainText !== recalled()?.text) setRecalled(undefined);
+    draft.onEdit();
     props.onDraftChange?.();
     setMoved(0);
     setDismissed(false);
@@ -1035,32 +873,9 @@ export function App(props: AppProps) {
     setInputLines(lines());
     renderer.requestAnimationFrame(() => setInputLines(lines()));
   };
-  /**
-   * Up (-1) or down (1) through past prompts, from the input's first or last line. False leaves the key to the input,
-   * to move its cursor.
-   */
+  /** Up (-1) or down (1) through past prompts. False leaves the key to the input. */
   const recall = (dir: 1 | -1) => {
-    if (!input) return false;
-    // The row on screen, so a wrapped line counts as several.
-    const row = input.scrollY + input.visualCursor.visualRow;
-    if (row !== (dir === -1 ? 0 : lines() - 1)) return false;
-    const was = recalled()?.text === input.plainText ? recalled() : undefined;
-    const all = prompts.all();
-    if (!was && (dir === 1 || !all.length)) return false;
-    const at = (was?.at ?? all.length) + dir;
-    if (at < 0) return;
-    const kept = was?.draft ?? { text: input.plainText, pasted, longPastes };
-    const prompt = all[at];
-    const text = typeof prompt === "object" ? prompt.text : prompt;
-    // A clipboard read still on its way belongs to what was there before.
-    draft++;
-    setRecalled(text === undefined ? undefined : { at, text, draft: kept });
-    input.setText(text ?? kept.text);
-    // The draft's pastes wait with the draft. A past prompt's images aren't saved, so their placeholders are only text.
-    pasted = text === undefined ? kept.pasted : new Map();
-    // A copy, as editing changes the list in place.
-    longPastes = text === undefined ? kept.longPastes : typeof prompt === "object" ? [...prompt.longPastes] : [];
-    input.gotoBufferEnd();
+    if (!draft.recall(dir)) return false;
     setMoved(0);
     measureInput();
   };
@@ -1154,42 +969,11 @@ export function App(props: AppProps) {
   const renderer = useRenderer();
   // Your messages sit on a band drawn from the terminal's own background and text colour (colour.you).
   onMount(() => {
-    // While a comment's note is typed, an empty one leaves the draft it put aside.
-    props.onDraftReader?.(() => {
-      const aside: Draft | undefined = beside?.text
-        ? {
-            text: beside.text,
-            cursor: beside.text.length,
-            images: [...beside.pasted.values()],
-            imageNumbers: [...beside.pasted.keys()],
-            longPastes: [...beside.longPastes],
-          }
-        : undefined;
-      if (!input?.plainText) return aside;
-      return {
-        text: input.plainText,
-        cursor: input.cursorOffset,
-        images: [...pasted.values()],
-        imageNumbers: [...pasted.keys()],
-        longPastes: [...longPastes],
-        ...(aside ? { beside: aside } : {}),
-      };
-    });
-    const imagesOf = (d: Draft) => {
-      const nums =
-        d.imageNumbers && d.imageNumbers.length === d.images.length ? d.imageNumbers : d.images.map((_, i) => i + 1);
-      m.reachImage(Math.max(0, ...nums));
-      return new Map(d.images.map((img, i) => [nums[i]!, img]));
-    };
-    const d = props.draft;
-    if (d && input) {
-      input.setText(d.text);
-      pasted = imagesOf(d);
-      longPastes = [...d.longPastes];
-      // The cursor counts columns, and a wide character has two.
-      input.cursorOffset = Math.min(d.cursor, input.editBuffer.stringIndexToCellOffset(d.text.length));
-      if (d.beside && s.comment?.typing)
-        beside = { text: d.beside.text, pasted: imagesOf(d.beside), longPastes: [...d.beside.longPastes] };
+    props.onDraftReader?.(draft.toSave);
+    // Read once: it can come from a call that takes the saved file, and Solid makes that call again on each read.
+    const saved = props.draft;
+    if (saved) {
+      draft.restore(saved, !!s.comment?.typing);
       measureInput();
     }
     // Read at launch, and again when the terminal switches light or dark. A switch needs a fresh query, so drop the cache.
@@ -1432,7 +1216,7 @@ export function App(props: AppProps) {
     on(
       () => [s.screen, s.thread],
       () => {
-        draft++;
+        draft.cancelImageRead();
       },
       { defer: true },
     ),
@@ -2158,7 +1942,7 @@ export function App(props: AppProps) {
         {
           key: keys.pasteImage,
           cmd: () => {
-            void pasteInto("");
+            draft.pasteClipboardImage();
           },
           desc: "paste an image",
           group: "Anywhere",
@@ -2882,7 +2666,10 @@ export function App(props: AppProps) {
                     />
                   </box>
                   <textarea
-                    ref={(el: TextareaRenderable) => (input = el)}
+                    ref={(el: TextareaRenderable) => {
+                      input = el;
+                      draft.attach(el);
+                    }}
                     focused={m.typing()}
                     textColor={m.typing() ? colour.text : colour.dim}
                     focusedTextColor={colour.text}
