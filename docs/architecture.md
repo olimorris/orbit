@@ -825,7 +825,17 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 - **What it asks of `App`.** Only `onTyping`: a new plan question, or a click on its pin, puts you in the input.
 - **When it acts.** Its hooks only note what they saw while a frame draws, and `settleChat` applies it once after the frame. The comment at the top of the file has the timing rules, and [findings.md](findings.md) has why ("The chat: what moves its scroll position").
 
-A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll`), not here.
+A task's thread and the walkthrough scroll in [the thread view](#the-thread-view), not here.
+
+## The thread view
+
+`src/tui/thread-view.tsx` draws the open task's thread and its walkthrough, and scrolls both. The header above them, the cost view and the dock are drawn by `App`. How each item looks is in `src/tui/thread.tsx`.
+
+- **What it owns.** Both scrollboxes, where a landing put an item, and the rows you can comment on while you pick a line. Nothing outside the file scrolls or measures either box.
+- **What `App` gives it.** The model, the open task and its agent, the width, whether the thread ends with the live line, and whether the walkthrough or the cost view covers the thread. The mark, the open items and the line comment are in the model, so the view reads them there.
+- **What `App` asks of it.** The named actions and questions in `ThreadActions`. They scroll, open a thread at its "new" marker, show, land on or fold the marked item, pick a line, and give or restore the place across a reload. `App` decides which item to mark. The key bindings and their guards stay in `App`.
+- **What it asks of `App`.** A click on an item or a review round goes to `onPress` or `onReviews`. When the view closes, `ref` gets `undefined`.
+- **When it acts.** Most scrolls wait for a layout, since an element has no place before one. The comment at the top of the file has the timing rules.
 
 ## The unsent message
 
@@ -897,6 +907,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
+| How a thread and its walkthrough scroll, and which line or item is in view | `src/tui/thread-view.tsx` |
 | Pastes, images, past prompts and the saved draft in the input | `createInputDraft` in `src/tui/draft.ts` |
 | Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows.ts` |
 | How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |
