@@ -107,7 +107,7 @@ Two limits:
 
 After a change, run `/reload`. For the orchestrator, run `/new` as well.
 
-**On a Mac, a server that an agent starts is in [the sandbox](agents.md#sandbox) with it.** That's one with a `command`, in every role but the orchestrator. The orchestrator's own [run outside it](#servers-that-run-outside-the-sandbox) when they come from your personal file. One with a `localhost` URL needs its [port opened](agents.md#open-more-for-the-orchestrators-tools).
+**A server that an agent starts is in [the sandbox](agents.md#sandbox) with it, where that works.** That's one with a `command`, in every role but the orchestrator. The orchestrator's own [run outside it](#servers-that-run-outside-the-sandbox) when they come from your personal file. One with a `localhost` URL needs its [port opened](agents.md#open-more-for-the-orchestrators-tools).
 
 **An MCP tool isn't held to owned paths or to read-only access.** Orbit guards the agent's built-in tools, not what a server does. A server you give a worker can write outside its owned paths. One you give a spec agent or a reviewer can write too. Give each server only to the roles that need it.
 

@@ -1,6 +1,6 @@
 // What a reviewer can do with its task's screenshots, inside the real srt. GitHub runs it on a Mac for each PR, with
-// ORBIT_REQUIRE_SANDBOX set, so there it fails when srt can't run. Without that, it skips where srt can't run: off macOS,
-// or inside another sandbox.
+// ORBIT_REQUIRE_SANDBOX set, so there it fails when srt can't run. Without that, it skips where srt can't run, such
+// as on a Linux machine that isn't set up for it, or inside another sandbox.
 import { afterAll, expect, onTestFinished, test } from "bun:test";
 import {
   existsSync,

@@ -26,6 +26,11 @@ export function fakeSrt(modules: string, version = VERSION) {
     "export const SandboxManager = { initialize: async (config, ask) => ({ ask, holds: config.network?.ruleCallbacks?.holds }) };\n",
   );
   mkdirSync(join(dir, "dist/sandbox"), { recursive: true });
+  mkdirSync(join(dir, "dist/utils"), { recursive: true });
+  writeFileSync(
+    join(dir, "dist/utils/shell-quote.js"),
+    `export * from ${JSON.stringify(realSrt("dist/utils/shell-quote.js"))};\n`,
+  );
   for (const f of ["address", "parent-proxy", "resolved-address-guard", "tls-terminate-proxy"])
     writeFileSync(
       join(dir, `dist/sandbox/${f}.js`),
@@ -45,13 +50,13 @@ function script(path: string, text: string) {
 }
 
 /**
- * Puts Orbit on a machine of this kind for one test: its own folder, with the fake srt or none, and a node of this version
- * on PATH, or none. Every other test is on Linux, with none of it (test/no-npm.ts). layout: where Orbit is, a clone or an
+ * Puts Orbit on a machine of this kind for one test (none: a system Orbit's sandbox doesn't run on): its own folder, with the fake srt or none, and a node of this version
+ * on PATH, or none. Every other test is on neither, with none of it (test/no-npm.ts). layout: where Orbit is, a clone or an
  * npm install. reported: what macOS's log says the sandbox refused, whichever session asks. every: how many it says at a
  * time, 60 ms apart. All at once without.
  */
 export function onMachine(
-  platform: "darwin" | "linux",
+  platform: "darwin" | "linux" | "none",
   srt?: "installed",
   {
     node = "26.13.1",
@@ -113,8 +118,8 @@ export function skipSandboxWaits(refuses = false) {
     { watchRefusals } = refusals;
   const tried = new Map<string, ReturnType<typeof checkSandbox>>();
   const probe = spyOn(sandbox, "checkSandbox").mockImplementation((env = process.env, off, sites) => {
-    if (off || machine.platform !== "darwin") return checkSandbox(env, off, sites);
-    const key = JSON.stringify([machine.root, machine.path, sites, env.FAKE_SRT]);
+    if (off || machine.platform === "none") return checkSandbox(env, off, sites);
+    const key = JSON.stringify([machine.root, machine.path, machine.platform, sites, env.FAKE_SRT]);
     if (!tried.has(key)) tried.set(key, checkSandbox(env, off, sites));
     return tried.get(key)!;
   });

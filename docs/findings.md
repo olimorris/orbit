@@ -1753,3 +1753,21 @@ When a new test should fake the sandbox's waits:
 - It only bites in a linked worktree. There `git rev-parse --git-dir` is absolute. In a plain clone it's `.git`, and `join(undefined, ".git")` throws first, so a clone can't reproduce it.
 - The test log goes elsewhere, so `.orbit/state/log.jsonl` shows nothing. `GIT_TRACE2_EVENT=<file> bun test` records every git command and the repo it ran in.
 - Rule for tests: never run git code where the cwd could fall through to the enclosing repo. Give every task that can reach a git step a `worktree` in a repo the test made.
+
+## The sandbox on Linux (T418, 31 Dec 2026)
+
+`srt` 0.0.84. The first list comes from its code and from running the real `srt` on a Mac, told it was on Linux, with stand-ins for `bwrap` and `socat`.
+
+- **The worktree is mounted to read, over what may be written.** `srt` mounts the allowed writes, hides `.orbit/`, mounts the writes again, then mounts the working folder read-only on top. A worker in `.orbit/` can then write nothing.
+- **`allowLocalPorts` does nothing.** The sandbox has a `localhost` of its own, and `srt`'s proxy refuses `localhost`.
+- **It leaves empty files behind when it's killed,** such as `.bashrc` and `.mcp.json`, one for each name it shuts that wasn't there.
+- **A mounted file can't be replaced, deleted or renamed.** Writing in it works. A file that's replaced from outside, as a rebase does, leaves the sandbox with the old one.
+
+**Through Orbit on a Mac** (`scripts/sandbox-live-test.ts`, with Claude in every role, then with Antigravity reviewing): both passed. Every role ran inside and did its job. A resumed orchestrator was inside, with its conversation. No process or file was left.
+
+- **Claude Code's permission check refused the test's own script.** It tries writes the sandbox should refuse, and the spec agent and the worker were told `Permission denied: [Unauthorized Access]`. So no agent is asked to run it. The test runs it in a second sandbox with a copy of the session's policy. That shows what the policy refuses, not what the agent tried.
+- **A failed command's output can be missing from Orbit's log.** The orchestrator's `tool_update` had `detail: ""`, though its output reached the agent.
+
+**On a real Linux machine:** not run yet.
+
+**Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a repo with over 1,000 owned files, and a rebase in the middle of a real worker's session.

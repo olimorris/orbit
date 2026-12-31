@@ -18,7 +18,7 @@ import { killAgents, startAgent } from "../src/acp/session.ts";
 import { attached } from "../src/commands/apparmor.ts";
 import { linuxReady, PROFILE, sandboxSetup, sandboxUndo, thisSystem, type System } from "../src/commands/sandbox.ts";
 import { forbiddenCommand } from "../src/guard/commands.ts";
-import { checkSandbox, tryShippedSrt, type SandboxCheck } from "../src/guard/sandbox.ts";
+import { tryShippedSrt, type SandboxCheck } from "../src/guard/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -194,7 +194,9 @@ test("setup shows every change first, asks once, then runs only what it showed a
   expect(readFileSync(m.profile, "utf8")).toBe(PROFILE);
   // The draft the profile was copied from is gone.
   expect(existsSync(m.ran[1]!.at(-2)!)).toBe(false);
-  expect(m.text()).toContain("The sandbox works on this machine.\nAgents on Linux still run outside it");
+  expect(m.text()).toContain(
+    "The sandbox works on this machine.\nAgents and checks run inside it from their next start.",
+  );
   expect(m.saved()).toEqual({
     packages: ["bubblewrap", "libwrap0", "socat"],
     profile: { text: PROFILE, loaded: true },
@@ -663,26 +665,8 @@ test("advice to change the kernel's setting is never passed on, and no source or
     ]);
 });
 
-test("doctor says whether a Linux machine is ready, and its agents stay outside either way", async () => {
-  const { bin } = onMachine("linux", "installed");
-  const outside = "Claude's reviewer sessions stay outside it on Linux until a real agent has been tested in it";
-  expect(await sandboxLine([{ role: "reviewer", agent: "claude" }], false, true, linuxReady)).toEqual({
-    ok: true,
-    label: "Sandbox",
-    detail: `off · this machine isn't ready for it: bubblewrap, socat and ripgrep are missing. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}`,
-  });
-  for (const p of ["bwrap", "socat", "rg"]) symlinkSync(join(bin, "node"), join(bin, p));
-  expect(await sandboxLine([{ role: "reviewer", agent: "claude" }], false, true, linuxReady)).toEqual({
-    ok: true,
-    label: "Sandbox",
-    detail: `off · this machine is ready for it, but ${outside}`,
-  });
-});
-
-test("no session on Linux is sandboxed, even where the sandbox works", async () => {
+test("no session on Linux starts inside where the sandbox doesn't work, and one does where it works", async () => {
   onMachine("linux", "installed");
-  expect((await tryShippedSrt()).works).toBe(true);
-  expect(await checkSandbox()).toEqual({ works: false, reason: "platform", why: "it hasn't been tested on Linux yet" });
   const dir = temp("orbit-linux-"),
     file = join(dir, "log.jsonl"),
     kept = join(dir, "policy.json");
@@ -698,19 +682,23 @@ test("no session on Linux is sandboxed, even where the sandbox works", async () 
       .filter((l) => l.includes('"session_start"'))
       .map((l) => JSON.parse(l));
   };
-  for (const [n, role] of (["review", "implement"] as const).entries()) {
-    const session = await startAgent({
-      agent: "claude",
-      role,
-      access: role === "review" ? "read-only" : "workspace-write",
-      cwd: dir,
-      command: ["bun", join(import.meta.dir, "fixtures/fake-agent.ts")],
-      onEvent: () => {},
-      env: { FAKE_SRT_KEEP: kept, FAKE_MODES: "read-only,workspace-write" },
-    });
-    session.close();
-    await pollUntil(() => started().length > n);
-  }
-  expect(started()[0].sandbox).toEqual({ on: false, why: "it hasn't been tested on Linux yet" });
-  expect(existsSync(kept)).toBe(false);
+  let n = 0;
+  for (const srt of ["leaky", ""])
+    for (const role of ["review", "implement"] as const) {
+      const session = await startAgent({
+        agent: "claude",
+        role,
+        access: role === "review" ? "read-only" : "workspace-write",
+        cwd: dir,
+        command: ["bun", join(import.meta.dir, "fixtures/fake-agent.ts")],
+        onEvent: () => {},
+        env: { FAKE_SRT: srt, FAKE_SRT_KEEP: kept, FAKE_MODES: "read-only,workspace-write" },
+      });
+      session.close();
+      await pollUntil(() => started().length > n);
+      expect(started()[n++].sandbox).toEqual(
+        srt ? { on: false, why: "srt let through a write it should refuse" } : { on: true },
+      );
+      expect(existsSync(kept)).toBe(!srt);
+    }
 });

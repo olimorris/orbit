@@ -46,6 +46,7 @@ function transcript({
   build,
   orchestrator,
   opened = [],
+  exact,
 }: Parameters<NonNullable<NonNullable<Guard["sandbox"]>["writes"]>>[0]) {
   const name = cwd.normalize("NFC").replace(/[^a-zA-Z0-9]/g, "-");
   // srt doesn't follow a link in a pattern, and `~/.claude` can be one.
@@ -57,6 +58,7 @@ function transcript({
       : { allow: [] };
   const dir = join(projects, name);
   const open = opened.some((f) => within(dir, f) || within(f, dir));
+  if (exact) return mounted(dir, { resume, build, orchestrator, open });
   const own = join(dir, resume ?? ANY_ID);
   const long = orchestrator
     ? [own, join(own, "**/*")]
@@ -80,6 +82,29 @@ function transcript({
   // Too many to hold, so the session isn't saved, as above.
   if (!fits(deny)) return open ? { allow: [], deny: [dir] } : { allow: [] };
   return { make: dir, allow, deny };
+}
+
+/** How many saved sessions a new one can have beside it on Linux. Each is a mount, and bwrap takes 9,000 arguments. */
+const MOST_SAVED = 1000;
+
+/**
+ * The same on Linux, where each path is mounted and so has to be there. Nobody knows a new session's name, so it may write any
+ * new file in the folder, and all that's there already is shut, with `memory/`. A resumed one may write only its own.
+ */
+function mounted(
+  dir: string,
+  { resume, build, orchestrator, open }: { resume?: string; build?: boolean; orchestrator?: boolean; open: boolean },
+): ReturnType<NonNullable<NonNullable<Guard["sandbox"]>["writes"]>> {
+  const folder = resume && (orchestrator ? join(dir, resume) : build ? join(dir, resume, "tool-results") : undefined);
+  const allow = resume ? [join(dir, `${resume}.jsonl`), ...(folder ? [folder] : [])] : [dir];
+  const make = [folder || dir, join(dir, "memory")];
+  if (resume && !open) return { make, allow };
+  let there: string[] = [];
+  try {
+    there = readdirSync(dir).filter((f) => f !== "memory" && !(resume && (f === resume || f === `${resume}.jsonl`)));
+  } catch {}
+  if (there.length > MOST_SAVED) return open ? { allow: [], deny: [dir] } : { allow: [] };
+  return { make, allow, deny: ["memory", ...there].map((f) => join(dir, f)) };
 }
 
 /** Claude Code runs Orbit's PreToolUse hook before every edit and command, which holds it to its owned paths. */

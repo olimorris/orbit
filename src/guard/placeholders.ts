@@ -1,0 +1,224 @@
+import { lstatSync, mkdirSync, rmdirSync, unlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { isOwned } from "./owned.ts";
+import { ALWAYS_SHUT, cantOpen } from "./owned-policy.ts";
+import { realPath } from "./paths.ts";
+
+/**
+ * Opens a build's owned paths on Linux (ADR 0084). The sandbox there mounts each path a build may write, so a path has to
+ * exist first, and there are no patterns. A file that isn't there yet gets an empty placeholder. Its time is the ID of the
+ * process that made it, which no real file has, so one the build never wrote is told from one it did. Orbit's git calls
+ * leave those out (git.ts), and they go when the session or check ends.
+ */
+
+/** Each path opened is a mount, and bwrap takes 9,000 arguments. Past this many, the rest stay shut. */
+export const MOST_MOUNTS = 1000;
+/** The highest process ID Linux gives. */
+const LAST_PID = 2 ** 22;
+
+const isGlob = (p: string) => p.includes("*");
+const at = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+const stamped = (s: Stats) =>
+  s.mtimeMs % 1000 === 0 && s.mtimeMs > 0 && s.mtimeMs <= LAST_PID * 1000 ? s.mtimeMs / 1000 : 0;
+/** The process that made this placeholder, or 0 when it's a real file. */
+const madeBy = (s: Stats | undefined) => (s?.isFile() && s.size === 0 ? stamped(s) : 0);
+const stamp = (path: string) => utimesSync(path, process.pid, process.pid);
+const runs = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as { code?: string }).code === "EPERM";
+  }
+};
+const quietly = (run: () => void) => {
+  try {
+    run();
+  } catch {
+    /* it's gone, or something is in it */
+  }
+};
+
+/** Whether an untracked file isn't the task's: a placeholder nothing wrote, or an empty one srt made for a name it shuts. */
+export function isPlaceholder(worktree: string, file: string): boolean {
+  const s = at(join(worktree, file));
+  return madeBy(s) > 0 || (ALWAYS_SHUT.includes(file) && !!s?.isFile() && s.size === 0);
+}
+
+/** Removes the untracked files that aren't the task's. */
+export function removePlaceholders(worktree: string, untracked: string[]) {
+  for (const f of untracked) if (isPlaceholder(worktree, f)) quietly(() => unlinkSync(join(worktree, f)));
+}
+
+/**
+ * Whether a path that isn't there is meant as a folder. Nothing says so but its name: one with a dot is a file, and so is
+ * one that starts with a capital, such as `Makefile`.
+ */
+const meansFolder = (p: string, owned: string[]) =>
+  p.endsWith("/") ||
+  owned.some((o) => o !== p && o.startsWith(`${p}/`)) ||
+  !(basename(p).includes(".") || /^[A-Z]/.test(basename(p)));
+
+/** Every file git knows of or would add. */
+function filesOf(cwd: string): string[] {
+  const p = Bun.spawnSync(["git", "-C", cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+  });
+  return p.exitCode === 0 ? [...new Set(p.stdout.toString().split("\0").filter(Boolean))].sort() : [];
+}
+
+/** How many sessions of this process use each path made here. */
+const users = new Map<string, number>();
+
+export type OpenOwned = {
+  /** Every path to mount for writing, by its real path. The folder itself when the task owns all of it. */
+  paths: string[];
+  /** Files and folders inside those that stay shut. */
+  shut: string[];
+  /** Whether something outside replaced one of them, such as a rebase. The sandbox then has the old one, or can't write it. */
+  moved(): boolean;
+  /** Removes what was made and never written. */
+  close(): void;
+};
+
+/**
+ * cwd is a real path. keeps: it's a session's, which lasts, so it takes over a placeholder that a check made. A check
+ * leaves a session's alone.
+ */
+export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned {
+  const made = { files: new Set<string>(), folders: new Set<string>() };
+  const full = (rel: string) => join(cwd, rel);
+  const open = (rel: string) => !cantOpen([rel]).length && realPath(full(rel)) === full(rel);
+  const makeFolder = (path: string) => {
+    if (path === cwd || at(path)) return;
+    makeFolder(dirname(path));
+    mkdirSync(path);
+    made.folders.add(path);
+  };
+  /** Makes what isn't there, and claims a placeholder that's left over. */
+  const ready = (rel: string, folder: boolean) => {
+    const path = full(rel),
+      found = at(path);
+    if (!found) {
+      makeFolder(folder ? path : dirname(path));
+      if (folder) return stamp(path);
+      writeFileSync(path, "", { flag: "wx" });
+      stamp(path);
+      made.files.add(path);
+      return;
+    }
+    const by = folder ? stamped(found) : madeBy(found);
+    if (by && (by === process.pid || keeps || !runs(by))) {
+      if (by !== process.pid) stamp(path);
+      (folder ? made.folders : made.files).add(path);
+    } else if (users.has(path)) made.folders.add(path);
+  };
+  const folders = new Set<string>(),
+    files = new Set<string>();
+  let listed: string[] | undefined;
+  const all = () => (listed ??= filesOf(cwd));
+  /** That everything in a folder is owned, asked of isOwned itself. */
+  const whole = (rel: string, p: string) =>
+    ["x", ".x", "x/y", ".x/.y"].every((below) => isOwned(cwd, rel ? `${rel}/${below}` : below, [p]));
+  const isName = (n: string) => n !== "" && n !== "." && n !== "..";
+  const before = new Set([".claude", ...ALWAYS_SHUT].filter((n) => at(full(n))));
+  const close = () => {
+    for (const path of [...made.files, ...made.folders]) {
+      const left = (users.get(path) ?? 1) - 1;
+      if (left > 0) users.set(path, left);
+      else users.delete(path);
+    }
+    // One with another process's ID is now that one's to remove.
+    for (const path of made.files)
+      if (!users.has(path) && madeBy(at(path)) === process.pid) quietly(() => unlinkSync(path));
+    for (const path of [...made.folders].sort((a, b) => b.length - a.length)) {
+      const found = at(path);
+      if (found && !users.has(path) && [0, process.pid].includes(stamped(found))) quietly(() => rmdirSync(path));
+    }
+    // srt leaves these when it's killed.
+    if (!folders.has("")) return;
+    const left = ALWAYS_SHUT.filter((n) => !before.has(n) && at(full(n))?.size === 0);
+    for (const n of left) quietly(() => unlinkSync(full(n)));
+    if (!before.has(".claude")) quietly(() => rmdirSync(full(".claude")));
+  };
+  try {
+    for (const p of owned) {
+      if (!isGlob(p)) {
+        const rel = p.replace(/\/+$/, "");
+        if (!rel.split("/").every(isName) || !open(rel)) continue;
+        const found = at(full(rel));
+        const folder = found ? found.isDirectory() : meansFolder(p, owned);
+        if (found && !folder && !found.isFile()) continue;
+        try {
+          ready(rel, folder);
+        } catch {
+          // A file is where one of its folders would be. It stays shut.
+          continue;
+        }
+        (folder ? folders : files).add(rel);
+        continue;
+      }
+      if (p.startsWith("!")) continue;
+      const base = /^(?:(.*)\/)?\*\*(?:\/\*)?$/.exec(p);
+      if (base && base[1] === undefined) {
+        if (whole("", p)) folders.add("");
+        continue;
+      }
+      if (base && !/[[\]{}*?\\]/.test(base[1]!)) {
+        const rel = base[1]!;
+        if (!rel.split("/").every(isName) || !open(rel) || !whole(rel, p)) continue;
+        const found = at(full(rel));
+        if (found && !found.isDirectory()) continue;
+        try {
+          ready(rel, true);
+        } catch {
+          continue;
+        }
+        folders.add(rel);
+        continue;
+      }
+      if (base) {
+        const glob = new Bun.Glob(base[1]!);
+        const dirs = new Set<string>();
+        for (const f of all()) for (let d = dirname(f); d !== "."; d = dirname(d)) dirs.add(d);
+        for (const d of dirs) if (glob.match(d) && whole(d, p) && at(full(d))?.isDirectory() && open(d)) folders.add(d);
+      }
+      for (const f of all()) if (isOwned(cwd, f, [p]) && at(full(f))?.isFile() && open(f)) files.add(f);
+    }
+    // Packages are installed there, and the task's commit never holds it.
+    if (at(full("package.json")) && open("node_modules") && (at(full("node_modules"))?.isDirectory() ?? true)) {
+      ready("node_modules", true);
+      folders.add("node_modules");
+    }
+  } catch (e) {
+    close();
+    throw e;
+  }
+  const under = (rel: string) => {
+    if (folders.has("")) return rel !== "";
+    for (let d = dirname(rel); d !== "."; d = dirname(d)) if (folders.has(d)) return true;
+    return false;
+  };
+  const paths = [...folders, ...files]
+    .filter((rel) => !under(rel))
+    .slice(0, MOST_MOUNTS)
+    .map((rel) => (rel ? full(rel) : cwd));
+  for (const path of [...made.files, ...made.folders]) users.set(path, (users.get(path) ?? 0) + 1);
+  // srt shuts these where it starts and a little below. Those git knows of are shut however deep they are.
+  const shut = [
+    ...new Set(
+      all().flatMap((f) => {
+        const low = `/${f.toLowerCase()}/`;
+        return ALWAYS_SHUT.flatMap((n) => {
+          const i = low.indexOf(`/${n}/`);
+          return i < 0 ? [] : [full(f.slice(0, i + n.length))];
+        });
+      }),
+    ),
+  ].filter((path) => at(path) && paths.some((p) => path.startsWith(`${p}/`)));
+  const ids = paths.map((path) => [path, at(path)?.ino] as const);
+  return { paths, shut, moved: () => ids.some(([path, ino]) => at(path)?.ino !== ino), close };
+}

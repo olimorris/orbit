@@ -44,9 +44,9 @@ These are about [an agent you added](agents.md#add-another-agent) to `addedAgent
 
 > opencode can't start, because only the sandbox holds it and Node.js isn't on PATH, and srt runs on it. Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it.
 
-**Why.** The agent never runs without a working sandbox. It can't run on Linux, in a repo you listed in [`reposWithoutSandbox`](agents.md#turn-it-off-for-a-repo), or when [the sandbox is off](#the-sandbox-is-off) for another reason. The review goes to its `fallback`, or the task blocks when there's none.
+**Why.** The agent never runs without a working sandbox. It can't run in a repo you listed in [`reposWithoutSandbox`](agents.md#turn-it-off-for-a-repo), or when [the sandbox is off](#the-sandbox-is-off) for another reason. The review goes to its `fallback`, or the task blocks when there's none.
 
-**What to do.** Do what the message says, run `orbit doctor --all`, then retry. On Linux, or in a listed repo, use another reviewer.
+**What to do.** Do what the message says, run `orbit doctor --all`, then retry. In a listed repo, use another reviewer.
 
 > The sandbox refused api.example.com (`allowedSites`), and a write to ~/.local/share/my-agent (`writableFolders`). If my-agent needs that, set the key in brackets in its `addedAgents` entry in ~/.config/orbit/config.json, then /reload.
 
@@ -100,7 +100,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 > Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
-**Why.** The [sandbox](agents.md#sandbox) can't run on this Mac. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that an agent or a check sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
+**Why.** The [sandbox](agents.md#sandbox) can't run on this machine. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that an agent or a check sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
 **What to do.** It depends on what the message names:
 
@@ -113,6 +113,8 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 | `the Node.js on PATH (...) doesn't run` | Run `node --version` in your home folder and fix what it says. With a version manager, set a default version |
 | `srt didn't run a write it should allow` | If Orbit is itself inside a sandbox, start it outside: one can't run inside another. Otherwise reinstall Orbit |
 | `srt let through a write it should refuse`, or `srt couldn't be checked` | Reinstall Orbit. If it comes back, [open an issue](https://github.com/olimorris/orbit/issues/new) |
+
+On Linux, the message says to run `orbit sandbox setup`, which installs what's missing. If the sandbox still doesn't work, see [when setup fails](#orbit-sandbox-setup-fails).
 
 Run `orbit sandbox setup` to check again. On a Mac it changes nothing. `orbit doctor --all` also says `on` once it's fixed. The next agent or check is then in the sandbox, with no restart, unless the fix changed your PATH. The orchestrator is already running, so it needs a `/restart`.
 
@@ -140,10 +142,11 @@ If you need the tool, the orchestrator can offer the change. It says what was bl
 
 You can still make the change by hand. If you trust the tool, add what the message names to the setting in brackets, then run `/restart`. [The guide has an example](agents.md#open-more-for-the-orchestrators-tools), and says what a script could then do.
 
-- **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on this Mac only.
+- **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on your own machine only.
 - **"No setting opens that":** the sandbox never opens it to the orchestrator, such as a file in the repo or Orbit's own config. For a change to the repo, ask for a task.
 - **You already listed it:** check for a warning about the entry, and run `/restart`. `/reload` alone doesn't reach the orchestrator. A socket entry that is a folder, or Orbit's own socket, is dropped with no warning.
-- **A tool says `Operation not permitted` and the chat says nothing:** macOS doesn't report everything, such as a tool that opens an app. No setting allows that. The same goes for a tool that ends at once with exit code 134, which is what one from a Mac app with its own sandbox does. If it has an MCP server, [add that](skills-and-tools.md#servers-that-run-outside-the-sandbox) to your personal config. Otherwise you can [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo.
+- **On Linux, a tool says `Read-only file system` or `Operation not permitted` and the chat says nothing:** Linux reports no refused write. If the tool needs a folder, add it to `writableFolders`. A Unix socket [can't be opened there](agents.md#what-doesnt-work-on-linux).
+- **On a Mac, a tool says `Operation not permitted` and the chat says nothing:** macOS doesn't report everything, such as a tool that opens an app. No setting allows that. The same goes for a tool that ends at once with exit code 134, which is what one from a Mac app with its own sandbox does. If it has an MCP server, [add that](skills-and-tools.md#servers-that-run-outside-the-sandbox) to your personal config. Otherwise you can [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo.
 
 ## An MCP server didn't start
 
@@ -164,12 +167,13 @@ You can still make the change by hand. If you trust the tool, add what the messa
 
 > `bun run build` failed. The sandbox may be why this failed: it refused a write to dist/index.js. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.
 
-**Why.** A check or a worker failed, and the [sandbox](agents.md#sandbox) had stopped it doing something. That may not be the cause: a program can try a write it doesn't need. The message names the site or file when macOS says which. For some, such as Docker or a program with its own sandbox, it can only say that something was refused.
+**Why.** A check or a worker failed, and the [sandbox](agents.md#sandbox) had stopped it doing something. That may not be the cause: a program can try a write it doesn't need. The message names the site or file when macOS says which. For some, such as Docker or a program with its own sandbox, it can only say that something was refused. On Linux it never names a file, because nothing there reports a refused write.
 
 **What to do.** It depends on what was refused:
 
 - **A file the task should own:** reply in the task's thread and ask for the path to be added.
 - **A folder that a check always writes, such as `dist/`:** add it to [`owned.alsoEditable`](configuration.md#settings), or have the check write to `$TMPDIR`.
+- **A new file on Linux that only a pattern covers:** have the task own its folder. [The guide has the rest](agents.md#what-doesnt-work-on-linux) of what's different there.
 - **A site, a browser, Docker or another sandbox:** no setting opens these. [Turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo's workers and checks, then retry.
 
 If the sandbox stops the task, Orbit [asks whether to turn it off](agents.md#turn-it-off-for-a-repo), once for each repo. A yes needs no edit, reload or retry.
@@ -186,7 +190,7 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 
 > The sandbox doesn't work on this machine: srt didn't run a write it should allow: the system refused it a user namespace.
 
-**Why.** Something on this Linux machine still stops the sandbox. Your tasks aren't affected: on Linux, everything runs outside it for now. Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. No agent has been tested in the sandbox there. Other machines may have causes that aren't listed here.
+**Why.** Something on this Linux machine still stops the sandbox. Your tasks still run, outside the sandbox. An agent you added doesn't start. Setup has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed. Other machines may have causes that aren't listed here.
 
 **What to do.** It depends on what setup says:
 

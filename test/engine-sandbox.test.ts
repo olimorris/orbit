@@ -127,7 +127,7 @@ test("an owned path the sandbox can't open is said in the thread and to the work
 
 for (const [where, platform, without] of [
   ["with the repo in reposWithoutWorkerSandbox", "darwin", true],
-  ["where the sandbox can't run", "linux", false],
+  ["where the sandbox can't run", "none", false],
 ] as const) {
   test(`${where}, nothing is said of an owned path the sandbox can't open`, async () => {
     onMachine(platform, "installed");

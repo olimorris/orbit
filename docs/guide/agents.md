@@ -11,7 +11,7 @@ Orbit never signs you in. It uses the login each agent already has:
 | Claude Code | `claude` | Any role | Run `claude` and log in, or set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` |
 | Codex | `codex` | Any role | Run `codex login`, or set `CODEX_API_KEY` |
 | Antigravity | `antigravity` | [Reviewer only](#antigravity) | Run `agy` and log in |
-| Another ACP agent | The name you give it | [Reviewer only](#add-another-agent), on a Mac | Its own |
+| Another ACP agent | The name you give it | [Reviewer only](#add-another-agent) | Its own |
 
 Run `orbit doctor` to check that each agent you use is installed and logged in, and can run the roles you gave it. For Codex it accepts `CODEX_API_KEY`, `OPENAI_API_KEY` or an `auth.json`, which it looks for in `CODEX_HOME` when that's set, else in `~/.codex`.
 
@@ -54,23 +54,23 @@ stages:
 
 ## Sandbox
 
-On a Mac, these run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime):
+On a Mac, and on Linux once it's [set up](commands.md#sandbox), these run inside [Anthropic's sandbox](https://github.com/anthropic-experimental/sandbox-runtime):
 
 - Claude in every role, the orchestrator included
 - Antigravity as a reviewer
 - [an agent you added](#add-another-agent)
 - every check Orbit runs for a task, whichever agent wrote the code
 
-macOS itself then stops them, and any script they set off, from writing where they shouldn't. [How it works](how-it-works.md#the-sandbox) says what it stops and what gets past.
+The operating system then stops them, and any script they set off, from writing where they shouldn't. [How it works](how-it-works.md#the-sandbox) says what it stops and what gets past.
 
 It comes with Orbit and it's on by default. It needs Node.js 22.12 or newer. Orbit uses only its own copy, so another `srt` on your machine makes no difference.
 
 - **Codex** isn't in it. It has its own sandbox mode. The checks on a Codex worker's code are in it.
 - **Your own tools and MCP servers** are in it when an agent starts them. For the orchestrator's tools, you can [open what they need](#open-more-for-the-orchestrators-tools). Its MCP servers from your personal config [run outside](skills-and-tools.md#servers-that-run-outside-the-sandbox).
 - **Your hooks** aren't in it, `worktreeSetup` included. Nor are the checks in [`orbit run`](named-workflows.md).
-- **On Linux** nothing is in it, because no agent has been tested in it there yet. [`orbit sandbox setup`](commands.md#sandbox) gets the machine ready, and doesn't put anything in it.
+- **On Linux** it needs a few packages, and on Ubuntu an AppArmor profile. [`orbit sandbox setup`](commands.md#sandbox) adds them. [Some things don't work there](#what-doesnt-work-on-linux) that do on a Mac.
 
-To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why, and names the roles it covers. On Linux it says whether the machine is ready.
+To check it, run `orbit doctor --all`. The `Sandbox` line says `on`, or `off` and why, and names the roles it covers.
 
 If it can't run, Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#add-another-agent) doesn't start. The chat [warns you once](troubleshooting.md#the-sandbox-is-off) each time Orbit starts.
 
@@ -84,7 +84,7 @@ The orchestrator and the spec, research, design and helper agents can open any w
 
 - `*.python.org` is every site under `python.org`, and not `python.org` itself. A bare `*` isn't allowed.
 - An empty list allows only the sites the agent itself needs. Claude can still search the web, because Anthropic runs the search.
-- **`gh` doesn't work** once there's a list, even with `api.github.com` on it. It needs macOS's certificate check, which would open a way round the list.
+- **`gh` doesn't work** once there's a list, even with `api.github.com` on it. On a Mac it needs macOS's certificate check, which would open a way round the list.
 - **Some pages may fail to load** once there's a list, even from a site on it. The sandbox can cut off the end of a page.
 - It also covers any other stage of [kind `report`](lifecycles.md#your-own-lifecycle).
 
@@ -92,7 +92,7 @@ The list doesn't change reviewers or workers. Reviewers reach only the sites the
 
 ### Open more for the orchestrator's tools
 
-A command-line tool that the orchestrator runs is in the sandbox with it. It can read your files and open web pages. It can't save a file, talk to a running app or reach a server on your Mac until you open that.
+A command-line tool that the orchestrator runs is in the sandbox with it. It can read your files and open web pages. It can't save a file, talk to a running app or reach a server on your machine until you open that.
 
 Say you have a notes tool that saves to `~/Notes` and talks to its app through a Unix socket. Open both in your personal `config.json`, then run `/restart`:
 
@@ -110,8 +110,8 @@ Say you have a notes tool that saves to `~/Notes` and talks to its app through a
 | Key | What it opens |
 | --- | --- |
 | `writableFolders` | Folders it can write, and everything in them |
-| `unixSockets` | Unix sockets it can use. Name each socket, not the folder it's in |
-| `localPorts` | Ports on this Mac it can connect to, such as `[5432]` for a database |
+| `unixSockets` | Unix sockets it can use. Name each socket, not the folder it's in. On Linux this opens nothing, and doctor and the chat warn you |
+| `localPorts` | Ports on this machine it can connect to, such as `[5432]` for a database |
 
 All three are optional. Each path is absolute or starts with `~/`, with no wildcard.
 
@@ -140,8 +140,8 @@ A Claude worker can also write where its session and its long command output are
 They can reach:
 
 - the package registries for npm, Python, Rust and Go
-- every port on your machine, so a test can start a server
-- Unix sockets in the task's temp folder
+- every port on your machine, so a test can start a server. On Linux, only the ports of servers they start themselves
+- on a Mac, Unix sockets in the task's temp folder
 - in a worker's case, its model's site
 
 They can't reach GitHub or any other site. You can't change the list yet.
@@ -212,11 +212,37 @@ For agents:
 - **Servers on your own machine,** such as a dev server on `localhost`, in any role but a worker.
 - **Resuming a spec session in a repo with about 1,000 saved Claude chats.** The sandbox can't protect that many, so Orbit doesn't let it save its own. If Orbit restarts before you approve the spec, a new session takes over without the earlier conversation.
 
+### What doesn't work on Linux
+
+The sandbox needs each path to exist before it can open it, and it gives everything inside a network of its own. So some things that work inside on a Mac don't on Linux.
+
+For workers and checks:
+
+- **A new file that only a pattern covers,** such as `src/*.ts`, or a new `src/cart.test.ts` under `**/*.test.*`. It's refused. Files that already match can be edited. Have the task own the folder, as `src/**`, or name the new file in full.
+- **Deleting, renaming or replacing a file the task owns by name.** Editing it in place works. A tool that saves by swapping in a new file fails, and Bun's lockfile is saved that way. Own the folder it's in instead.
+- **A new folder with a dot in its name.** Orbit takes `my.app` for a file. Write it as `my.app/` or `my.app/**`.
+- **More than 1,000 paths.** The rest stay shut.
+- **Unix sockets,** even in the task's temp folder. So Docker, and a test that starts a server on a socket, fail.
+- **Servers that run outside,** such as a database on `localhost`. A test has to start its own.
+
+For agents:
+
+- **Unix sockets,** whatever `orchestrator.sandboxAllows.unixSockets` lists. `srt` can open every socket or none, and one of them may control Docker. The keyring is behind one too, so `gh` uses its login only when it's in a file or in `GH_TOKEN`.
+- **Renewing a Claude login that runs out.** Claude can read its login file in the sandbox and can't save a new one. Run `claude` in a terminal to renew it, or set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
+
+Three more things are different:
+
+- **Orbit can't name a write that was refused.** It goes by the error the program printed, such as `Read-only file system`, and says the sandbox may be why.
+- **Empty files and folders can show up in the worktree while an agent works.** They hold the place of paths the task may write. Orbit never commits the ones nobody wrote in, and removes them at the end.
+- **A `.vscode/` or `.idea/` that isn't there yet, deeper in a folder the task owns,** isn't shut.
+
+Antigravity and agents you add run inside on Linux too, but neither has been tested there.
+
 Nothing that fails inside the sandbox is tried again outside it, and an agent's error says it was in the sandbox. A reviewer that fails counts as a [failed review](#review-fallback).
 
 ## Add another agent
 
-Any agent that speaks [ACP](https://agentclientprotocol.com) can review, once you add it to your personal config. It can't have any other role. Orbit doesn't know how to hold it, so it runs only [inside the sandbox](#sandbox). That comes with Orbit, and works on a Mac.
+Any agent that speaks [ACP](https://agentclientprotocol.com) can review, once you add it to your personal config. It can't have any other role. Orbit doesn't know how to hold it, so it runs only [inside the sandbox](#sandbox). That comes with Orbit. No added agent has been tested on Linux yet.
 
 This adds [OpenCode](https://opencode.ai), using a Claude model from Anthropic:
 
@@ -266,8 +292,8 @@ It can't be limited to a list of skills. As with Antigravity, a [`skills`](skill
 | `command` | The program that starts its ACP server, then its arguments. The program is a name on your PATH, or a path that starts with `/` or `~/` |
 | `allowedSites` | The sites it can reach, such as `api.example.com`, or `*.example.com` for every site under one. It can reach no others. If one is GitHub's, it can [read there and change nothing](how-it-works.md#the-sandbox) |
 | `writableFolders` | Folders it can write, each starting with `/` or `~/`. Without any, it can write only a temp folder that goes when it stops |
-| `allowLocalPorts` | `true` lets it run a server of its own on your machine. It opens every local port, so the agent can also reach a database or dev server you have running |
-| `allowSystemCertificateCheck` | `true` lets it ask macOS whether a site's certificate is good. The sandbox's makers warn that this opens a way to send data past `allowedSites` |
+| `allowLocalPorts` | `true` lets it run a server of its own on your machine. On a Mac it opens every local port, so the agent can also reach a database or dev server you have running. On Linux it can use local ports without this, and reach only its own servers |
+| `allowSystemCertificateCheck` | `true` lets it ask macOS whether a site's certificate is good. It does nothing on Linux. The sandbox's makers warn that this opens a way to send data past `allowedSites` |
 
 Only `name` and `command` are required. Leave both switches off until the agent fails without them.
 
@@ -280,7 +306,7 @@ Start with the site its model is on, and no folders. Name the agent on a review 
 - **Add only what it needs.** An agent can work without everything it tries. Leave out a site that's only for telemetry. OpenCode asks for the certificate check, so doctor can warn about `allowSystemCertificateCheck`, but it reviews without it.
 - **Open the narrowest folder.** One that holds the agent's settings, plugins or hooks lets a hostile repo change what the agent runs later, outside the sandbox. Never open `~`.
 - **Some folders stay shut,** even when you open one that holds them: the repo, its worktrees, `.orbit/` and `~/.config/orbit`.
-- **Doctor names nothing** when neither macOS nor the sandbox reported a refusal. Run the agent's command by hand to see what it says.
+- **Doctor names nothing** when neither macOS nor the sandbox reported a refusal. On Linux nothing reports a refused write, so it can name only sites. Run the agent's command by hand to see what it says.
 
 ### What it can read
 

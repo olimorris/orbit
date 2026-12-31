@@ -229,11 +229,11 @@ A failed proof is a `GuardError`. The process stops, and a review goes to its fa
   <img src="images/sandbox-light.png" alt="The operating system, macOS or Linux, enforces the sandbox. Inside it, Orbit checks, commits and merges. Beside it is the sandbox, which limits what the agent can change, with the agent in it: Claude, Codex or any ACP agent. Orbit starts the agent, and the agent hands in to Orbit. Both reach your files, the sandbox only as far as Orbit allows" width="800">
 </picture>
 
-**Where this is heading**, as the picture shows. One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today every role is in it on macOS, and so are the checks on a task's code. Every agent with a lock keeps it. Codex and Linux aren't in it yet.
+**Where this is heading**, as the picture shows. One sandbox, the same for every agent, is to replace each agent's own lock ([ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md)). Today every role is in it on macOS and Linux, and so are the checks on a task's code. Every agent with a lock keeps it. Codex isn't in it yet.
 
 The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it is for the dark one, or with `#light` for the light one, and screenshot it at 800 × 520, twice the scale.
 
-**The sandbox** goes around the lock, for every role (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). `isSandboxed` has the roles: `orchestrator`, `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
+**The sandbox** goes around the lock, for every role (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md), [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md) and [0084](adr/0084-run-agents-and-checks-inside-the-sandbox-on-linux.md)). `isSandboxed` has the roles: `orchestrator`, `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
 
 1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
 2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. `runCheck` in `src/tasks/git.ts` calls it for each check, once the check has its slot. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
@@ -306,15 +306,24 @@ flowchart LR
 - **When the check fails** on either file or on the writes, but `srt` works without them, the session starts in the sandbox with GitHub shut (`githubClosed`). One that could reach any site then has its guard's `sites` alone, and its log line has `onlyListedSites` and why. One with a list keeps the rest of it, and its line has `githubClosed`. Doctor and the chat warn. An added agent's note goes out as a `refused` event.
 - **`~/.ssh`** can't be read by any of these roles but a reviewer.
 
-**Setting up Linux.** `orbit sandbox setup` and `undo` are in `src/commands/sandbox.ts` ([ADR 0071](adr/0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md)). They change the machine, and turn the sandbox on for no session.
+**Setting up Linux.** `orbit sandbox setup` and `undo` are in `src/commands/sandbox.ts` ([ADR 0071](adr/0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md)). They change the machine and no setting.
 
-- `checkSandbox` answers no on Linux before it runs anything. The check itself is `tryShippedSrt`, which setup and doctor call there. A session never does.
+- `checkSandbox` runs on Linux as it does on a Mac, so the next session or check goes inside once it passes.
 - Everything they touch goes through one `System` object, so the tests need no Linux and no `sudo`. Each step has one command, which is both what's shown and what runs.
 - What `apt` would add comes from `apt-get -s`, which changes nothing. Undo asks it the same way, and keeps a package whose removal would take something else with it.
 - `attached` in `src/commands/apparmor.ts` reads every file in `/etc/apparmor.d` for a profile that applies to `bwrap` or `srt`'s helper. Where it can't tell, it says there is one.
 - The profile is copied from a temp file and read back before it's loaded, so one that was swapped on the way never loads.
 - What setup added is in `~/.config/orbit/sandbox-setup.json`: the packages, the profile's text and whether it's loaded. It's written before each step and put right after, so a step that's cut short is still in it. It goes once there's nothing left to undo.
 - `forbiddenCommand` refuses both to every role. Only `src/cli.ts` calls them.
+
+**Inside on Linux** ([ADR 0084](adr/0084-run-agents-and-checks-inside-the-sandbox-on-linux.md)). `srt` uses `bubblewrap` there: it mounts each path that may be written, so a path has to exist and there are no patterns. The rest of this part is what Orbit adds.
+
+- **`src/guard/linux.mjs`** is loaded into `srt` with `--import`, for every session and check. `srt` mounts a build's own files, then the worktree over them to read. This mounts the files again after it, from `mounts.json` beside the policy.
+- **Ports.** The sandbox has its own `localhost`. `src/guard/linux-relay.mjs` runs inside, around the session's command. It listens on each port in the policy and asks `srt`'s proxy for it. `linux.mjs` answers that, for those ports alone. This is how an agent reaches Orbit's tools.
+- **Owned paths.** `openOwned` in `src/guard/placeholders.ts` lists the real paths a build may write, up to 1,000, and asks `isOwned` about each. It makes an empty file or folder for an owned path that isn't there.
+- **Placeholders.** An empty file's modified time is the ID of the process that made it, so it can be told from a real one. The git helpers in `src/tasks/git.ts` leave them out, and they go when the session or check ends. The next one clears up after an Orbit that was killed.
+- **Files replaced from outside.** A rebase swaps a file for a new one, which the sandbox doesn't have. `Sandboxed.moved` sees it, and `session.ts` starts the agent again with a resume before its next prompt. The log has `files_moved`.
+- **Refusals.** Nothing reports a refused write. `refusals.failed` reads what a build's failed tools printed, and `buildNote` does the same for a check.
 
 When the sandbox can't run, the session starts with its lock alone, and a check runs with no sandbox. When it can and the agent or check then fails, nothing starts it again outside.
 
@@ -325,7 +334,7 @@ When the sandbox can't run, the session starts with its lock alone, and a check 
 3. **The sandbox.** `launch()` runs the same check as above, and a repo in `reposWithoutSandbox` fails it. `onlySandbox` then makes that a `GuardError` and no process starts. `probeAgent` does the same, so doctor and the picker hold it too. `offLimits` in `sandbox.ts` denies the repo, its worktrees and git folder, `.orbit/` and `~/.config/orbit`, whatever folders the entry opens.
 4. **The version.** With no `protocol`, `session.ts` sends `initialize` for v2 and runs the client for the version in the reply.
 5. **Permission requests.** Each is allowed, except a command the command guard refuses. The command is looked for in the input, the title and what the call said earlier.
-6. **What was refused.** `src/guard/refusals.ts` reads the sites from `srt`'s debug lines and the writes from macOS's log. Each session's command holds an ID, so one session's refusals never show in another's. They go in the error, and reach the engine as a `refused` event. The log has `sandbox_refused`.
+6. **What was refused.** `src/guard/refusals.ts` reads the sites from `srt`'s debug lines and the writes from macOS's log. On Linux it has only the sites. Each session's command holds an ID, so one session's refusals never show in another's. They go in the error, and reach the engine as a `refused` event. The log has `sandbox_refused`.
 
 | Agent | What holds it | Covers |
 | --- | --- | --- |
@@ -823,7 +832,8 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
 | The sandbox around an agent or a check | `src/guard/sandbox.ts` |
-| Owned paths in the sandbox's terms | `src/guard/owned-policy.ts` |
+| Owned paths in the sandbox's terms | `src/guard/owned-policy.ts`, `src/guard/placeholders.ts` on Linux |
+| What Orbit adds to `srt` on Linux | `src/guard/linux.mjs`, `src/guard/linux-relay.mjs` |
 | `orbit sandbox setup` and `undo` | `src/commands/sandbox.ts` |
 | Agents the user adds | `src/config/added-agents.ts`, then `src/guard/added.ts` |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |

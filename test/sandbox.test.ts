@@ -322,8 +322,15 @@ test("without a working srt a reviewer still starts with its own lock, and the l
     expect(r.policy()).toBeUndefined();
     return (await r.started()).sandbox;
   };
+  onMachine("none", "installed");
+  expect(await why("claude")).toEqual({ on: false, why: "it hasn't been tested on this system yet" });
+  onMachine("linux");
+  expect(await why("claude")).toEqual({ on: false, why: "srt's files are missing" });
   onMachine("linux", "installed");
-  expect(await why("claude")).toEqual({ on: false, why: "it hasn't been tested on Linux yet" });
+  expect(await why("claude", { FAKE_SRT: "leaky" })).toEqual({
+    on: false,
+    why: "srt let through a write it should refuse",
+  });
   onMachine("darwin");
   expect(await why("antigravity")).toEqual({ on: false, why: "srt's files are missing" });
   onMachine("darwin", "installed");
@@ -797,12 +804,12 @@ test("doctor's line comes from the same check, for the reviewers that can be san
   expect((await sandboxLine(reviewers("claude")))?.fix).toBe(
     "Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.",
   );
-  onMachine("linux", "installed");
+  onMachine("none", "installed");
   expect(await sandboxLine(reviewers("antigravity"))).toEqual({
     ok: true,
     label: "Sandbox",
     detail:
-      "off · it hasn't been tested on Linux yet, so Antigravity's reviewer sessions are held only by their own locks",
+      "off · it hasn't been tested on this system yet, so Antigravity's reviewer sessions are held only by their own locks",
   });
   // Not a warning, and nothing to install.
   expect(await sandboxLine(reviewers("antigravity"), true)).not.toHaveProperty("fix");

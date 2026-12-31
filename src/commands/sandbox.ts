@@ -18,8 +18,8 @@ import { attached } from "./apparmor.ts";
 
 /**
  * orbit sandbox setup and undo (ADR 0071): gets an Ubuntu machine ready for srt, and takes that back. Only a person at a
- * terminal runs them. Neither ever changes the kernel's own setting. They turn the sandbox on for nobody: checkSandbox
- * still answers no on Linux.
+ * terminal runs them. Neither ever changes the kernel's own setting. Once the check passes, every session
+ * and check starts inside (ADR 0084).
  */
 
 /** What srt looks for on PATH on Linux, and the package each is in. */
@@ -306,7 +306,7 @@ function refused(sys: System, command: "setup" | "undo"): boolean {
   return true;
 }
 
-const OUTSIDE = "Agents on Linux still run outside it, until a real agent has been tested in it.";
+const INSIDE = "Agents and checks run inside it from their next start.";
 
 /** Sets the machine up. Gives the exit code: 0 only when the sandbox works. */
 export async function sandboxSetup(sys: System): Promise<number> {
@@ -329,7 +329,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
   const gone = missing(sys.find),
     before = await sys.check();
   if (before.works && !gone.length) {
-    say(`The sandbox works on this machine. Nothing to change.\n${OUTSIDE}`);
+    say(`The sandbox works on this machine. Nothing to change.\n${INSIDE}`);
     return 0;
   }
   // No change to the system helps with these, so none is made.
@@ -525,7 +525,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
   say("\nDone. Checking the sandbox...");
   const after = await sys.check();
   if (!after.works) return fails(after.why);
-  say(`The sandbox works on this machine.\n${OUTSIDE}`);
+  say(`The sandbox works on this machine.\n${INSIDE}`);
   return 0;
 }
 

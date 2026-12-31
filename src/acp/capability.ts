@@ -14,9 +14,9 @@ import {
   type Exec,
 } from "./agents.ts";
 import type { OfferedOption, Probed } from "./session.ts";
-import { allowedSitesNow, offBy } from "../config/without-sandbox.ts";
+import { allowedSitesNow, offBy, SANDBOX_ALLOWS } from "../config/without-sandbox.ts";
 import { reachesGitHub } from "../guard/github.ts";
-import { checkSandbox, machine, sandboxFix, type SandboxCheck } from "../guard/sandbox.ts";
+import { checkSandbox, machine, onLinux, sandboxFix, type SandboxCheck } from "../guard/sandbox.ts";
 
 export { sandboxFix };
 export type { Exec };
@@ -261,8 +261,9 @@ const listed = (names: string[]) =>
  * run. roles and build.workers: who has which role. An agent that can't run in it isn't named, and one that only the sandbox
  * holds has heldLine instead, and is here only when GitHub has to be shut to it. Undefined when that leaves nothing to say. build is left out where only roles that read matter.
  * With it, the checks count too, whichever agent builds. off: the user listed this repo in reposWithoutSandbox, and build.off,
- * in reposWithoutWorkerSandbox. anySite: the roles that look things up may reach any site. linux: whether this machine is
- * ready for it, which only doctor asks. Nothing is in it there either way (ADR 0071).
+ * in reposWithoutWorkerSandbox. anySite: the roles that look things up may reach any site. linux: what the machine
+ * is missing, asked only when the sandbox doesn't work there. sockets: those the user opened for the orchestrator, because
+ * Linux opens none (ADR 0084).
  */
 export async function sandboxLine(
   roles: SandboxedRole[],
@@ -270,6 +271,7 @@ export async function sandboxLine(
   anySite = true,
   linux?: () => Promise<{ ready: true } | { ready: false; why: string }>,
   build?: { workers: AgentKind[]; off: boolean },
+  sockets: string[] = [],
 ): Promise<Finding | undefined> {
   const canRun = (kind: AgentKind) => {
     const { guard } = spec(kind);
@@ -303,18 +305,6 @@ export async function sandboxLine(
   const label = "Sandbox";
   const who = (g: Group[]) => listed(g.flatMap((x) => x.who));
   const start = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-  if (linux && machine.platform === "linux") {
-    if (!groups.length) return undefined;
-    const found = await linux(),
-      outside = `${who(groups)} stay outside it on Linux until a real agent has been tested in it`;
-    return {
-      ok: true,
-      label,
-      detail: found.ready
-        ? `off · this machine is ready for it, but ${outside}`
-        : `off · this machine isn't ready for it: ${found.why}. Run \`orbit sandbox setup\` to get it ready. Either way, ${outside}`,
-    };
-  }
   const out = groups.filter((g) => g.off),
     inside = groups.filter((g) => !g.off);
   const byChoice = out.map((g) => `${g.off}, so ${who([g])} ${g.alone}`).join(". ");
@@ -329,16 +319,30 @@ export async function sandboxLine(
       : [...reaching.flatMap((r) => spec(r.agent).guard.sandbox!.sites), ...(onList === "any" ? [] : onList)];
   const check = await checkSandbox(process.env, undefined, sites);
   const also = byChoice ? `. ${start(byChoice)}` : "";
+  const noSockets =
+    onLinux() && sockets.length && !off && reads.some((r) => r.role === "orchestrator")
+      ? `. \`${SANDBOX_ALLOWS}.unixSockets\` opens nothing on Linux`
+      : "";
   // Only these roles miss the other sites or GitHub. A build never reaches them.
   if (check.works && check.githubClosed)
     return {
       ok: "warn",
       label,
-      detail: `on · ${sessions(reaching)} run inside it, but none can open ${sites === "any" ? "other sites or GitHub" : "GitHub"}: ${check.githubClosed}${builders && !builders.off ? `. ${start(who([builders]))} run inside it as usual` : ""}${also}`,
+      detail: `on · ${sessions(reaching)} run inside it, but none can open ${sites === "any" ? "other sites or GitHub" : "GitHub"}: ${check.githubClosed}${builders && !builders.off ? `. ${start(who([builders]))} run inside it as usual` : ""}${also}${noSockets}`,
       fix: `${repairInstall(machine.root)} Run \`orbit doctor --all\` to check again.`,
     };
   if (!inside.length) return none;
-  if (check.works) return { ok: true, label, detail: `on · ${who(inside)} run inside it${also}` };
+  if (check.works) {
+    const detail = `on · ${who(inside)} run inside it${also}`;
+    return noSockets
+      ? {
+          ok: "warn",
+          label,
+          detail: `${detail}${noSockets}`,
+          fix: `The orchestrator's tools can't reach ${listed(sockets)} here. Take ${sockets.length > 1 ? "them" : "it"} out of that setting if you only use Linux.`,
+        }
+      : { ok: true, label, detail };
+  }
   if (check.reason === "platform")
     return {
       ok: true,
@@ -348,6 +352,16 @@ export async function sandboxLine(
   const names = inside.flatMap((g) => g.who),
     agents = names.some((n) => n !== "checks");
   const held = agents ? `, ${names.includes("checks") ? "the agents " : ""}held only by their own locks` : "";
+  if (onLinux()) {
+    const found = check.reason === "failed" ? await linux?.() : undefined,
+      fix = sandboxFix(check)!;
+    return {
+      ok: "warn",
+      label,
+      detail: `off · ${found && !found.ready ? found.why : check.why}. ${start(who(inside))} still run${held}${also}`,
+      fix: check.reason === "failed" ? fix : `${fix} Then run \`orbit sandbox setup\`.`,
+    };
+  }
   return {
     ok: "warn",
     label,

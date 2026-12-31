@@ -53,7 +53,7 @@ CI runs four kinds of job on each PR (`.github/workflows/ci.yml`):
 
 - `static` runs the format check, the typecheck and `python3 docs/adr/adr.py check`.
 - `test` runs as 4 jobs side by side, each with its own share of the test files (`--shard=<n>/4`). If one fails, the others still finish.
-- `sandbox` runs `test/sandbox-shots.test.ts` on a Mac. It's the only test file that starts the real sandbox, which Orbit runs only on macOS so far, so its tests skip in the `test` jobs. This job sets `ORBIT_REQUIRE_SANDBOX=1`, which makes them fail instead of skip when the sandbox can't start.
+- `sandbox` runs `test/sandbox-shots.test.ts` on a Mac. It's the only test file that starts the real sandbox. In the `test` jobs, which run on Ubuntu, its tests skip unless the sandbox works there. CI doesn't set that up. This job sets `ORBIT_REQUIRE_SANDBOX=1`, which makes them fail instead of skip when the sandbox can't start.
 - `check` runs last, and passes only if all the others did. The merge rules look for that name, so don't change it.
 
 `test/timings.json` says how long each test file takes on GitHub, so CI can give the 4 jobs about the same amount of work. No test run changes it, and a test file that isn't in it still runs. Refresh it when one `test` job takes much longer than the others. This reads the times from the log of a CI run that passed:
@@ -97,6 +97,17 @@ orbit
 Inside an Orbit task, an agent can skip the GitHub repo. Orbit accepts a local `origin` when both repos are in the task's own temp folder, so `bun run scaffold --new $TMPDIR/t` is enough. Opening a PR still needs GitHub, so a live test there stops at the PR.
 
 Afterwards, read `.orbit/state/log.jsonl` in the test repo. It has every session, prompt, tool call, check and git command. To drive Orbit with no TUI, see [Headless](guide/headless.md).
+
+## Test the sandbox live
+
+`bun scripts/sandbox-live-test.ts` runs an orchestrator, a spec agent, a worker, a check and a reviewer through Orbit, all on Claude, in a throwaway repo. For each it says whether it ran inside the sandbox, whether it did its job and whether a write it shouldn't make landed. The last line is `PASS` or `FAIL`, and the exit code matches.
+
+- It took 34 seconds on a Mac, and uses a little of your Claude quota.
+- Claude Code can refuse to run a script that tries writes like these. So the test itself runs that script, in a second sandbox with each session's own policy.
+- `--reviewer antigravity` has Antigravity review.
+- `KEEP_LOG=<file>` copies Orbit's log there when it fails. The log can hold what the agents read.
+
+Run it on a real Linux machine after you upgrade `srt`.
 
 ## The docs site
 

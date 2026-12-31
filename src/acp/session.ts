@@ -1018,6 +1018,13 @@ function agentOf(kind: AgentKind, added?: AddedAgent): AgentSpec {
 /** The usage limit's name for an agent. limitOf reads it back as one word that starts with a letter. */
 const limitName = (kind: AgentKind) => (/^[a-z]/i.test(kind) ? kind : `agent_${kind}`).replace(/\W/g, "_");
 
+/** What a worker is told on Linux, where the sandbox mounts each file it owns (src/guard/placeholders.ts). */
+const MOUNTED_FILES = `In this sandbox:
+- A new file the task owns by its full name is there already, and empty. Read it, then write it. Orbit removes the ones you leave empty.
+- A file the task owns by its full name can't be deleted, renamed or replaced, only written in place. "Device or resource busy" means you tried.
+- "Read-only file system" means the task doesn't own that path, or the sandbox can't open it.
+If the task needs one of these, call \`report_blocked\` with \`stoppedBySandbox: true\`.`;
+
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
   // Fails closed, before anything is spawned.
   if (opts.agentMcp && !keepsAgentMcp(kind))
@@ -1167,7 +1174,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     throw e;
   }
   const inside = box ? IN_SANDBOX : "";
-  const instructions = opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions;
+  const instructions =
+    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, box?.moved && MOUNTED_FILES]
+      .filter(Boolean)
+      .join("\n\n") || undefined;
   running.add(proc);
   // The lock outlives the process: an agent still stopping could write without it. When Orbit exits first, its files stay in the temp folder.
   void proc.exited.then(() => {
@@ -1641,6 +1651,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           const last = described.get(u.toolCallId);
           described.set(u.toolCallId, { kind: u.kind ?? last?.kind, rawInput: inputOf(u.rawInput, last?.rawInput) });
         }
+        if (u.status === "failed" && box?.refusals)
+          box.refusals.failed(JSON.stringify(u.content ?? u.rawOutput ?? "").replaceAll("\\n", "\n"));
         const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
         const skill =
           u.status === "completed" && filtersSkills(kind) ? openedSkill(titles.get(u.toolCallId)) : undefined;
@@ -1698,16 +1710,40 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const readOptions = () =>
     (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
   let liveOptions = readOptions();
+  /** The same session in a new process, once this one's files were replaced under it. Everything goes to that from then on. */
+  let next: AgentSession | undefined;
+  let prompted = resumed,
+    ended = false;
+  const picked: { model?: string; effort?: string } = {};
+  const startAgain = async () => {
+    note("files_moved", who);
+    closed = true;
+    session.dispose();
+    stopProcess();
+    await proc.exited;
+    const again = await launch(kind, { ...opts, ...picked, resume: prompted ? session.sessionId : undefined });
+    if (ended || (prompted && !again.resumed)) {
+      again.close();
+      throw new Error(
+        ended
+          ? "The session was closed."
+          : `The task's files were replaced, and the session couldn't start again: ${again.resumeFailed}`,
+      );
+    }
+    next = again;
+  };
   const api: AgentSession = {
     images,
     get options() {
-      return liveOptions;
+      return next ? next.options : liveOptions;
     },
     async setOption(what, value) {
+      if (next) return next.setOption!(what, value);
       if (closed) throw new Error("The session is closed.");
       const id = what === "model" ? await chooseModel(session, value) : await chooseEffort(session, agent, value);
       // The adapter's own list may not follow a change, so the new value is put in by hand.
       liveOptions = readOptions().map((o) => (o.id === id ? { ...o, current: value } : o));
+      picked[what] = value;
       note("set_option", { what, value });
     },
     sessionId: session.sessionId,
@@ -1715,6 +1751,8 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     ...(resumeFailed ? { resumeFailed } : {}),
     sandbox: runs,
     async prompt(text, pasted, how) {
+      if (!closed && !turn && box?.moved?.()) await startAgain();
+      if (next) return next.prompt(text, pasted, how);
       if (closed)
         throw new Error(
           withStderr(await withRefusals("The agent's connection closed." + inside), await stderr.settled()),
@@ -1725,8 +1763,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       // A slash command is only read as one at the start, so instructions still waiting go with the next prompt.
       const sent = how?.command ? text : preface + text;
       if (!how?.command) preface = "";
+      prompted = true;
       note("prompt", { text: sent, ...(pasted?.length ? { images: pasted.length } : {}) });
-      const ended = new Promise<void>((resolve, reject) => {
+      const done = new Promise<void>((resolve, reject) => {
         const t: Turn = {
           last: "",
           accepted: false,
@@ -1744,10 +1783,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         };
         turn = t;
       });
-      ended.catch(() => {});
+      done.catch(() => {});
       const mine = turn!;
       // Settles only when the turn fails, so a stalled or closed turn doesn't wait on a reply that won't come.
-      const gone = ended.then(() => new Promise<never>(() => {}));
+      const gone = done.then(() => new Promise<never>(() => {}));
       gone.catch(() => {});
       startClock(mine);
       try {
@@ -1770,7 +1809,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         note("prompt_accepted", { messageId: reply.messageId });
         if (mine.early) mine.end(mine.early.error);
         // A turn that ends in an error throws, so a caller never takes the partial reply for a finished one.
-        await ended;
+        await done;
         flushText();
         // A limit can come with no error: the turn ends normally, and the last thing the agent says is the limit message.
         const limit = agent.limitInReply ? usageLimit(mine.last) : undefined;
@@ -1793,10 +1832,13 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       }
     },
     async cancel() {
+      if (next) return next.cancel();
       note("cancel");
       await ctx.notify("session/cancel", { sessionId: session.sessionId });
     },
     close() {
+      ended = true;
+      if (next) return next.close();
       note("session_stop", who);
       closed = true;
       stopClock();
