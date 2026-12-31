@@ -319,13 +319,17 @@ export class TaskQueue {
     if (overBudget) return this.d.carryOut({ kind: "block", task, reason: overBudget, final: true });
     if (slotless(task)) return this.decideSlotless(task, asked, pass);
 
-    const deps = (task.after ?? []).map((d) => pass.byId.get(d));
-    const dropped = deps.find((d) => !d || d.status === "dropped");
-    if (dropped) {
-      const reason = `${dropped.id} was dropped, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`;
+    const after = task.after ?? [];
+    const gone = after.find((id) => {
+      const status = pass.byId.get(id)?.status;
+      return status === undefined || status === "dropped";
+    });
+    if (gone) {
+      const fate = pass.byId.has(gone) ? "was dropped" : "no longer exists";
+      const reason = `${gone} ${fate}, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.`;
       return this.d.carryOut({ kind: "block", task, reason, final: false });
     }
-    const unfinished = deps.filter((d) => d!.status !== "done").map((d) => d!.id);
+    const unfinished = after.filter((id) => pass.byId.get(id)!.status !== "done");
     const ready = !pass.runSpent && !unfinished.length;
     // It takes no worker and no paths, so other tasks still start.
     if (asked && ready && (await this.d.startsAsked(task, asked))) return this.waitForPick(task, asked);
