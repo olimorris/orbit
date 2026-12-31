@@ -71,16 +71,12 @@ async function setUp(files: Record<string, string> = { "src/a.ts": "a", "one.ts"
     file = join(logs, "log.jsonl");
   initLog(logs, {}, file);
   onTestFinished(stopLog);
-  const logged = async (name: string) => {
-    const lines = () => {
-      flushLog();
-      return (existsSync(file) ? readFileSync(file, "utf8") : "")
-        .split("\n")
-        .filter((l) => l.includes(`"${name}"`))
-        .map((l) => JSON.parse(l));
-    };
-    await pollUntil(() => lines().length > 0);
-    return lines();
+  const logged = (name: string) => {
+    flushLog();
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((l) => l.includes(`"${name}"`))
+      .map((l) => JSON.parse(l));
   };
   const policy = () => JSON.parse(readFileSync(kept, "utf8")),
     started = () => JSON.parse(readFileSync(kept + ".run", "utf8")).command as string[];
@@ -153,7 +149,7 @@ for (const role of ["orchestrator", "spec", "research", "design", "report", "hel
         : {}),
     });
     session.close();
-    expect((await s.logged("session_start"))[0].sandbox).toEqual({ on: true });
+    expect(s.logged("session_start")[0].sandbox).toEqual({ on: true });
     const { filesystem, network, ...rest } = s.policy();
     for (const key of ["enableWeakerNetworkIsolation", "allowPty"]) expect(rest).not.toHaveProperty(key);
     expect(network.allowUnixSockets).toBeUndefined();
@@ -176,7 +172,7 @@ for (const [list, role, on] of [
     onMachine("linux", "installed");
     const s = await setUp();
     (await start(s, { role, withoutSandbox: true })).close();
-    expect((await s.logged("session_start"))[0].sandbox).toEqual({
+    expect(s.logged("session_start")[0].sandbox).toEqual({
       on,
       why: `this repo is in ${list} in ~/.config/orbit/config.json`,
     });
@@ -197,7 +193,7 @@ test("on Linux a check runs inside with what its worker may write, and the setti
   // It reaches no port, so it has no relay.
   expect(s.policy().network.allowLocalPorts).toEqual([]);
   expect(s.started().join(" ")).not.toContain("linux-relay");
-  expect((await s.logged("run")).map((l) => l.sandbox.on)).toEqual([false, true]);
+  expect(s.logged("run").map((l) => l.sandbox.on)).toEqual([false, true]);
   expect(readFileSync(join(s.cwd, "new/two.ts"), "utf8")).toBe("hi\n");
 });
 
@@ -579,16 +575,16 @@ test("a worker whose file was replaced starts again with its conversation before
     said: string[] = [];
   const session = await start(s, { onEvent: (e: AgentEvent) => void (e.kind === "text" && said.push(e.text)) });
   await session.prompt("hello");
-  expect(await s.logged("session_start")).toHaveLength(1);
+  expect(s.logged("session_start")).toHaveLength(1);
   // Git replaces a file as a rebase changes it.
   writeFileSync(join(s.repo, "swap"), "theirs");
   renameSync(join(s.repo, "swap"), join(s.cwd, "one.ts"));
   await session.prompt("hello");
-  const starts = await s.logged("session_start");
+  const starts = s.logged("session_start");
   expect(starts.map((l) => l.resumed)).toEqual([false, true]);
   expect(starts[1].sessionId).toBe(starts[0].sessionId);
   await session.prompt("hello");
-  expect(await s.logged("session_start")).toHaveLength(2);
+  expect(s.logged("session_start")).toHaveLength(2);
   session.close();
   await expect(session.prompt("hello")).rejects.toThrow("closed");
   await pollUntil(() => !existsSync(join(s.cwd, "new")));

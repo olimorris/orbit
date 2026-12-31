@@ -1227,9 +1227,8 @@ test("the log says whether each session is read-only, and false for a Claude ses
     env: { FAKE_MODES: "read-only,workspace-write" },
   });
   flushLog();
-  const starts = async () => (await events_of(file)).filter((l) => l.event === "session_start");
-  await pollUntil(async () => (await starts()).length === 2);
-  expect((await starts()).map((l) => [l.task, l.readOnly])).toEqual([
+  const starts = (await events_of(file)).filter((l) => l.event === "session_start");
+  expect(starts.map((l) => [l.task, l.readOnly])).toEqual([
     ["T-claude", false],
     ["T-codex", true],
   ]);
@@ -1657,11 +1656,8 @@ test("antigravity: the session starts once its hook has refused a write, and the
   await pollUntil(async () => !(await Bun.file(join(hooks, ".agents/hooks.json")).exists()));
   flushLog();
   stopLog();
-  // The log may still be writing this line in the background, which flushLog doesn't wait for.
-  const logged = async () =>
-    (await events_of(join(dir, "log.jsonl"))).find((l) => l.task === "T-proof" && l.event === "guard_proof");
-  await pollUntil(async () => !!(await logged()));
-  const proof = await logged();
+  const lines = await events_of(join(dir, "log.jsonl"));
+  const proof = lines.find((l) => l.task === "T-proof" && l.event === "guard_proof");
   expect(proof).toMatchObject({ resumed: false, evidence: { tool: "write_file", decision: "deny" } });
 });
 
@@ -1736,10 +1732,8 @@ test("antigravity: a line in the hook's evidence that isn't JSON fails the start
   await pollUntil(() => !alive(pid));
   expect(alive(pid)).toBe(false);
   flushLog();
-  const logged = async () =>
-    (await events_of(join(dir, "log.jsonl"))).some((l) => l.task === "T-garble" && l.event === "guard_unproven");
-  await pollUntil(logged);
-  expect(await logged()).toBe(true);
+  const lines = await events_of(join(dir, "log.jsonl"));
+  expect(lines.some((l) => l.task === "T-garble" && l.event === "guard_unproven")).toBe(true);
 });
 
 test("antigravity: a model that calls no tool is asked once more, and a usage limit in the check stays a usage limit", async () => {

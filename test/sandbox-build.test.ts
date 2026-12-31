@@ -64,16 +64,13 @@ function setUp() {
     file = join(logs, "log.jsonl");
   initLog(logs, {}, file);
   onTestFinished(stopLog);
-  const logged = async (name: string) => {
-    const lines = () => {
-      flushLog();
-      return (existsSync(file) ? readFileSync(file, "utf8") : "")
-        .split("\n")
-        .filter((l) => l.includes(`"${name}"`))
-        .map((l) => JSON.parse(l));
-    };
-    await pollUntil(() => lines().length > 0);
-    return lines().at(-1);
+  const logged = (name: string) => {
+    flushLog();
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((l) => l.includes(`"${name}"`))
+      .map((l) => JSON.parse(l))
+      .at(-1);
   };
   const policy = () => (existsSync(kept) ? JSON.parse(readFileSync(kept, "utf8")) : undefined),
     run = () => JSON.parse(readFileSync(kept + ".run", "utf8"));
@@ -126,7 +123,7 @@ for (const resume of [undefined, "s7"]) {
       },
     });
     expect(session.resumed).toBe(!!resume);
-    expect(await s.logged("session_start")).toMatchObject({
+    expect(s.logged("session_start")).toMatchObject({
       role: "implement",
       resumed: !!resume,
       sandbox: { on: true },
@@ -221,7 +218,7 @@ for (const [what, platform, opts, why] of [
     const s = setUp();
     (await worker(s, opts)).close();
     expect(s.policy()).toBeUndefined();
-    expect((await s.logged("session_start")).sandbox).toEqual({ on: false, why });
+    expect(s.logged("session_start").sandbox).toEqual({ on: false, why });
   });
 }
 
@@ -241,7 +238,7 @@ for (const [list, on] of [
     mkdirSync(join(home, ".config/orbit"), { recursive: true });
     writeFileSync(join(home, ".config/orbit/config.json"), JSON.stringify({ [list]: [s.repo] }));
     (await worker(s)).close();
-    expect((await s.logged("session_start")).sandbox.on).toBe(on);
+    expect(s.logged("session_start").sandbox.on).toBe(on);
   });
 }
 
@@ -312,7 +309,7 @@ test("a check that writes outside the owned paths runs wrapped in srt, and its f
     output: "tried\n",
     refused: `The sandbox may be why this failed: it refused the site example.com, and a write to ${s.repo}/planted. ${TAKE_OUT}`,
   });
-  expect(await s.logged("run")).toMatchObject({ sandbox: { on: true }, refused: run.refused });
+  expect(s.logged("run")).toMatchObject({ sandbox: { on: true }, refused: run.refused });
 });
 
 test("an ordinary failing check doesn't blame the sandbox, and a refusal macOS doesn't tag is still told apart", async () => {
@@ -379,7 +376,7 @@ test("a check gets no login of GitHub's or an agent's, and a check outside the s
   expect((await check(s, print, build(s, { off: true }))).output).toBe(
     `kept none ${names.length} ${process.env.TMPDIR ?? ""}\n`,
   );
-  expect((await s.logged("run")).sandbox).toEqual({
+  expect(s.logged("run").sandbox).toEqual({
     on: false,
     why: "this repo is in reposWithoutWorkerSandbox in ~/.config/orbit/config.json",
   });

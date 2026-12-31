@@ -1,18 +1,20 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, statSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
  * The debug log: one JSON object per line in .orbit/state/log.jsonl, so you can read exactly what happened after a
- * run. Writing never throws and never waits: lines are buffered and appended in the background. Until initLog runs
- * (in tests, the demo), log does nothing.
+ * run. Writing never throws and never waits: lines are buffered and appended in the background. Only flushLog, stopLog
+ * and exit wait for the disk. Until initLog runs (in tests, the demo), log does nothing.
  */
 export type Src = "engine" | "acp" | "mcp" | "tui" | "git" | "check";
 
 const MAX = 2000;
 let path: string | undefined;
 let buffer: string[] = [];
-let writing: Promise<void> | undefined;
+/** An append running in the background. It lands at or after `from`, the file's size when it began. */
+type BackgroundWrite = { path: string; text: Buffer; from: number };
+let writing: BackgroundWrite | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Cuts long strings, and anything nested too deep, so one line stays readable. */
@@ -30,15 +32,25 @@ export function clip(v: unknown, depth = 0): unknown {
   );
 }
 
+function sizeOf(file: string) {
+  try {
+    return statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
 function flush() {
   timer = undefined;
   if (!path || !buffer.length || writing) return;
-  const text = buffer.join("");
+  const write = { path, text: Buffer.from(buffer.join("")), from: sizeOf(path) };
   buffer = [];
-  writing = appendFile(path, text)
+  writing = write;
+  void appendFile(write.path, write.text)
     .catch(() => {})
     .finally(() => {
-      writing = undefined;
+      // flushLog may have seen this one land already, and a newer write may have begun since.
+      if (writing === write) writing = undefined;
       if (buffer.length) schedule();
     });
 }
@@ -87,8 +99,48 @@ export function logError(src: Src, where: string, e: unknown, task?: string) {
   );
 }
 
-/** Writes what's still buffered, synchronously. For exit, when a timer would never fire. */
+const LANDING_CHECK_MS = 1;
+/** A write that fails while flushLog waits can't report it, so the wait has to end by itself. */
+const LANDING_LIMIT_MS = 5_000;
+
+/** Whether the write's text is in the file. Another process appends too, so the file's size alone doesn't say. */
+function hasLanded({ path, text, from }: BackgroundWrite) {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const added = fstatSync(fd).size - from;
+    if (added < text.length) return false;
+    const tail = Buffer.alloc(added);
+    readSync(fd, tail, 0, added, from);
+    return tail.includes(text);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * Blocks until the background write is in the file. Its promise can't settle while this blocks, so it reads the file
+ * instead. Writing the text again isn't safe: the background write could still land and duplicate it.
+ */
+function waitForBackgroundWrite() {
+  if (!writing) return;
+  const write = writing;
+  // With its folder gone, the write can only fail.
+  const canLand = () => existsSync(dirname(write.path));
+  for (let waited = 0; waited < LANDING_LIMIT_MS && !hasLanded(write) && canLand(); waited += LANDING_CHECK_MS) {
+    Bun.sleepSync(LANDING_CHECK_MS);
+  }
+  writing = undefined;
+}
+
+/**
+ * Returns once every line logged so far is in the file, once each and in order. It blocks, so it works on exit, when
+ * nothing async would finish. Lines the disk refuses are dropped.
+ */
 export function flushLog() {
+  waitForBackgroundWrite();
   if (!path || !buffer.length) return;
   try {
     appendFileSync(path, buffer.join(""));
@@ -96,7 +148,7 @@ export function flushLog() {
   buffer = [];
 }
 
-/** Stops logging. Tests use it. */
+/** Writes every line logged so far, as flushLog does, then stops logging. Tests use it. */
 export function stopLog() {
   flushLog();
   path = undefined;

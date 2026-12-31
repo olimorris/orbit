@@ -3,6 +3,7 @@ import { afterAll, expect } from "bun:test";
 import { $ } from "bun";
 import { join } from "node:path";
 import { Engine, type Card, type StartAgent } from "../../src/tasks/engine.ts";
+import { flushLog } from "../../src/log.ts";
 import { TaskStore, type Task, type TaskStatus } from "../../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
 import type { StageEvent } from "../../src/tasks/stages.ts";
@@ -335,7 +336,7 @@ export async function atReview(repo: string, extra: Partial<Task> = {}) {
 export const runsFile = async () => join(tempDir("orbit-runs-"), "runs");
 
 export async function logged(dir: string, event: string) {
-  await Bun.sleep(50);
+  flushLog();
   const text = await Bun.file(join(dir, ".orbit/state/log.jsonl")).text();
   return text
     .trim()

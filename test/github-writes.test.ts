@@ -318,17 +318,12 @@ async function started(opts: Partial<SessionOptions>, env: Record<string, string
     ...opts,
     env: { FAKE_SRT_KEEP: kept, ...env },
   });
-  const lines = () => {
-    flushLog();
-    return readFileSync(file, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l));
-  };
-  await pollUntil(() =>
-    lines().some((l) => l.event === "session_start" || JSON.stringify(l).includes('"session_start"')),
-  );
-  const line = lines().find((l) => JSON.stringify(l).includes('"session_start"'));
+  flushLog();
+  const lines = readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+  const line = lines.find((l) => l.event === "session_start");
   return { session, events, sandbox: line.sandbox, policy: JSON.parse(readFileSync(kept, "utf8")) };
 }
 const CLOSED = ["github.com", "*.github.com", "*.githubusercontent.com", "ghcr.io", "*.githubcopilot.com"];
