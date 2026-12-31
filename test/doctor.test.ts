@@ -1190,3 +1190,68 @@ test("doctor says whether the sandbox is on when any role can use it, and a miss
     },
   ]);
 });
+
+/** The bundled agents doctor has an adapter line for, given the repo's workflow.yaml and config.json. Neither is logged in. */
+async function agentsChecked(workflow: string, config: object = {}) {
+  const dir = await tempRepo();
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  await Bun.write(join(dir, ".orbit/workflow.yaml"), workflow);
+  await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
+  const loggedOut = async (cmd: string[], cwd: string) =>
+    cmd[0] === "git" ? offline(cmd, cwd) : { ok: false, out: "" };
+  const checks = await doctor(dir, undefined, probe, loggedOut, join(dir, "home"));
+  const labels = checks.map((c) => c.label);
+  const agents = ["Claude", "Codex"].filter((agent) => labels.includes(`${agent} adapter`));
+  // The login is checked whenever the adapter is.
+  expect(["Claude", "Codex"].filter((agent) => labels.includes(agent))).toEqual(agents);
+  return { agents, report: JSON.stringify(checks) };
+}
+const allOn = (agent: string) => ({ defaultAgent: agent, orchestrator: { agent }, helper: { agent } });
+
+test("doctor says nothing about a bundled agent the config doesn't use", async () => {
+  const claude = await agentsChecked("");
+  expect(claude.agents).toEqual(["Claude"]);
+  expect(claude.report).not.toMatch(/codex/i);
+  const codex = await agentsChecked("", allOn("codex"));
+  expect(codex.agents).toEqual(["Codex"]);
+  expect(codex.report).not.toMatch(/claude/i);
+});
+
+test("doctor checks an agent used in any one role", async () => {
+  const both = ["Claude", "Codex"];
+  for (const role of ["orchestrator", "helper"])
+    expect((await agentsChecked("", { [role]: { agent: "codex" } })).agents, role).toEqual(both);
+  for (const stages of [
+    "{ spec: { agent: codex } }",
+    "{ build: { implement: { escalate: { agent: codex } } } }",
+    "{ review: { reviewers: [{ agent: codex }] } }",
+    "{ review: { fallback: { agent: codex } } }",
+  ])
+    expect((await agentsChecked(`stages: ${stages}\n`)).agents, stages).toEqual(both);
+});
+
+test("doctor checks the default agent when only an unnamed step or extra stage runs on it", async () => {
+  // Every other role names Claude, so Codex is used only through defaultAgent.
+  const config = { ...allOn("claude"), defaultAgent: "codex" };
+  const lifecycle = (extra = "") => `lifecycle:
+  - { kind: spec, agent: claude }
+  - { kind: build, agent: claude }
+${extra}  - { kind: review, reviewers: [{ agent: claude }] }
+  - kind: merge
+`;
+  expect((await agentsChecked(lifecycle(), config)).agents).toEqual(["Claude"]);
+  for (const kind of ["review", "report"]) {
+    const workflows = `workflows:\n  pr:\n    target: pr\n    steps:\n      - kind: ${kind}\n`;
+    expect((await agentsChecked(lifecycle() + workflows, config)).agents, kind).toEqual(["Claude", "Codex"]);
+  }
+  for (const stage of ["{ kind: build, name: polish }", "{ kind: report, name: notes }"])
+    expect((await agentsChecked(lifecycle(`  - ${stage}\n`), config)).agents, stage).toEqual(["Claude", "Codex"]);
+});
+
+test("with a workflow that can't be loaded, doctor checks the default agent and each one the file names", async () => {
+  // Parses, but a number where a list belongs stops it loading.
+  const unloadable = "stages:\n  review:\n    reviewers: 3\n";
+  expect((await agentsChecked(unloadable)).agents).toEqual(["Claude"]);
+  expect((await agentsChecked(`${unloadable}  spec:\n    agent: codex\n`)).agents).toEqual(["Claude", "Codex"]);
+  expect((await agentsChecked("stages: [\n# agent: codex\n")).agents).toEqual(["Claude"]);
+});

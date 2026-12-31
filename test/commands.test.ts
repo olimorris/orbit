@@ -221,11 +221,11 @@ test("doctor fails an unknown agent on any role, naming the role and the agent",
   );
 });
 
-test("doctor only fails a missing Claude login when a role uses Claude", async () => {
+test("doctor fails a missing Claude login when a role uses Claude, and says nothing about it otherwise", async () => {
   const claude = async (files: Record<string, string>) =>
     (await doctorWith(files, loggedOut)).find((c) => c.label === "Claude")?.ok;
   const codex = { ".orbit/config.json": JSON.stringify({ defaultAgent: "codex" }) };
-  expect(await claude(codex)).toBe("warn");
+  expect(await claude(codex)).toBeUndefined();
   expect(await claude({})).toBe(false);
   expect(
     await claude({

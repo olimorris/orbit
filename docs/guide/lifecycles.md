@@ -141,6 +141,7 @@ A task keeps the stages it started with: their agents, models, instructions, che
 ### What stops Orbit launching
 
 - A stage with an unknown kind, a bad name or a key its kind doesn't take.
+- `skills`, `rules` or `prompt` directly on a stage. They go under `instructions`.
 - A lifecycle that breaks an order rule.
 - An `advance` or `useBriefForSmallTasks` with a value it doesn't take.
 - An agent Orbit doesn't know.

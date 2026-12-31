@@ -626,22 +626,32 @@ async function lines(mine: AddedAgent[], opts: { used?: boolean; probe?: Paramet
   );
 }
 
-for (const used of [true, false]) {
-  test(`doctor starts an added agent in the sandbox when ${used ? "a role uses it" : "no role uses it"}`, async () => {
-    onMachine("darwin", "installed");
-    const all = await lines([added(fake(1))], { used });
-    expect(all.find((c) => c.label === "my-agent")).toMatchObject({
-      ok: true,
-      detail: "starts in the sandbox and opens an ACP session",
-    });
-    expect(all.find((c) => c.label === "my-agent adapter")).toMatchObject({ ok: true, detail: "bun on PATH" });
-    if (used)
-      expect(all.find((c) => c.label === "Reviewer 1")).toMatchObject({
-        ok: true,
-        detail: expect.stringContaining("kept by the sandbox"),
-      });
+test("doctor starts an added agent in the sandbox when a role uses it", async () => {
+  onMachine("darwin", "installed");
+  const all = await lines([added(fake(1))], { used: true });
+  expect(all.find((c) => c.label === "my-agent")).toMatchObject({
+    ok: true,
+    detail: "starts in the sandbox and opens an ACP session",
   });
-}
+  expect(all.find((c) => c.label === "my-agent adapter")).toMatchObject({ ok: true, detail: "bun on PATH" });
+  expect(all.find((c) => c.label === "Reviewer 1")).toMatchObject({
+    ok: true,
+    detail: expect.stringContaining("kept by the sandbox"),
+  });
+});
+
+test("doctor has no line for an added agent no role uses, and doesn't start it", async () => {
+  onMachine("darwin", "installed");
+  const probed: string[] = [];
+  const probe = async (kind: string) => {
+    probed.push(kind);
+    return [];
+  };
+  const all = await lines([added(fake(1))], { probe });
+  expect(all.filter((c) => c.label.includes("my-agent"))).toEqual([]);
+  expect(probed).toContain("claude");
+  expect(probed).not.toContain("my-agent");
+});
 
 const stops = [
   { on: () => onMachine("darwin"), a: added(fake(1)), detail: "srt's files are missing", fix: "Run `bun install`" },
@@ -660,22 +670,26 @@ const stops = [
     fix: "a write to /opt/x-agent/log (`writableFolders`)",
   },
 ];
-for (const { on, a, detail, fix } of stops)
-  for (const used of [true, false]) {
-    test(`doctor ${used ? "fails" : "only warns about"} one ${used ? "a role uses" : "no role uses"} that ${detail}, and says how to fix it`, async () => {
-      on();
-      const bad = (await lines([a], { used })).filter(
-        (c) => c.ok !== true && c.label !== "Sandbox" && !c.label.startsWith("Skills"),
-      );
-      // Said once: the role that uses it doesn't repeat it.
-      expect(bad).toHaveLength(1);
-      expect(bad[0]).toMatchObject({
-        ok: used ? false : "warn",
-        detail: expect.stringContaining(detail),
-        fix: expect.stringContaining(fix),
-      });
+for (const { on, a, detail, fix } of stops) {
+  test(`doctor fails one a role uses that ${detail}, and says how to fix it`, async () => {
+    on();
+    const bad = (await lines([a], { used: true })).filter(
+      (c) => c.ok !== true && c.label !== "Sandbox" && !c.label.startsWith("Skills"),
+    );
+    // Said once: the role that uses it doesn't repeat it.
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining(detail),
+      fix: expect.stringContaining(fix),
     });
-  }
+  });
+
+  test(`doctor has no line for one no role uses that ${detail}`, async () => {
+    on();
+    expect((await lines([a])).filter((c) => c.label.includes("my-agent"))).toEqual([]);
+  });
+}
 
 test("doctor names what the sandbox refused when the agent's own error runs over several lines", () => {
   useAddedAgents([added(["x"])]);

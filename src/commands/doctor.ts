@@ -36,6 +36,7 @@ import {
   type Settings,
   type Stage,
   type Workflow,
+  type WorkflowStep,
 } from "../config/workflow.ts";
 import { isListed, offBy } from "../config/without-sandbox.ts";
 
@@ -73,7 +74,7 @@ export type Role = {
 };
 
 /** The roles of one named lifecycle's stages. A stage not named after its kind adds its name, so no two labels match. */
-function stageRoles(lifecycle: string, stages: Stage[]): Role[] {
+function stageRoles(lifecycle: string, stages: (Stage | WorkflowStep)[]): Role[] {
   return stages.flatMap((s, n): Role[] => {
     if (s.kind === "merge") return [];
     const base = ["lifecycles", lifecycle, "stages", n];
@@ -194,6 +195,16 @@ export function rolesOf(w: Workflow, s: Settings): Role[] {
   ];
 }
 
+/**
+ * Every agent the config can run. rolesOf leaves out the steps of named workflows, and a written lifecycle's extra
+ * stages, such as a second build. Either can run on the default agent without naming it.
+ */
+function agentsUsedBy(workflow: Workflow, roles: Role[]): Set<string> {
+  const workflowSteps = Object.values(workflow.workflows).flatMap((named) => named.steps);
+  const stagesAndSteps = stageRoles("", [...workflow.lifecycle, ...workflowSteps]);
+  return new Set([...roles, ...stagesAndSteps].map((role) => role.ref.agent));
+}
+
 /** The roles that only read, whose sessions run in the sandbox where their agent can. A helper has no skill. */
 export const sandboxedRoles = (roles: Role[]): SandboxedRole[] =>
   roles.flatMap((r) => {
@@ -260,6 +271,8 @@ export async function doctor(
   loadAddedAgents(home);
   // A config that doesn't read is reported under Config below.
   let roles: Role[] = [];
+  // With no readable config, the default agent counts as used.
+  let agentsUsed = new Set<string>([DEFAULT_AGENT]);
   let orchestrator: Settings["orchestrator"] | undefined;
   let keepAwake: boolean | undefined;
   let holdNewWorkWhenMachineBusy = false;
@@ -282,9 +295,10 @@ export async function doctor(
     skills = settings.skills;
     models = settings.modelSkills;
     plugins = settings.plugins;
-    roles = rolesOf(await loadWorkflow(repo, home), settings);
+    const workflow = await loadWorkflow(repo, home);
+    roles = rolesOf(workflow, settings);
+    agentsUsed = agentsUsedBy(workflow, roles);
   } catch {}
-  // An agent's login and adapter. One that nobody uses only warns. With no readable config, the default agent counts as used.
   const yaml = await Bun.file(join(repo, ".orbit/workflow.yaml"))
     .text()
     .catch(() => "");
@@ -296,8 +310,7 @@ export async function doctor(
       return value;
     });
   } catch {}
-  const used = (kind: AgentKind) =>
-    (roles.length ? roles.some((r) => r.ref.agent === kind) : kind === DEFAULT_AGENT) || written.has(kind);
+  const kindsUsed = agentKinds().filter((kind) => agentsUsed.has(kind) || written.has(kind));
   const capabilities = new Map<AgentKind, Capability>();
   // Each agent is started once, however many lines need what it offers.
   const probes = new Map<AgentKind, Promise<Probed | OfferedOption[] | Error>>();
@@ -311,15 +324,15 @@ export async function doctor(
     return probes.get(kind);
   };
   const onlySandbox = (k: AgentKind) => !!spec(k).guard.onlySandbox;
-  // An adapter bundled with Orbit is always checked, and so is an agent the user added. Another started from PATH only when a role uses it.
   const withoutSandbox = isListed(repo, reposWithoutSandbox, home);
-  const sandboxed = agentKinds().some(onlySandbox)
+  const sandboxed = kindsUsed.some(onlySandbox)
     ? await checkSandbox(process.env, withoutSandbox ? offBy("reposWithoutSandbox") : undefined)
     : undefined;
   /** Agents already reported as unable to start, so their roles don't say it again. */
   const down = new Set<AgentKind>();
-  for (const kind of agentKinds().filter((k) => used(k) || spec(k).package || onlySandbox(k))) {
-    const cap = await checkAgent(kind, { exec, repo, used: used(kind), root, home });
+  // An agent the config doesn't use gets no line, and isn't started.
+  for (const kind of kindsUsed) {
+    const cap = await checkAgent(kind, { exec, repo, used: true, root, home });
     capabilities.set(kind, cap);
     for (const l of cap.lines) add(l.ok, l.label, l.detail, l.fix);
     if (!onlySandbox(kind) || !sandboxed) continue;
@@ -330,7 +343,7 @@ export async function doctor(
       continue;
     }
     const got = sandboxed.works ? await started(kind) : undefined;
-    const line = heldLine(kind, used(kind), sandboxed, got);
+    const line = heldLine(kind, true, sandboxed, got);
     if (!sandboxed.works || got instanceof Error) down.add(kind);
     add(line.ok, line.label, line.detail, line.fix);
   }

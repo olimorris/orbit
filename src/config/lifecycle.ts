@@ -42,6 +42,9 @@ const keysOf: Record<StageKind, string[]> = {
   ],
 };
 
+/** What a stage's instructions: takes. Written directly on the stage, the error says to move them there. */
+const instructionKeys = ["skills", "rules", "prompt"];
+
 export const isKind = (raw: unknown): raw is StageKind => stageKinds.includes(raw as StageKind);
 const unset = (raw: unknown) => raw === undefined || raw === null;
 export const isMap = (raw: unknown): raw is Record<string, any> =>
@@ -89,7 +92,11 @@ export function lifecycleProblems(raw: unknown, of?: string): string[] {
       broke(label, `a report stage can't be named ${name}: Orbit keeps its own ${name}.md for each task.`);
     const old = kind === "spec" || kind === "merge" ? oldNames("workflow.yaml", kind, s) : [];
     for (const r of old) broke(label, `${renamedLine(r)}.`);
-    const extra = Object.keys(s).filter((k) => !keysOf[kind].includes(k) && !old.some((r) => r.old === k));
+    const unknown = Object.keys(s).filter((k) => !keysOf[kind].includes(k) && !old.some((r) => r.old === k));
+    const takesInstructions = keysOf[kind].includes("instructions");
+    const misplaced = takesInstructions ? unknown.filter((k) => instructionKeys.includes(k)) : [];
+    const extra = unknown.filter((k) => !misplaced.includes(k));
+    if (misplaced.length) broke(label, `put ${misplaced.join(", ")} under instructions.`);
     if (extra.length) broke(label, `a ${kind} stage doesn't take ${extra.join(", ")}.`);
     if (kind === "spec" && !unset(s.useBriefForSmallTasks) && typeof s.useBriefForSmallTasks !== "boolean")
       broke(label, "useBriefForSmallTasks must be true or false.");
