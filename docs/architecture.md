@@ -800,7 +800,7 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 
 ## The chat view
 
-`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the keys, the input, the tabs and the rail around it.
+`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the input, the tabs, the rail and the key bindings around it. While a window such as `/model` is open, [`windows.ts`](#windows-that-take-over-the-input) says who gets the keys.
 
 - **What it owns.** The chat's scrollbox, the sections, which of them are mounted, their heights and the scroll position. Also the welcome screen, the spinner, the helper lines, and the open plan question's pin and scrolling. Nothing outside the file reads or calls that scrollbox.
 - **What `App` gives it.** The model, the size, whether the chat is on screen, how many rows the queued messages, the input and the `/` list take under it, the state of the question's picker, and which code block the open key opens.
@@ -809,6 +809,18 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 - **When it acts.** Its hooks only note what they saw while a frame draws, and `settleChat` applies it once after the frame. The comment at the top of the file has the timing rules, and [findings.md](findings.md) has why ("The chat: what moves its scroll position").
 
 A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll`), not here.
+
+## Windows that take over the input
+
+Four windows take over the input while they're open: the code view (`ctrl+o`), the `/model` picker (also `/agents` and a task's own), the `/resume` picker and the `?` key list. `src/tui/windows.ts` is the one owner of what they share. A new window that takes over the input gets an entry in `App`'s `createWindows` call.
+
+- **What it owns.** Which window is open, who gets keys and pastes, what `ctrl+c` does to the draft, and how far a tall window is scrolled.
+- **Keys.** `App` has one key intercept for all four. The open window takes every key but `ctrl+c`. With two open, the first in the list above gets them.
+- **Pastes.** A paste while a window is open is dropped, and the clipboard isn't read.
+- **`ctrl+c`.** It leaves the draft and the window alone, and still counts towards quitting. `App` handles it, as it also works with no window open.
+- **What stays outside.** Each window keeps its state, its rows, its own keys and how many rows fit. The pickers' state is in the model, the other two's in `App`.
+
+The lifecycle picker, the `/` list and an open question's picker don't take over the input, so they have no entry.
 
 ## Simple settings
 
@@ -849,4 +861,5 @@ A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
+| Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows.ts` |
 | How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |
