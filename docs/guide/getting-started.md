@@ -4,7 +4,7 @@ Install Orbit, open it in a repo and take one small change from a request to a m
 
 ## Install
 
-Orbit runs on macOS and Linux. Windows isn't supported. Three things work only on macOS: the [sandbox](agents.md#sandbox), keeping the machine awake while tasks run, and pasting an image from the clipboard.
+Orbit runs on macOS and Linux. Windows isn't supported. Two things work only on macOS: the [sandbox](agents.md#sandbox), and pasting an image from the clipboard.
 
 You need:
 

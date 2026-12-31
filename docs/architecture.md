@@ -461,7 +461,11 @@ With `workers.maxAcrossReposWhenQuiet` set, a task that only `workers.max` or `w
 
 A worker may also edit files that match `owned.alsoEditable`. `Engine.widen` adds each file it changed there to the task's owned paths, never the glob, and says so in the thread.
 
-While any task is working, `src/awake.ts` holds a macOS machine awake with `caffeinate -is`, unless `keepAwake` is off.
+While any task is working, `src/awake.ts` holds the machine awake, unless `keepAwake` is off. macOS uses `caffeinate -is`. Linux uses `systemd-inhibit`:
+
+- It asks for a `sleep:idle` lock, then for `idle` alone if that's refused, as it is over SSH. Each is first taken for a moment around `true`, which is also how `orbit doctor` finds out.
+- It never asks for a password. If both locks are refused, that's logged as `awake_refused` and tasks run as usual. Orbit asks again only after no task has been working.
+- The lock wraps `tail --pid=<Orbit's pid>`, so it ends with Orbit even when Orbit is killed.
 
 A task at `merge` has given up its worker and its paths. When two tasks changed the same lines, the one that lands later is rebased onto origin (`src/tasks/rebase.ts`). Its worker resolves the conflict and `done.checks` run again before its PR opens or updates.
 

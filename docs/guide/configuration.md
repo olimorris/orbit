@@ -82,7 +82,7 @@ These go in either `config.json`, unless the row says personal file only.
 | `budget.totalTokens` | Tokens, a number of 0 or more. See [Budgets](#budgets) | No limit |
 | `checks.timeoutMinutes` | A number above 0: [how long a check gets](checks-and-hooks.md#check-limits) | `15` |
 | `checks.concurrency` | A whole number above 0: [how many checks run at once](checks-and-hooks.md#check-limits) | `1` |
-| `keepAwake` | `true` or `false`: whether your machine stays awake while a task is working. macOS only. On battery it stops idle sleep only | `true` |
+| `keepAwake` | `true` or `false`: whether your machine stays awake while a task is working. On a Mac on battery, it stops idle sleep only. On Linux it needs `systemd-inhibit`, and it can't always stop sleep. Over SSH it stops only systemd's own idle sleep, not someone suspending the machine or your desktop's sleep timer. At the machine itself it can block other sleep too, but with older systemd, such as version 255 in Ubuntu 24.04, you or your desktop's sleep timer can still suspend it | `true` |
 | `holdNewWorkWhenMachineBusy` | `true` or `false`: whether new work waits [while your machine is short of CPU or memory](#hold-new-work-while-the-machine-is-busy). Personal file only | `false` |
 | `reposWithoutSandbox` | A list of repo folders, each absolute or starting with `~/`, where every agent but the workers runs [outside the sandbox](agents.md#turn-it-off-for-a-repo). Folders are matched by real path, so a link to one works. Personal file only | None |
 | `reposWithoutWorkerSandbox` | The same kind of list, for repos whose workers and checks run [outside the sandbox](agents.md#turn-it-off-for-a-repo). The other agents there stay in it. Personal file only | None |
