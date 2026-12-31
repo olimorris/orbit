@@ -93,10 +93,16 @@ orbit
 - Keep the path short. Orbit puts a unix socket in the repo, and socket paths have a length limit.
 - Don't put it in `/tmp` to test a guard. Orbit's command guard lets some roles write anywhere there, so a write that should be blocked can pass.
 - The config comes from `scripts/fixtures/full`, which uses Claude and Codex. Add `review` to the end of the `scaffold` command for one that forces a second round of review.
+- `bun run scaffold [fixture]` resets the existing test repo in `ORBIT_TEST_DIR` to a clean start.
 
-Inside an Orbit task, an agent can skip the GitHub repo. Orbit accepts a local `origin` when both repos are in the task's own temp folder, so `bun run scaffold --new $TMPDIR/t` is enough. Opening a PR still needs GitHub, so a live test there stops at the PR.
+Inside an Orbit task, run live tests in your own temp folder, never in `ORBIT_TEST_DIR`. Orbit accepts a local `origin` when both repos are in the task's own `$TMPDIR` (and the guard lets a worker run any git command, commit and push included, there), so `bun run scaffold --new $TMPDIR/t` with an absolute path is enough. Opening a PR still needs GitHub, so a live test there stops at the PR.
 
-Afterwards, read `.orbit/state/log.jsonl` in the test repo. It has every session, prompt, tool call, check and git command. To drive Orbit with no TUI, see [Headless](guide/headless.md).
+After touching `src/acp/`, or changing what agents are told or can call (prompts, skills, MCP tools), run a live test:
+
+- Run it through Orbit over ACP (`orbit serve`, driven with `orbit say`, `status`, `decide`, `reply` and `wait`; see [Headless](guide/headless.md)). Calling an agent's own CLI doesn't count.
+- Use Claude for every role, and Antigravity (`agy acp`) as a reviewer. Don't test on Codex.
+- Read `.orbit/state/log.jsonl` in the test repo afterwards. It has every session, prompt, tool call, check and git command.
+- Say plainly what you skipped.
 
 ## Test the sandbox live
 

@@ -881,11 +881,13 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 - `checkConfig` and `readWorkflow` report what `settingProblems` finds. `orbit config --verbose` (`src/commands/config.ts`) has a row for each entry. `takesEffect` (`src/config/change.ts`) reads the timing.
 - Roles, lifecycles, the merge policy, lists merged by name and settings whose bad value stops launch aren't in it. Old names are in `src/config/renamed.ts`.
 
-## Reading workflow.yaml
+### Naming a setting
 
-`readWorkflow` in `src/config/workflow-reading.ts` is the only code that turns `workflow.yaml` into values. It takes the file's text, the default agent, the autonomy level and the known agents. It gives back the `Workflow`, its problems and where each value came from. It reads and checks a field in one step, and a bad value reads as unset, so it never throws.
-
-`workflowReading` in `src/config/workflow.ts` calls it with a repo's files. Starting, `orbit doctor`, `orbit config` and `update_config` get the reading from there, directly or through two thin wrappers: `loadWorkflow` gives its values, and `checkConfig` gives its problems with those of both `config.json` files.
+- Read the name with only the file open. If someone could guess wrong about what it does or who it acts on, rename it.
+- A number says its unit, unless it's a plain count: `timeoutMinutes`, `compactAtTokens`.
+- A true/false starts with a verb, and `true` does what it says: `keepAwake`, `pickSkillsForTasks`.
+- A list says what's in it: `requiredChecks`, not `required`.
+- Say how far it reaches when a neighbour differs: a limit that counts every open Orbit says `AcrossRepos`. Use the glossary's term where there is one.
 
 ## Where to look
 
