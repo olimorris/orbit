@@ -22,7 +22,7 @@ import {
 } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
-import { lifecycleProblems } from "../src/config/lifecycle.ts";
+import { lifecycleProblems, namedLifecycleProblems } from "../src/config/lifecycle.ts";
 import { startRuntime } from "../src/runtime.ts";
 import { tempDir } from "./temp.ts";
 
@@ -734,6 +734,30 @@ const broken: [string, unknown, string[]][] = [
     [`stage "build": a build stage doesn't take maxRisk.`],
   ],
   [
+    "skills on review",
+    [spec, build, { ...review, skills: ["x"] }, merge],
+    [`lifecycle stage "review": put skills under instructions.`],
+  ],
+  [
+    "instruction keys on spec, report and build",
+    [{ ...spec, rules: "x" }, { ...report("notes"), prompt: "x" }, { ...build, skills: [], rules: "x" }, merge],
+    [
+      `lifecycle stage "spec": put rules under instructions.`,
+      `lifecycle stage "notes": put prompt under instructions.`,
+      `lifecycle stage "build": put skills, rules under instructions.`,
+    ],
+  ],
+  [
+    "an instruction key beside another unknown one",
+    [spec, { ...build, maxRisk: "low", prompt: "x" }, merge],
+    [`stage "build": put prompt under instructions.`, `stage "build": a build stage doesn't take maxRisk.`],
+  ],
+  [
+    "instruction keys on merge",
+    [spec, build, { ...merge, skills: [], agent: "claude" }],
+    [`stage "merge": a merge stage doesn't take skills, agent.`],
+  ],
+  [
     "report named after a task file",
     [spec, report("brief"), build, merge],
     [`stage "brief": a report stage can't be named brief`],
@@ -764,6 +788,13 @@ for (const [name, list, wanted] of broken) {
     wanted.forEach((w, i) => expect(got[i]).toContain(w));
   });
 }
+
+test("a misplaced instruction key under lifecycles: names the lifecycle too", () => {
+  const stages = [spec, build, { ...review, skills: ["x"] }, merge];
+  expect(namedLifecycleProblems({ feature: { when: "New behaviour.", stages } }, "feature")).toEqual([
+    `lifecycle "feature" stage "review": put skills under instructions.`,
+  ]);
+});
 
 test("a lifecycle may have 8 stages, no review, and agent settings on a review stage", () => {
   expect(lifecycleProblems([spec, build, ...["a", "b", "c", "d", "e"].map(report), merge])).toEqual([]);

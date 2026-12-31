@@ -48,7 +48,7 @@ Both lifecycle flags use the built-in template, never your personal file.
 
 ## Doctor
 
-`orbit doctor` checks git, the remote, `gh`, your config files, and each agent's login, adapter and role. It prints only the warnings and failures, most with a fix. When everything passes, you get one line: `✓ 14 checks passed`.
+`orbit doctor` checks git, the remote, `gh`, your config files, and the login, adapter and roles of each agent your config uses. It says nothing about an agent your config doesn't use. It prints only the warnings and failures, most with a fix. When everything passes, you get one line: `✓ 14 checks passed`.
 
 - `--all` lists every check, passed ones too.
 - A failure exits 1. A warning doesn't, and Orbit still runs.

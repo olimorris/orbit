@@ -237,8 +237,7 @@ This adds [OpenCode](https://opencode.ai), using a Claude model from Anthropic:
    }
    ```
 
-3. Run `orbit doctor --all`. It starts the agent in the sandbox, and names a site or folder it was refused.
-4. If Orbit is open, run `/reload`. Then name the agent on a review stage in `.orbit/workflow.yaml`, with a `fallback`:
+3. Name the agent on a review stage in `.orbit/workflow.yaml`, with a `fallback`:
 
    ```yaml
    stages:
@@ -249,6 +248,9 @@ This adds [OpenCode](https://opencode.ai), using a Claude model from Anthropic:
        fallback:
          agent: claude
    ```
+
+4. Run `orbit doctor --all`. It starts the agent in the sandbox, and names a site or folder it was refused.
+5. If Orbit is open, run `/reload`.
 
 You can also pick it for a task's reviewer with [`/model`](tasks-and-threads.md#changing-the-model-for-a-task), when it offers a choice of models.
 
@@ -273,7 +275,7 @@ To set an environment variable, start `command` with `env`, as above. Orbit find
 
 ### Find its sites and folders
 
-Start with the site its model is on, and no folders. Run `orbit doctor --all`, add what it names, and run it again until the agent passes. Then run a review. If that fails, the reason in the task's thread names what was refused in the same way.
+Start with the site its model is on, and no folders. Name the agent on a review stage, because doctor checks only the agents your config uses. Run `orbit doctor --all`, add what it names, and run it again until the agent passes. Then run a review. If that fails, the reason in the task's thread names what was refused in the same way.
 
 - **Add only what it needs.** An agent can work without everything it tries. Leave out a site that's only for telemetry. OpenCode asks for the certificate check, so doctor can warn about `allowSystemCertificateCheck`, but it reviews without it.
 - **Open the narrowest folder.** One that holds the agent's settings, plugins or hooks lets a hostile repo change what the agent runs later, outside the sandbox. Never open `~`.
