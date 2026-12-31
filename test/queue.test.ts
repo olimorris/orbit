@@ -218,6 +218,17 @@ test("a task waits for its after tasks, and is blocked when one was dropped", as
   expect(h.started).toEqual(["T1"]);
 });
 
+test("a task that builds on a missing task is blocked, and the next one still starts", async () => {
+  const h = await queueOf([queued(2, { after: ["T1"] }), queued(3)]);
+  await h.queue.pump();
+  expect(h.decisions[0]).toMatchObject({
+    kind: "block",
+    reason: "T1 no longer exists, and this task builds on it. Drop this task, or ask the orchestrator for a new plan.",
+    final: false,
+  });
+  expect(h.started).toEqual(["T3"]);
+});
+
 test("a halt and a spent run budget hold every task, and carryOnIfFree starts them once that's over", async () => {
   const h = await queueOf([queued(1), queued(2, { stage: "spec" })]);
   halt(h.repo);
