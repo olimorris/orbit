@@ -433,36 +433,38 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 
 ### How a queued task gets a worker
 
-`Engine.pump` runs each time a task is queued, is put first in line or gives up its worker. Runs go one at a time. Each fills the free workers, up to `workers.max`, from the ready tasks. A task is ready when its `after` tasks are done and neither halt nor a budget stops it. They go in order: tasks put first with `prioritise`, the latest first, then by ID.
+The queue (`TaskQueue` in `src/tasks/queue.ts`) decides which task starts next and why each of the others waits. The engine acts on it. Each decision is data: start this task, start it without a slot, let it wait with this note, or block it for this reason. `Engine.carryOut` carries them all out, one at a time and in order. The queue asks the engine what it needs to know about a task, such as which model it would start on (`Engine.startLimit`). It never saves a task or starts work itself.
+
+A pass (`TaskQueue.pump`, which `Engine.pump` calls) runs each time a task is queued, is put first in line or gives up its worker. Passes go one at a time. `TaskQueue.betweenPasses` runs a change to a waiting task when no pass is under way. Each pass fills the free workers, up to `workers.max`, from the ready tasks. A task is ready when its `after` tasks are done and neither halt nor a budget stops it. They go in order: tasks put first with `prioritise`, the latest first, then by ID.
 
 1. Tasks that share no owned paths with a running task, or with a task first in line that is waiting.
 2. With `workers.startOverlappingTasks` on, the tasks left over, whatever paths they share ([ADR 0052](adr/0052-let-tasks-that-share-paths-build-at-once.md)). With it off, they wait, and each one's note names the task it waits for.
 
-After a reload or restart, tasks that carry on get their slots before any queued task starts. `Engine.resume` holds every `pump` until it's done:
+After a reload or restart, tasks that carry on get their slots before any queued task starts. `Engine.resume` restores the tasks inside `TaskQueue.whileHeld`, which holds every pass until it's done. So nothing in the restore may wait for a pass:
 
 - A task whose agent session outlived the reload takes its slot back at once, whatever `workers.max` says, because it's already running.
 - A task that was working and has no live session is queued again, ahead of tasks that were only queued. The usual rules still decide whether it can start.
 
 With `workers.maxAcrossRepos` set, a task that could start also needs a place shared with every other open Orbit (`src/tasks/places.ts`, [ADR 0060](adr/0060-share-worker-places-and-check-slots-through-numbered-files.md)):
 
-- The places are in files in `~/.config/orbit/places/`. `Engine.pump` takes one with each worker slot, and `Engine.freeSlot` gives both back.
+- The places are in files in `~/.config/orbit/places/`. A pass takes one with each worker slot, and `TaskQueue.freeSlot` gives both back.
 - With none free, the task stays queued with a note about the shared limit, and this Orbit joins the line. The Orbit that has waited longest goes first.
-- While a task waits, the engine looks for a free place every second and runs `pump` when there is one. No Orbit tells another.
+- While a task waits, the queue looks for a free place every second and runs a pass when there is one. No Orbit tells another.
 - An Orbit whose processes are gone doesn't count, so its places are free again.
-- A reload leaves its tasks' places taken. The first `pump` after `Engine.resume` gives back those of tasks that aren't running.
+- A reload leaves its tasks' places taken. The first pass after the restore gives back those of tasks that aren't running. A reload also keeps this Orbit's spot in line (`TaskQueue.handOver`). A restart gives it up (`TaskQueue.drain`).
 
 With `holdNewWorkWhenMachineBusy` on, a task that could start also needs the machine to have memory (`src/machine.ts`, [ADR 0061](adr/0061-hold-new-work-while-the-machine-is-short-of-cpu-or-memory.md)):
 
 - `Machine` reads CPU and memory every 3 seconds and says which is short. It knows nothing about tasks or checks. There's one only with this setting or `workers.maxAcrossReposWhenQuiet` on.
-- `Engine.pump` asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
-- While a task is held, the engine looks after each reading. It runs `pump` once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
-- `HoldNotice` (`src/tasks/hold-notice.ts`) writes the line in the chat. `Engine.pump` tells it which tasks are held, and `Engine.showCheckWait` which checks. Once something has been held for a minute, it sends one notice through `on.notice`, which doesn't wake the orchestrator. The next one can come only after the machine has been short of neither memory nor CPU. Nothing is saved, so a reload starts afresh.
+- The queue asks about memory before it asks for a shared place. A held task stays queued with the note `Waiting for memory.`, with no slot, no place and no spot in line.
+- While a task is held, the queue looks after each reading. It runs a pass once memory has room, or once the queue has been held for 5 minutes. Then one task starts anyway.
+- `HoldNotice` (`src/tasks/hold-notice.ts`) writes the line in the chat. The queue owns it and tells it which tasks are held. `Engine.showCheckWait` says which checks are, through `TaskQueue.holdCheck`. Once something has been held for a minute, it sends one notice through `on.notice`, which doesn't wake the orchestrator. The next one can come only after the machine has been short of neither memory nor CPU. Nothing is saved, so a reload starts afresh.
 
 With `workers.maxAcrossReposWhenQuiet` set, a task that only `workers.max` or `workers.maxAcrossRepos` holds back can start as an extra ([ADR 0062](adr/0062-go-past-the-worker-limits-while-the-machine-is-quiet.md)):
 
-- `Engine.pump` starts everything the normal limits allow first. Then `Engine.startExtra` tries one more, in the same order. It skips a task when the model of the stage it would start at has a usage limit on record.
+- A pass starts everything the normal limits allow first. Then `TaskQueue.startExtra` tries one more, in the same order. It skips a task when the model of the stage it would start at has a usage limit on record.
 - `Machine.quiet` must say the machine is quiet. `Places.takeExtra` then checks the ceiling, the 2 minutes since any Orbit's last start and the line for a normal place, and takes the place in the same change.
-- While a task could be an extra, the engine looks after each reading, and runs `pump` when one could start. Each start is logged as `extra_start` with the readings.
+- While a task could be an extra, the queue looks after each reading, and runs a pass when one could start. Each start is logged as `extra_start` with the readings.
 - An extra's place is like any other, so it counts towards the normal limits. Nothing stops it when the machine gets busy.
 - With `workers.maxAcrossRepos` unset, the places are only counted. No Orbit stands in line, checks share no slots, and a folder that can't be used stops extras alone.
 
@@ -663,10 +665,10 @@ The engine reports what happens to tasks as updates. The runtime passes each one
 When the run goes idle, the orchestrator gets one Wake-up, at every autonomy level (ADR 0055). It says what ended, that nothing is running, and to start agreed work or ask what's next.
 
 1. **Record.** `Moves` adds each task that ends, or stops with news that wakes the orchestrator, to `.orbit/state/idle-wake.json`.
-2. **Judge.** `Engine.pump` judges it once the queue has settled (`judgeIdle`, with `runIsIdle` in `src/tasks/moves.ts`). A blocked task or one that needs you isn't busy, and nor is one queued or held behind it. If anything is busy, the record is discarded. If the run is idle, the engine says so, and the **Orchestrator conversation** queues a turn (`Conversation.runMayBeIdle`).
-3. **Send.** The turn judges again just before its prompt goes (`Engine.idleNow`), then clears the record. So the first prompt to go carries the idle news, whether that's a stop's own Wake-up, your message or the queued turn. A turn that then finds nothing to say sends nothing.
+2. **Judge.** The queue judges it at the end of each pass (`TaskQueue.judgeIdle`, with `runIsIdle` in `src/tasks/moves.ts`). A blocked task or one that needs you isn't busy, and nor is one queued or held behind it. If anything is busy, the record is discarded. If the run is idle, the queue calls `on.idle`, and the **Orchestrator conversation** queues a turn (`Conversation.runMayBeIdle`).
+3. **Send.** The turn judges again just before its prompt goes (`Engine.idleNow`, which asks the queue), then clears the record. So the first prompt to go carries the idle news, whether that's a stop's own Wake-up, your message or the queued turn. A turn that then finds nothing to say sends nothing.
 
-While the run is halted or `budget.totalTokens` is spent, the record is kept and no prompt says the run is idle. Lifting a halt pumps the queue. A raised or reset budget is seen by the runtime's 2-second watcher (`Engine.carryOnIfFree`), which pumps it too. A drain skips the pump, so the next Orbit judges the record when it resumes.
+While the run is halted or `budget.totalTokens` is spent, the record is kept and no prompt says the run is idle. Lifting a halt runs a pass. A raised or reset budget is seen by the runtime's 2-second watcher (`Engine.carryOnIfFree`, which asks the queue), and that runs one too. A drain skips the pass, so the next Orbit judges the record when it resumes.
 
 At `hands-off` (ADR 0024) a stopped task reaches the orchestrator before it reaches you. When a task blocks, or the reviewers or checks still stop it, and a move can clear it (`send_back` is allowed), `Moves` posts no card. It keeps the card it would have posted, marks the task as the orchestrator's in the model (so it's not in Needs you) and sends the update with a stopped token and a line that says the orchestrator decides for the user, with the routine test. The **Orchestrator conversation** hands the token back when the turn that took that news ends, and `Moves.handBack` posts the kept card as Now if the task is still at the same stage and status with no question. A task moved on, dropped or asked about gets none. A block no move can clear (spent budget, a usage limit that isn't waited out, an outside error past its retries, failed `worktreeSetup`, no send-backs left) posts its card at once. The kept card is in memory only: after a reload or restart, `Moves.restore` posts the card for every stopped task. The level is read from the config files each time (`engine.autonomy`), so turning it down stops new orchestrator-first handling.
 
@@ -725,7 +727,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check, and so does an Orbit merge. It rebases only a PR GitHub says conflicts, and never one whose branch on origin has commits the task lacks. An approval given meanwhile is kept, and used when the rebase ends. The timer stops at a reload. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
-| A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. `Engine.pump` skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
+| A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. The queue (`src/tasks/queue.ts`) skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
 | A reload | Counters of work in flight (`src/tasks/reload.ts`). Agent turns and checks aren't waited for, but the one after a config change starts only once started check sets have ended. Every queued hook is. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call. None for hooks. Without a supervisor, turns and checks are waited for first, then hooks for at most 10 seconds |
 
@@ -836,6 +838,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 |---|---|
 | A simple setting: its default, check or timing | `src/config/settings.ts` |
 | A stage's prompt or what happens after it | `src/tasks/engine.ts` |
+| Which task starts next, why one waits, and whether the run is idle | `src/tasks/queue.ts` |
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |

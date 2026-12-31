@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["orchestrator"]
-paths: ["src/acp/limits.ts", "src/tasks/engine.ts", "src/tasks/reviewer-seat.ts", "src/tasks/moves.ts", "src/tasks/store.ts"]
+paths: ["src/acp/limits.ts", "src/tasks/engine.ts", "src/tasks/queue.ts", "src/tasks/reviewer-seat.ts", "src/tasks/moves.ts", "src/tasks/store.ts"]
 amends: [24]
 amended_by: [58]
 ---
@@ -28,7 +28,7 @@ The messages say little. Antigravity's names no group or model, though its docs 
 
 **With nobody to go to, the task waits.** It's saved as `queued` at `review`, with the time and the agent in `limited`.
 
-- `Engine.pump` starts it when the first of the reviewer and the fallback is due. When several reviewers are held up, that's once each of them has an agent to go to.
+- The queue (`src/tasks/queue.ts`) starts it when the first of the reviewer and the fallback is due. When several reviewers are held up, that's once each of them has an agent to go to.
 - The wait, the skip to the fallback and the retry change no count. Tries are at least a minute apart.
 - It has a card with retry and drop, which sends no signal while other work runs. The orchestrator isn't woken.
 - The user's retry tries the reviewer at once, whatever is on record.
