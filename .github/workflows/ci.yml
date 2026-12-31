@@ -42,16 +42,35 @@ jobs:
       # The timings even out the shards. docs/development.md says how to refresh them.
       - run: bun test --parallel --shard=${{ matrix.shard }}/4 --timings=test/timings.json
 
+  # The tests that start the real sandbox. They skip on Ubuntu, because Orbit's sandbox runs only on macOS so far.
+  sandbox:
+    runs-on: macos-latest
+    env:
+      # Fails the tests when the sandbox can't start, where they'd skip without it.
+      ORBIT_REQUIRE_SANDBOX: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      # srt runs on Node, 22.12 or later.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ">=22.12.0 <23"
+      - run: bun install --frozen-lockfile
+      - run: bun test test/sandbox-shots.test.ts
+
   # The ruleset and Orbit's merge gate need a check with this exact name.
   # A skipped check counts as passed, so this always runs and tests each result.
   check:
-    needs: [static, test]
+    needs: [static, test, sandbox]
     if: always()
     runs-on: ubuntu-latest
     env:
       STATIC: ${{ needs.static.result }}
       TEST: ${{ needs.test.result }}
+      SANDBOX: ${{ needs.sandbox.result }}
     steps:
       - run: |
-          echo "static: $STATIC, test: $TEST"
-          [ "$STATIC" = success ] && [ "$TEST" = success ]
+          echo "static: $STATIC, test: $TEST, sandbox: $SANDBOX"
+          [ "$STATIC" = success ] && [ "$TEST" = success ] && [ "$SANDBOX" = success ]
