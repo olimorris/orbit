@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.1.2](https://github.com/olimorris/orbit/compare/v0.1.1...v0.1.2) (2026-12-31)
+
+
+### Features
+
+* ask to turn off the sandbox when it stops a worker ([#572](https://github.com/olimorris/orbit/issues/572)) ([87155ee](https://github.com/olimorris/orbit/commit/87155eea4154a0149649cf38bb264bbf933f0810))
+* block writes to GitHub from inside the sandbox ([#570](https://github.com/olimorris/orbit/issues/570)) ([f796484](https://github.com/olimorris/orbit/commit/f796484028ee459a74435feae2113179d652e673))
+* draw the screen before restoring tasks, and say when it's starting ([#594](https://github.com/olimorris/orbit/issues/594)) ([c2172c6](https://github.com/olimorris/orbit/commit/c2172c6d4bf74930ade96e1313d93582107413f3))
+* give a new install the newest agent adapters ([#546](https://github.com/olimorris/orbit/issues/546)) ([551067c](https://github.com/olimorris/orbit/commit/551067c3b1984e77413cc02385e0b7a6467632b1))
+* keep the screen up during a reload ([#577](https://github.com/olimorris/orbit/issues/577)) ([e92b4cb](https://github.com/olimorris/orbit/commit/e92b4cba2a4bafe93de93373a9174412c3a2b1b7))
+* let any ACP agent review inside the sandbox ([#558](https://github.com/olimorris/orbit/issues/558)) ([8dc6049](https://github.com/olimorris/orbit/commit/8dc6049352950e67b9b727327990ae144f4e1f34))
+* let sharedDocs take patterns like docs/guide/* ([#597](https://github.com/olimorris/orbit/issues/597)) ([4533efc](https://github.com/olimorris/orbit/commit/4533efca6c9ee0fc42a4571a17908738ca135af6))
+* let the orchestrator offer the fix when the sandbox blocks its tools ([#583](https://github.com/olimorris/orbit/issues/583)) ([686475a](https://github.com/olimorris/orbit/commit/686475a1ee8dce186ad95daecdb414704fbb730c))
+* let the user name a task's model in the chat ([#575](https://github.com/olimorris/orbit/issues/575)) ([63548ed](https://github.com/olimorris/orbit/commit/63548ed3058e0fa8bbbd29cdeb2b7ed9586ae77f))
+* reload by itself after a confirmed config change ([#579](https://github.com/olimorris/orbit/issues/579)) ([161b0ae](https://github.com/olimorris/orbit/commit/161b0ae7abcb20273b4b117a587eabf389989d1d))
+* run reviewers inside the sandbox where it's installed ([#554](https://github.com/olimorris/orbit/issues/554)) ([165449c](https://github.com/olimorris/orbit/commit/165449c2d601ce52e3e15ee5ccf2bfabc3402fcc))
+* run spec, research, design and helper agents inside the sandbox ([#561](https://github.com/olimorris/orbit/issues/561)) ([bfbc054](https://github.com/olimorris/orbit/commit/bfbc054569e63839fa69f68dab1fcffdd0b9579e))
+* run the orchestrator inside the sandbox ([#581](https://github.com/olimorris/orbit/issues/581)) ([b2eb42d](https://github.com/olimorris/orbit/commit/b2eb42df937d1c86f1c068e8408fec1a001040cc))
+* run the user's own tool servers outside the orchestrator's sandbox ([#586](https://github.com/olimorris/orbit/issues/586)) ([77907ea](https://github.com/olimorris/orbit/commit/77907ea7548f74b3218ca98d590b830e1c2f24dc))
+* run workers and Orbit's checks inside the sandbox ([#564](https://github.com/olimorris/orbit/issues/564)) ([5f0d04e](https://github.com/olimorris/orbit/commit/5f0d04ea8b45d74b2d613adea86a30981455ae0c))
+* set up the Linux sandbox with one command ([#557](https://github.com/olimorris/orbit/issues/557)) ([7b45858](https://github.com/olimorris/orbit/commit/7b4585863aa8924565efd0ed8c2c85b5a35beefc))
+* ship the sandbox with Orbit, on by default ([#556](https://github.com/olimorris/orbit/issues/556)) ([172e414](https://github.com/olimorris/orbit/commit/172e4144592cfa34b525ce4cdf7f1cd5223408d9))
+* show or hide done tasks with ctrl+g from anywhere ([#582](https://github.com/olimorris/orbit/issues/582)) ([dd04102](https://github.com/olimorris/orbit/commit/dd04102958ff6ed44ed4be5ecb778d25ef59356a))
+* show running helpers in the tasks list ([#591](https://github.com/olimorris/orbit/issues/591)) ([e0cc105](https://github.com/olimorris/orbit/commit/e0cc1058ae6bc9953aee460e7b63612044089821))
+* show the newest done tasks first ([#593](https://github.com/olimorris/orbit/issues/593)) ([c0f02ed](https://github.com/olimorris/orbit/commit/c0f02eddbcce1e6f93f84da0bd2c17b58df334d6))
+* tell the user when work is held for memory or CPU ([#574](https://github.com/olimorris/orbit/issues/574)) ([45b46c0](https://github.com/olimorris/orbit/commit/45b46c02161881fc6168cc1f292a4cb0dc23f849))
+* **tui:** keep an open plan question at the bottom of the chat ([#530](https://github.com/olimorris/orbit/issues/530)) ([86bdb48](https://github.com/olimorris/orbit/commit/86bdb4875db4214fea33e0f8b1d6fd20f9bf00da))
+
+
+### Bug Fixes
+
+* describe simple settings in one place ([#551](https://github.com/olimorris/orbit/issues/551)) ([3002c85](https://github.com/olimorris/orbit/commit/3002c859e04d4d1c53d3e0933bcbabcf29d3573d))
+* don't count checks refused during a reload as a loop ([#580](https://github.com/olimorris/orbit/issues/580)) ([a14c3eb](https://github.com/olimorris/orbit/commit/a14c3eb430c4bb9c29ec1a71da8382708210325d))
+* don't stop a worker for rerunning checks after it changed files ([#573](https://github.com/olimorris/orbit/issues/573)) ([ae4cb4a](https://github.com/olimorris/orbit/commit/ae4cb4a81038c27d811fa59c3f7f14c95dad8154))
+* fix a question that briefly stops being answerable ([#538](https://github.com/olimorris/orbit/issues/538)) ([448b1c5](https://github.com/olimorris/orbit/commit/448b1c5b3bad34e566457bd825b56e5ef9a19461))
+* fix Antigravity's guard check failing after a full restart ([#541](https://github.com/olimorris/orbit/issues/541)) ([25a1ee9](https://github.com/olimorris/orbit/commit/25a1ee985256877f9c734533e9b48f913a75dd55))
+* fix comments and splits in specs with unusual text ([#563](https://github.com/olimorris/orbit/issues/563)) ([a3532da](https://github.com/olimorris/orbit/commit/a3532da5a1e519df7d7190ca60b129089a1c18a4))
+* fix deleted pastes and messages queued before a quit ([#562](https://github.com/olimorris/orbit/issues/562)) ([24bb1e4](https://github.com/olimorris/orbit/commit/24bb1e499c58b7b36f21d3fd019b26344586ad01))
+* fix the broken main: bun run test ([#571](https://github.com/olimorris/orbit/issues/571)) ([2401e94](https://github.com/olimorris/orbit/commit/2401e945701e09c042d6d8fa63efc6f64c991ea5))
+* fix the broken main: bun run test ([#576](https://github.com/olimorris/orbit/issues/576)) ([3a26af6](https://github.com/olimorris/orbit/commit/3a26af6ee86bd7dca590476f1cd5fbb2b04e40bd))
+* fix the broken main: bun run typecheck ([#569](https://github.com/olimorris/orbit/issues/569)) ([58c3935](https://github.com/olimorris/orbit/commit/58c393542a5bc43d0f5f7a515f3cce98ee3ef678))
+* fix two bugs when changing the orchestrator's model ([#566](https://github.com/olimorris/orbit/issues/566)) ([5cad780](https://github.com/olimorris/orbit/commit/5cad78036d8db70522cf3bd20ca53f45ced36c18))
+* keep a message sent while a restart is waiting ([#544](https://github.com/olimorris/orbit/issues/544)) ([c0712d1](https://github.com/olimorris/orbit/commit/c0712d18652b77aa301762099ccf0213fce9ee7a))
+* keep a sent-back task's note when Orbit restarts ([#548](https://github.com/olimorris/orbit/issues/548)) ([73f4613](https://github.com/olimorris/orbit/commit/73f4613eb9df72d9845884b90e718661cb2399a0))
+* keep an approval given during a rebase, and don't build a dropped task ([#534](https://github.com/olimorris/orbit/issues/534)) ([59d9af2](https://github.com/olimorris/orbit/commit/59d9af241cce1ea38a795a7bbecaaf6d055fcc44))
+* let reviewers open a task's screenshots inside the sandbox ([#592](https://github.com/olimorris/orbit/issues/592)) ([923af31](https://github.com/olimorris/orbit/commit/923af3111d9701c2ca1752755f72cabfb16deab1))
+* lock the orchestrator's tools to the orchestrator ([#547](https://github.com/olimorris/orbit/issues/547)) ([5c6309c](https://github.com/olimorris/orbit/commit/5c6309c6df2f5741dfb6d345c1069a0c043f0b06))
+* make orbit sandbox setup's output short and readable ([#596](https://github.com/olimorris/orbit/issues/596)) ([e548732](https://github.com/olimorris/orbit/commit/e5487323c9aff2f20ab1b6a8c854bfdc02310c05))
+* read the autonomy level from the home folder Orbit was given ([#522](https://github.com/olimorris/orbit/issues/522)) ([a7544c1](https://github.com/olimorris/orbit/commit/a7544c126f26da749e16200b779d1e509b6776e6))
+* report three config mistakes Orbit misses ([#568](https://github.com/olimorris/orbit/issues/568)) ([759139d](https://github.com/olimorris/orbit/commit/759139de2725325e392948a77f56a2f4af5063e5))
+* save two reviewers' handovers in order ([#540](https://github.com/olimorris/orbit/issues/540)) ([bdf7d23](https://github.com/olimorris/orbit/commit/bdf7d2370a862cf598b63eb922ca7d8eb35f25e2))
+* stop a burst of refused git writes from flooding the orchestrator ([#585](https://github.com/olimorris/orbit/issues/585)) ([6b69d4b](https://github.com/olimorris/orbit/commit/6b69d4b9a36cba2132607ea616de3bee326a5a4c))
+* stop a sent-back task's message saying "queued: undefined" ([#529](https://github.com/olimorris/orbit/issues/529)) ([cc6cb25](https://github.com/olimorris/orbit/commit/cc6cb25bfb70adf4fa8b242a280f91878b8f0bf0))
+* **tui:** keep a long paste's text when a past prompt is recalled ([#543](https://github.com/olimorris/orbit/issues/543)) ([e4568f4](https://github.com/olimorris/orbit/commit/e4568f41be436eb87c6dc9fe7e26ef336e357f26))
+* **tui:** keep the terminal's colours after a restart ([#542](https://github.com/olimorris/orbit/issues/542)) ([493d209](https://github.com/olimorris/orbit/commit/493d209b7fe0eb4c04a6b844f1e0d4802c662094))
+
+
+### Performance Improvements
+
+* check the sandbox once when the orchestrator starts ([#590](https://github.com/olimorris/orbit/issues/590)) ([27da596](https://github.com/olimorris/orbit/commit/27da5965f2dc1b4c146ccbc22390990c8e8f1e94))
+
 ## [0.1.1](https://github.com/olimorris/orbit/compare/v0.1.0...v0.1.1) (2026-12-28)
 
 
