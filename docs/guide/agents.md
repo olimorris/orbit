@@ -236,7 +236,7 @@ Three more things are different:
 - **Empty files and folders can show up in the worktree while an agent works.** They hold the place of paths the task may write. Orbit never commits the ones nobody wrote in, and removes them at the end.
 - **A `.vscode/` or `.idea/` that isn't there yet, deeper in a folder the task owns,** isn't shut.
 
-Antigravity and agents you add run inside on Linux too, but neither has been tested there.
+Claude and a check have been tested inside on Ubuntu 24.04.5. Antigravity and agents you add run inside on Linux too, but neither has been tested there.
 
 Nothing that fails inside the sandbox is tried again outside it, and an agent's error says it was in the sandbox. A reviewer that fails counts as a [failed review](#review-fallback).
 

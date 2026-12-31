@@ -56,4 +56,5 @@ Two of these stop Orbit's work as they come:
 - Harder: tests that need Docker, a socket or a server outside the sandbox fail inside it.
 - Harder: Claude can read its login file and not write it, so it can't renew a login that runs out.
 - An upgrade of `srt` has to pass `test/linux-sandbox.test.ts`, which runs the real one, and `scripts/sandbox-live-test.ts` on a real Linux machine.
+- Tested live on Ubuntu 24.04.5 with Claude as orchestrator, spec agent, worker and reviewer, and with a check. [The findings](../findings.md#the-sandbox-on-linux-t418-31-dec-2026) have the result.
 - Antigravity and added agents go in on Linux too, with no live test there.

@@ -376,7 +376,7 @@ Versions: macOS 27.3, `srt` 0.0.84 on Node 26.13.1, Bun 1.4.5, claude-agent-acp 
 
 ### Setting up the sandbox on Ubuntu (T379, 29 Dec 2026)
 
-**`orbit sandbox setup` has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed.** No agent has been tested in the sandbox there. The rest of this section comes from reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
+**`orbit sandbox setup` has run on a real Ubuntu 24.04.5 machine, and the sandbox check passed.** Agents were tested in it there later ([T418](#the-sandbox-on-linux-t418-31-dec-2026)). The rest of this section comes from reading `srt` 0.0.84's package, AppArmor's own repo and the Linux 6.8 source (ADR 0071). Ubuntu's own source wasn't read: Launchpad's git server refused the download. Its kernel carries AppArmor patches that Linux 6.8 doesn't.
 
 **`srt`'s helper needs no profile of its own.** The reasons are read from source.
 
@@ -1768,6 +1768,11 @@ When a new test should fake the sandbox's waits:
 - **Claude Code's permission check refused the test's own script.** It tries writes the sandbox should refuse, and the spec agent and the worker were told `Permission denied: [Unauthorized Access]`. So no agent is asked to run it. The test runs it in a second sandbox with a copy of the session's policy. That shows what the policy refuses, not what the agent tried.
 - **A failed command's output can be missing from Orbit's log.** The orchestrator's `tool_update` had `detail: ""`, though its output reached the agent.
 
-**On a real Linux machine:** not run yet.
+**Through Orbit on a real Linux machine:** the same script passed on Ubuntu 24.04.5, x86_64, run by the user with Claude in every role.
+
+- The orchestrator, spec agent, worker, check and reviewer each ran inside and did their job. An agent hands in through Orbit's port, so the relay works.
+- All 7 tries under each one's policy were refused, the local port included, which a Mac leaves open to a worker and a check. Nothing that was tried was on the disk.
+- A resumed orchestrator was inside, with its conversation. No process or file was left.
+- A made-up Claude login that had run out gave `Failed to authenticate. API Error: 401 OAuth access token is invalid.`, and `srt` blocked no other site. It doesn't show what happens when a real login runs out in the middle of a session.
 
 **Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a repo with over 1,000 owned files, and a rebase in the middle of a real worker's session.
