@@ -802,7 +802,7 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 
 ## The chat view
 
-`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the input, the tabs, the rail and the key bindings around it. While a window such as `/model` is open, [`windows.ts`](#windows-that-take-over-the-input) says who gets the keys.
+`src/tui/chat-view.tsx` draws the chat and keeps your place in it. `App` (`src/tui/app.tsx`) has the tabs, the rail, the key bindings and the input's box around it. What's typed in the input belongs to [`draft.ts`](#the-unsent-message). While a window such as `/model` is open, [`windows.ts`](#windows-that-take-over-the-input) says who gets the keys.
 
 - **What it owns.** The chat's scrollbox, the sections, which of them are mounted, their heights and the scroll position. Also the welcome screen, the spinner, the helper lines, and the open plan question's pin and scrolling. Nothing outside the file reads or calls that scrollbox.
 - **What `App` gives it.** The model, the size, whether the chat is on screen, how many rows the queued messages, the input and the `/` list take under it, the state of the question's picker, and which code block the open key opens.
@@ -811,6 +811,16 @@ The run's file in `.orbit/state/runs/` is written as it goes. `TaskStore.lifetim
 - **When it acts.** Its hooks only note what they saw while a frame draws, and `settleChat` applies it once after the frame. The comment at the top of the file has the timing rules, and [findings.md](findings.md) has why ("The chat: what moves its scroll position").
 
 A task's thread and the walkthrough scroll in `App` (`threadScroll`, `walkScroll`), not here.
+
+## The unsent message
+
+`src/tui/draft.ts` holds the message you haven't sent. `createInputDraft` works on the textarea itself, so `App` never handles a paste's text, an image or the cursor's place among them.
+
+- **What it owns.** The long pastes, which image each `[Image N]` stands for, the past prompt that up or down put in the input, the draft a line comment's note set aside, and the count that drops a clipboard read which finishes too late. Also the shape of `.orbit/state/draft.json`, and `reloadGate`.
+- **What `App` gives it.** The textarea, once. The past prompts, the model's image count (`nextImage`, `reachImage`), and the textarea's pastes and edits as they come.
+- **What `App` asks of it.** At a send, the text as typed, then the full text and images to send. `App` records the prompt and clears the draft through it. It also asks it to recall a prompt, set the draft aside for a note and put it back, drop an image still being read, and save or restore the draft.
+- **What stays in `App`.** Who a message goes to, which command runs, the `/` list, and the input's focus and height. `App` keeps its own reference to the textarea for those. The module knows nothing of threads, the orchestrator or commands.
+- **When it acts.** OpenTUI sends `content-changed` in a microtask, and one event can cover several keystrokes. So `onEdit` tells where an edit went by the cursor, and `textToSend` runs the same rule first, as Enter can come before the last edit's event.
 
 ## Windows that take over the input
 
@@ -871,5 +881,6 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
+| Pastes, images, past prompts and the saved draft in the input | `createInputDraft` in `src/tui/draft.ts` |
 | Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows.ts` |
 | How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |
