@@ -219,6 +219,8 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 - a `lifecycle:`, `lifecycles:` or `workflows:` block that breaks a rule, or `lifecycle:` or `lifecycles:` next to `stages:` or `merge:`
 - an `advance` under `stages.spec` that isn't `auto`, `approve` or `delegate`
 - a `useBriefForSmallTasks` under `stages.spec` that isn't `true` or `false`
+- a top-level key in `workflow.yaml` that Orbit doesn't know, such as `stagess`. A key used only to hold a YAML anchor counts too
+- a value in `workflow.yaml` that must be a list and isn't: `checks`, `reviewers`, `instructions.skills`, `instructions.rules.always` or `instructions.rules.never`
 - a bad `commits`, `proof`, `autonomy` or `budget`
 - some [old names](#a-setting-has-a-new-name)
 
@@ -253,6 +255,7 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 | An entry in `mcpServers`, `orchestrator.mcpServers`, `skills`, `plugins` or `modelSkills` | The rest of the list. An unknown role is ignored, and the entry stays |
 | `orchestrator.useAgentsOwnMcpServers`, `orchestrator.pickSkillsForTasks` | Off |
 | An unknown key under `instructions.rules`, such as `nevr` | Nothing for that key. The `always` and `never` rules still apply |
+| `instructions.rules` in `workflow.yaml` that isn't a map | No rules. The rest of the instructions still apply |
 | `tui.icons`, `tui.keys` | The default for that icon or key |
 | `editor` | `$EDITOR` |
 | `orchestrator.editableFolders` | The folders that are written in full |

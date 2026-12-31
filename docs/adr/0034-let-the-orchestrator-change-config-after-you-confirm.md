@@ -23,7 +23,7 @@ The user says "remove the merge checks" in the chat. The orchestrator could only
 
 The orchestrator has an `update_config` tool, on `/mcp` only. It takes `file` and `content`, the whole new file. `file` is one of `.orbit/workflow.yaml`, `.orbit/config.json` or `~/.config/orbit/config.json`. Any other file is refused.
 
-- Orbit's code checks `content` with the loaders' own parsers and `checkConfig`. A change that doesn't parse, or that has an unknown agent or a lifecycle, autonomy or budget problem, is refused with the reason. `skipped` warnings don't block: they show in the question.
+- Orbit's code checks `content` with `checkConfig`, which uses the same reading of `workflow.yaml` as a start does. A change that doesn't parse, or that has any problem that stops launch, is refused with the reason. `skipped` warnings don't block: they show in the question.
 - A valid change opens a plan question with a unified diff and two options, yes and no. The tool returns at once.
 - The pending change is saved in `.orbit/state/config-change.json`, so a reload or restart keeps it.
 - Only picking yes writes the file. Any other answer writes nothing. Either way the pending change is cleared and the orchestrator gets its usual plan-answer turn plus a line saying what Orbit did.
