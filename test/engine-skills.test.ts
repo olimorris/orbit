@@ -1,5 +1,5 @@
 // The MCP servers and skills each stage's session gets.
-import { type SessionOptions } from "../src/acp/session.ts";
+import { startAgent, type SessionOptions } from "../src/acp/session.ts";
 import { expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { join } from "node:path";
@@ -172,31 +172,56 @@ test("a task's skills for the spec and report roles reach the spec agent, resear
   expect(has("You are a reviewer")).not.toContain(true);
 });
 
-test("on an agent that can't limit skills, a task's skills are named but not listed, and a config entry still is", async () => {
-  const repo = await tempRepo();
+test("on an agent that gets skills as text, one named in any of the four places is in its prompt once", async () => {
+  const names = ["from-config", "from-stage", "from-model", "from-task"];
+  const repo = await committedSkills(
+    Object.fromEntries(names.map((n) => [n, `name: ${n}\ndescription: TEXT-OF-${n}`])),
+  );
   const { seen, agents } = recorded();
-  const h = harness(repo, agents, 3, undefined, {}, offline, [], { implement: { agent: "codex" } });
-  const run = async () => {
-    seen.clear();
-    // Orbit can't see which skills Codex has, so it passes the name on.
-    const t = await h.engine.createTask({
-      title: "Add a",
-      brief: "x",
-      owned: ["a.txt"],
-      skills: [{ name: "not-in-any-folder" }],
-    });
-    await h.engine.decide(await h.specCard(t.id), "approve");
-    await h.reach(t.id, "done");
-    return seen.get("implement")!;
+  // The worker's worktree goes once the task is done, so its prompt is read as the session starts.
+  let prompt = "";
+  const reading: StartAgent = async (o) => {
+    if (o.role === "implement") prompt = await systemPromptOf(o);
+    return agents(o);
   };
-  h.engine.skillRules = () => [];
-  const plain = await run();
-  expect(plain.skills).toEqual([]);
-  expect(plain.instructions).toContain("Use these skills: not-in-any-folder.");
-  // The list a session refuses to start with is the config's alone.
-  h.engine.skillRules = () => [{ name: "house", roles: ["worker"] }];
-  expect((await run()).skills).toEqual(["house"]);
+  const h = harness(repo, reading, 3, undefined, {}, offline, [], {
+    implement: { agent: "codex", model: "gpt-5", instructions: "Use these skills: from-stage." },
+  });
+  h.engine.skillRules = () => [{ name: "from-config", roles: ["worker"] }];
+  h.engine.modelRules = () => [{ agent: "codex", model: "gpt-5", skills: ["from-model"] }];
+  const t = await h.engine.createTask({
+    title: "Add a",
+    brief: "x",
+    owned: ["a.txt"],
+    skills: [{ name: "from-task" }],
+  });
+  await h.engine.decide(await h.specCard(t.id), "approve");
+  await h.reach(t.id, "done");
+  expect(seen.get("implement")!.skills).toEqual(["from-config", "from-stage", "from-task", "from-model"]);
+  for (const name of names) {
+    expect(prompt).toContain(`<skill name="${name}"`);
+    expect(prompt.split(`TEXT-OF-${name}`)).toHaveLength(2);
+  }
 });
+
+/** The system prompt an agent's process gets when a session starts with these options. */
+async function systemPromptOf(o: SessionOptions): Promise<string> {
+  let said = "";
+  const session = await startAgent({
+    ...o,
+    mcp: [],
+    model: undefined,
+    command: ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname],
+    env: { ...o.env, FAKE_MODES: "agent,read-only,workspace-write" },
+    onEvent: (e) => {
+      if (e.kind === "text") said += e.text;
+    },
+  });
+  await session.prompt("params");
+  await until(() => said.includes("env"));
+  session.close();
+  return JSON.parse(said).session.systemPrompt.content[0].text;
+}
 
 test("a skill the agent can't load is refused, and no task is created", async () => {
   const repo = await skilledRepo("pdf");
@@ -224,11 +249,12 @@ test("a skill the agent can't load is refused, and no task is created", async ()
     /"tools:lint" can't be given to the worker: it comes from a plugin.*No task was created.*create the task without it/,
   );
   expect(await refused("tools:lint", ["report"])).toContain("it comes from a plugin");
-  // The review's fallback limits skills, so the name is checked though the reviewer itself doesn't.
   const missing = await refused("no-such-skill", ["worker", "reviewer"]);
   expect(missing).toContain("\"no-such-skill\" can't be given to the worker or reviewer: it isn't in");
   expect(missing).toContain(join(repo, ".claude/skills"));
+  // Each of these runs on one agent alone: Claude, then Codex.
   expect(await refused("no-such-skill", ["spec"])).toContain("it isn't in");
+  expect(await refused("no-such-skill", ["worker"])).toContain("it isn't in");
   expect(await refused("pdf", ["orchestrator"])).toContain('names "orchestrator"');
   expect(await h.store.list()).toEqual([]);
   expect(h.briefs).toEqual([]);
@@ -445,7 +471,7 @@ test("the modelSkills entries are read from the config each time a session start
   expect(seen.get("implement")!.skills).toEqual(["two"]);
 });
 
-test("a model's skills are listed for an agent that can't limit skills, so its session refuses to start", async () => {
+test("a model's skills reach only the sessions on that model, on an agent that gets them as text too", async () => {
   const { seen, agents } = recorded();
   const h = harness(await tempRepo(), agents, 3, undefined, { advance: "auto" }, offline, [], {
     implement: { agent: "codex", model: "gpt-5" },
@@ -562,6 +588,27 @@ test("reviewers are told which of the worker's model skills it opened, and a re-
       "It isn't proof that the worker ignored it",
     ])
       expect(skillsSection(p)).toContain(rule);
+  }
+});
+
+test("reviewers hear that a worker's model skills were in its prompt, and never that it didn't open them", async () => {
+  const repo = await committedSkills({ "t461-one": "name: t461-one\ndescription: First" });
+  const prompts: string[] = [];
+  const codex = { agent: "codex" as const, model: "gpt-5" };
+  const verdict = (n: number) => (n > 1 ? "approve" : "changes");
+  const h = harness(repo, skillAgents([], prompts, verdict), 3, undefined, { advance: "auto" }, offline, [], {
+    implement: codex,
+    ...oneReviewer,
+  });
+  h.engine.skillRules = () => [];
+  h.engine.modelRules = () => [{ ...codex, skills: ["t461-one"] }];
+  await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
+  await until(() => prompts.length === 2);
+  for (const prompt of prompts) {
+    const section = skillsSection(prompt)!;
+    expect(section).toContain("- `t461-one`: in the worker's prompt\n  Description: First\n  File: ");
+    expect(section).toContain("read its `SKILL.md` and judge the change against it");
+    expect(section).not.toMatch(/not opened|skip/i);
   }
 });
 

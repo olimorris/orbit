@@ -262,7 +262,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         skills: {
           type: "array",
           description:
-            "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. A skill the agent can't load is refused, and no task is created: a plugin's skill (plugin:skill) whose plugin isn't on for each role that gets it, or on an agent that limits skills one that isn't in the user's skills folder or the repo's .claude/skills. Leave out for none.",
+            "Skills this task's agents get, on top of what the config gives their roles. Without roles, only the worker gets the skill. With roles, only those roles do, so name worker too if it should. On an agent that can't load skills itself, Orbit puts the skill's text in its prompt. A skill is refused, and no task is created, when it isn't in the user's skills folder or the repo's .claude/skills. A plugin's skill (plugin:skill) is refused when its plugin isn't on for each role that gets it, or an agent for the role can't load plugins. Leave out for none.",
           items: {
             type: "object",
             required: ["name"],

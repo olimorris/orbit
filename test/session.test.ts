@@ -1,4 +1,5 @@
 import { afterEach, expect, onTestFinished, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/tasks/engine.ts";
@@ -463,6 +464,17 @@ test("a Claude session gets only the built-in tools its access needs", async () 
   );
 });
 
+/** A folder to run in with these skills in its .claude/skills, each with this text. */
+function withSkills(skills: Record<string, string>) {
+  const cwd = tempDir("orbit-skills-");
+  for (const [name, text] of Object.entries(skills)) {
+    mkdirSync(join(cwd, ".claude/skills", name), { recursive: true });
+    writeFileSync(join(cwd, ".claude/skills", name, "SKILL.md"), text);
+  }
+  return cwd;
+}
+const times = (text: string, part: string) => text.split(part).length - 1;
+
 test("a Claude session sends the skills its role is given, and drops Skill when there are none", async () => {
   const seenFor = async (opts: Parameters<typeof start>[0]) => {
     const { session, text, until } = await start({ access: "read-only", ...opts });
@@ -473,8 +485,10 @@ test("a Claude session sends the skills its role is given, and drops Skill when 
   const none = await seenFor({ skills: [] });
   expect(none.skills).toEqual([]);
   expect(none.tools).not.toContain("Skill");
-  const some = await seenFor({ skills: ["code-review"] });
+  const cwd = withSkills({ "code-review": "REVIEW-TEXT" });
+  const some = await seenFor({ cwd, skills: ["code-review"], instructions: "RULES" });
   expect(some.skills).toEqual(["code-review"]);
+  expect(JSON.stringify(some)).not.toContain("REVIEW-TEXT");
   expect(some.tools).toContain("Skill");
   // "all" and unset leave the CLI's default, which is every skill.
   for (const skills of ["all" as const, undefined]) {
@@ -495,31 +509,65 @@ test("a skill is found in the user's folder or the repo's, by its folder or its 
   await Bun.write(join(repo, ".claude/skills/other/SKILL.md"), "---\ndescription: x\n---\nname: body\n");
   await Bun.write(join(repo, ".claude/skills/empty/notes.md"), "no SKILL.md");
   const folders = skillFolders(repo, user);
-  const why = (name: string, ...agents: ("claude" | "codex" | "antigravity")[]) => skillProblem(name, agents, folders);
-  for (const name of ["pdf", "review", "code-review", "other"]) expect(why(name, "claude")).toBeUndefined();
-  for (const name of ["PDF", "empty", "body", "nope"]) expect(why(name, "claude")).toContain(folders.join(" or "));
-  // An agent that keeps all its skills can't be checked, unless one that limits them also runs the role.
-  expect(why("nope", "codex", "antigravity")).toBeUndefined();
-  expect(why("nope", "codex", "claude")).toContain("it isn't in");
-  expect(why("tools:lint", "codex")).toContain("plugin");
-  expect(why("tools:lint")).toContain("plugin");
+  for (const name of ["pdf", "review", "code-review", "other"]) expect(skillProblem(name, folders)).toBeUndefined();
+  for (const name of ["PDF", "empty", "body", "nope"])
+    expect(skillProblem(name, folders)).toContain(folders.join(" or "));
+  expect(skillProblem("tools:lint", folders)).toContain("plugin");
 });
 
-test("an agent that can only keep all skills or none doesn't start with a skill list, and starts with none", async () => {
-  await expect(start({ agent: "codex", skills: ["code-review"] })).rejects.toThrow(
-    'codex can only keep all its skills or none, so it can\'t be limited to "code-review"',
-  );
-  // The names may come from a modelSkills entry, so the error points there too.
-  await expect(start({ agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] })).rejects.toThrow(
-    /limited to "pdf", "tdd"\..*its model's entry in `modelSkills`/,
-  );
-  const { session } = await start({
+/** The system prompt a Codex session started with. */
+async function codexSystemPrompt(opts: Partial<SessionOptions>) {
+  const { session, text, until } = await start({
     agent: "codex",
-    skills: [],
     access: "read-only",
-    env: { FAKE_MODES: "agent,read-only,workspace-write" },
+    env: codexModes,
+    ...opts,
   });
-  expect(session.sessionId).toBeDefined();
+  await session.prompt("params");
+  await until(() => text().includes("env"));
+  return (JSON.parse(text()).session.systemPrompt?.content[0].text ?? "") as string;
+}
+
+test("an agent that can't load a list of skills gets each one's text once, under its name, after its instructions", async () => {
+  const cwd = withSkills({ pdf: "---\nname: pdf-reader\n---\nPDF-TEXT", tdd: "TDD-TEXT", other: "OTHER-TEXT" });
+  // pdf-reader is the same skill by the name in its SKILL.md.
+  const sent = await codexSystemPrompt({ cwd, instructions: "RULES", skills: ["pdf", "tdd", "pdf-reader", "tdd"] });
+  expect(sent).toStartWith("RULES\n\n# Your skills");
+  expect(sent).toContain(`<skill name="pdf, pdf-reader" folder="${join(cwd, ".claude/skills/pdf")}">`);
+  expect(sent).toContain('<skill name="tdd"');
+  expect([times(sent, "PDF-TEXT"), times(sent, "TDD-TEXT"), times(sent, "OTHER-TEXT")]).toEqual([1, 1, 0]);
+  // Given none, or not limited at all, it gets no text.
+  for (const skills of [[], "all" as const, undefined])
+    expect(await codexSystemPrompt({ cwd, instructions: "RULES", skills })).toBe("RULES");
+});
+
+test("the skill text goes with the instructions picked for where the session runs", async () => {
+  const sent = await codexSystemPrompt({
+    cwd: withSkills({ pdf: "PDF-TEXT" }),
+    skills: ["pdf"],
+    instructionsBySandbox: { inside: "INSIDE", outside: "OUTSIDE", none: "NO SANDBOX" },
+  });
+  expect(sent).toStartWith("NO SANDBOX\n\n# Your skills");
+  expect(times(sent, "PDF-TEXT")).toBe(1);
+});
+
+test.each(["claude", "codex"])(
+  "on %s, a named skill that's in neither folder stops the start, and says where Orbit looked",
+  async (agent) => {
+    const cwd = withSkills({ pdf: "PDF-TEXT" });
+    const error = await start({ agent, cwd, skills: ["pdf", "no-such-skill"], env: codexModes }).then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    expect(error).toContain('The skill "no-such-skill" can\'t be found');
+    for (const folder of skillFolders(cwd)) expect(error).toContain(folder);
+  },
+);
+
+test("a plugin's skill stops the start on an agent that can't load plugins", async () => {
+  await expect(start({ agent: "codex", skills: ["tools:lint"], env: codexModes })).rejects.toThrow(
+    "Codex can't have the skill \"tools:lint\": it comes from a plugin, and Codex can't load Claude Code plugins",
+  );
 });
 
 test("a session on an agent without _meta sends no tool list", async () => {
@@ -1659,6 +1707,19 @@ test("antigravity: the session starts once its hook has refused a write, and the
   const lines = await events_of(join(dir, "log.jsonl"));
   const proof = lines.find((l) => l.task === "T-proof" && l.event === "guard_proof");
   expect(proof).toMatchObject({ resumed: false, evidence: { tool: "write_file", decision: "deny" } });
+});
+
+test("antigravity: a reviewer's skill text goes in front of its first prompt only", async () => {
+  const { session, text } = await startAgy({
+    cwd: withSkills({ audit: "AUDIT-TEXT" }),
+    instructions: "RULES",
+    skills: ["audit"],
+  });
+  await session.prompt("review this");
+  expect(text()).toStartWith("echo:RULES\n\n# Your skills");
+  expect(text()).toEndWith("</skill>\n\nreview this");
+  await session.prompt("again");
+  expect(times(text(), "AUDIT-TEXT")).toBe(1);
 });
 
 test("antigravity: a resumed session proves its hook again, in the new process", async () => {

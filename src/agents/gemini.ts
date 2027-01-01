@@ -33,5 +33,6 @@ export const gemini = {
   effortId: "effort",
   echoesPrompt: false,
   keepsMcp: false,
+  skillDelivery: "textInPrompt",
   toolCallWaitMs: 50_000,
 } as const satisfies AgentSpec;

@@ -3,13 +3,13 @@ date: 2026-12-21
 topics: ["skills", "config"]
 paths: ["src/config/load.ts", "src/acp/session.ts", "src/tasks/engine.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [1, 17]
-amended_by: [43, 51, 53]
+amended_by: [43, 51, 53, 92]
 ---
 # Give each role only the skills it is chosen
 
 ## Status
 
-Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md). [0043](0043-give-a-task-its-own-skills.md) adds skills for one task. [0051](0051-bundle-skills-with-a-model.md) adds skills for one model. [0053](0053-let-stage-agents-turn-on-chosen-plugins.md) lets a plugin's skills reach stage agents, when the config turns the plugin on.
+Supersedes the "keeps the user's skills" part of [0017](0017-start-agents-lean.md). [0043](0043-give-a-task-its-own-skills.md) adds skills for one task. [0051](0051-bundle-skills-with-a-model.md) adds skills for one model. [0053](0053-let-stage-agents-turn-on-chosen-plugins.md) lets a plugin's skills reach stage agents, when the config turns the plugin on. [0092](0092-give-named-skills-as-text-to-agents-that-cant-load-a-list.md) gives a list to an agent that can't limit its skills as text, where it used to stop the session.
 
 ## Context
 

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
@@ -36,7 +36,7 @@ import {
   type AgentKind,
   type AgentSpec,
 } from "../agents/registry.ts";
-import { checkPlugins, pluginProblems } from "./plugins.ts";
+import { checkPlugins, isPluginSkill, pluginProblems } from "./plugins.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";
 
@@ -84,16 +84,14 @@ export class GuardError extends Error {}
 /** Whether this agent can keep its own MCP servers in a session Orbit starts. */
 export const keepsAgentMcp = (kind: AgentKind) => isAgent(kind) && spec(kind).keepsMcp;
 
-/**
- * Whether the agent can limit a session to a list of skills. An adapter that reads its options from _meta can: Claude's takes the SDK's `skills` option. codex-acp
- * can't: it turns off only skills it doesn't support, and keeps every other one (docs/findings.md, T137).
- */
-export const filtersSkills = (kind: AgentKind) => isAgent(kind) && !!spec(kind).meta;
+const isGivenSkillText = (agent: AgentSpec) => agent.skillDelivery !== "loadedByAgent";
+/** Whether a session on this agent gets the text of its skills in its prompt, because the agent can't be given a list to load. */
+export const getsSkillText = (kind: AgentKind) => !isAgent(kind) || isGivenSkillText(spec(kind));
 
 /** Whether a stage session on this agent can turn on Claude Code plugins (ADR 0053). */
 export const loadsPlugins = (kind: AgentKind) => isAgent(kind) && !!spec(kind).plugins;
 
-/** Where a stage session on an agent that limits skills finds them: the user's skills folder, then the repo's. */
+/** Where a session's skills are looked for: the user's skills folder, then the repo's. */
 export const skillFolders = (repo: string, user = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")) => [
   join(user, "skills"),
   join(repo, ".claude/skills"),
@@ -129,14 +127,44 @@ function skillEntry(dir: string, name: string): string | undefined {
   });
 }
 
-/**
- * Why a session with no plugins on can't load a skill on one of these agents, or undefined when nothing says it can't. An agent that keeps
- * all its skills gives Orbit nothing to check a plain name against, so only one that limits them can refuse it.
- */
-export function skillProblem(name: string, agents: AgentKind[], folders: string[]): string | undefined {
+/** Why a session with no plugins on can't have a skill, on any agent. Undefined when it can. */
+export function skillProblem(name: string, folders: string[]): string | undefined {
   if (name.includes(":")) return "it comes from a plugin, and none is on";
-  if (!agents.some(filtersSkills) || skillFile(name, folders)) return undefined;
-  return `it isn't in ${folders.join(" or ")}`;
+  return skillFile(name, folders) ? undefined : `it isn't in ${folders.join(" or ")}`;
+}
+
+/** Throws when a session can't have one of these skills. A plugin's skill is checked with its plugin, on an agent that loads plugins. */
+function checkSkills(names: string[], agent: AgentSpec, folders: string[]) {
+  for (const name of names) {
+    if (isPluginSkill(name)) {
+      if (agent.plugins) continue;
+      throw new Error(
+        `${agent.label} can't have the skill "${name}": it comes from a plugin, and ${agent.label} can't load Claude Code plugins. Take it off this role, or give the role another agent.`,
+      );
+    }
+    if (!skillFile(name, folders))
+      throw new Error(
+        `The skill "${name}" can't be found, so the session didn't start. Orbit looked in ${folders.join(" and ")}. Check the name, add the skill to one of them, or take it off this role.`,
+      );
+  }
+}
+
+/** The text of these skills for a prompt. One named twice, by its folder and by the name in its SKILL.md, is there once under both names. */
+function skillsText(names: string[], folders: string[]): string {
+  const namesByFile = new Map<string, string[]>();
+  for (const name of new Set(names)) {
+    const file = skillFile(name, folders)!;
+    namesByFile.set(file, [...(namesByFile.get(file) ?? []), name]);
+  }
+  const sections = [...namesByFile].map(([file, called]) => {
+    const text = readFileSync(file, "utf8").trim();
+    return `<skill name="${called.join(", ")}" folder="${dirname(file)}">\n${text}\n</skill>`;
+  });
+  return `# Your skills
+
+Each skill's \`SKILL.md\` is below in full, so you don't need to load or open it. Follow a skill when you're told to use it, or when it fits the work. It may name other files in its folder. If you can't open one, carry on without it.
+
+${sections.join("\n\n")}`;
 }
 
 /** The longest one MCP tool call may hold on this agent, in ms. */
@@ -289,8 +317,8 @@ export type SessionOptions = {
   agentMcp?: boolean;
   /**
    * The skills the session gets: the names of the only ones it may use, an empty list for none, or "all". Unset is "all", as
-   * `orbit run` has it. An agent that can't filter (see filtersSkills) never starts with a non-empty list, and with
-   * none it keeps what it has (ADR 0033).
+   * `orbit run` has it. An agent that can't load a list (see getsSkillText) gets each one's text in its prompt, and keeps the
+   * skills of its own. The session never starts when a named one can't be found.
    */
   skills?: string[] | "all";
   /**
@@ -1039,10 +1067,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       `${kind} can't keep its own MCP servers. Turn off orchestrator.useAgentsOwnMcpServers or switch agent.`,
     );
   const agent = agentOf(kind, opts.added);
-  if (Array.isArray(opts.skills) && opts.skills.length && !filtersSkills(kind))
-    throw new Error(
-      `${kind} can only keep all its skills or none, so it can't be limited to ${opts.skills.map((n) => `"${n}"`).join(", ")}. Take ${opts.skills.length === 1 ? "that skill" : "those skills"} out of the \`skills\` list for this role, its stage's instructions.skills or its model's entry in \`modelSkills\`, or give the role another agent or model.`,
-    );
+  const namedSkills = Array.isArray(opts.skills) ? opts.skills : [];
+  const folders = skillFolders(opts.cwd);
+  checkSkills(namedSkills, agent, folders);
+  const skillText = namedSkills.length && isGivenSkillText(agent) ? skillsText(namedSkills, folders) : "";
   if (opts.plugins?.length && !loadsPlugins(kind))
     throw new Error(
       `${kind} can't load Claude Code plugins, so it can't run a role that has ${opts.plugins.map((n) => `"${n}"`).join(", ")} on. Take the role off ${opts.plugins.length === 1 ? "that entry" : "those entries"} in \`plugins\` in config.json, or give the role another agent.`,
@@ -1182,7 +1210,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   }
   const inside = box ? IN_SANDBOX : "";
   const instructions =
-    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, box?.moved && MOUNTED_FILES]
+    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, skillText, box?.moved && MOUNTED_FILES]
       .filter(Boolean)
       .join("\n\n") || undefined;
   running.add(proc);
@@ -1662,7 +1690,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           box.refusals.failed(JSON.stringify(u.content ?? u.rawOutput ?? "").replaceAll("\\n", "\n"));
         const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
         const skill =
-          u.status === "completed" && filtersSkills(kind) ? openedSkill(titles.get(u.toolCallId)) : undefined;
+          u.status === "completed" && !isGivenSkillText(agent) ? openedSkill(titles.get(u.toolCallId)) : undefined;
         note(first ? "tool_call" : "tool_update", {
           id: u.toolCallId,
           name: u.title,
@@ -2039,7 +2067,7 @@ export async function probeAgent(
  * or, for the "default" choice, its description. Other agents give no name yet (not checked live).
  */
 export function liveModelName(kind: string, options: OfferedOption[] | undefined): string | undefined {
-  if (!filtersSkills(kind as AgentKind)) return undefined; // the Claude-style adapter, per the registry
+  if (!isAgent(kind) || !spec(kind).meta) return undefined; // the Claude-style adapter, per the registry
   const option = options?.find((o) => o.id === "model") ?? options?.find((o) => o.category === "model");
   if (!option?.current) return undefined;
   const choice = option.choices?.find((c) => c.value === option.current);

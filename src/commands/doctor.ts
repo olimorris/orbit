@@ -16,9 +16,17 @@ import {
   type SandboxedRole,
 } from "../acp/capability.ts";
 import { linuxReady } from "./sandbox.ts";
-import { checkPlugins } from "../acp/plugins.ts";
+import { checkPlugins, isPluginSkill } from "../acp/plugins.ts";
 import { checkSandbox } from "../sandbox/sandbox.ts";
-import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
+import {
+  getsSkillText,
+  keepsAgentMcp,
+  loadsPlugins,
+  skillFolders,
+  skillProblem,
+  type OfferedOption,
+  type Probed,
+} from "../acp/session.ts";
 import {
   checkConfig,
   isAgent,
@@ -286,6 +294,32 @@ export async function doctor(
       agentsUsed = agentsUsedBy(workflow, roles);
     }
   } catch {}
+  const folders = skillFolders(repo, process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"));
+  /** Why a role's sessions wouldn't start with the skills the config gives it, a sentence for each. */
+  const skillProblems = async ({ ref, skill, instructions }: Role): Promise<string[]> => {
+    // A helper is given its skills in the chat, and each is checked then.
+    if (!skill) return [];
+    const given = skillsFor(skills, skill, instructionSkills(instructions));
+    // Only a stage agent gets its model's skills.
+    const names = [...(given === "all" ? [] : given), ...(skill === "orchestrator" ? [] : modelSkills(models, ref))];
+    const missing = names
+      .filter((name) => !isPluginSkill(name))
+      .flatMap((name) => {
+        const why = skillProblem(name, folders);
+        return why ? [`The skill "${name}" can't be found: ${why}. Add it there, or take it off the role.`] : [];
+      });
+    const fromPlugins = names.filter(isPluginSkill);
+    if (!loadsPlugins(ref.agent))
+      return [
+        ...missing,
+        ...fromPlugins.map(
+          (name) => `The skill "${name}" can't be used: it comes from a plugin, and ${ref.agent} can't load those.`,
+        ),
+      ];
+    if (skill === "orchestrator") return missing;
+    const refused = await pluginSkillRefusal(fromPlugins, skill, plugins ?? [], repo, exec);
+    return refused ? [...missing, `The skill "${refused.name}" can't be used: ${refused.why}.`] : missing;
+  };
   // The agents the file names count too, even when no role could be worked out.
   const kindsUsed = agentKinds().filter((kind) => agentsUsed.has(kind) || reading.agentsWritten.has(kind));
   const capabilities = new Map<AgentKind, Capability>();
@@ -399,71 +433,32 @@ export async function doctor(
           : `${orchestrator.agent} can't keep its own MCP servers. Set orchestrator.useAgentsOwnMcpServers to false, or switch the orchestrator's agent.`,
       );
     }
-    // Skills: Claude limits each role to its list. An agent that can only keep all or none fails when a role on it is given skills.
+    // Skills: every one a role is given has to be found, or its sessions don't start.
     for (const kind of new Set(roles.map((r) => r.ref.agent))) {
-      if (filtersSkills(kind)) {
-        // A plugin's skill stops its session starting when the plugin is off for the role.
-        const wrong = new Map<string, string[]>();
-        for (const r of roles) {
-          if (r.ref.agent !== kind || !r.skill || r.skill === "orchestrator") continue;
-          const refused = await pluginSkillRefusal(
-            [...skillsFor(skills, r.skill, instructionSkills(r.instructions)), ...modelSkills(models, r.ref)],
-            r.skill,
-            plugins ?? [],
-            repo,
-            exec,
-          );
-          if (!refused) continue;
-          const why = `The skill "${refused.name}" can't be used: ${refused.why}.`;
-          wrong.set(why, [...(wrong.get(why) ?? []), r.label]);
-        }
-        if (wrong.size)
-          add(
-            false,
-            `Skills (${kind})`,
-            `${[...new Set([...wrong.values()].flat())].join(", ")} · given a plugin's skill that can't load`,
-            [...wrong.keys()].join(" "),
-          );
-        else
-          add(
-            true,
-            `Skills (${kind})`,
-            "limits each role to the skills it's given · stage agents get none unless skills: or modelSkills: names them",
-          );
-        continue;
-      }
-      const limited = roles
-        .filter((r) => r.ref.agent === kind)
-        .filter((r) => {
-          const got = r.skill ? skillsFor(skills, r.skill, instructionSkills(r.instructions)) : [];
-          return got !== "all" && got.length > 0;
-        });
-      // The orchestrator and helpers never get a model's skills.
-      const bundled = roles.filter(
-        (r) => r.ref.agent === kind && r.skill && r.skill !== "orchestrator" && modelSkills(models, r.ref).length,
-      );
-      const failing = roles.filter((r) => limited.includes(r) || bundled.includes(r));
-      const fixes = [
-        ...(limited.length ? [`Take the skills entries off ${limited.map((r) => r.label).join(", ")}.`] : []),
-        ...(bundled.length
-          ? [
-              `Take the skills off ${[...new Set(bundled.map((r) => `${kind}/${r.ref.model}`))].join(", ")} in \`modelSkills\` in config.json, which ${bundled.map((r) => r.label).join(", ")} ${bundled.length === 1 ? "runs" : "run"} on.`,
-            ]
-          : []),
-      ];
-      if (failing.length)
+      const label = `Skills (${kind})`;
+      const rolesByProblem = new Map<string, string[]>();
+      for (const role of roles.filter((r) => r.ref.agent === kind))
+        for (const problem of await skillProblems(role))
+          rolesByProblem.set(problem, [...(rolesByProblem.get(problem) ?? []), role.label]);
+      if (rolesByProblem.size)
         add(
           false,
-          `Skills (${kind})`,
-          `${failing.map((r) => r.label).join(", ")} · given skills ${kind} can't limit`,
-          `${kind} can only keep all its skills or none. ${fixes.join(" ")} Or give ${failing.length === 1 ? "that role" : "those roles"} another agent.`,
+          label,
+          `${[...new Set([...rolesByProblem.values()].flat())].join(", ")} · given a skill it can't have`,
+          [...rolesByProblem.keys()].join(" "),
+        );
+      else if (getsSkillText(kind))
+        add(
+          "warn",
+          label,
+          "named skills go in the prompt as text · the agent may still see skills of its own",
+          `Orbit can't hide the skills ${kind} has of its own. It may not be able to open a named skill's other files, so name ones that work from their SKILL.md alone.`,
         );
       else
         add(
-          "warn",
-          `Skills (${kind})`,
-          "can only keep all its skills or none · every role keeps all of them",
-          `${kind} can't hide the user's skills from stage agents, so they keep every one. A skills entry for a role on ${kind}, or a models entry for its model, stops it starting.`,
+          true,
+          label,
+          "limits each role to the skills it's given · stage agents get none unless skills: or modelSkills: names them",
         );
     }
     // Plugins: each one a role turns on is installed and safe to load, on an agent that can load it.

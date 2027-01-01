@@ -755,35 +755,48 @@ test("formatChecks wraps a long fix under the arrow's text, ignoring colour code
   }
 });
 
-test("doctor says what each agent does with skills, and fails a Codex role that's given some", async () => {
+/** Puts these skills in a repo's own folder. */
+const addSkills = (repo: string, ...names: string[]) =>
+  Promise.all(names.map((name) => Bun.write(join(repo, ".claude/skills", name, "SKILL.md"), name)));
+
+test("doctor says how each agent gets its skills, and fails a role only when a skill can't be found", async () => {
   const dir = await tempRepo();
-  const home = join(dir, "home");
-  const lines = async () =>
-    (await doctor(dir, undefined, probe, offline, home)).filter((c) => c.label.startsWith("Skills"));
-  try {
-    await Bun.write(
-      join(dir, ".orbit/workflow.yaml"),
-      "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n",
-    );
-    // No skills entries: Claude limits, and Codex can only warn that it keeps everything.
-    let got = await lines();
-    expect(got.find((c) => c.label === "Skills (claude)")).toMatchObject({ ok: true });
-    expect(got.find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: "warn" });
-    expect(got.find((c) => c.label === "Skills (codex)")!.detail).toContain("keeps all");
-    // A skill for the reviewer, which runs on Codex.
-    await Bun.write(
-      join(dir, ".orbit/config.json"),
-      JSON.stringify({ skills: [{ name: "code-review", roles: ["reviewer"] }] }),
-    );
-    got = await lines();
-    expect(got.find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: false });
-    expect(got.find((c) => c.label === "Skills (codex)")!.fix).toContain("can only keep all its skills or none");
-    // The same skill for a role on Claude is fine.
-    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ skills: [{ name: "pdf", roles: ["worker"] }] }));
-    expect((await lines()).find((c) => c.label === "Skills (codex)")).toMatchObject({ ok: "warn" });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+  const lines = async (config: object) => {
+    await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify(config));
+    const all = await doctor(dir, undefined, probe, offline, join(dir, "home"));
+    return (agent: string) => all.find((c) => c.label === `Skills (${agent})`)!;
+  };
+  await addSkills(dir, "code-review", "pdf");
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n",
+  );
+  for (const config of [{}, { skills: [{ name: "code-review", roles: ["reviewer"] }, { name: "pdf" }] }]) {
+    const at = await lines(config);
+    expect(at("claude")).toMatchObject({ ok: true });
+    expect(at("codex")).toMatchObject({ ok: "warn" });
+    expect(at("codex").detail).toContain("named skills go in the prompt as text");
+    expect(at("codex").detail).toContain("may still see skills of its own");
+    expect(at("codex").fix).toContain("may not be able to open a named skill's other files");
   }
+  const missing = await lines({
+    skills: [
+      { name: "gone", roles: ["reviewer"] },
+      { name: "lost", roles: ["worker", "orchestrator"] },
+    ],
+  });
+  expect(missing("codex")).toMatchObject({ ok: false, detail: "Reviewer 1 · given a skill it can't have" });
+  expect(missing("codex").fix).toContain('The skill "gone" can\'t be found');
+  expect(missing("codex").fix).toContain(join(dir, ".claude/skills"));
+  expect(missing("claude").ok).toBe(false);
+  expect(missing("claude").detail).toContain("Orchestrator");
+  expect(missing("claude").detail).toContain("Implement");
+  expect(missing("claude").fix).toContain('The skill "lost" can\'t be found');
+  // A plugin's skill can't reach Codex, whether its plugin is on or off.
+  expect((await lines({ skills: [{ name: "tools:lint", roles: ["reviewer"] }] }))("codex")).toMatchObject({
+    ok: false,
+    fix: "The skill \"tools:lint\" can't be used: it comes from a plugin, and codex can't load those.",
+  });
 });
 
 test("doctor has a Plugins line for each agent once there's an entry, and fails what would stop a session", async () => {
@@ -831,53 +844,43 @@ test("doctor has a Plugins line for each agent once there's an entry, and fails 
   );
 });
 
-test("doctor fails a Codex stage whose instructions.skills names a skill", async () => {
+test("doctor checks the skills in a Codex stage's instructions.skills", async () => {
   const dir = await tempRepo();
-  const home = join(dir, "home");
-  try {
-    await Bun.write(
-      join(dir, ".orbit/workflow.yaml"),
-      "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n",
-    );
-    const got = (await doctor(dir, undefined, probe, offline, home)).find((c) => c.label === "Skills (codex)");
-    expect(got).toMatchObject({ ok: false });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  build:\n    implement:\n      agent: codex\n      model: gpt-x\n      instructions:\n        skills: [grilling]\n",
+  );
+  const line = async () =>
+    (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Skills (codex)");
+  expect(await line()).toMatchObject({ ok: false });
+  await addSkills(dir, "grilling");
+  expect(await line()).toMatchObject({ ok: "warn" });
 });
 
-test("doctor fails a Codex stage role whose model has a modelSkills entry with skills, and names the role and models", async () => {
+test("doctor checks a model's skills only for the stage roles that run on it", async () => {
   const dir = await tempRepo();
   const line = async (models: unknown[], more: object = {}) => {
     await Bun.write(join(dir, ".orbit/config.json"), JSON.stringify({ ...more, modelSkills: models }));
     return (await doctor(dir, undefined, probe, offline, join(dir, "home"))).find((c) => c.label === "Skills (codex)")!;
   };
-  try {
-    await Bun.write(
-      join(dir, ".orbit/workflow.yaml"),
-      "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n      - agent: codex\n        model: gpt-y\n",
-    );
-    const got = await line([{ agent: "codex", model: "gpt-x", skills: ["pdf"] }]);
-    expect(got.ok).toBe(false);
-    expect(got.detail).toContain("Reviewer 1");
-    expect(got.detail).not.toContain("Reviewer 2");
-    expect(got.fix).toContain("codex/gpt-x in `modelSkills`");
-    expect(got.fix).not.toContain("skills entries");
-    // Another model, another agent, an empty entry, and the orchestrator or helper on the model don't fail it.
-    expect(
-      (
-        await line([
-          { agent: "codex", model: "gpt-z", skills: ["pdf"] },
-          { agent: "claude", model: "gpt-x", skills: ["pdf"] },
-          { agent: "codex", model: "gpt-y", skills: [] },
-        ])
-      ).ok,
-    ).toBe("warn");
-    const ref = { agent: "codex", model: "gpt-o" };
-    expect((await line([{ ...ref, skills: ["pdf"] }], { orchestrator: ref, helper: ref })).ok).toBe("warn");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  await Bun.write(
+    join(dir, ".orbit/workflow.yaml"),
+    "stages:\n  review:\n    reviewers:\n      - agent: codex\n        model: gpt-x\n      - agent: codex\n        model: gpt-y\n",
+  );
+  const got = await line([{ agent: "codex", model: "gpt-x", skills: ["gone"] }]);
+  expect(got.ok).toBe(false);
+  expect(got.detail).toContain("Reviewer 1");
+  expect(got.detail).not.toContain("Reviewer 2");
+  expect(got.fix).toContain('The skill "gone" can\'t be found');
+  // Another model, another agent, an empty entry, and the orchestrator or helper on the model don't fail it.
+  const others = [
+    { agent: "codex", model: "gpt-z", skills: ["gone"] },
+    { agent: "claude", model: "gpt-x", skills: ["gone"] },
+    { agent: "codex", model: "gpt-y", skills: [] },
+  ];
+  expect((await line(others)).ok).toBe("warn");
+  const ref = { agent: "codex", model: "gpt-o" };
+  expect((await line([{ ...ref, skills: ["gone"] }], { orchestrator: ref, helper: ref })).ok).toBe("warn");
 });
 
 async function noEffect(yaml: string) {

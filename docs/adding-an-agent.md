@@ -32,6 +32,10 @@ An entry has:
 - `echoesPrompt`: it sends each prompt's message back.
 - `keepsMcp`: it can keep its own MCP servers in a session Orbit starts.
 - `meta`: its adapter reads the system prompt and settings from `_meta`, as Claude's does.
+- `skillDelivery`: how a session gets the skills it's given. You decide this one ([ADR 0092](adr/0092-give-named-skills-as-text-to-agents-that-cant-load-a-list.md)):
+  - `loadedByAgent`: the agent takes a list of names, loads those skills itself and hides the rest. Orbit sends the list as Claude's adapter reads it, in `_meta`, so it needs `meta`. Set it only once a live session has shown that an unlisted skill is hidden.
+  - `textInPrompt`: Orbit puts each skill's `SKILL.md` in the prompt. The agent may still see skills of its own, and may not be able to open a skill's other files.
+  - Left out, it works as `textInPrompt`, which is safe for any agent. An agent added in config always leaves it out.
 - `plugins`: a stage session can turn on Claude Code plugins with the guard still holding ([ADR 0053](adr/0053-let-stage-agents-turn-on-chosen-plugins.md)). Only Claude sets it. A role with plugins on won't start on an agent without it.
 - `leanEnv`: environment variables that keep a session lean, such as one that leaves out connectors.
 - `limitInReply`: it reports a usage limit as the last words of a normal turn.

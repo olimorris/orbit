@@ -363,7 +363,7 @@ test("a stage is listed until the task has moved past it, and a pick for one tha
   expect(await h.keys("T9")).toBe("There's no task T9");
 });
 
-test("the engine refuses an agent whose guard doesn't cover the role, or that can't keep to the role's skills", async () => {
+test("the engine refuses an agent whose guard doesn't cover the role, and takes one that gets the role's skills as text", async () => {
   const a = agents(),
     h = engineOn(await tempRepo(), a);
   await make(h);
@@ -377,9 +377,9 @@ test("the engine refuses an agent whose guard doesn't cover the role, or that ca
   expect((await h.one(OPUS)).refused.antigravity).toBeUndefined();
   await pick(OPUS, "antigravity");
   h.engine.skillRules = () => [{ name: "pdf", roles: ["worker"] }];
-  await expect(pick(WORKER, "codex")).rejects.toThrow("Codex can't be kept to the skills this role is given: pdf.");
+  await pick(WORKER, "codex");
   await pick(OPUS, "codex");
-  expect(h.picks()).toHaveLength(2);
+  expect(h.picks()).toHaveLength(3);
 });
 
 test("the engine refuses an agent that can't load a plugin the role has on", async () => {
@@ -397,27 +397,24 @@ test("the engine refuses an agent that can't load a plugin the role has on", asy
   expect(h.picks()).toHaveLength(1);
 });
 
-test("a model whose skills the agent can't be kept to is refused and changes nothing, and the agent's other models aren't", async () => {
+test("a model with skills can be picked on an agent that gets them as text, unless one is a plugin's", async () => {
   const a = agents(),
     h = engineOn(await tempRepo(), a);
   await make(h);
   await a.turn("worker");
   h.engine.modelRules = () => [
     { agent: "codex", model: "gpt-5", skills: ["pdf", "tdd"] },
-    { agent: "codex", model: "off", skills: [] },
-    { agent: "claude", model: "gpt-6", skills: ["house"] },
+    { agent: "codex", model: "plugged", skills: ["pdf", "tools:lint"] },
   ];
   const before = await h.one(WORKER);
-  await expect(h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-5" })).rejects.toThrow(
-    "Codex can't be kept to the skills `modelSkills` in config.json gives gpt-5: pdf, tdd.",
+  await expect(h.engine.changeModel("T1", WORKER, { agent: "codex", model: "plugged" })).rejects.toThrow(
+    "Codex can't load Claude Code plugins, which these skills come from: tools:lint.",
   );
   expect(await h.one(WORKER)).toEqual(before);
   expect((await h.store.load("T1"))!.picks).toBeUndefined();
   expect(h.picks()).toEqual([]);
-  // Another model on Codex, and an entry that lists none, are fine.
-  await h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-6" });
-  await h.engine.changeModel("T1", WORKER, { agent: "codex", model: "off" });
-  expect(h.picks()).toHaveLength(2);
+  await h.engine.changeModel("T1", WORKER, { agent: "codex", model: "gpt-5" });
+  expect(h.picks()).toHaveLength(1);
 });
 
 test("a model's skills follow the model each session starts on, through a pick and a fallback, and a live switch keeps its own", async () => {

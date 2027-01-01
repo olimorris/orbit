@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  addedSpec,
   agentKinds,
   effortOption,
   isAgent,
@@ -335,6 +336,21 @@ for (const v of [1, 2] as const) {
     expect((await probeAgent("my-agent", temp())).mcp).toEqual({ http: true, stdio: true });
   });
 }
+test("an added agent gets a named skill's text in its prompt, and one that can't be found stops it", async () => {
+  onMachine("darwin", "installed");
+  const cwd = temp();
+  write(join(cwd, ".claude/skills/audit/SKILL.md"), "AUDIT-TEXT");
+  // Nothing in the definition says how it gets its skills.
+  expect(addedSpec(added(fake(1))).skillDelivery).toBeUndefined();
+  const { ask } = await review(added(fake(1)), { cwd, instructions: "RULES", skills: ["audit"] });
+  const said = await ask("hi");
+  expect(said).toContain('<skill name="audit"');
+  expect(said.split("AUDIT-TEXT")).toHaveLength(2);
+  expect((await failure(review(added(fake(1)), { cwd, skills: ["nope"] }))).message).toContain(
+    'The skill "nope" can\'t be found',
+  );
+});
+
 const spec2 = () => ({ effortId: undefined });
 
 test("the effort option is the registry's, else the one that says what it is", () => {

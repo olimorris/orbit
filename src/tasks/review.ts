@@ -80,8 +80,8 @@ export function combine(verdicts: Verdict[]) {
   return { pass, risk };
 }
 
-/** The skills from `modelSkills` that a task's latest worker session started with, and every skill its worker sessions opened. */
-export type WorkerSkills = { given: string[]; opened: string[] };
+/** The skills from `modelSkills` that a task's latest worker session started with, and every skill its worker sessions opened. givenAsText: that session had the text of `given` in its prompt, so it had none to open. */
+export type WorkerSkills = { given: string[]; givenAsText?: boolean; opened: string[] };
 /** A file of its own, since a full restart clears most of step.json. */
 const WORKER_SKILLS = "worker-skills.json";
 
@@ -116,7 +116,7 @@ function skillDescription(file: string): string | undefined {
  * The review prompt's section on the skills that came with the worker's model (ADR 0051), or "" when there were none. A
  * reviewer's agent may not have them, so it gets each file's path. folders are where the worker's session finds its skills.
  */
-export function workerSkillsText({ given, opened }: WorkerSkills, folders: string[]): string {
+export function workerSkillsText({ given, givenAsText, opened }: WorkerSkills, folders: string[]): string {
   if (!given.length) return "";
   // A skill goes by its folder's name or the one in its SKILL.md, so the config and the agent may name it differently.
   const openedFiles = new Set(opened.map((name) => skillFile(name, folders)));
@@ -124,12 +124,23 @@ export function workerSkillsText({ given, opened }: WorkerSkills, folders: strin
     const file = skillFile(name, folders);
     const seen = opened.includes(name) || (!!file && openedFiles.has(file));
     const about = file && skillDescription(file);
+    const openedOrNot = seen ? "opened" : "not opened";
     return [
-      `- \`${name}\`: ${seen ? "opened" : "not opened"}`,
+      `- \`${name}\`: ${givenAsText ? "in the worker's prompt" : openedOrNot}`,
       ...(about ? [`  Description: ${about}`] : []),
       ...(file ? [`  File: ${file}`] : []),
     ].join("\n");
   });
+  if (givenAsText)
+    return `\n\n## Skills that came with the worker's model
+The worker had these skills because of the model it runs on. Orbit put the full text of each one in its prompt, so it had nothing to open. They aren't always needed.
+
+${list.join("\n")}
+
+How to judge them:
+
+- For each one that looks relevant to this change, read its \`SKILL.md\` and judge the change against it. You don't need the skill itself, only the file.
+- Report a finding only when not following it left a real problem in this change. Name the skill and the problem, with file:line.`;
   return `\n\n## Skills that came with the worker's model
 The worker had these skills because of the model it runs on. They aren't always needed, so skipping one isn't a fault by itself.
 

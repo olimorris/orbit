@@ -3,13 +3,13 @@ date: 2026-12-23
 topics: ["skills", "orchestrator"]
 paths: ["src/tasks/engine.ts", "src/tasks/store.ts", "src/config/load.ts", "src/mcp/server.ts", "src/acp/session.ts"]
 amends: [33]
-amended_by: [51, 53]
+amended_by: [51, 53, 92]
 ---
 # Give a task its own skills
 
 ## Status
 
-Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md). It isn't superseded. [ADR 0051](0051-bundle-skills-with-a-model.md) adds a model's skills after the task's. [ADR 0053](0053-let-stage-agents-turn-on-chosen-plugins.md) lets `create_task` take a `plugin:skill` name when the plugin is on for the role.
+Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md). It isn't superseded. [ADR 0051](0051-bundle-skills-with-a-model.md) adds a model's skills after the task's. [ADR 0053](0053-let-stage-agents-turn-on-chosen-plugins.md) lets `create_task` take a `plugin:skill` name when the plugin is on for the role. [ADR 0092](0092-give-named-skills-as-text-to-agents-that-cant-load-a-list.md) gives a task's skills to every agent, and checks each name on every agent.
 
 ## Context
 

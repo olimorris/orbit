@@ -235,6 +235,7 @@ export const antigravity = {
   effortId: "thought_level",
   echoesPrompt: false,
   keepsMcp: false,
+  skillDelivery: "textInPrompt",
   limitInReply: true,
   toolCallWaitMs: 50_000,
 } as const satisfies AgentSpec;
