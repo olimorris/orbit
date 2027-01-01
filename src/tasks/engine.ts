@@ -5,6 +5,7 @@ import { agentKinds, agentLabel, effortOption, isAgent, roleRefusal, spec } from
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
 import {
   getsSkillText,
+  headlessEnv,
   isChecksCall,
   liveModelName,
   loadsPlugins,
@@ -52,7 +53,7 @@ import { isOwned } from "../guard/owned.ts";
 import { cantOpen } from "../sandbox/owned-policy.ts";
 import { ownedPathFix, type OwnedPathFix } from "../sandbox/linux/placeholders.ts";
 import { seenRefused, TAKE_OUT } from "../sandbox/refusals.ts";
-import { checkSandbox } from "../sandbox/sandbox.ts";
+import { decideSandbox } from "../sandbox/decide.ts";
 import { sandboxSystem } from "../sandbox/system.ts";
 import type { Stage } from "../tui/theme.ts";
 import { Flakes } from "./results/flakes.ts";
@@ -4001,7 +4002,11 @@ export class Engine {
 
   /** Whether a worker on this agent runs inside the sandbox. */
   private async sandboxesWorker(agent: AgentKind): Promise<boolean> {
-    return !this.limits.withoutWorkerSandbox && !!spec(agent).guard.sandbox && (await checkSandbox()).works;
+    const decision = await decideSandbox(
+      { kind: "session", role: "implement", agent: spec(agent), withoutSandbox: this.workersOutside },
+      headlessEnv(),
+    );
+    return decision.works;
   }
 
   /**

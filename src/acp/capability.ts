@@ -13,10 +13,17 @@ import {
   type AgentKind,
   type Exec,
 } from "../agents/registry.ts";
-import type { OfferedOption, Probed } from "./session.ts";
-import { allowedSitesNow, offBy, SANDBOX_ALLOWS } from "../config/sandbox-settings.ts";
+import { headlessEnv, type OfferedOption, type Probed } from "./session.ts";
+import { SANDBOX_ALLOWS } from "../config/sandbox-settings.ts";
 import { reachesGitHub } from "../sandbox/github.ts";
-import { checkSandbox, sandboxFix, type SandboxCheck } from "../sandbox/sandbox.ts";
+import {
+  decideSandboxes,
+  settingsForRole,
+  type RepoSandboxSettings,
+  type SandboxDecision,
+  type SandboxQuestion,
+} from "../sandbox/decide.ts";
+import { sandboxFix, type SandboxCheck } from "../sandbox/sandbox.ts";
 import { machine, sandboxSystem } from "../sandbox/system.ts";
 
 export { sandboxFix };
@@ -204,7 +211,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
 export function heldLine(
   kind: AgentKind,
   used: boolean,
-  sandbox: SandboxCheck,
+  sandbox: SandboxCheck | SandboxDecision,
   probed?: Probed | OfferedOption[] | (Error & { refused?: string }),
 ): Finding {
   const { label, guard } = spec(kind);
@@ -258,18 +265,18 @@ const listed = (names: string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
 /**
- * What the sandbox does here, from the same check each session makes: doctor's line, and the chat's warning when it can't
- * run. roles and build.workers: who has which role. An agent that can't run in it isn't named, and one that only the sandbox
- * holds has heldLine instead, and is here only when GitHub has to be shut to it. Undefined when that leaves nothing to say. build is left out where only roles that read matter.
- * With it, the checks count too, whichever agent builds. off: the user listed this repo in reposWithoutSandbox, and build.off,
- * in reposWithoutWorkerSandbox. anySite: the roles that look things up may reach any site. findMissing: what
- * the machine is missing, asked only where setup can say. sockets: those the user opened for the orchestrator, because Linux
- * opens none (ADR 0084).
+ * What the sandbox does here, decided as each session's own start decides it: doctor's line, and the chat's warning when it
+ * can't run. roles and build.workers: who has which role. An agent that can't run in it isn't named, and one that only the
+ * sandbox holds has heldLine instead, and is here only when GitHub has to be shut to it. Undefined when that leaves nothing to
+ * say. build is left out where only roles that read matter. With it, the checks count too, whichever agent builds. off: the
+ * user listed this repo in reposWithoutSandbox, and build.off, in reposWithoutWorkerSandbox. allowedSites: the sites the roles
+ * that look things up may reach, as the caller read them. findMissing: what the machine is missing, asked only where setup can
+ * say. sockets: those the user opened for the orchestrator, because Linux opens none (ADR 0084).
  */
 export async function sandboxLine(
   roles: SandboxedRole[],
   off = false,
-  anySite = true,
+  allowedSites: string[] | "any" = "any",
   findMissing?: () => Promise<{ ready: true } | { ready: false; why: string }>,
   build?: { workers: AgentKind[]; off: boolean },
   sockets: string[] = [],
@@ -280,45 +287,47 @@ export async function sandboxLine(
   };
   const reads = roles.filter((r) => canRun(r.agent)),
     work = (build?.workers ?? []).filter(canRun).map((kind) => spec(kind).label);
-  const onlyHeld = off
-    ? []
-    : roles.filter((r) => {
-        const { guard } = spec(r.agent);
-        return guard.onlySandbox && reachesGitHub(guard.sandbox!.sites);
-      });
+  const heldWithGitHub = roles.filter((r) => {
+    const { guard } = spec(r.agent);
+    return guard.onlySandbox && reachesGitHub(guard.sandbox!.sites);
+  });
+  const settings: RepoSandboxSettings = {
+    isListed: { reposWithoutSandbox: off, reposWithoutWorkerSandbox: !!build?.off },
+    allowedSites,
+  };
+  const sessionQuestion = ({ role, agent }: SandboxedRole): SandboxQuestion => {
+    const sessionRole = role === "reviewer" ? "review" : role;
+    return { kind: "session", role: sessionRole, agent: spec(agent), ...settingsForRole(sessionRole, settings) };
+  };
+  // A worker goes where its checks do, so the check is asked about for both.
+  const checkQuestion: SandboxQuestion = { kind: "check", ...settingsForRole("implement", settings) };
+  const readers = [...reads, ...heldWithGitHub];
+  const decisions = await decideSandboxes(
+    [...readers.map(sessionQuestion), ...(build ? [checkQuestion] : [])],
+    headlessEnv(),
+  );
   const sessions = (some: SandboxedRole[]) =>
     `${listed([...new Set(some.map((r) => r.agent))].map((kind) => `${spec(kind).label}'s ${listed((Object.keys(CALLED) as SandboxedRole["role"][]).filter((role) => some.some((r) => r.agent === kind && r.role === role)).map((role) => CALLED[role]))}`))} sessions`;
-  type Group = { who: string[]; off?: string; alone: string };
-  const readers: Group | undefined = reads.length
-    ? {
-        who: [sessions(reads)],
-        ...(off ? { off: offBy("reposWithoutSandbox") } : {}),
-        alone: "are held only by their own locks",
-      }
-    : undefined;
+  type Group = { who: string[]; decision: SandboxDecision; alone: string };
+  const groups: Group[] = [];
+  // Every role that reads goes by the same setting, so the first one's decision is true of them all.
+  if (reads.length)
+    groups.push({ who: [sessions(reads)], decision: decisions[0]!, alone: "are held only by their own locks" });
   const builders: Group | undefined = build && {
     who: [...(work.length ? [`${listed(work)} workers`] : []), "checks"],
-    ...(build.off ? { off: offBy("reposWithoutWorkerSandbox") } : {}),
+    decision: decisions.at(-1)!,
     alone: work.length ? "run outside it, the workers held only by their own locks" : "run outside it",
   };
-  const groups = [readers, builders].filter((g) => g !== undefined);
-  if (!groups.length && !onlyHeld.length) return undefined;
+  if (builders) groups.push(builders);
   const label = "Sandbox";
   const who = (g: Group[]) => listed(g.flatMap((x) => x.who));
   const start = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-  const out = groups.filter((g) => g.off),
-    inside = groups.filter((g) => !g.off);
-  const byChoice = out.map((g) => `${g.off}, so ${who([g])} ${g.alone}`).join(". ");
-  const none: Finding | undefined = groups.length ? { ok: true, label, detail: `off · ${byChoice}` } : undefined;
-  if (!inside.length && !onlyHeld.length) return none;
-  const looksUp = !off && reads.some((r) => r.role !== "reviewer"),
-    onList = looksUp && !anySite ? allowedSitesNow() : [];
-  const reaching = [...(off ? [] : reads), ...onlyHeld];
-  const sites =
-    looksUp && anySite
-      ? "any"
-      : [...reaching.flatMap((r) => spec(r.agent).guard.sandbox!.sites), ...(onList === "any" ? [] : onList)];
-  const check = await checkSandbox(process.env, undefined, sites);
+  const whyOffByChoice = ({ decision }: Group) =>
+    !decision.works && decision.reason === "off" ? decision.why : undefined;
+  const byChoice = groups
+    .filter(whyOffByChoice)
+    .map((g) => `${whyOffByChoice(g)}, so ${who([g])} ${g.alone}`)
+    .join(". ");
   const also = byChoice ? `. ${start(byChoice)}` : "";
   const system = sandboxSystem();
   const noSockets =
@@ -326,15 +335,22 @@ export async function sandboxLine(
       ? `. \`${SANDBOX_ALLOWS}.unixSockets\` opens nothing on ${system.name}`
       : "";
   // Only these roles miss the other sites or GitHub. A build never reaches them.
-  if (check.works && check.githubClosed)
+  const closed = decisions.filter((d) => d.works).filter((d) => d.githubClosed);
+  if (closed.length) {
+    const missed = closed.some((d) => d.onlyOwnSites) ? "other sites or GitHub" : "GitHub";
+    const asUsual = builders?.decision.works ? `. ${start(who([builders]))} run inside it as usual` : "";
     return {
       ok: "warn",
       label,
-      detail: `on · ${sessions(reaching)} run inside it, but none can open ${sites === "any" ? "other sites or GitHub" : "GitHub"}: ${check.githubClosed}${builders && !builders.off ? `. ${start(who([builders]))} run inside it as usual` : ""}${also}${noSockets}`,
+      detail: `on · ${sessions(readers)} run inside it, but none can open ${missed}: ${closed[0]!.githubClosed}${asUsual}${also}${noSockets}`,
       fix: `${repairInstall(machine.root)} Run \`orbit doctor --all\` to check again.`,
     };
-  if (!inside.length) return none;
-  if (check.works) {
+  }
+  const inside = groups.filter((g) => !whyOffByChoice(g));
+  if (!inside.length) return groups.length ? { ok: true, label, detail: `off · ${byChoice}` } : undefined;
+  // One try of srt covers every group that isn't off by choice, so they all came out the same.
+  const { decision } = inside[0]!;
+  if (decision.works) {
     const detail = `on · ${who(inside)} run inside it${also}`;
     return noSockets
       ? {
@@ -345,21 +361,21 @@ export async function sandboxLine(
         }
       : { ok: true, label, detail };
   }
-  if (check.reason === "platform")
+  if (decision.reason === "platform" || decision.reason === "role" || decision.reason === "agent")
     return {
       ok: true,
       label,
-      detail: `off · ${check.why}, so ${inside.map((g) => `${who([g])} ${g.alone}`).join(", and ")}${also}`,
+      detail: `off · ${decision.why}, so ${inside.map((g) => `${who([g])} ${g.alone}`).join(", and ")}${also}`,
     };
   const names = inside.flatMap((g) => g.who),
     agents = names.some((n) => n !== "checks");
   const held = agents ? `, ${names.includes("checks") ? "the agents " : ""}held only by their own locks` : "";
-  const missing = system.setupFindsMissing && check.reason === "failed" ? await findMissing?.() : undefined;
-  const why = missing && !missing.ready ? missing.why : check.why;
+  const missing = system.setupFindsMissing && decision.reason === "failed" ? await findMissing?.() : undefined;
+  const why = missing && !missing.ready ? missing.why : decision.why;
   return {
     ok: "warn",
     label,
     detail: `off · ${why}. ${start(who(inside))} still run${held}${system.effectWhenOff}${also}`,
-    fix: `${sandboxFix(check)}${system.stepAfterFix(check.reason)}`,
+    fix: `${sandboxFix(decision)}${system.stepAfterFix(decision.reason)}`,
   };
 }

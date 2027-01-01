@@ -1,6 +1,6 @@
 // A sandboxed session reads GitHub and changes nothing there (ADR 0076). The rules are judged by srt's own code, with the
 // policy and the callback a session gets. Nothing here reaches the network or needs macOS.
-import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
+import { afterEach, expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,6 @@ import { SandboxRuntimeConfigSchema } from "@anthropic-ai/sandbox-runtime/dist/s
 import { useAddedAgents } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, probeAgent, startAgent, type AgentEvent, type SessionOptions } from "../src/acp/session.ts";
-import * as config from "../src/config/sandbox-settings.ts";
 import { addedGuard } from "../src/agents/added.ts";
 import { reachesGitHub } from "../src/sandbox/github.ts";
 import { isQuery, onlyReads } from "../src/sandbox/github-query.mjs";
@@ -382,8 +381,8 @@ for (const sites of ["any", ["github.com"]] as const)
     });
   });
 
-/** A machine for doctor's line, with an added agent that reaches GitHub, and a repo that lists these sites. fake: what its srt gets wrong. */
-function doctorOn(sites: string[], fake?: string) {
+/** A machine for doctor's line, with an added agent that reaches GitHub. fake: what its srt gets wrong. */
+function doctorOn(fake?: string) {
   onMachine("darwin", "installed");
   const before = process.env.FAKE_SRT;
   onTestFinished(() => {
@@ -391,10 +390,6 @@ function doctorOn(sites: string[], fake?: string) {
     else process.env.FAKE_SRT = before;
   });
   if (fake) process.env.FAKE_SRT = fake;
-  const list = spyOn(config, "allowedSitesNow").mockReturnValue(sites);
-  onTestFinished(() => {
-    list.mockRestore();
-  });
   useAddedAgents([{ name: "my-agent", command: ["a"], allowedSites: ["api.github.com"] }]);
 }
 const helper = [{ role: "helper", agent: "claude" }] as const,
@@ -402,13 +397,13 @@ const helper = [{ role: "helper", agent: "claude" }] as const,
 const fix = "Run `bun install` in Orbit's folder. Run `orbit doctor --all` to check again.";
 
 test("doctor's line and the chat's warning say nothing of GitHub when the block works", async () => {
-  doctorOn(["github.com"]);
-  expect(await sandboxLine([...helper], false, false)).toMatchObject({ ok: true });
+  doctorOn();
+  expect(await sandboxLine([...helper], false, ["github.com"])).toMatchObject({ ok: true });
   expect(await sandboxLine([...reviewer])).toBeUndefined();
 });
 
 test("doctor's line says why GitHub is shut to a session that reaches any site", async () => {
-  doctorOn(["github.com"], "writes");
+  doctorOn("writes");
   expect(await sandboxLine([...helper])).toEqual({
     ok: "warn",
     label: "Sandbox",
@@ -419,8 +414,8 @@ test("doctor's line says why GitHub is shut to a session that reaches any site",
 });
 
 test("doctor's line says why GitHub is shut to a session with a list", async () => {
-  doctorOn(["github.com"], "writes");
-  expect(await sandboxLine([...helper], false, false)).toEqual({
+  doctorOn("writes");
+  expect(await sandboxLine([...helper], false, ["github.com"])).toEqual({
     ok: "warn",
     label: "Sandbox",
     detail:
@@ -430,7 +425,7 @@ test("doctor's line says why GitHub is shut to a session with a list", async () 
 });
 
 test("doctor's line says why GitHub is shut to an added agent", async () => {
-  doctorOn(["github.com"], "writes");
+  doctorOn("writes");
   expect(await sandboxLine([...reviewer])).toMatchObject({
     ok: "warn",
     detail:
@@ -439,8 +434,8 @@ test("doctor's line says why GitHub is shut to an added agent", async () => {
 });
 
 test("doctor's line doesn't warn for a list without GitHub, or for Claude as a reviewer, which never needed it", async () => {
-  doctorOn(["example.com"], "writes");
-  expect(await sandboxLine([...helper], false, false)).toMatchObject({ ok: true });
+  doctorOn("writes");
+  expect(await sandboxLine([...helper], false, ["example.com"])).toMatchObject({ ok: true });
   expect(await sandboxLine([{ role: "reviewer", agent: "claude" }])).toMatchObject({ ok: true });
 });
 

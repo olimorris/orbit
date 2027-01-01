@@ -17,9 +17,10 @@ import {
 } from "../acp/capability.ts";
 import { linuxReady } from "./sandbox.ts";
 import { checkPlugins, isPluginSkill } from "../acp/plugins.ts";
-import { checkSandbox } from "../sandbox/sandbox.ts";
+import { decideSandboxes, settingsForRole, type SandboxDecision } from "../sandbox/decide.ts";
 import {
   getsSkillText,
+  headlessEnv,
   keepsAgentMcp,
   loadsPlugins,
   skillFolders,
@@ -43,7 +44,7 @@ import {
   workflowReading,
 } from "../config/load.ts";
 import { type AgentRef, type Stage, type Workflow, type WorkflowStep } from "../config/workflow.ts";
-import { isListed, offBy } from "../config/sandbox-settings.ts";
+import { isListed } from "../config/sandbox-settings.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = {
@@ -268,7 +269,7 @@ export async function doctor(
   let maxAcrossReposWhenQuiet: number | undefined;
   let reposWithoutSandbox: string[] = [],
     reposWithoutWorkerSandbox: string[] = [];
-  let anySite = true;
+  let allowedSites: string[] | "any" = "any";
   let sockets: string[] | undefined;
   let skills: Settings["skills"];
   let models: Settings["modelSkills"];
@@ -284,7 +285,7 @@ export async function doctor(
     maxAcrossReposWhenQuiet = settings.workers.maxAcrossReposWhenQuiet;
     reposWithoutSandbox = settings.reposWithoutSandbox;
     sockets = settings.orchestrator.sandboxAllows?.unixSockets;
-    anySite = !settings.allowedSitesForAllButWorkersAndReviewers;
+    allowedSites = settings.allowedSitesForAllButWorkersAndReviewers ?? "any";
     reposWithoutWorkerSandbox = settings.reposWithoutWorkerSandbox;
     skills = settings.skills;
     models = settings.modelSkills;
@@ -336,9 +337,18 @@ export async function doctor(
   };
   const onlySandbox = (k: AgentKind) => !!spec(k).guard.onlySandbox;
   const withoutSandbox = isListed(repo, reposWithoutSandbox, home);
-  const sandboxed = kindsUsed.some(onlySandbox)
-    ? await checkSandbox(process.env, withoutSandbox ? offBy("reposWithoutSandbox") : undefined)
-    : undefined;
+  const withoutWorkerSandbox = isListed(repo, reposWithoutWorkerSandbox, home);
+  // An agent that only the sandbox holds can do nothing but review.
+  const reviewSettings = settingsForRole("review", {
+    isListed: { reposWithoutSandbox: withoutSandbox, reposWithoutWorkerSandbox: withoutWorkerSandbox },
+    allowedSites,
+  });
+  const heldKinds = kindsUsed.filter(onlySandbox);
+  const heldDecisions = await decideSandboxes(
+    heldKinds.map((kind) => ({ kind: "probe", agent: spec(kind), ...reviewSettings })),
+    headlessEnv(),
+  );
+  const decisionFor = new Map<AgentKind, SandboxDecision>(heldKinds.map((kind, i) => [kind, heldDecisions[i]!]));
   /** Agents already reported as unable to start, so their roles don't say it again. */
   const down = new Set<AgentKind>();
   // An agent the config doesn't use gets no line, and isn't started.
@@ -346,16 +356,17 @@ export async function doctor(
     const cap = await checkAgent(kind, { exec, repo, used: true, root, home });
     capabilities.set(kind, cap);
     for (const l of cap.lines) add(l.ok, l.label, l.detail, l.fix);
-    if (!onlySandbox(kind) || !sandboxed) continue;
+    const decision = decisionFor.get(kind);
+    if (!decision) continue;
     // With no program there's nothing to start.
     const found = cap.lines.every((l) => l.ok === true);
     if (!found) {
       down.add(kind);
       continue;
     }
-    const got = sandboxed.works ? await started(kind) : undefined;
-    const line = heldLine(kind, true, sandboxed, got);
-    if (!sandboxed.works || got instanceof Error) down.add(kind);
+    const got = decision.works ? await started(kind) : undefined;
+    const line = heldLine(kind, true, decision, got);
+    if (!decision.works || got instanceof Error) down.add(kind);
     add(line.ok, line.label, line.detail, line.fix);
   }
 
@@ -365,9 +376,9 @@ export async function doctor(
   const sandbox = await sandboxLine(
     sandboxedRoles(roles),
     withoutSandbox,
-    anySite,
+    allowedSites,
     linuxReady,
-    { workers: workerAgents(roles), off: isListed(repo, reposWithoutWorkerSandbox, home) },
+    { workers: workerAgents(roles), off: withoutWorkerSandbox },
     sockets,
   );
   if (sandbox) add(sandbox.ok, sandbox.label, sandbox.detail, sandbox.fix);

@@ -475,7 +475,7 @@ test("doctor's line covers workers and checks, and says when the setting has tak
     sandboxLine(
       reviewers.map((agent) => ({ role: "reviewer" as const, agent })),
       !!out.reviews,
-      true,
+      "any",
       undefined,
       { workers, off: !!out.builds },
     );
@@ -517,7 +517,7 @@ test("when only opening every site is broken, doctor says the builders are still
   const { modules } = onMachine("darwin", "installed");
   rmSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/sandbox/address.js"));
   const line = (off: boolean) =>
-    sandboxLine([{ role: "spec", agent: "claude" }], off, true, undefined, { workers: ["claude"], off: false });
+    sandboxLine([{ role: "spec", agent: "claude" }], off, "any", undefined, { workers: ["claude"], off: false });
   expect(await line(false)).toMatchObject({
     ok: "warn",
     detail: expect.stringMatching(

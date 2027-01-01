@@ -1,9 +1,10 @@
 // The engine with a sandbox that works (a fake srt): which checks run in it, and what the user and the worker are told.
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
-import type { SessionOptions } from "../src/acp/session.ts";
+import { headlessEnv, type SessionOptions } from "../src/acp/session.ts";
+import * as sandbox from "../src/sandbox/sandbox.ts";
 import { setUpEngine, until, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { callTool } from "./fixtures/stage.ts";
@@ -123,6 +124,25 @@ test("an owned path the sandbox can't open is said in the thread and to the work
   );
   expect(r.prompts[0]).toContain("a sandbox that never opens .vscode/, pkg/.mcp.json");
   expect(r.prompts[0]).toContain("`reposWithoutWorkerSandbox`");
+});
+
+test("whether a worker is inside is checked with the environment and sites its session has", async () => {
+  onMachine("darwin", "installed");
+  skipSandboxWaits();
+  const tmux = process.env.TMUX;
+  process.env.TMUX = "/tmp/tmux-1/default";
+  const checks = spyOn(sandbox, "checkSandbox");
+  onTestFinished(() => {
+    checks.mockRestore();
+    if (tmux === undefined) delete process.env.TMUX;
+    else process.env.TMUX = tmux;
+  });
+  const r = await run("true", { owned: ["src", ".vscode/"] });
+  await until(() => r.tasks.get("T1")?.status === "done");
+  // The first is the worker's. The rest are Orbit's checks, which start from Orbit's own environment.
+  const [env, offBecause, sites] = checks.mock.calls[0]!;
+  expect(env).toEqual(headlessEnv());
+  expect([offBecause, sites]).toEqual([undefined, ["api.anthropic.com"]]);
 });
 
 for (const [where, platform, without] of [

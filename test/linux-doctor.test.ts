@@ -20,7 +20,7 @@ const fails = () => {
 test("where the check fails on Linux, doctor says why and names the setup command, and never macOS", async () => {
   const { bin } = onMachine("linux", "installed");
   fails();
-  const line = () => sandboxLine([...reviewer], false, true, linuxReady);
+  const line = () => sandboxLine([...reviewer], false, "any", linuxReady);
   const fix =
     "Run `orbit sandbox setup`. If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.";
   const held = "Claude's reviewer sessions still run, held only by their own locks";
@@ -49,7 +49,7 @@ test("the fix for a check that fails names the setup command on Linux alone", ()
 
 test("a Unix socket opened for the orchestrator is said to open nothing on Linux, and only there", async () => {
   const line = (sockets: string[], role: "orchestrator" | "reviewer" = "orchestrator", off = false) =>
-    sandboxLine([{ role, agent: "claude" }], off, false, linuxReady, undefined, sockets);
+    sandboxLine([{ role, agent: "claude" }], off, [], linuxReady, undefined, sockets);
   onMachine("linux", "installed");
   expect(await line(["/run/docker.sock"])).toEqual({
     ok: "warn",
