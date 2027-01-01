@@ -1,6 +1,6 @@
 import { Index } from "solid-js";
 import { colour, stageColour } from "./theme.ts";
-import { shortTokens } from "./dock.ts";
+import { shortTokens } from "./thread/dock.ts";
 import { icons } from "./icons.ts";
 
 export type HeaderState = {

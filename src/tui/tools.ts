@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { midCut } from "./dock.ts";
+import { midCut } from "./thread/dock.ts";
 import { icons, iconWidth, widest } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import { nameParts } from "../tasks/name.ts";

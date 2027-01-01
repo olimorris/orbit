@@ -11,13 +11,13 @@ import { createModel, recordDecision } from "../src/tui/model.ts";
 import { loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Task } from "../src/tui/model.ts";
 import type { Autonomy } from "../src/config/autonomy.ts";
-import { recipientOf } from "../src/tui/recipient.ts";
+import { recipientOf } from "../src/tui/thread/recipient.ts";
 import { closeRenders, testRender, setup, toTasks, still, settle, headerOf, narrowApp } from "./fixtures/tui.tsx";
 
 closeRenders();
 
 test("line 1 of the thread's header is the ID and title, then the position and counted tokens; it drops the position, then the tokens", async () => {
-  const { threadHeader } = await import("../src/tui/thread.tsx");
+  const { threadHeader } = await import("../src/tui/thread/thread.tsx");
   const tokens = {
     build: { input: 10_000, output: 20_000, cacheRead: 900_000, cacheWrite: 60_000 },
     review: { input: 20_000, output: 10_000, cacheRead: 0, cacheWrite: 0 },
@@ -57,7 +57,7 @@ test("an open thread's header follows the task's tokens as the engine adds to th
 });
 
 test("line 1 never wraps: it cuts the title with …, then drops the position, then the tokens", async () => {
-  const { threadHeader } = await import("../src/tui/thread.tsx");
+  const { threadHeader } = await import("../src/tui/thread/thread.tsx");
   const task: Task = {
     id: "T12",
     title: "Rework the authentication middleware so session tokens rotate",
@@ -82,7 +82,7 @@ test("line 1 never wraps: it cuts the title with …, then drops the position, t
 });
 
 test("line 2 is the ladder: every stage with its glyph, the task's own in its status, later ones dim", async () => {
-  const { ladder } = await import("../src/tui/thread.tsx");
+  const { ladder } = await import("../src/tui/thread/thread.tsx");
   const { colour, stageColour } = await import("../src/tui/theme.ts");
   const { mark } = await import("../src/tui/panel.tsx");
   const text = (task: Task, agent: string | undefined, width: number) =>
@@ -112,7 +112,7 @@ test("line 2 is the ladder: every stage with its glyph, the task's own in its st
 });
 
 test("the ladder puts the agent at the right end, cuts it with …, then drops it, then shrinks without losing a glyph", async () => {
-  const { ladder } = await import("../src/tui/thread.tsx");
+  const { ladder } = await import("../src/tui/thread/thread.tsx");
   const { colour } = await import("../src/tui/theme.ts");
   const task: Task = { id: "T2", title: "x", stage: "review", status: "working", owned: [] };
   const line = (width: number, agent: string | null = "claude (opus), codex (gpt-6.2)") =>
@@ -149,7 +149,7 @@ test("the ladder puts the agent at the right end, cuts it with …, then drops i
 });
 
 test("the header's second line names the waiting message, or else the task's state", async () => {
-  const { neededLine } = await import("../src/tui/thread.tsx");
+  const { neededLine } = await import("../src/tui/thread/thread.tsx");
   const { colour, stageColour } = await import("../src/tui/theme.ts");
   const task: Task = { id: "T2", title: "Add login", stage: "merge", status: "needs-you", owned: [] };
   const message = {
@@ -290,7 +290,7 @@ test("the breakdown closes when you move to another task or start a reply, and ?
 });
 
 test("the breakdown has a row per step that used tokens, in lifecycle order, and a total that matches spent()", async () => {
-  const { breakdownRows } = await import("../src/tui/thread.tsx");
+  const { breakdownRows } = await import("../src/tui/thread/thread.tsx");
   const { spent } = await import("../src/tasks/store.ts");
   const x = (input: number, cacheRead: number) => ({ input, output: 100, cacheRead, cacheWrite: 900 });
   // Saved out of order, and spec and design ran before models were recorded.
@@ -489,7 +489,7 @@ const eight: Task = {
 
 test("the track and ladder draw the task's own stages, up to 8, with no plan cell", async () => {
   const { track } = await import("../src/tui/panel.tsx");
-  const { ladder } = await import("../src/tui/thread.tsx");
+  const { ladder } = await import("../src/tui/thread/thread.tsx");
   const { stageColour } = await import("../src/tui/theme.ts");
   const text = (task: Task, width: number) =>
     ladder(task, undefined, width)
@@ -563,7 +563,7 @@ test("a written stage's heading is its name in its kind's colour, and shows no t
 });
 
 test("the breakdown names an 8-stage task's rows by stage, and keeps tokens under old keys", async () => {
-  const { breakdownRows } = await import("../src/tui/thread.tsx");
+  const { breakdownRows } = await import("../src/tui/thread/thread.tsx");
   const x = { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 };
   const rows = breakdownRows({ lifecycle: written, tokens: { security: x, "threat-model": x, spec: x, notes: x } });
   expect(rows.map((r) => [r.step, r.kind])).toEqual([
@@ -680,7 +680,7 @@ test("a worker's reply is its own Worker item in the build colour, and quiet kee
     { kind: "say", at: 3, from: "you", text: "use a map" },
     { kind: "say", at: 4, from: "worker", text: "Done, it's a map now." },
   ];
-  const { threadItems } = await import("../src/tui/thread.tsx");
+  const { threadItems } = await import("../src/tui/thread/thread.tsx");
   expect(threadItems(events, [], [], undefined, true, false).map((i) => i.kind)).toContain("worker");
   expect(threadItems(events, [], [], undefined, true, true).map((i) => i.kind)).toEqual(
     expect.arrayContaining(["you", "worker"]),
@@ -707,7 +707,7 @@ test("a worker's reply is its own Worker item in the build colour, and quiet kee
 });
 
 test("a thread's heading starts 'T259 (#441)', cuts the title first and never wraps, and a click on the number opens the PR", async () => {
-  const { threadHeader } = await import("../src/tui/thread.tsx");
+  const { threadHeader } = await import("../src/tui/thread/thread.tsx");
   const pr = "https://github.com/o/r/pull/441";
   const task: Task = {
     id: "T259",

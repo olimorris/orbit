@@ -418,7 +418,7 @@ Example, the `/model` and `/agents` picker:
 
 One line above the input. Only the keys that work right now. In a repo with `lifecycles:`, a task at spec has `s switch lifecycle` before `i`, shortened to `s lifecycle` with the others. Keys that answer the ask take its colour. Drops dim keys first.
 
-`i` names who a reply goes to: `i reply to the spec agent` at spec, `i reply to the orchestrator` otherwise, and `i reply to the worker` at `autonomy: hands-on` while the task is at a build stage with no open orchestrator question. An open question's key row has its picker keys instead, and `i` there moves to `Write your own…`, as the row's own letter does. The reply still goes to the orchestrator. Other rows shorten to `i reply` as before. One helper (`recipientOf`, `src/tui/recipient.ts`) decides the recipient for this row and the input rule. Picking a line and typing its note have their own rows (see Commenting on a line).
+`i` names who a reply goes to: `i reply to the spec agent` at spec, `i reply to the orchestrator` otherwise, and `i reply to the worker` at `autonomy: hands-on` while the task is at a build stage with no open orchestrator question. An open question's key row has its picker keys instead, and `i` there moves to `Write your own…`, as the row's own letter does. The reply still goes to the orchestrator. Other rows shorten to `i reply` as before. One helper (`recipientOf`, `src/tui/thread/recipient.ts`) decides the recipient for this row and the input rule. Picking a line and typing its note have their own rows (see Commenting on a line).
 
 ### Input
 

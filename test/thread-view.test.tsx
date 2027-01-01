@@ -5,11 +5,11 @@ import type { Renderable, ScrollBoxRenderable } from "@opentui/core";
 import { expect, test } from "bun:test";
 import { Show, createSignal } from "solid-js";
 import type { WalkthroughStep } from "../src/tasks/walkthrough.ts";
-import { setOpen } from "../src/tui/fold.ts";
+import { setOpen } from "../src/tui/thread/fold.ts";
 import { MarkdownStyles } from "../src/tui/lines.tsx";
 import { createModel } from "../src/tui/model.ts";
-import { NEW_MARKER_ID, itemId, stopsOf, threadItemsOf } from "../src/tui/thread.tsx";
-import { ThreadView, type ThreadActions } from "../src/tui/thread-view.tsx";
+import { NEW_MARKER_ID, itemId, stopsOf, threadItemsOf } from "../src/tui/thread/thread.tsx";
+import { ThreadView, type ThreadActions } from "../src/tui/thread/thread-view.tsx";
 import { closeRenders, settle, testRender } from "./fixtures/tui.tsx";
 
 closeRenders();

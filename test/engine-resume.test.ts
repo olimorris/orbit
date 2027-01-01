@@ -2,8 +2,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { type Task } from "../src/tasks/store.ts";
 import { createModel, recordReply } from "../src/tui/model.ts";
-import { movedAt } from "../src/tui/dock.ts";
-import { threadItems } from "../src/tui/thread.tsx";
+import { movedAt } from "../src/tui/thread/dock.ts";
+import { threadItems } from "../src/tui/thread/thread.tsx";
 import * as git from "../src/tasks/git.ts";
 import * as sync from "../src/merge/sync.ts";
 import type { Forge } from "../src/merge/forge.ts";

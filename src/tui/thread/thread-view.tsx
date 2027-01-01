@@ -26,9 +26,9 @@ import {
   type Row,
 } from "./comment.ts";
 import { FOLD_LINES, isOpen, setOpen } from "./fold.ts";
-import type { Place, Scroll } from "./handover.ts";
-import { codeBlocks } from "./lines.tsx";
-import type { Model, Task } from "./model.ts";
+import type { Place, Scroll } from "../handover.ts";
+import { codeBlocks } from "../lines.tsx";
+import type { Model, Task } from "../model.ts";
 import {
   NEW_MARKER_ID,
   ThreadScroll,

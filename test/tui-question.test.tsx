@@ -4,7 +4,7 @@ import { renderUntil } from "./poll.ts";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import type { Message } from "../src/tui/model.ts";
-import { answerKeys } from "../src/tui/thread.tsx";
+import { answerKeys } from "../src/tui/thread/thread.tsx";
 import { closeRenders, darkTerminal, testRender, settle, base, openQuestion } from "./fixtures/tui.tsx";
 
 closeRenders();

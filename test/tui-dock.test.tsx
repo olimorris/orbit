@@ -18,10 +18,10 @@ import {
   movedAt,
   specDiff,
   withoutReasons,
-} from "../src/tui/dock.ts";
+} from "../src/tui/thread/dock.ts";
 import type { Task } from "../src/tasks/store.ts";
 import { heldText } from "../src/merge/gate.ts";
-import { answerKeys, threadItems } from "../src/tui/thread.tsx";
+import { answerKeys, threadItems } from "../src/tui/thread/thread.tsx";
 import {
   closeRenders,
   darkTerminal,
@@ -750,7 +750,7 @@ async function blockedLead(width: number, note = LONG_NOTE) {
 
 for (const width of [100, 60]) {
   test(`a long block reason folds to 3 lines at ${width} columns, and x expands and folds it`, async () => {
-    const { wrapAll } = await import("../src/tui/dock.ts");
+    const { wrapAll } = await import("../src/tui/thread/dock.ts");
     const t = await blockedLead(width);
     const hidden = (n: number) => `+ ${n} more lines · x expand`;
     const frame = () =>
@@ -921,8 +921,8 @@ test("opening another thread folds the lead again when you come back", async () 
 });
 
 test("+ N more lines counts the rows the expanded Markdown lead shows, not plain wrapped text", async () => {
-  const { mdRows, foldedLead } = await import("../src/tui/thread.tsx");
-  const { wrapAll } = await import("../src/tui/dock.ts");
+  const { mdRows, foldedLead } = await import("../src/tui/thread/thread.tsx");
+  const { wrapAll } = await import("../src/tui/thread/dock.ts");
   // A code block's fences aren't drawn, so Markdown takes fewer rows than the plain lines.
   const lead =
     "The **worker** stopped because\nthe build fails in a way it\ncannot fix alone, so it\nneeds a `decision` from you.\n\n```\nbun test\nfailed: 2\n```\n\nBefore it goes on.";

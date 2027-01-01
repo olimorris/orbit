@@ -1,5 +1,5 @@
 /** Terminal notifications for what starts waiting on the user. The logic is here so it tests without a renderer. */
-import { askText } from "./tui/dock.ts";
+import { askText } from "./tui/thread/dock.ts";
 
 const ESC = "\x1b",
   BEL = "\x07";

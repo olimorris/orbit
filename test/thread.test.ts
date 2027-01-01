@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { TaskStore, type Task, type TaskStatus } from "../src/tasks/store.ts";
 import { taskStatus, type Message, type ThreadEvent } from "../src/tasks/thread.ts";
-import { pathRuns, stageDivider, threadItems, type SpecItem, type ThreadItem } from "../src/tui/thread.tsx";
+import { pathRuns, stageDivider, threadItems, type SpecItem, type ThreadItem } from "../src/tui/thread/thread.tsx";
 import { setIcons } from "../src/tui/icons.ts";
-import { diffSpec, parseSpec, specLabel } from "../src/tui/spec.ts";
+import { diffSpec, parseSpec, specLabel } from "../src/tui/thread/spec.ts";
 import { createModel, recordDecision, recordReply } from "../src/tui/model.ts";
 import { tempDir } from "./temp.ts";
 
@@ -163,7 +163,7 @@ test("the status counts a stage once in a row, reads nothing said, and stays one
 });
 
 test("the header's third line says where the task ended up: merged, what it waits on, why it stopped", async () => {
-  const { neededLine } = await import("../src/tui/thread.tsx");
+  const { neededLine } = await import("../src/tui/thread/thread.tsx");
   expect(neededLine(task("done", { pr: "https://github.com/o/r/pull/109" }), undefined, 80)!.text).toBe(
     "✓ Done · merged",
   );
@@ -336,7 +336,7 @@ test("each spec result is a spec item numbered by version, and an older one says
 });
 
 test("the row above a thread is the item at the top, when there is one, and the line range, right-aligned", async () => {
-  const { stickyLine } = await import("../src/tui/thread.tsx");
+  const { stickyLine } = await import("../src/tui/thread/thread.tsx");
   const v = { from: 1, to: 21, total: 69, more: 48 };
   expect(stickyLine(v, 30)).toBe(" ".repeat(30 - "lines 1–21 of 69".length) + "lines 1–21 of 69");
   expect(stickyLine({ ...v, name: "Spec v1" }, 40)).toBe(

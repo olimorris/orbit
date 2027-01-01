@@ -1,6 +1,6 @@
-import type { Autonomy } from "../config/autonomy.ts";
-import type { Task } from "../tasks/store.ts";
-import { currentKind } from "./stages.ts";
+import type { Autonomy } from "../../config/autonomy.ts";
+import type { Task } from "../../tasks/store.ts";
+import { currentKind } from "../stages.ts";
 
 /** Who a reply in a task's thread goes to. */
 export type Recipient = "spec agent" | "orchestrator" | "worker";

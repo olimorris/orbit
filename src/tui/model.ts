@@ -191,7 +191,7 @@ export type State = {
   breakdown: boolean;
   /** The brief, spec, build summary or review marked in the open thread, such as `spec:2` (see foldKey). */
   highlight?: string;
-  /** Which long thread items you've opened or closed, by task and item (see src/tui/fold.ts). Not saved. */
+  /** Which long thread items you've opened or closed, by task and item (see src/tui/thread/fold.ts). Not saved. */
   opened: Record<string, boolean>;
   /** A held PR's walkthrough in place of the thread (w). */
   walkOpen: boolean;

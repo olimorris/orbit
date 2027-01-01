@@ -1,4 +1,4 @@
-import { parseOwnedPaths } from "../tasks/spec.ts";
+import { parseOwnedPaths } from "../../tasks/spec.ts";
 
 /** One acceptance criterion: its number or bullet as written, and its text, which may run over lines. */
 export type Criterion = { label: string; text: string };

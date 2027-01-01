@@ -1,12 +1,12 @@
-import { MAX_ROUNDS } from "../tasks/engine.ts";
-import { cardKind } from "../tasks/moves.ts";
-import { reasonText } from "../merge/gate.ts";
-import { isQuestion } from "../tasks/thread.ts";
-import { clip, prLinks } from "./tools.ts";
-import { icons, padIcon, widest } from "./icons.ts";
-import { keyOf } from "./keys.ts";
-import type { Message, Task, ThreadEvent } from "./model.ts";
-import type { LifecycleView } from "./stages.ts";
+import { MAX_ROUNDS } from "../../tasks/engine.ts";
+import { cardKind } from "../../tasks/moves.ts";
+import { reasonText } from "../../merge/gate.ts";
+import { isQuestion } from "../../tasks/thread.ts";
+import { clip, prLinks } from "../tools.ts";
+import { icons, padIcon, widest } from "../icons.ts";
+import { keyOf } from "../keys.ts";
+import type { Message, Task, ThreadEvent } from "../model.ts";
+import type { LifecycleView } from "../stages.ts";
 
 /** How many items a list shows in the dock before it says how many more there are. */
 export const LIST_MAX = 3;

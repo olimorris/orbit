@@ -37,14 +37,14 @@ import {
   shellTail,
   spinnerFrames,
 } from "./lines.tsx";
-import { shortTokens } from "./dock.ts";
+import { shortTokens } from "./thread/dock.ts";
 import { icons, iconWidth } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import type { ChatScroll } from "./handover.ts";
 import type { ChatItem, Model, State } from "./model.ts";
 import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
 import { colour, rainbow, stageColour } from "./theme.ts";
-import { SectionLine } from "./thread.tsx";
+import { SectionLine } from "./thread/thread.tsx";
 import { TOOLS_SHOWN, clip, helperText, type ToolRef } from "./tools.ts";
 
 /** What `App` can ask of the chat. Each scrolls it. */

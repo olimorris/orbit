@@ -142,7 +142,7 @@ test("threads saved on disk come back, with the messages that were answered but 
 });
 
 test("a thread is stage headings by round, answered messages as one line, and the message waiting on you last", async () => {
-  const { threadItems } = await import("../src/tui/thread.tsx");
+  const { threadItems } = await import("../src/tui/thread/thread.tsx");
   const msg = (id: string, at: number) => ({
     id,
     taskId: "T1",
@@ -509,7 +509,7 @@ test("a task's skills show as one line under its brief, and a task with none has
 });
 
 test("results and progress lines show under their round's stage heading", async () => {
-  const { threadItems } = await import("../src/tui/thread.tsx");
+  const { threadItems } = await import("../src/tui/thread/thread.tsx");
   const events = [
     { kind: "move", at: 1, stage: "build", text: "Moved to build" },
     { kind: "progress", at: 2, stage: "build", role: "implement", text: "Running the tests " + "and more ".repeat(40) },
@@ -593,7 +593,7 @@ async function reviewThread(reviews: { reviewer: string; verdict: string; risk: 
 }
 
 test("a review parses into its summary and notes, with each note's file:line", async () => {
-  const { parseReview } = await import("../src/tui/thread.tsx");
+  const { parseReview } = await import("../src/tui/thread/thread.tsx");
   expect(
     parseReview(
       reviewText(

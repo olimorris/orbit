@@ -1,8 +1,8 @@
 // Commenting on one line of a spec or walkthrough: the rows each view draws while you pick, and the text that's sent.
-import { log } from "../log.ts";
+import { log } from "../../log.ts";
 import { fenceTracker } from "./spec.ts";
-import { mdBlocks, trimmedCode } from "./tools.ts";
-import type { WalkthroughBlock, WalkthroughStep } from "../tasks/walkthrough.ts";
+import { mdBlocks, trimmedCode } from "../tools.ts";
+import type { WalkthroughBlock, WalkthroughStep } from "../../tasks/walkthrough.ts";
 import type { SpecItem } from "./thread.tsx";
 
 /** A line you can comment on. n counts the pickable lines from the top. */
