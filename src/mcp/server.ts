@@ -14,13 +14,16 @@ import { HELPER_TOOLS, type Helpers } from "../helpers/helpers.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
 import { taskName } from "../tasks/name.ts";
+import { mergedPrsLeft } from "../tasks/saved-prompt-merges.ts";
 import {
+  everyMergedPrs,
   listSavedPrompts,
   parseSavedPromptChange,
   SAVED_PROMPT_ACTIONS,
   savedPromptQuestion,
   savePendingSavedPrompt,
   settleSavedPrompt,
+  type SavedPrompt,
 } from "../tasks/saved-prompts.ts";
 import { machineTimeText, nextRunText, parseTimeChange, WEEK } from "../tasks/saved-prompt-times.ts";
 import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
@@ -38,8 +41,10 @@ const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 type Args = Record<string, unknown>;
 type Params = Record<string, any>;
 type Prop = {
-  type: "string" | "array" | "boolean" | "object";
+  type: "string" | "array" | "boolean" | "object" | "integer";
   description: string;
+  /** The least an integer may be. */
+  minimum?: number;
   enum?: string[];
   items?: Record<string, unknown> /** An object's own. The tool checks them. */;
   properties?: Record<string, Prop>;
@@ -129,6 +134,20 @@ const PICK_ASKED =
 
 /** Posts a line in the chat. */
 type Say = (line: string) => void;
+
+/** What list_saved_prompts says of a saved prompt's merged PRs. Empty when they don't start it. */
+function mergesLeftText(repo: string, saved: SavedPrompt): string {
+  if (!saved.runEveryMergedPrs) return "";
+  const every = `, runs after ${everyMergedPrs(saved.runEveryMergedPrs)}`;
+  try {
+    const left = mergedPrsLeft(repo, saved);
+    if (left) return `${every}: ${left} left until the next run`;
+    const waitsFor = saved.paused ? "it's unpaused" : "its last run is over";
+    return `${every}: 0 left, so it runs once ${waitsFor}`;
+  } catch {
+    return `${every}: how many are left can't be read`;
+  }
+}
 
 function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, say: Say, helpers?: Helpers): Tool[] {
   const writeRoadmap = (markdown: string) => {
@@ -514,7 +533,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     {
       name: "list_saved_prompts",
       description:
-        "List the prompts the user has saved to run again with /run <name>: each one's name, skills, whether it's paused, when it runs next if it has a time, and its text. It ends with this machine's time now.",
+        "List the prompts the user has saved to run again with /run <name>: each one's name, skills, whether it's paused, how many more PRs must merge before Orbit runs it by itself if it has that trigger, when it runs next if it has a time, and its text. It ends with this machine's time now.",
       properties: {},
       async run() {
         const { prompts, problems } = listSavedPrompts(store.repo);
@@ -522,7 +541,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
           const skills = p.skills.join(", ") || "none";
           const next = nextRunText(p);
           const nextLine = next ? `  (${next})\n` : "";
-          return `${p.name}: ${p.paused ? "paused" : "not paused"}, skills: ${skills}\n${nextLine}${p.prompt.replace(/^/gm, "  ")}`;
+          return `${p.name}: ${p.paused ? "paused" : "not paused"}, skills: ${skills}${mergesLeftText(store.repo, p)}\n${nextLine}${p.prompt.replace(/^/gm, "  ")}`;
         });
         if (!entries.length && !problems.length) return "No prompts are saved yet.";
         return [...entries, ...problems, machineTimeText()].join("\n\n");
@@ -531,7 +550,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     {
       name: "propose_saved_prompt",
       description:
-        "Save, change, pause, unpause or delete a saved prompt, when the user asks: one they want to run again and again with /run <name>. Write the prompt close to the user's own words, and pass the skills they name. It opens a plan question in the chat with the name, the full prompt and the skills, and returns at once. Orbit's code makes the change only if the user picks yes, at every autonomy level, and tells you in the answer turn what it did. To change one, read it with list_saved_prompts first, and send only what changes. Pausing stops its set time from starting it, and doesn't stop /run.",
+        "Save, change, pause, unpause or delete a saved prompt, when the user asks: one they want to run again and again with /run <name>. Write the prompt close to the user's own words, and pass the skills they name. It opens a plan question in the chat with the name, the full prompt, the skills and any number of merged PRs, and returns at once. Orbit's code makes the change only if the user picks yes, at every autonomy level, and tells you in the answer turn what it did. To change one, read it with list_saved_prompts first, and send only what changes. Pausing stops its set time and merged PRs from starting it, and doesn't stop /run.",
       properties: {
         action: {
           type: "string",
@@ -551,6 +570,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
           type: "array",
           description:
             "For save: every skill its runs need, like ['worthwhile-tests']. Leave out to keep those of one that's saved. [] means none",
+        },
+        runEveryMergedPrs: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "For save: Orbit also runs it by itself each time this many PRs have merged into the main branch, like 20. Pass it only when the user asks for that, with the number they gave. 0 takes it off. Leave out to keep what one that's saved has",
         },
       },
       required: ["action", "name"],
@@ -965,6 +990,8 @@ function checkArgs(tool: Tool, args: unknown): Args {
     if (!prop) throw new RpcError(-32602, `unknown argument: ${key}`);
     // Objects in an array are the tool's to judge, so a bad walkthrough never refuses a hand-in.
     if (prop.items?.type === "object") continue;
+    // The tool checks a number itself, so its error can say what the number is for.
+    if (prop.type === "integer") continue;
     if (prop.type === "object") {
       if (typeof value !== "object" || value === null || Array.isArray(value))
         throw new RpcError(-32602, `${key} must be an object`);

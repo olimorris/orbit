@@ -8,6 +8,7 @@ import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { NextJob, StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
 import type { ReviewsRanOut } from "./review.ts";
+import { recordTaskPr } from "./saved-prompt-merges.ts";
 import type { SavedPromptRun } from "./saved-prompts.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef, TaskSkill } from "../config/workflow.ts";
@@ -269,6 +270,7 @@ export class TaskStore {
   async save(task: Task) {
     this.withPrChecks(this.withModels(task));
     this.replace(task.id, "task.json", JSON.stringify(task, null, 2) + "\n");
+    recordTaskPr(this.repo, task);
   }
   /**
    * Changes fields of the saved task, and leaves the rest of it alone. make gets the task as saved and returns the fields,

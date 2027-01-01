@@ -773,6 +773,7 @@ export async function startRuntime(opts: {
   };
   // A failed restore is logged above. Nothing starts then, and the times wait for the next start.
   restored.then(watchTimes, () => {});
+  engine.startSavedPrompt = savedPrompts.startAfterMergedPrs;
   const messages = userMessages({
     repo: opts.cwd,
     home,

@@ -177,6 +177,8 @@ Some `gh` logins expire after about 8 hours, and `gh` can't save a new one from 
 | **Saved prompts** | `.orbit/state/saved-prompts/<name>.md`. A full restart and `orbit reset` keep them as well |
 | A saved prompt's **Set time**, and how far its times have been used | `runAt` in the saved prompt's own file. A full restart keeps it as well |
 | Which run of a saved prompt was the last | `<name>.last-run.json` beside it: the run's ID and when it started. A full restart keeps it as well |
+| The merged PRs counted toward a saved prompt's next run | `<name>.merged-prs.json` beside it: when the count began, the last run then, and the PRs counted. A full restart and `orbit reset` keep it as well |
+| The PRs of a saved prompt's own tasks, which don't count | `<name>.task-prs.json` beside it. `orbit prune`, `orbit reset` and a full restart keep it as well |
 | Which saved prompt's run a task or a helper belongs to | `savedPromptRun` in the task's `task.json` or the helper's record. A full restart keeps it as well |
 | A change to a saved prompt the user is being asked about | `.orbit/state/saved-prompt-change.json`: the question's ID, the action and what it saves. A full restart keeps it as well |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
@@ -793,9 +795,9 @@ A **Helper** (ADR 0045) is an agent session for longer reading, such as an audit
 
 ### Saved prompts
 
-A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-tasks-its-runs.md)) is a markdown file in `.orbit/state/saved-prompts/`. Its frontmatter has `name`, `skills` and `paused`, and its body is the prompt. `src/tasks/saved-prompts.ts` reads and writes it. Any other field, such as `runAt`, loads as `otherFields` and is written back as it was.
+A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-tasks-its-runs.md)) is a markdown file in `.orbit/state/saved-prompts/`. Its frontmatter has `name`, `skills`, `paused` and, with that trigger, `runEveryMergedPrs`. Its body is the prompt. `src/tasks/saved-prompts.ts` reads and writes it. Any other field, such as `runAt`, loads as `otherFields` and is written back as it was.
 
-**Changing one.** `propose_saved_prompt` checks the change and the skills, opens a plan question and saves the change in `saved-prompt-change.json`. `settleSavedPrompt` settles it where a config change is settled: in `answerPlan`, `dismissQuestion` and `close_question`. Only a yes writes. Deleting one removes its last run too, so a new one with that name hasn't been run.
+**Changing one.** `propose_saved_prompt` checks the change and the skills, opens a plan question and saves the change in `saved-prompt-change.json`. `settleSavedPrompt` settles it where a config change is settled: in `answerPlan`, `dismissQuestion` and `close_question`. Only a yes writes. Deleting one removes its last run and its count of merged PRs too, so a new one with that name hasn't been run.
 
 **Running one:**
 
@@ -816,6 +818,14 @@ A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-
 4. **Start.** It calls `startAtSetTime` (`src/orchestrator/saved-prompt-runs.ts`), which shares `/run`'s checks and its turn. It also refuses a paused prompt. The chat says what started, or why nothing did. Shell output waiting for the user's next message isn't taken.
 
 While Orbit is reloading or waiting to restart, a tick does nothing, so the time stays due for the next Orbit, or for this one if the restart is cancelled. From step 3 on, the run can't start twice. A crash between steps 3 and 4 loses it. A run that's queued behind the orchestrator's turn is kept and dropped as a `/run` is.
+
+**After merged PRs** ([ADR 0089](adr/0089-count-merged-prs-from-github-and-let-a-runs-own-record.md)). `MergedPrTrigger` (`src/tasks/saved-prompt-merges.ts`) looks every minute:
+
+1. **Read.** `Forge.mergedPulls` gives every PR merged into the default branch since the earliest count began. If any page can't be read, the look ends there.
+2. **Count.** For each saved prompt with the trigger, it leaves out Release Please's PRs, the PRs of the prompt's own tasks and those the last count used. It saves the rest. `TaskStore.save` writes a task's PR beside its saved prompt, so `orbit prune` doesn't lose it.
+3. **Run.** At the number it calls `Engine.startSavedPrompt`, which the runtime sets to `startAfterMergedPrs`. That makes the same checks as `/run` and starts the run with the same code. It also needs the prompt not to be paused and the orchestrator to have a session. When it can't start, it says nothing and the next look tries again. Shell output waiting for the user's next message isn't taken.
+
+The count restarts because `recordRun` writes a new run ID, and the count is for the old one. A run from `/run` or a set time restarts it too. That's a single write, so a crash can't leave a run started with its count still full.
 
 ### Delegated decisions
 
@@ -851,6 +861,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check, and so does an Orbit merge. It rebases only a PR GitHub says conflicts, and never one whose branch on origin has commits the task lacks. An approval given meanwhile is kept, and used when the rebase ends. The timer stops at a reload. | None |
 | The base branch's checks after a merge | It reads the newest commit's checks every minute, by one timer, and only while a merge hasn't been judged (`MergeStage.watchMain`). It starts once `Engine.resume()` has restored the tasks. The timer stops at a reload, which never waits for it, and reads nothing while Orbit is halted. | None for a check that's running. 15 minutes for one that hasn't appeared, or for a merge to show on the branch |
+| A number of merged PRs, for a **Saved prompt** | It asks GitHub for the PRs merged into the main branch every minute, by one timer, and only while a saved prompt has the trigger (`MergedPrTrigger`). The first look comes once `Engine.resume()` has restored the tasks. A run that's due but can't start is tried again at each look. The timer stops at a reload, and nothing is read while Orbit is halted, draining or closing. | None |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. The queue (`src/tasks/queue.ts`) skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
@@ -1004,6 +1015,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Saved prompts: their files and the question about a change | `src/tasks/saved-prompts.ts` |
 | A saved prompt's set time: reading it, its words, its next run and the clock | `src/tasks/saved-prompt-times.ts` |
 | What `/run` starts, and when it's refused | `src/orchestrator/saved-prompt-runs.ts` |
+| Running a saved prompt after merged PRs | `src/tasks/saved-prompt-merges.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |

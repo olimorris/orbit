@@ -27,6 +27,9 @@ export type ThreadComment = { author: string; path?: string; line?: number; body
 /** The PR a named workflow runs on. fork: its head is in another repo, so its code is a stranger's. */
 export type PrInfo = { number: number; url: string; title: string; sha: string; base: string; fork: boolean };
 
+/** A PR that was merged. mergedAt is in ms. head is the branch it came from. */
+export type MergedPull = { number: number; mergedAt: number; head: string; labels: string[] };
+
 /** A check on a branch's commit. workflowRun: the GitHub Actions run it's part of. Missing on a check from anywhere else. */
 export type BranchCheck = Check & { workflowRun?: string };
 
@@ -47,6 +50,11 @@ export type Forge = {
    * A forge without it notices a PR merged on GitHub only once its base has moved.
    */
   states?(cwd: string, prs: string[]): Promise<Map<string, PrState> | undefined>;
+  /**
+   * Every PR merged into this branch after `since`, in ms, whoever merged it. Undefined when any of them can't be read.
+   * A forge without it can't run a saved prompt after merged PRs.
+   */
+  mergedPulls?(cwd: string, base: string, since: number): Promise<MergedPull[] | undefined>;
   /** Reads a PR by number or URL, for `orbit run`. Undefined when it can't be read. A forge without it can't run a workflow. */
   info?(cwd: string, pr: string): Promise<PrInfo | undefined>;
   /** Adds one comment to a PR. Returns why it failed, or undefined once posted. A forge without it can't post. */
@@ -271,6 +279,66 @@ async function unresolvedComments(cwd: string, pr: string): Promise<ThreadCommen
   }
 }
 
+const MERGED = `query($owner: String!, $repo: String!, $base: String!, $after: String) {
+  repository(owner: $owner, name: $repo) { pullRequests(states: MERGED, baseRefName: $base, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    pageInfo { hasNextPage endCursor }
+    nodes { number mergedAt updatedAt headRefName labels(first: 100) { nodes { name } } }
+  } }
+}`;
+
+/** One PR of a page, or undefined when part of it is missing. */
+function mergedPull(node: any): (MergedPull & { updatedAt: number }) | undefined {
+  const mergedAt = Date.parse(node?.mergedAt);
+  const updatedAt = Date.parse(node?.updatedAt);
+  const labels = node?.labels?.nodes?.map((label: any) => label?.name);
+  const isWhole =
+    Number.isInteger(node?.number) &&
+    !Number.isNaN(mergedAt) &&
+    !Number.isNaN(updatedAt) &&
+    typeof node.headRefName === "string" &&
+    Array.isArray(labels) &&
+    labels.every((label) => typeof label === "string");
+  return isWhole ? { number: node.number, mergedAt, updatedAt, head: node.headRefName, labels } : undefined;
+}
+
+/**
+ * GitHub can't sort by when a PR merged, and its search stops at 1,000 results and can lag. A merge updates the PR, so the
+ * newest updated come first and the pages end at the first PR last updated before `since`.
+ */
+async function mergedPulls(cwd: string, base: string, since: number): Promise<MergedPull[] | undefined> {
+  // By number, as one updated between two pages can be on both.
+  const merged = new Map<number, MergedPull>();
+  for (let after: string | undefined; ; ) {
+    const r = await ghJson(cwd, [
+      "api",
+      "graphql",
+      "-F",
+      "owner={owner}",
+      "-F",
+      "repo={repo}",
+      "-f",
+      `base=${base}`,
+      ...(after ? ["-f", `after=${after}`] : []),
+      "-f",
+      `query=${MERGED}`,
+    ]);
+    const page = r?.data?.repository?.pullRequests;
+    if (r?.errors?.length || !Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean")
+      return undefined;
+    for (const node of page.nodes) {
+      const pull = mergedPull(node);
+      if (!pull) return undefined;
+      const { updatedAt, ...rest } = pull;
+      if (updatedAt < since) return [...merged.values()];
+      if (rest.mergedAt > since) merged.set(rest.number, rest);
+    }
+    if (!page.pageInfo.hasNextPage) return [...merged.values()];
+    // Without a new cursor the same page would come back for ever.
+    if (!page.pageInfo.endCursor || page.pageInfo.endCursor === after) return undefined;
+    after = page.pageInfo.endCursor;
+  }
+}
+
 /** What the state request asks of each PR. The checks are asked as `gh pr view` asks for them, so checksOf reads both. */
 const STATE = `state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
 
@@ -289,6 +357,7 @@ function stateChecks(pr: any, failed: boolean): Check[] | undefined {
 
 export const ghForge: Forge = {
   unresolved: unresolvedComments,
+  mergedPulls,
   async rerun(cwd, pr, names) {
     const found = await runsOf(cwd, pr, names);
     if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Orbit can't rerun it`;

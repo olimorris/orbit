@@ -150,6 +150,7 @@ import {
   type AgentOffers,
   type PendingPick,
 } from "./model-pick.ts";
+import { MergedPrTrigger } from "./saved-prompt-merges.ts";
 import { runNamed } from "./saved-prompts.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import {
@@ -569,7 +570,7 @@ export class Engine {
   private rebasingBuild = new Set<string>();
   /** Stops the timers that watchHeld started. */
   private unwatch: () => void;
-  /** Starts the timers for held PRs' bases, waiting PRs' states and the base branch after a merge. Returns how to stop them. */
+  /** Starts the timers for held PRs' bases, waiting PRs' states, the base branch after a merge and saved prompts' merged PRs. Returns how to stop them. */
   private readonly watchHeld: () => () => void;
   /** Set once resume() has restored the saved tasks. */
   private resumed = false;
@@ -644,6 +645,10 @@ export class Engine {
   offers?: (agent: AgentKind, options?: OfferedOption[]) => Promise<AgentOffers>;
   /** Adds the repo to reposWithoutWorkerSandbox in the user's personal config, and throws with why when it can't. The runtime sets it. Unset, Orbit never asks to turn the sandbox off. */
   takeOutWorkers?: () => void;
+  /** Starts a saved prompt's run for a trigger, and returns whether it did. The runtime sets it. Unset, no trigger starts one. */
+  startSavedPrompt?: (name: string, why: string) => boolean;
+  /** Runs saved prompts after a number of merged PRs. */
+  readonly mergedPrTrigger: MergedPrTrigger;
   /** Whether this repo's workers and checks run outside the sandbox. A yes to Orbit's question turns it true with no reload. */
   get workersOutside(): boolean {
     return !!this.limits.withoutWorkerSandbox;
@@ -781,6 +786,12 @@ export class Engine {
       reload: this.reload,
       flakes,
     });
+    this.mergedPrTrigger = new MergedPrTrigger({
+      repo,
+      forge,
+      reload: this.reload,
+      startRun: () => this.startSavedPrompt,
+    });
     const allowed = () => !haltRefusal(repo);
     this.watchHeld = () => {
       const bases = this.mergeStage.watch(limits.heldEvery ?? CHECK_EVERY_MS, allowed);
@@ -792,10 +803,13 @@ export class Engine {
       const main = this.resumed
         ? this.mergeStage.watchMain(limits.mainCheckEvery ?? MAIN_CHECK_EVERY_MS, allowed)
         : undefined;
+      // Whether a saved prompt's last run is over depends on the restored tasks.
+      const mergedPrs = this.resumed ? this.mergedPrTrigger.watch(allowed) : undefined;
       return () => {
         bases();
         states?.();
         main?.();
+        mergedPrs?.();
       };
     };
     this.unwatch = this.watchHeld();
