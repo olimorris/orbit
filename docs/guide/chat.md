@@ -55,7 +55,7 @@ Type `/` for Orbit's commands, then the orchestrator's own, such as Claude Code'
 | `/model` | Pick the orchestrator's [model and effort](#orchestrator-model) |
 | `/agents` | Pick the orchestrator's [agent](#orchestrator-model) |
 | `/setup` | [Plan this repo's config](getting-started.md#plan-the-config) with the orchestrator, in the conversation you're in. It takes no arguments |
-| `/run <name>` | Run a [saved prompt](#saved-prompts). `/run` alone says which ones you have |
+| `/run <name>` | Run a [saved prompt](#saved-prompts). `/run` alone says which ones you have, and when each one with a set time runs next |
 | `/halt` | Stop every task's agents, every helper and all merging. The orchestrator stays, so you can keep talking. Run it again to lift the halt |
 | `/summary` | Show the PRs to review, what's blocked and the tokens spent |
 | `/mcp` | List the [MCP servers](skills-and-tools.md#mcp-servers-for-the-orchestrator) you've added to the orchestrator, and say whether the agent's own are on or off |
@@ -104,9 +104,29 @@ A saved prompt has one run at a time. `/run` doesn't start it again while the or
 
 **To manage them**, ask in the chat to list, change, pause, unpause or delete one. Every change asks for your yes. Once one is deleted, a run of it that's still going has to ask before it creates tasks.
 
-Pausing has no effect on `/run`. It's for runs that start by themselves, which Orbit doesn't have yet.
+Pausing stops a prompt from starting at [its set time](#run-one-at-a-set-time). It has no effect on `/run`.
 
 Each one is a markdown file in `.orbit/state/saved-prompts/`, on this machine only. Git doesn't see them, and `orbit reset` keeps them.
+
+### Run one at a set time
+
+A saved prompt can start by itself, once or every week. Save the prompt first, then ask in the chat:
+
+> Run weak-tests every Monday at 9am.
+
+> Run weak-tests tomorrow at 2pm.
+
+Orbit shows the prompt's name and the time in a plan question. It sets the time only if you pick yes.
+
+A repeating time is one time of day, on one or more days of the week. All seven days make it daily. Orbit can't do other patterns, such as monthly or every 2 hours. Times are in your machine's local time, and 9am stays 9am when the clocks change.
+
+**When the time comes**, Orbit starts the run as `/run` does, and the chat says its set time started it. If the orchestrator is busy, the run waits its turn. If the prompt is paused or its last run isn't over, it doesn't start. The chat says why, and a repeating prompt waits for its next time.
+
+**Orbit has to be running**, either open or as [`orbit serve`](headless.md). If it was closed at the time, or the machine was asleep, the prompt runs once when Orbit is next running, however many times it missed. A repeating prompt then carries on from its next time. If Orbit crashes just as a run starts, that run can be lost, but it never runs twice.
+
+**To see when each one runs next**, ask the orchestrator or type `/run` alone.
+
+**To change or remove a time**, ask in the chat, such as "run weak-tests on Fridays instead" or "stop running weak-tests on Mondays". Orbit asks for your yes again. A prompt has one time at most, so a new one replaces the old. Removing the time keeps the prompt.
 
 ## Code in a message
 

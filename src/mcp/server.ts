@@ -22,6 +22,7 @@ import {
   savePendingSavedPrompt,
   settleSavedPrompt,
 } from "../tasks/saved-prompts.ts";
+import { machineTimeText, nextRunText, parseTimeChange, WEEK } from "../tasks/saved-prompt-times.ts";
 import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
@@ -179,6 +180,12 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       throw new Error(
         `There's already an open plan question for the user: "${open.text.split("\n")[0]}". Wait for their answer, or close it with close_question.`,
       );
+  };
+  /** Asks the user about a change to a saved prompt, which then waits for their answer. */
+  const askAboutSavedPrompt = (change: Parameters<typeof savedPromptQuestion>[1]) => {
+    const { text, options } = savedPromptQuestion(store.repo, change);
+    engine.askPlan(text, options);
+    savePendingSavedPrompt(store.repo, { ...change, question: store.planQuestion()!.id });
   };
 
   return [
@@ -507,21 +514,24 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     {
       name: "list_saved_prompts",
       description:
-        "List the prompts the user has saved to run again with /run <name>: each one's name, skills, whether it's paused, and its text.",
+        "List the prompts the user has saved to run again with /run <name>: each one's name, skills, whether it's paused, when it runs next if it has a time, and its text. It ends with this machine's time now.",
       properties: {},
       async run() {
         const { prompts, problems } = listSavedPrompts(store.repo);
         const entries = prompts.map((p) => {
           const skills = p.skills.join(", ") || "none";
-          return `${p.name}: ${p.paused ? "paused" : "not paused"}, skills: ${skills}\n${p.prompt.replace(/^/gm, "  ")}`;
+          const next = nextRunText(p);
+          const nextLine = next ? `  (${next})\n` : "";
+          return `${p.name}: ${p.paused ? "paused" : "not paused"}, skills: ${skills}\n${nextLine}${p.prompt.replace(/^/gm, "  ")}`;
         });
-        return [...entries, ...problems].join("\n\n") || "No prompts are saved yet.";
+        if (!entries.length && !problems.length) return "No prompts are saved yet.";
+        return [...entries, ...problems, machineTimeText()].join("\n\n");
       },
     },
     {
       name: "propose_saved_prompt",
       description:
-        "Save, change, pause, unpause or delete a saved prompt, when the user asks: one they want to run again and again with /run <name>. Write the prompt close to the user's own words, and pass the skills they name. It opens a plan question in the chat with the name, the full prompt and the skills, and returns at once. Orbit's code makes the change only if the user picks yes, at every autonomy level, and tells you in the answer turn what it did. To change one, read it with list_saved_prompts first, and send only what changes. Pausing doesn't stop /run.",
+        "Save, change, pause, unpause or delete a saved prompt, when the user asks: one they want to run again and again with /run <name>. Write the prompt close to the user's own words, and pass the skills they name. It opens a plan question in the chat with the name, the full prompt and the skills, and returns at once. Orbit's code makes the change only if the user picks yes, at every autonomy level, and tells you in the answer turn what it did. To change one, read it with list_saved_prompts first, and send only what changes. Pausing stops its set time from starting it, and doesn't stop /run.",
       properties: {
         action: {
           type: "string",
@@ -550,10 +560,31 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         if (change.action === "save") helpers?.loadableSkills(change.skills, "Nothing was saved.");
         // The files it writes stay out of git in a repo that never ran orbit init.
         await ignoreOrbitFiles(store.repo);
-        const { text: question, options } = savedPromptQuestion(store.repo, change);
-        engine.askPlan(question, options);
-        savePendingSavedPrompt(store.repo, { ...change, question: store.planQuestion()!.id });
+        askAboutSavedPrompt(change);
         return `Asked the user to confirm. The saved prompt "${change.name}" and the yes/no options show in the chat, so don't repeat them. Nothing changes unless they pick yes. It stays open until they answer it, and Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.`;
+      },
+    },
+    {
+      name: "propose_saved_prompt_time",
+      description:
+        "Set, change or remove the time a saved prompt runs by itself, when the user asks. It runs once, with date and time, or every week on one or more days, with days and time. Nothing else works, such as monthly or every 2 hours. Times are this machine's local time: list_saved_prompts says what it is now. A prompt has one time at most, so setting one replaces the last. The prompt has to be saved already. It opens a plan question in the chat with the prompt's name and the time in words, and returns at once. Orbit's code makes the change only if the user picks yes, at every autonomy level, and tells you in the answer turn what it did. Orbit's code then starts each run, so never keep time yourself.",
+      properties: {
+        name: { type: "string", description: "The saved prompt's name, like 'weak-tests'" },
+        time: { type: "string", description: "The time of day on a 24-hour clock, like '09:00' or '14:30'" },
+        date: { type: "string", description: "To run once: the date, like '2027-01-31'. Leave out days" },
+        days: {
+          type: "array",
+          items: { type: "string", enum: WEEK },
+          description: "To repeat every week: the days, like ['monday', 'friday']. All seven for daily. Leave out date",
+        },
+        remove: { type: "boolean", description: "true removes the prompt's time. Send only name with it" },
+      },
+      required: ["name"],
+      async run(args) {
+        noOpenQuestion();
+        const change = parseTimeChange(store.repo, args);
+        askAboutSavedPrompt(change);
+        return `Asked the user to confirm. The time and the yes/no options show in the chat, so don't repeat them. ${machineTimeText()} If the question has the wrong time, call close_question and propose it again. Nothing changes unless they pick yes, and Orbit tells you what it did in their answer.`;
       },
     },
     {

@@ -1,4 +1,4 @@
-// Starting a saved prompt's run (ADR 0087), for /run and for anything else in Orbit that starts one.
+// Starting a saved prompt's run (ADR 0087), for /run and for its set time (ADR 0088).
 import { log } from "../log.ts";
 import type { Helpers } from "../helpers/helpers.ts";
 import {
@@ -9,6 +9,7 @@ import {
   type SavedPrompt,
   type SavedPromptRun,
 } from "../tasks/saved-prompts.ts";
+import type { DueTime } from "../tasks/saved-prompt-times.ts";
 import type { TaskStore } from "../tasks/store.ts";
 import type { Model } from "../tui/model.ts";
 import type { Conversation, OnHeld } from "./conversation.ts";
@@ -89,5 +90,23 @@ export function savedPromptRuns({ repo, store, helpers, conversation, model, not
     return conversation.runSavedPrompt(run, runPrompt(found.saved), { plan: model.state.plan?.text, onHeld });
   };
 
-  return { start };
+  /**
+   * Starts a run because the saved prompt's set time came. The same rules hold as for /run, except that a paused one
+   * doesn't start. The chat says what its time started, or why it didn't.
+   */
+  const startAtSetTime = (name: string, { when, isLate }: DueTime) => {
+    const didNotStart = (why: string) =>
+      note(`The saved prompt "${name}" didn't start at its set time (${when}). ${why}`, "bad");
+    const found = findRunnable(name);
+    if ("problem" in found) return didNotStart(found.problem);
+    if (found.saved.paused) return didNotStart("It's paused.");
+    const run = recordRun(repo, name);
+    log("engine", "saved_prompt_run", { ...run, by: "set_time" });
+    const late = isLate ? " It's late, because Orbit couldn't start it when the time came." : "";
+    note(`Orbit started the saved prompt "${name}" because of its set time (${when}).${late}`);
+    const options = { plan: model.state.plan?.text, leavesShell: true };
+    void conversation.runSavedPrompt(run, runPrompt(found.saved), options);
+  };
+
+  return { start, startAtSetTime };
 }

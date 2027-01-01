@@ -31,6 +31,7 @@ import type { LiveSession, StageSessionOptions } from "./tasks/live.ts";
 import type { SessionInfo } from "./supervisor/wire.ts";
 import { Engine } from "./tasks/engine.ts";
 import { wrapSession } from "./tasks/live.ts";
+import { watchSavedPromptTimes } from "./tasks/saved-prompt-times.ts";
 import { ConfigReload, Reload, type ReloadFront } from "./tasks/reload.ts";
 import { Helpers } from "./helpers/helpers.ts";
 import { chatCommands } from "./orchestrator/commands.ts";
@@ -232,6 +233,8 @@ export async function startRuntime(opts: {
   adapters?: Partial<AdapterSteps>;
   /** Replaces the gh whose login is kept renewed, and its clock. Tests pass fakes. */
   ghLogin?: Omit<Parameters<typeof watchGhLogin>[0], "notice">;
+  /** The clock saved prompts' set times go by, and how often it's compared. Only tests set it. */
+  savedPromptClock?: Pick<Parameters<typeof watchSavedPromptTimes>[0], "now" | "tickMs">;
   supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> &
     Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
 }) {
@@ -756,6 +759,20 @@ export async function startRuntime(opts: {
   const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
   const savedPrompts = savedPromptRuns({ repo: opts.cwd, store, helpers, conversation, model, note });
+  let savedPromptTimes: ReturnType<typeof watchSavedPromptTimes> | undefined;
+  // Only once the last run's tasks and helpers are back, since they can hold up a saved prompt's next run.
+  const watchTimes = () => {
+    if (opts.demo || stopped) return;
+    savedPromptTimes = watchSavedPromptTimes({
+      ...opts.savedPromptClock,
+      repo: opts.cwd,
+      isHeld: () => conversation.isReloading || !!conversation.restarting,
+      start: savedPrompts.startAtSetTime,
+      notice: (text) => note(text, "bad"),
+    });
+  };
+  // A failed restore is logged above. Nothing starts then, and the times wait for the next start.
+  restored.then(watchTimes, () => {});
   const messages = userMessages({
     repo: opts.cwd,
     home,
@@ -982,6 +999,7 @@ export async function startRuntime(opts: {
       behind?.stop();
       adapters?.stop();
       ghLogin?.stop();
+      savedPromptTimes?.stop();
       awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.

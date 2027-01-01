@@ -220,6 +220,10 @@ _Avoid_: onboarding, wizard, init (that's the command that writes the starting f
 A prompt the **User** keeps to use again, with its name and skills, started with `/run <name>`. The **Orchestrator** proposes each one, and only the user's yes saves, changes, pauses or deletes it. That yes also covers the **Tasks** its runs create. Say "a saved prompt's run" for one use of it: from `/run` until the orchestrator, its **Helper** and its tasks have finished. A saved prompt has one at a time.
 _Avoid_: job, routine, run (on its own, that's the **Run**), template
 
+**Set time**:
+When Orbit's code starts a **Saved prompt** by itself: once, or at one time of day on one or more days of the week. It's in the machine's local time. The **Orchestrator** proposes it, and only the **User**'s yes sets, changes or removes it. A saved prompt has one at most. A set time is **used** once its run has started or been refused, so it never starts another.
+_Avoid_: schedule, cron, timer, alarm
+
 **Model pick**:
 An **Agent**, model and effort you choose in the picker. It's never written to config. `/model` and `/agents` set the **Orchestrator**'s, for this run of Orbit: it survives `/reload` and `/new`, and a fresh start uses the config again. `/model` in a **Thread** sets one of that **Task**'s workers or reviewers: it's kept with the task, so it survives a restart too. A pick **waits** when the running session can't switch, until that worker or reviewer's next session. When you name a task's model in the chat, the **Orchestrator** proposes the pick and Orbit asks you in a **Plan question**. Only your yes makes it. Until you answer, that worker or reviewer starts no new session.
 _Avoid_: model switch, saved model

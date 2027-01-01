@@ -175,6 +175,7 @@ Some `gh` logins expire after about 8 hours, and `gh` can't save a new one from 
 | What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
 | **Saved prompts** | `.orbit/state/saved-prompts/<name>.md`. A full restart and `orbit reset` keep them as well |
+| A saved prompt's **Set time**, and how far its times have been used | `runAt` in the saved prompt's own file. A full restart keeps it as well |
 | Which run of a saved prompt was the last | `<name>.last-run.json` beside it: the run's ID and when it started. A full restart keeps it as well |
 | Which saved prompt's run a task or a helper belongs to | `savedPromptRun` in the task's `task.json` or the helper's record. A full restart keeps it as well |
 | A change to a saved prompt the user is being asked about | `.orbit/state/saved-prompt-change.json`: the question's ID, the action and what it saves. A full restart keeps it as well |
@@ -610,7 +611,7 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `propose_model`, `list_saved_prompts`, `propose_saved_prompt`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `propose_model`, `list_saved_prompts`, `propose_saved_prompt`, `propose_saved_prompt_time`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/stage/<token>` | One helper's session | `submit_findings`, `report_blocked` and the knowledge tools |
 | `/knowledge` | An agent session started without a stage link. It has no token, so any local process can call it | The knowledge tools |
@@ -792,7 +793,7 @@ A **Helper** (ADR 0045) is an agent session for longer reading, such as an audit
 
 ### Saved prompts
 
-A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-tasks-its-runs.md)) is a markdown file in `.orbit/state/saved-prompts/`. Its frontmatter has `name`, `skills` and `paused`, and its body is the prompt. `src/tasks/saved-prompts.ts` reads and writes it. Any other field, such as a trigger, loads as `otherFields` and is written back as it was.
+A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-tasks-its-runs.md)) is a markdown file in `.orbit/state/saved-prompts/`. Its frontmatter has `name`, `skills` and `paused`, and its body is the prompt. `src/tasks/saved-prompts.ts` reads and writes it. Any other field, such as `runAt`, loads as `otherFields` and is written back as it was.
 
 **Changing one.** `propose_saved_prompt` checks the change and the skills, opens a plan question and saves the change in `saved-prompt-change.json`. `settleSavedPrompt` settles it where a config change is settled: in `answerPlan`, `dismissQuestion` and `close_question`. Only a yes writes. Deleting one removes its last run too, so a new one with that name hasn't been run.
 
@@ -806,6 +807,15 @@ A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-
 `start_helper` and `create_task` refuse a saved prompt that doesn't exist or hasn't been run. The orchestrator names it because other turns can come between `/run` and the helper's news, so Orbit can't tell from the timing.
 
 **When a run is over.** Nothing saves that a run has ended. `start` works it out from three places: the conversation's turns and news (`Conversation.whereRunIs`), the running helpers (`Helpers.readingForRun`) and the open tasks (`TaskStore.openTasksOfRun`). A queued turn, a turn in hand and a helper's waiting news each carry the run's ID in `orchestrator-queue.json`, so a reload keeps them. `onceRestored` (`src/starting.ts`) holds a `/run` until tasks and helpers are restored.
+
+**Starting one at its set time** ([ADR 0088](adr/0088-start-a-saved-prompt-at-its-set-time-from-orbits-code.md)). `src/tasks/saved-prompt-times.ts` has all of it. The saved prompt's file keeps its **Set time** as `runAt`: `date` or `days`, `time`, and `usedUntil`. Every time up to `usedUntil` has had its run, or was never owed one.
+
+1. **Set.** `propose_saved_prompt_time` checks the time and asks as `propose_saved_prompt` does, with the same pending file and the same `settleSavedPrompt`. A yes writes `runAt`, with `usedUntil` as the time of the yes.
+2. **Watch.** `startRuntime` starts `watchSavedPromptTimes` once tasks and helpers are restored, and `stop()` ends it. The demo has none, and neither does a start whose restore failed. It looks at once, then on each tick. A prompt is due when its first time after `usedUntil` has come.
+3. **Record.** It moves `usedUntil` to now, or removes `runAt` for a one-off time. That's one write, and it skips every other time that was missed.
+4. **Start.** It calls `startAtSetTime` (`src/orchestrator/saved-prompt-runs.ts`), which shares `/run`'s checks and its turn. It also refuses a paused prompt. The chat says what started, or why nothing did. Shell output waiting for the user's next message isn't taken.
+
+While Orbit is reloading or waiting to restart, a tick does nothing, so the time stays due for the next Orbit, or for this one if the restart is cancelled. From step 3 on, the run can't start twice. A crash between steps 3 and 4 loses it. A run that's queued behind the orchestrator's turn is kept and dropped as a `/run` is.
 
 ### Delegated decisions
 
@@ -844,6 +854,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. The queue (`src/tasks/queue.ts`) skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
+| A saved prompt's set time | `watchSavedPromptTimes` compares the wall clock with each saved prompt's next time every 15 seconds. One long timer would stop while the machine sleeps. | None. A time that came while Orbit was closed starts one run at the next start |
 | A reload | Counters of work in flight (`src/tasks/reload.ts`). Agent turns and checks aren't waited for, but the one after a config change starts only once started check sets have ended. Every queued hook is. The supervisor holds MCP calls that arrive meanwhile. | 45 seconds for a held call. None for hooks. Without a supervisor, turns and checks are waited for first, then hooks for at most 10 seconds |
 
 The task list shows how a PR's GitHub checks are going. No request is made for it alone:
@@ -991,6 +1002,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
 | Saved prompts: their files and the question about a change | `src/tasks/saved-prompts.ts` |
+| A saved prompt's set time: reading it, its words, its next run and the clock | `src/tasks/saved-prompt-times.ts` |
 | What `/run` starts, and when it's refused | `src/orchestrator/saved-prompt-runs.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
