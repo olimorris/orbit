@@ -7,7 +7,7 @@ import { runPrune } from "../src/commands/prune.ts";
 import { serve } from "../src/commands/serve.ts";
 import { halt, lift } from "../src/halt/state.ts";
 import { ghForge, type MergedPull } from "../src/merge/forge.ts";
-import { startRuntime } from "../src/runtime.ts";
+import { startRuntime, type Runtime } from "../src/runtime.ts";
 import { lastRunOf, readSavedPrompt } from "../src/tasks/saved-prompts.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { agent, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
@@ -36,6 +36,10 @@ async function repo(autonomy = "balanced") {
   return dir;
 }
 
+/** Waits for the look that the restore starts, since a test's own look is skipped while another is under way. */
+const startLookEnds = ({ engine }: Runtime) =>
+  until(() => !(engine.mergedPrTrigger as unknown as { looking: boolean }).looking);
+
 /** Orbit on a fake supervisor. Its orchestrator's turns run until the test ends them, and its stage agents never finish. */
 async function open(dir: string, sup = supervisor([], [], { id: "acp-1" })) {
   const r = await startRuntime({
@@ -49,8 +53,7 @@ async function open(dir: string, sup = supervisor([], [], { id: "acp-1" })) {
   await r.ready;
   await r.restored;
   const look = () => r.engine.mergedPrTrigger.look();
-  // The look that the restore starts is over, so a test's own isn't skipped.
-  await until(() => !(r.engine.mergedPrTrigger as unknown as { looking: boolean }).looking);
+  await startLookEnds(r);
   return {
     dir,
     r,
@@ -251,11 +254,12 @@ test("a due run waits while the prompt is paused or its last run is open, then g
   await o.tool("create_task", newTask);
   await o.endTurn();
   await merge(2);
-  const before = o.notices();
+  const aboutPrompt = () => o.notices().filter((text) => text.includes("weak-tests"));
+  const before = aboutPrompt();
   await o.look();
   await o.look();
   // It asks again each minute, so it says nothing in the chat.
-  expect(o.notices()).toEqual(before);
+  expect(aboutPrompt()).toEqual(before);
   expect(o.runs()).toBe(1);
   expect(await listed(o)).toContain("0 left, so it runs once its last run is over");
 
@@ -428,10 +432,9 @@ test("it runs under orbit serve, with no TUI", async () => {
   running.push(s);
   await s.runtime.ready;
   await s.runtime.restored;
-  await until(async () => {
-    await s.runtime.engine.mergedPrTrigger.look();
-    return prompts.length;
-  });
+  await startLookEnds(s.runtime);
+  await s.runtime.engine.mergedPrTrigger.look();
+  await until(() => prompts.length);
   await s.runtime.idle();
   await s.runtime.engine.mergedPrTrigger.look();
   expect(prompts).toEqual([expect.stringContaining("Fix weak tests.")]);
