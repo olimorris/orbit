@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { $ } from "bun";
+import { existsSync } from "node:fs";
 import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadWorkflow, defaultWorkflow } from "../src/config/workflow.ts";
@@ -53,7 +54,8 @@ type Run = {
   /** The bot's check and ci on the PR's nth head, from 0. */
   bot: (n: number) => State;
   ci?: (n: number) => State;
-  comments?: ThreadComment[] | (() => Promise<ThreadComment[] | undefined>);
+  /** comments as a function can change the repo first: it runs just before Orbit sends the task back. */
+  comments?: ThreadComment[] | ((repo: string) => Promise<ThreadComment[] | undefined>);
   /** Whether the worker's nth turn, from 0, changes a file. */
   changes?: (n: number) => boolean;
   /** The nth review's verdict, from 0. */
@@ -66,6 +68,7 @@ async function run(o: Run) {
     remote = await tmp();
   await initWithOrigin(repo, remote);
   const calls = { merged: [] as string[], reruns: [] as string[][], failures: [] as string[][] };
+  const comments = o.comments ?? [finding, human, lookalike];
   const heads: string[] = [];
   const forge: Forge = {
     open: async (cwd, branch) => {
@@ -103,12 +106,11 @@ async function run(o: Run) {
       calls.failures.push(checks);
       return "CI OUTPUT";
     },
-    unresolved:
-      typeof o.comments === "function"
-        ? o.comments
-        : async () => (o.comments as ThreadComment[] | undefined) ?? [finding, human, lookalike],
+    unresolved: typeof comments === "function" ? () => comments(repo) : async () => comments,
   };
   const prompts: string[] = [];
+  /** Whether main.txt was in the worktree at each of the worker's turns. */
+  const sawMain: boolean[] = [];
   let reviews = 0;
   const agents: StartAgent = async (a) => ({
     async prompt(text: string) {
@@ -118,6 +120,7 @@ async function run(o: Run) {
         await callTool(a, "submit_verdict", verdictArgs((o.verdict ?? (() => "approve" as const))(reviews++)));
       else {
         const n = prompts.push(text) - 1;
+        sawMain.push(existsSync(join(a.cwd, "main.txt")));
         if (o.changes?.(n) ?? true) await $`mkdir -p src && echo ${n} >> src/a.ts`.cwd(a.cwd).quiet();
         await callTool(a, "submit_build", { summary: `SUMMARY ${n}` });
       }
@@ -169,6 +172,7 @@ async function run(o: Run) {
     calls,
     heads,
     prompts,
+    sawMain,
     thread,
     card: held()?.id,
     held: held()?.summary ?? "",
@@ -196,6 +200,26 @@ test("a failed bot check goes to the worker with the bot's comments, is reviewed
   expect(r.reviews()).toBe(2);
   expect(r.task.overruled).toBeUndefined();
   expect([r.task.rounds ?? 0, r.task.sentBack ?? 0, r.task.checkSentBack]).toEqual([0, 0, undefined]);
+});
+
+test("a send-back for the review bot rebases onto what landed on main before the worker's turn", async () => {
+  const r = await run({
+    merge: { maxRisk: "none" },
+    bot: (n) => (n ? "pass" : "fail"),
+    comments: async (repo) => {
+      if (!existsSync(join(repo, "main.txt")))
+        await $`echo new > main.txt && git add main.txt && git commit -qm moved && git push -q origin main`
+          .cwd(repo)
+          .quiet();
+      return [finding];
+    },
+  });
+  expect(r.sawMain).toEqual([false, true]);
+  expect(r.prompts[1]).toContain("This leaks a handle.");
+  expect(r.task.base).toBe((await $`git rev-parse main`.cwd(r.repo).text()).trim());
+  expect(r.task.botSentBack).toEqual([r.heads[0]!]);
+  // maxReviews is 1, and the bot's round still gets its own review.
+  expect(r.reviews()).toBe(2);
 });
 
 test("with maxRisk none the bot still comes first, and once its rounds run out the PR waits for you with what's left", async () => {

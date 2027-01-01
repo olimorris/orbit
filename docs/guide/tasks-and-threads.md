@@ -192,7 +192,12 @@ A task starts from the default branch on `origin`, so you don't need to pull. On
 Orbit rebases a task for you, and its worker resolves any conflicts:
 
 - **When a held PR conflicts with its base.** Orbit checks as soon as it sees another task's PR merge. It notices any other change to the base, such as a PR of your own, within about 5 minutes. The PR then goes through the merge gate again.
-- **When a task stopped at build is retried or sent back**, so the worker sees what has landed since. A task built on another's unmerged branch isn't rebased here.
+- **When a task is sent back to its worker**, from build, review or merge, so the worker sees what has landed since. This includes Orbit's own send-backs for [a failed check](merging.md#when-a-check-fails) or the [review bot](merging.md#review-bot). An open PR's branch is updated before the worker starts.
+- **When you retry a task and its worker goes next.** A retry at build always rebases. One at review does only if the worker still has a note or fixes to work on. A retry that only runs the reviewers or the merge again doesn't.
+
+A task built on another's unmerged branch isn't rebased when it's sent back or retried. If Orbit can't find or fetch the base branch, the worker carries on without the rebase, and the chat says so.
+
+After a send-back's rebase, reviewers judge the whole change again. If the task has used up its [reviews](merging.md#merge-policy), none runs and the PR waits for you.
 
 If you approve a PR while it's being rebased, it merges once the rebase ends. If the rebase fails, nothing merges and the task blocks, with the reason. You can also [merge a waiting PR on GitHub](merging.md#merging-on-github).
 

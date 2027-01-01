@@ -63,6 +63,8 @@ async function failedCheckRun(o: {
   fails: (reruns: number) => boolean;
   rerun?: boolean;
   failures?: boolean;
+  /** Runs as Orbit reads the failed check's output, just before it sends the task back. */
+  beforeSendBack?: (repo: string) => Promise<void>;
 }) {
   const repo = await repoWithOrigin();
   const calls = { reruns: 0, merges: 0 };
@@ -88,11 +90,20 @@ async function failedCheckRun(o: {
             return undefined;
           },
         }),
-    ...(o.failures === false ? {} : { failures: async () => "FAILING OUTPUT: expected 1, got 2" }),
+    ...(o.failures === false
+      ? {}
+      : {
+          failures: async () => {
+            await o.beforeSendBack?.(repo);
+            return "FAILING OUTPUT: expected 1, got 2";
+          },
+        }),
   };
   const cards: Card[] = [];
   const thread: string[] = [];
   const prompts: string[] = [];
+  /** Whether main.txt was in the worktree at each of the worker's turns. */
+  const sawMain: boolean[] = [];
   const tasks = new Map<string, Task>();
   const store = new TaskStore(repo);
   const engine = new Engine(
@@ -102,6 +113,8 @@ async function failedCheckRun(o: {
     fakeAgents({
       write: (p) => {
         prompts.push(p);
+        const { worktree } = tasks.get("T1")!;
+        sawMain.push(existsSync(join(worktree!, "main.txt")));
         return ["src/a.ts"];
       },
     }),
@@ -121,7 +134,7 @@ async function failedCheckRun(o: {
   await engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await until(() => cards.some((c) => c.id.includes("-spec-")));
   await engine.decide(cards.find((c) => c.id.includes("-spec-"))!.id, "approve");
-  return { calls, cards, thread, prompts, tasks, store };
+  return { repo, calls, cards, thread, prompts, sawMain, tasks, store };
 }
 
 test("a failed check that passes after a rerun is merged by the gate, with no send-back and no question", async () => {
@@ -150,6 +163,24 @@ test("a check that fails again after its reruns goes back to the worker, once, w
   expect(t.checkSentBack).toBe(true);
   expect(t.gate?.reasons).toContainEqual({ why: "failed-checks", checks: ["ci"] });
   expect(r.calls.merges).toBe(0);
+});
+
+test("a send-back for a failed check rebases onto what landed on main before the worker's turn", async () => {
+  const r = await failedCheckRun({
+    retries: 0,
+    fails: () => true,
+    beforeSendBack: async (repo) => {
+      await $`echo new > main.txt && git add main.txt && git commit -qm moved && git push -q origin main`
+        .cwd(repo)
+        .quiet();
+    },
+  });
+  await until(() => r.cards.some((c) => c.id.includes("-merge-")));
+  expect(r.sawMain).toEqual([false, true]);
+  expect(r.prompts[1]).toContain("FAILING OUTPUT");
+  const task = (await r.store.load("T1"))!;
+  expect(task.base).toBe((await $`git rev-parse main`.cwd(r.repo).text()).trim());
+  expect(task.checkSentBack).toBe(true);
 });
 
 test("with checkRetries 0 a failed check is sent back at once, with no rerun", async () => {

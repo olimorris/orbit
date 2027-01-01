@@ -1134,7 +1134,7 @@ test("a send-back's rebase whose checks a handover stopped still updates the ope
       await callTool(h.o, "submit_verdict", verdictArgs());
       return true;
     }
-    // The first send-back stops the task at build, with its PR open. Only then does a send-back owe a rebase.
+    // The first send-back stops the task at build, with its PR open. Main hasn't moved yet, so its rebase changes nothing.
     if (h.prompts.length === 2) {
       await callTool(h.o, "report_blocked", { reason: "stuck" });
       return true;
@@ -1576,8 +1576,8 @@ test("a note carried through a stage's approval reaches the worker after a reloa
   await restartMidTurn(repo, next, sup, workflow);
 });
 
-/** T1 sent back with NOTE, in a rebase whose conflict its worker is resolving: main changed the same file while T1 was blocked. */
-async function sentBackInConflict() {
+/** T1 sent back from this stage with NOTE, in a rebase whose conflict its worker is resolving: main changed the same file while T1 was stopped. */
+async function sentBackInConflict(from: "build" | "merge") {
   const repo = await tempRepo();
   const origin = tempDir("orbit-origin-");
   await $`git clone -q ${repo} ${origin} && git config user.email t@t && git config user.name t`.cwd(origin);
@@ -1587,15 +1587,29 @@ async function sentBackInConflict() {
   let first = true;
   const sup = supervisor(async (h, text) => {
     if (await specsOnly(h, text)) return true;
+    if (h.meta.role === "review") {
+      await callTool(h.o, "submit_verdict", verdictArgs());
+      return true;
+    }
     if (h.meta.role !== "implement" || !first) return false;
     first = false;
     await Bun.write(join(h.o.cwd, "a.txt"), "ours\n");
-    await callTool(h.o, "report_blocked", { reason: "stuck" });
+    if (from === "merge") await callTool(h.o, "submit_build", { summary: "Done." });
+    else await callTool(h.o, "report_blocked", { reason: "stuck" });
     return true;
   });
-  const old = engineOn(repo, sup.start, {}, forge, oneWorker);
+  const prs: Forge = {
+    ...forge,
+    open: async (cwd, branch) => {
+      await push(cwd, branch);
+      return "https://example.test/pr/1";
+    },
+  };
+  const old = engineOn(repo, sup.start, {}, prs, oneWorker);
   await old.engine.createTask(task);
-  await until(() => old.status("T1") === "blocked");
+  // The forge can't read the PR, so a task at merge stops there too.
+  await until(() => old.status("T1") === "blocked" || old.status("T1") === "needs-you");
+  expect((await old.store.load("T1"))!.stage).toBe(from);
   await $`echo theirs > a.txt && git add a.txt && git commit -qm theirs`.cwd(origin);
   await old.engine.sendBack("T1", NOTE);
   const resolving = () => {
@@ -1604,39 +1618,45 @@ async function sentBackInConflict() {
   };
   await until(() => !!resolving());
   expect(promptsWith(sup, NOTE)).toHaveLength(0);
-  return { repo, sup, old, resolving };
+  const rebaseOwed = async () => !!(await old.store.read("T1", "rebase-due.json"));
+  expect(await rebaseOwed()).toBe(true);
+  return { repo, sup, old, resolving, rebaseOwed };
 }
 
-for (const how of ["a reload", "a full restart"] as const)
-  test(`a sent-back build gets its note in the turn after its rebase's conflict turn, once, with ${how} during the conflict turn`, async () => {
-    const { repo, sup, old, resolving } = await sentBackInConflict();
-    const next = how === "a reload" ? await reload(repo, old, sup, {}, oneWorker) : await restart(repo, old, sup);
+for (const from of ["build", "merge"] as const)
+  for (const how of ["a reload", "a full restart"] as const)
+    test(`a task sent back from ${from} gets its note in the turn after its rebase's conflict turn, once, with ${how} during the conflict turn`, async () => {
+      const { repo, sup, old, resolving, rebaseOwed } = await sentBackInConflict(from);
+      const next = how === "a reload" ? await reload(repo, old, sup, {}, oneWorker) : await restart(repo, old, sup);
+      await until(() => !!resolving());
+      const h = resolving()!;
+      await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
+      await callTool(h.o, "submit_build", { summary: "Resolved." });
+      sup.end(h);
+      await until(() => promptsWith(sup, NOTE).length === 1);
+      expect(sup.held.flatMap((x) => x.prompts).filter((p) => p.includes("conflict markers"))).toHaveLength(
+        how === "a reload" ? 1 : 2,
+      );
+      expect(await rebaseOwed()).toBe(false);
+      expect(next.store.nextJob("T1")).toBeUndefined();
+      await restartMidTurn(repo, next, sup);
+    });
+
+for (const from of ["build", "merge"] as const)
+  test(`a halt during the conflict turn of a task sent back from ${from} keeps the rebase and the note for when it's lifted`, async () => {
+    const { repo, sup, old, resolving, rebaseOwed } = await sentBackInConflict(from);
+    halt(repo);
+    sup.end(resolving()!, "Stopped");
+    await until(() => old.status("T1") === "blocked");
+    expect(old.store.nextJob("T1")).toEqual({ job: { note: NOTE } });
+    expect(await rebaseOwed()).toBe(true);
+    lift(repo);
+    await old.engine.lifted();
     await until(() => !!resolving());
     const h = resolving()!;
     await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
     await callTool(h.o, "submit_build", { summary: "Resolved." });
     sup.end(h);
     await until(() => promptsWith(sup, NOTE).length === 1);
-    expect(sup.held.flatMap((x) => x.prompts).filter((p) => p.includes("conflict markers"))).toHaveLength(
-      how === "a reload" ? 1 : 2,
-    );
-    expect(next.store.nextJob("T1")).toBeUndefined();
-    await restartMidTurn(repo, next, sup);
+    old.engine.closeAll();
   });
-
-test("a halt during a sent-back build's conflict turn keeps the note for when it's lifted", async () => {
-  const { repo, sup, old, resolving } = await sentBackInConflict();
-  halt(repo);
-  sup.end(resolving()!, "Stopped");
-  await until(() => old.status("T1") === "blocked");
-  expect(old.store.nextJob("T1")).toEqual({ job: { note: NOTE } });
-  lift(repo);
-  await old.engine.lifted();
-  await until(() => !!resolving());
-  const h = resolving()!;
-  await Bun.write(join(h.o.cwd, "a.txt"), "both\n");
-  await callTool(h.o, "submit_build", { summary: "Resolved." });
-  sup.end(h);
-  await until(() => promptsWith(sup, NOTE).length === 1);
-  old.engine.closeAll();
-});

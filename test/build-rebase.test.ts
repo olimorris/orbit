@@ -29,33 +29,47 @@ const sha = async (cwd: string, ref = "HEAD") => (await $`git rev-parse ${ref}`.
 
 type Turn = { cwd: string; text: string };
 
+type Played = "block" | void;
+type Options = {
+  maxReviews?: number;
+  /** Plays the nth review, from 1. It returns "block" to report itself blocked, and otherwise the reviewer approves. */
+  review?: (n: number) => Played;
+};
+
 /** A repo with an origin, and a worker whose turns `work` plays. It returns "block" to report itself blocked. */
-async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
+async function setup(work: (turn: Turn, n: number) => Promise<Played>, o: Options = {}) {
   const repo = await tmp();
   const origin = await tmp();
   await initWithOrigin(repo, origin, { track: true });
 
   const turns: Turn[] = [];
+  const reviewPrompts: string[] = [];
+  let reviewSessions = 0;
   const cards: Card[] = [];
   const notices: string[] = [];
   const store = new TaskStore(repo);
-  const agents: StartAgent = async (a) => ({
-    async prompt(text: string) {
-      if (a.instructions?.includes("You are a spec agent"))
-        await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
-      else if (a.instructions?.includes("You are a reviewer"))
-        await callTool(a, "submit_verdict", verdictArgs("approve"));
-      else {
-        const turn = { cwd: a.cwd, text };
-        turns.push(turn);
-        if ((await work(turn, turns.length)) === "block") await callTool(a, "report_blocked", { reason: "stuck" });
-        else await callTool(a, "submit_build", { summary: "Done." });
-      }
-      a.onEvent({ kind: "done", stopReason: "end_turn" });
-    },
-    async cancel() {},
-    close() {},
-  });
+  const agents: StartAgent = async (a) => {
+    if (a.instructions?.includes("You are a reviewer")) reviewSessions++;
+    return {
+      async prompt(text: string) {
+        if (a.instructions?.includes("You are a spec agent"))
+          await callTool(a, "submit_spec", { markdown: specMarkdown(ownedFrom(text)) });
+        else if (a.instructions?.includes("You are a reviewer")) {
+          reviewPrompts.push(text);
+          if (o.review?.(reviewPrompts.length) === "block") await callTool(a, "report_blocked", { reason: "stuck" });
+          else await callTool(a, "submit_verdict", verdictArgs("approve"));
+        } else {
+          const turn = { cwd: a.cwd, text };
+          turns.push(turn);
+          if ((await work(turn, turns.length)) === "block") await callTool(a, "report_blocked", { reason: "stuck" });
+          else await callTool(a, "submit_build", { summary: "Done." });
+        }
+        a.onEvent({ kind: "done", stopReason: "end_turn" });
+      },
+      async cancel() {},
+      close() {},
+    };
+  };
   const forge: Forge = {
     async open(cwd, branch) {
       await push(cwd, branch);
@@ -77,6 +91,8 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
   const workflow: Workflow = {
     ...defaultWorkflow,
     spec: { ...defaultWorkflow.spec, advance: "auto" },
+    reviewers: [{ agent: "claude" }],
+    maxReviews: o.maxReviews ?? defaultWorkflow.maxReviews,
     done: { checks: [], criteria: [], docsToKeepCurrent: [] },
   };
   const engine = new Engine(
@@ -100,6 +116,12 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
     until(
       async () => (await store.load(id))?.status === "needs-you" && cards.some((c) => c.id.startsWith(`${id}-merge-`)),
     );
+  /** The PR is held again after a send-back. Returns the newest held message. */
+  const heldTwice = async () => {
+    const mergeCards = () => cards.filter((c) => c.id.startsWith("T1-merge-"));
+    await until(async () => mergeCards().length === 2 && (await load()).status === "needs-you");
+    return mergeCards()[1]!;
+  };
   /** Something else lands on origin's main. */
   const moveMain = async (file: string, text: string) => {
     await Bun.write(join(repo, file), text);
@@ -107,7 +129,22 @@ async function setup(work: (turn: Turn, n: number) => Promise<"block" | void>) {
     await push(repo, "main");
     return sha(repo);
   };
-  return { repo, store, engine, turns, cards, notices, load, blocked, held, moveMain };
+  return {
+    repo,
+    origin,
+    store,
+    engine,
+    turns,
+    cards,
+    notices,
+    reviewPrompts,
+    reviewSessions: () => reviewSessions,
+    load,
+    blocked,
+    held,
+    heldTwice,
+    moveMain,
+  };
 }
 
 const create = (engine: Engine, owned = ["README.md", "a.txt"], after?: string[]) =>
@@ -241,3 +278,134 @@ test("a base that can't be found without origin skips the rebase too", async () 
   await until(() => s.turns.length === 2);
   expect(s.notices.some((n) => n.startsWith("T1's branch wasn't rebased"))).toBe(true);
 });
+
+/** T1 stopped at merge, its PR held, or at review, its reviewer blocked. Each turn adds a line to a.txt and notes whether it saw main.txt. */
+async function stoppedAt(stage: "merge" | "review", o: Options = {}) {
+  const sawMain: boolean[] = [];
+  const s = await setup(
+    async (t, n) => {
+      sawMain.push(existsSync(join(t.cwd, "main.txt")));
+      await Bun.write(join(t.cwd, "a.txt"), `work ${n}\n`);
+    },
+    // Orbit tries a reviewer that blocked once more, so it takes two to stop the task.
+    { review: (n) => (stage === "review" && n <= 2 ? "block" : undefined), ...o },
+  );
+  await create(s.engine);
+  await (stage === "merge" ? s.held() : s.blocked());
+  expect((await s.load()).stage).toBe(stage);
+  return { ...s, sawMain };
+}
+
+for (const stage of ["merge", "review"] as const) {
+  test(`a task sent back from ${stage} is rebased onto main before the worker's turn`, async () => {
+    const s = await stoppedAt(stage);
+    const main = await s.moveMain("main.txt", "new\n");
+    await s.engine.sendBack("T1", "carry on");
+    await until(() => s.turns.length === 2);
+    await s.held();
+    expect(s.sawMain).toEqual([false, true]);
+    expect(s.turns[1]!.text).toContain("carry on");
+    expect((await s.load()).base).toBe(main);
+    expect(await s.store.read("T1", "rebase-due.json")).toBe("");
+  });
+}
+
+test("a send-back from merge updates the PR's branch and clears the old gate before the worker's turn", async () => {
+  const atTurn: { pushed: string; head: string; hasMain: boolean; gate: unknown }[] = [];
+  const s = await setup(async (t, n) => {
+    if (n === 2) {
+      const task = await s.load();
+      const pushed = await sha(s.origin, task.branch);
+      const log = await $`git log --format=%s ${pushed}`.cwd(s.origin).text();
+      atTurn.push({ pushed, head: await sha(t.cwd), hasMain: log.includes("moved"), gate: task.gate });
+    }
+    await Bun.write(join(t.cwd, "a.txt"), `work ${n}\n`);
+  });
+  await create(s.engine);
+  await s.held();
+  const before = await s.load();
+  expect(before.gate).toBeDefined();
+  const old = await sha(s.origin, before.branch);
+  await s.moveMain("main.txt", "new\n");
+  await s.engine.sendBack("T1", "carry on");
+  await s.heldTwice();
+  expect(atTurn).toHaveLength(1);
+  const [seen] = atTurn;
+  expect(seen!.pushed).not.toBe(old);
+  expect(seen!.pushed).toBe(seen!.head);
+  expect(seen!.hasMain).toBe(true);
+  expect(seen!.gate).toBeUndefined();
+});
+
+test("a conflict after a send-back from merge goes to the worker first, then the note", async () => {
+  const s = await setup(async (t, n) => {
+    const resolving = t.text.includes("Orbit is rebasing");
+    await Bun.write(join(t.cwd, "README.md"), resolving ? "both\n" : `task ${n}\n`);
+  });
+  await create(s.engine);
+  await s.held();
+  const main = await s.moveMain("README.md", "main\n");
+  await s.engine.sendBack("T1", "use the new name");
+  await s.heldTwice();
+  expect(s.turns).toHaveLength(3);
+  expect(s.turns[1]!.text).toContain("Orbit is rebasing");
+  expect(s.turns[1]!.text).toContain("before you carry on");
+  expect(s.turns[1]!.text).not.toContain("use the new name");
+  expect(s.turns[2]!.text).toContain("use the new name");
+  expect((await s.load()).base).toBe(main);
+});
+
+test("with a review left, new reviewers judge the whole change again after a send-back's rebase", async () => {
+  const s = await stoppedAt("merge");
+  expect([s.reviewPrompts.length, s.reviewSessions()]).toEqual([1, 1]);
+  await s.moveMain("main.txt", "new\n");
+  await s.engine.sendBack("T1", "carry on");
+  await s.heldTwice();
+  expect([s.reviewPrompts.length, s.reviewSessions()]).toEqual([2, 2]);
+  expect(s.reviewPrompts[1]).not.toContain("What changed since your last review");
+});
+
+test("with maxReviews used up, no reviewer runs after a send-back's rebase and the PR is held, saying so", async () => {
+  const s = await stoppedAt("merge", { maxReviews: 1 });
+  const main = await s.moveMain("main.txt", "new\n");
+  await s.engine.sendBack("T1", "carry on");
+  const card = await s.heldTwice();
+  expect(s.reviewPrompts).toHaveLength(1);
+  expect(await s.load()).toMatchObject({ stage: "merge", status: "needs-you", base: main });
+  expect(card.summary).toContain("review.maxReviews is 1");
+});
+
+test("a task sent back from merge while stacked on an unmerged parent isn't rebased", async () => {
+  const s = await setup(async (t, n) => {
+    await Bun.write(join(t.cwd, n === 1 ? "a.txt" : "b.txt"), `work ${n}\n`);
+  });
+  await create(s.engine, ["a.txt"]);
+  await s.held();
+  await s.engine.decide(s.cards.find((c) => c.id.startsWith("T1-merge-"))!.id, "reject");
+  await create(s.engine, ["b.txt"], ["T1"]);
+  await s.held("T2");
+  const { base } = await s.load("T2");
+  await s.moveMain("main.txt", "new\n");
+  await s.engine.sendBack("T2", "carry on");
+  await until(() => s.turns.length === 3);
+  await s.held("T2");
+  expect((await s.load("T2")).base).toBe(base);
+  expect(existsSync(join(s.turns[2]!.cwd, "main.txt"))).toBe(false);
+});
+
+for (const [what, knowsBase] of [
+  ["fetched", true],
+  ["found", false],
+] as const) {
+  test(`a base that can't be ${what} after a send-back from merge skips the rebase with a notice, and the turn still runs`, async () => {
+    const s = await stoppedAt("merge");
+    const { base } = await s.load();
+    if (knowsBase) await $`git remote set-head origin main`.cwd(s.repo).quiet();
+    await $`git remote set-url origin /nowhere`.cwd(s.repo).quiet();
+    await s.engine.sendBack("T1", "carry on");
+    await until(() => s.turns.length === 2);
+    expect(s.turns[1]!.text).toContain("carry on");
+    expect(s.notices.some((n) => n.startsWith("T1's branch wasn't rebased"))).toBe(true);
+    expect((await s.load()).base).toBe(base);
+  });
+}
