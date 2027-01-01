@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENTS } from "../src/acp/agents.ts";
+import { AGENTS } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type SessionOptions } from "../src/acp/session.ts";
 import * as off from "../src/config/without-sandbox.ts";

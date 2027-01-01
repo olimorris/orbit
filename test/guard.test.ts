@@ -1,7 +1,7 @@
 import { afterAll, expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/guard/antigravity.ts";
+import { callsOrbit, decideTool, hookCommand, hookFolder } from "../src/agents/antigravity.ts";
 import { calls, forbiddenCommand } from "../src/guard/commands.ts";
 import { guardSettings, preToolUse } from "../src/guard/owned.ts";
 import { testGlobs } from "../src/config/autonomy.ts";

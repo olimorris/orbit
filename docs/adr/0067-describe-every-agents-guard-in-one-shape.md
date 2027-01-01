@@ -1,10 +1,10 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions"]
-paths: ["src/guard/**", "src/acp/agents.ts", "src/acp/session.ts", "src/acp/capability.ts", "docs/adding-an-agent.md"]
+paths: ["src/agents/**", "src/guard/**", "src/agents/registry.ts", "src/acp/session.ts", "src/acp/capability.ts", "docs/adding-an-agent.md"]
 supersedes: [28]
 amends: [14, 40]
-amended_by: [69, 72, 73]
+amended_by: [69, 72, 73, 90]
 ---
 
 # Describe every agent's guard in one shape
@@ -20,6 +20,8 @@ Changes two decisions and replaces a third:
 Partly changed by [0072](0072-let-any-acp-agent-review-inside-the-sandbox.md): an agent the user adds has a guard with no lock and no proof, because only the sandbox holds it. Its guard is made from their config.
 
 [0073](0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md) sets an end state where one sandbox replaces every agent's lock. Until it's built, the guards stand.
+
+[0090](0090-keep-everything-that-describes-an-agent-in-one-folder.md) moves the guards and the registry to `src/agents/`. The one shape stands.
 
 ## Context
 

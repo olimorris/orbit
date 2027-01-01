@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["skills", "config", "agents"]
-paths: ["src/acp/plugins.ts", "src/acp/session.ts", "src/acp/agents.ts", "src/guard/owned.ts", "src/config/workflow.ts", "src/tasks/engine.ts", "src/commands/doctor.ts"]
+paths: ["src/acp/plugins.ts", "src/acp/session.ts", "src/agents/registry.ts", "src/guard/owned.ts", "src/config/workflow.ts", "src/tasks/engine.ts", "src/commands/doctor.ts"]
 amends: [17, 33, 43]
 ---
 

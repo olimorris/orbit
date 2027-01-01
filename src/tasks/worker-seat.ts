@@ -1,5 +1,5 @@
 // What a build stage's worker runs, and whether it keeps its open session: the user's pick, the stage's escalate agent and a reload.
-import { effortOption, spec, type AgentKind } from "../acp/agents.ts";
+import { effortOption, spec, type AgentKind } from "../agents/registry.ts";
 import { liveModelName, type AgentSession } from "../acp/session.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef } from "../config/workflow.ts";

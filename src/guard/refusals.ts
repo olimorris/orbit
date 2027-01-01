@@ -1,8 +1,8 @@
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import type { WorksWithout } from "./guard.ts";
-import { realPath } from "./paths.ts";
+import type { WorksWithout } from "../agents/guard.ts";
+import { realPath } from "../paths.ts";
 
 /**
  * What the sandbox refused one session or check. It's watched for a build (a worker or a check), which the user can take

@@ -1,5 +1,5 @@
 import { parse } from "yaml";
-import { DEFAULT_AGENT, type AgentKind } from "../acp/agents.ts";
+import { DEFAULT_AGENT, type AgentKind } from "../agents/registry.ts";
 import { defaultMerge, parseMerge, type MergeConfig } from "../merge/gate.ts";
 import { conventional, PLACEHOLDERS, plain, STANDARD_TYPES, type CommitFormat } from "../tasks/git.ts";
 import { ADDED_AGENTS } from "./added-agents.ts";

@@ -10,7 +10,7 @@ Invariants (no lifecycle can turn these off):
 
 - **Code decides, models advise.** A stage passes only on code-run checks. Read stage results only from `submit_*` tool calls, never from an agent's text.
 - **Scoped writes.** Workers edit only their owned paths. Every other stage is read-only. Only Orbit's code commits, pushes and merges, through the merge gate (which requires a reviewer's verdict unless `merge.withoutReview` is set). Rounds, budgets and halt stop any stage.
-- **Agent-agnostic.** Orbit never runs a model loop itself. Every agent runs over ACP in the roles its verified guard in `src/guard/` covers. Nothing outside `src/acp/session.ts` may depend on which agent or ACP version runs a session; shared code reads the guard shape. Wake the orchestrator with a prompt, not an agent's own background features. A feature one agent lacks fails closed with a clear error and an `orbit doctor` line.
+- **Agent-agnostic.** Orbit never runs a model loop itself. Every agent runs over ACP in the roles its verified guard in `src/agents/` covers. Nothing outside `src/acp/session.ts` may depend on which agent or ACP version runs a session; shared code reads the guard shape. Wake the orchestrator with a prompt, not an agent's own background features. A feature one agent lacks fails closed with a clear error and an `orbit doctor` line.
 - **Plain files.** All state is in readable, diffable files. There is no database.
 - **Two processes.** `src/supervisor/main.ts` holds only the agent sessions and MCP listener, and is loaded once (`/reload` replaces only its child). Keep task logic and imports out of it; put anything that must survive `/reload` in a file or session `meta`.
 
@@ -20,7 +20,7 @@ The architecture, design system, findings and glossary docs are long. Never read
 
 - **Any change:** run `python3 docs/adr/adr.py find <paths>` and follow the ADRs that apply. Record expensive-to-reverse or superseding decisions in the same PR with `python3 docs/adr/adr.py new` and run `python3 docs/adr/adr.py check`. Use canonical terms from `docs/GLOSSARY.md`, and add one when it settles.
 - **Changing `src/tui/`:** follow `docs/design-system.md` (principles, layout, `Overflow` overlay registration in `src/tui/overlays.ts` and `test/overlays.test.tsx`, and `Verifying a UI change`) and search `docs/findings.md` first.
-- **Changing `src/acp/`, `src/guard/`, prompts, skills or MCP tools:** search `docs/findings.md` first, check `docs/adding-an-agent.md` for guard and agent rules, and run a live test over ACP as `docs/development.md` ("Make a test repo") describes. Add to `docs/findings.md` whenever a tool behaves unexpectedly.
+- **Changing `src/acp/`, `src/agents/`, `src/guard/`, prompts, skills or MCP tools:** search `docs/findings.md` first, check `docs/adding-an-agent.md` for guard and agent rules, and run a live test over ACP as `docs/development.md` ("Make a test repo") describes. Add to `docs/findings.md` whenever a tool behaves unexpectedly.
 - **Changing how the engine, MCP tools or supervisor talk:** read and update the relevant sections of `docs/architecture.md` in the same piece of work.
 - **Adding or renaming a config key:** follow `docs/architecture.md` ("Naming a setting").
 - **Changing user-visible behaviour:** update the matching page in `docs/guide/` in the same piece of work. Change `README.md` only when something it says changes (ADR 0059).

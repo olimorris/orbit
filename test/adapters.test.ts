@@ -5,7 +5,7 @@ import { chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { updateAdapter, watchAdapters, type AdapterSteps } from "../src/acp/adapters.ts";
-import { adapterDir, agentCommand, installedBin, pickAdapter, type AgentKind } from "../src/acp/agents.ts";
+import { adapterDir, agentCommand, installedBin, pickAdapter, type AgentKind } from "../src/agents/registry.ts";
 
 const PKG = "@agentclientprotocol/claude-agent-acp";
 const BIN = "claude-agent-acp";

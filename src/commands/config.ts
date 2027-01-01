@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_AGENT } from "../acp/agents.ts";
+import { DEFAULT_AGENT } from "../agents/registry.ts";
 import { readAddedAgents } from "../config/added-agents.ts";
 import { autonomyOf, autonomyTable } from "../config/autonomy.ts";
 import type { Stage } from "../config/lifecycle.ts";

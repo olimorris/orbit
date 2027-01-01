@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ORBIT_ROOT } from "../src/acp/agents.ts";
+import { ORBIT_ROOT } from "../src/agents/registry.ts";
 import { checkSandbox, machine, sandboxed } from "../src/guard/sandbox.ts";
 import { saveShots } from "../src/tasks/shots.ts";
 

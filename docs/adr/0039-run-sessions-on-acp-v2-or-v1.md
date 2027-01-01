@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["agents"]
-paths: ["src/acp/agents.ts", "src/acp/session.ts"]
+paths: ["src/agents/registry.ts", "src/acp/session.ts"]
 amends: [12, 15]
 amended_by: [72]
 ---

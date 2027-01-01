@@ -12,7 +12,7 @@ import { parseWaivers } from "./spec.ts";
 import { REVIEW_AGAIN, RUN_CHECKS_AGAIN } from "./thread.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
-import { agentLabel } from "../acp/agents.ts";
+import { agentLabel } from "../agents/registry.ts";
 import {
   addTokens,
   type GateEvidence,

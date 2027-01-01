@@ -5,11 +5,11 @@ import { Engine } from "../src/tasks/engine.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { serveMcp } from "../src/mcp/server.ts";
-import { AGENTS } from "../src/acp/agents.ts";
+import { AGENTS } from "../src/agents/registry.ts";
 import { UsageLimitError } from "../src/acp/limits.ts";
-import { hookFolder } from "../src/guard/antigravity.ts";
-import { codexGuard } from "../src/guard/codex.ts";
-import type { Guard } from "../src/guard/guard.ts";
+import { hookFolder } from "../src/agents/antigravity.ts";
+import { codexGuard } from "../src/agents/codex.ts";
+import type { Guard } from "../src/agents/guard.ts";
 import {
   decidePermission,
   GuardError,

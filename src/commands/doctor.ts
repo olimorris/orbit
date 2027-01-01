@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { MAX_SOCKET, serveFiles } from "../reload.ts";
 import { ghForge, type Forge } from "../merge/forge.ts";
 import { defaultBranch, originProblem, scratchOrigin } from "../tasks/git.ts";
-import { agentKinds, agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../acp/agents.ts";
+import { agentKinds, agentList, agentNames, DEFAULT_AGENT, spec, type AgentKind } from "../agents/registry.ts";
 import {
   checkAgent,
   heldLine,

@@ -2,8 +2,8 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Guard } from "./guard.ts";
-import { guardSettings } from "./owned.ts";
-import { realPath } from "./paths.ts";
+import { guardSettings } from "../guard/owned.ts";
+import { realPath } from "../paths.ts";
 
 /** A saved session's name: a UUID. The folder can hold other `.jsonl` files, which no new session needs. A session can also have a folder of its own, with the same name. */
 const SAVED = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\.jsonl)?$/;

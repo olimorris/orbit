@@ -264,11 +264,11 @@ A seat whose turn the restart cut off gets one prompt in the resumed session: "O
 
 Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one for each agent a stage needs: the spec agent, each build stage's worker, each review stage's reviewers and each report stage's agent. It sends them prompts through the supervisor.
 
-The agent registry (`src/acp/agents.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and tool-call limit. Callers pass a session its owned paths and access.
+The agent registry (`src/agents/registry.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and tool-call limit. Callers pass a session its owned paths and access.
 
-An agent's **Guard** is one description in `src/guard/`, and all have the same shape (`Guard` in `guard.ts`, [ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). `session.ts`, doctor and the engine read the shape, and none of them tests which agent it has:
+An agent's **Guard** is one description in `src/agents/`, and all have the same shape (`Guard` in `guard.ts`, [ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). `session.ts`, doctor and the engine read the shape, and none of them tests which agent it has:
 
-1. **Who it covers.** `roleRefusal` in `agents.ts` turns away a role the guard doesn't cover, before a process starts. An agent whose guard covers no role never starts.
+1. **Who it covers.** `roleRefusal` in `registry.ts` turns away a role the guard doesn't cover, before a process starts. An agent whose guard covers no role never starts.
 2. **The lock.** `session.ts` calls the guard's `lock()` for each session, and adds its arguments, environment and `_meta` settings. A probe is locked too, for an agent that needs it. The lock is cleaned up once the process has exited.
 3. **The version.** An agent whose guard has an `oldestVersion` must give that version or a newer one in its `initialize` reply.
 4. **The mode.** It's set before the model and effort, on a new or resumed session.
@@ -287,7 +287,7 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 
 **The sandbox** goes around the lock, for every role (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md), [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md) and [0084](adr/0084-run-agents-and-checks-inside-the-sandbox-on-linux.md)). `isSandboxed` has the roles: `orchestrator`, `spec`, `research`, `design`, `helper`, `review`, `implement`, and `report` from `orbit run`. It also goes around each check the engine runs, which has no lock. `src/guard/sandbox.ts` has most of it:
 
-1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `agents.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
+1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `registry.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
 2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. `launch()` calls it for each session with one of those roles whose guard has `sandbox` data. `runCheck` in `src/tasks/git.ts` calls it for each check, once the check has its slot. Doctor's line (`sandboxLine` in `capability.ts`) calls the same one. So does `startRuntime`, in the background, which puts the line in the chat when it's a warning. It doesn't after a reload.
 3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. For the orchestrator that's also the port of [the servers outside](#the-users-own-mcp-servers). For a task's reviewer it also opens the folder of [its screenshots](#screenshots), to read only. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so are a spec agent's and the orchestrator's, which work in the repo itself. A helper's isn't, because it's never resumed.
 4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits. The orchestrator also gets its own cache folder there, as `XDG_CACHE_HOME`, so `gh` can save a CI log before it prints it. `makeCacheFolder` links each entry of the user's real cache folder into it, except `gh` (`docs/findings.md`, T444).
@@ -386,7 +386,7 @@ When the sandbox can't run, the session starts with its lock alone, and a check 
 
 **An added agent** is one the user adds in their personal config ([ADR 0072](adr/0072-let-any-acp-agent-review-inside-the-sandbox.md)). It has no lock, and the sandbox is required:
 
-1. **The entry.** `readAddedAgents` in `src/config/added-agents.ts` checks each entry of `addedAgents`, from the personal file only. `loadAddedAgents` in `workflow.ts` gives the good ones to `agents.ts`, whose `spec` turns each into a registry entry. Its guard comes from `addedGuard` in `src/guard/added.ts`: `covers: "reviewer"` and `onlySandbox`.
+1. **The entry.** `readAddedAgents` in `src/config/added-agents.ts` checks each entry of `addedAgents`, from the personal file only. `loadAddedAgents` in `workflow.ts` gives the good ones to `registry.ts`, whose `spec` turns each into a registry entry. Its guard comes from `addedGuard` in `src/agents/added.ts`: `covers: "reviewer"` and `onlySandbox`.
 2. **To the supervisor.** It reads no config, so the runtime puts the entry in each session's options as `added` (`withDefinition`). That's why a change to one needs only `/reload`.
 3. **The sandbox.** `launch()` runs the same check as above, and a repo in `reposWithoutSandbox` fails it. `onlySandbox` then makes that a `GuardError` and no process starts. `probeAgent` does the same, so doctor and the picker hold it too. `offLimits` in `sandbox.ts` denies the repo, its worktrees and git folder, `.orbit/` and `~/.config/orbit`, whatever folders the entry opens.
 4. **The version.** With no `protocol`, `session.ts` sends `initialize` for v2 and runs the client for the version in the reply.
@@ -401,7 +401,7 @@ When the sandbox can't run, the session starts with its lock alone, and a check 
 | An added agent | The sandbox alone | Reviewer |
 | Gemini | Nothing yet, because no guard has been verified live (docs/findings.md, Gemini T205) | None |
 
-An agent whose entry says `protocol: 1` speaks ACP v1 and `session.ts` runs it through the SDK's v1 client (ADR 0039). `v1Session` there gives it the shape of a v2 session: a v1 prompt's reply ends its turn, so it becomes the idle update, and Orbit adds the `running` and `requires_action` states itself. Nothing past `session.ts` can tell the two apart. In the registry, Antigravity and Gemini are the v1 agents. `session.ts` runs in the supervisor, so `agents.ts`, `plugins.ts` and everything in `src/guard/` are loaded once: a change to any of them needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`.
+An agent whose entry says `protocol: 1` speaks ACP v1 and `session.ts` runs it through the SDK's v1 client (ADR 0039). `v1Session` there gives it the shape of a v2 session: a v1 prompt's reply ends its turn, so it becomes the idle update, and Orbit adds the `running` and `requires_action` states itself. Nothing past `session.ts` can tell the two apart. In the registry, Antigravity and Gemini are the v1 agents. `session.ts` runs in the supervisor, so `plugins.ts`, `src/paths.ts` and everything in `src/agents/` and `src/guard/` are loaded once: a change to any of them needs a full restart. Doctor reads each agent's rules from one check, `checkAgent` in `src/acp/capability.ts`.
 
 A packaged adapter has up to three copies: the one on PATH (Orbit's own `node_modules/.bin` counts as bundled), Orbit's own under `~/.config/orbit/adapters/<adapter>/<version>/`, and the bundled one. `package.json` gives each adapter a minimum version with no upper limit, so a new install gets npm's newest one, while a clone gets the one in `bun.lock` (ADR 0065). The ACP SDK is exact, because `session.ts` is written against it. At each session start `agentCommand` runs the highest version (`pickAdapter`, ADR 0064). A PATH copy whose version can't be read never runs, and doctor warns about it. Doctor names the copy that runs, and fails when that's the bundled one and it's older than the minimum.
 
@@ -1019,12 +1019,12 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Running a saved prompt after merged PRs | `src/tasks/saved-prompt-merges.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
-| What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |
+| What keeps an agent in bounds | `src/agents/guard.ts`, then the agent's file beside it |
 | The sandbox around an agent or a check | `src/guard/sandbox.ts` |
 | Owned paths in the sandbox's terms | `src/guard/owned-policy.ts`, `src/guard/placeholders.ts` on Linux |
 | What Orbit adds to `srt` on Linux | `src/guard/linux.mjs`, `src/guard/linux-relay.mjs` |
 | `orbit sandbox setup` and `undo` | `src/commands/sandbox.ts` |
-| Agents the user adds | `src/config/added-agents.ts`, then `src/guard/added.ts` |
+| Agents the user adds | `src/config/added-agents.ts`, then `src/agents/added.ts` |
 | The orchestrator's session, turns, Wake-ups, memory and compaction | `src/orchestrator/conversation.ts` |
 | The words around your message or the news in its prompt | `src/orchestrator/prompts.ts` |
 | The orchestrator's saved chat and state files | `src/orchestrator/saved.ts`, `src/orchestrator/files.ts` |

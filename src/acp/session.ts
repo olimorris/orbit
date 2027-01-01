@@ -35,7 +35,7 @@ import {
   type AddedAgent,
   type AgentKind,
   type AgentSpec,
-} from "./agents.ts";
+} from "../agents/registry.ts";
 import { checkPlugins, pluginProblems } from "./plugins.ts";
 import { limitError, usageLimit, UsageLimitError } from "./limits.ts";
 import pkg from "../../package.json";

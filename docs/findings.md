@@ -113,7 +113,7 @@ Gemini CLI 0.72.0, started with `gemini --acp`. It speaks ACP v1.
   1. Read the config options in `session/new`'s reply, for a `mode` or approval mode such as `plan`.
   2. Start a session in it, ask for a file edit and a command, and see both stopped.
   3. Check whether a trusted folder keeps its project hooks.
-  4. Set `guard` in `src/acp/agents.ts`, and gate roles by what it covers.
+  4. Set `guard` in `src/agents/registry.ts`, and gate roles by what it covers.
   5. Run the headless test in `docs/adding-an-agent.md` and record it here.
 
 ## Antigravity as a reviewer (T208, 23 Dec 2026)

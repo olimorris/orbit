@@ -488,7 +488,7 @@ test("doctor probes each role, and fails a Codex that offers no mode", async () 
 });
 
 test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and leaves Gemini alone", async () => {
-  const { agentCommand, bundledBin } = await import("../src/acp/agents.ts");
+  const { agentCommand, bundledBin } = await import("../src/agents/registry.ts");
   const { chmod } = await import("node:fs/promises");
   const dir = tempDir("orbit-cmd-");
   try {
@@ -514,7 +514,7 @@ test("agentCommand runs the adapter on PATH, falls back to the bundled copy, and
 });
 
 test("the bundled adapters are in a clone's own node_modules, and beside the package in an npm install", async () => {
-  const { bundledBin, modulesDir, pathBin } = await import("../src/acp/agents.ts");
+  const { bundledBin, modulesDir, pathBin } = await import("../src/agents/registry.ts");
   const { chmod, realpath } = await import("node:fs/promises");
   const tmp = await realpath(tempDir("orbit-layout-"));
   const adapters = [

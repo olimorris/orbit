@@ -1,6 +1,6 @@
 /**
  * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
- * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its guard in src/guard/ and add an entry.
+ * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its guard in src/agents/ and add an entry.
  * An agent the user added in their personal config is here too, in the same shape, once the config is read (ADR 0072).
  */
 
@@ -8,13 +8,13 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addedGuard, type AddedAgent } from "../guard/added.ts";
-import { antigravityGuard } from "../guard/antigravity.ts";
-import { claudeGuard } from "../guard/claude.ts";
-import { codexGuard } from "../guard/codex.ts";
-import { geminiGuard } from "../guard/gemini.ts";
-import type { Guard } from "../guard/guard.ts";
-import { inFull } from "../guard/paths.ts";
+import { addedGuard, type AddedAgent } from "./added.ts";
+import { antigravityGuard } from "./antigravity.ts";
+import { claudeGuard } from "./claude.ts";
+import { codexGuard } from "./codex.ts";
+import { geminiGuard } from "./gemini.ts";
+import type { Guard } from "./guard.ts";
+import { inFull } from "../paths.ts";
 
 export type { AddedAgent };
 

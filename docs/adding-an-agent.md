@@ -9,8 +9,8 @@ An agent in the registry can't be added in config too. When you add one that peo
 
 To add one to the registry:
 
-1. Write its [guard](#the-guard) in `src/guard/<name>.ts`.
-2. Add its [entry](#the-registry-entry) to the registry, `AGENTS` in `src/acp/agents.ts`.
+1. Write its [guard](#the-guard) in `src/agents/<name>.ts`.
+2. Add its [entry](#the-registry-entry) to the registry, `AGENTS` in `src/agents/registry.ts`.
 3. Run a [live headless test](#live-headless-test), and prove the guard in it.
 
 Then add it to [Agents](guide/agents.md), which tells users what it can run and how to log in. An agent is an entry of data: its command, its sites, where it saves sessions, how its own sandbox is turned off and how to check its login. Shared code never tests which agent it has, and anything one agent needs beyond data has to be justified in an ADR. Today's guards still carry locks of their own, which [ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md) is to remove.
@@ -35,7 +35,7 @@ Set the ones about behaviour from what you see live, not from the agent's docs.
 
 ## The guard
 
-One description says everything about how the agent is kept in bounds. The type is `Guard` in `src/guard/guard.ts` ([ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). Start from the one that's most like your agent: `claude.ts`, `codex.ts`, `antigravity.ts` or `gemini.ts`.
+One description says everything about how the agent is kept in bounds. The type is `Guard` in `src/agents/guard.ts` ([ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). Start from the one that's most like your agent: `claude.ts`, `codex.ts`, `antigravity.ts` or `gemini.ts`.
 
 Every guard has:
 
@@ -58,7 +58,7 @@ Add only what the agent needs:
 - `callsOrbit`: spots a call to Orbit's own tools. See [Tool calls](#tool-calls).
 - `limits`: what the guard lets a reviewer do, for the message that refuses it another role.
 - `sandbox`: what the agent needs inside the sandbox. See [The sandbox](#the-sandbox).
-- `onlySandbox`: it has no lock, so it never starts without a working sandbox. Only `addedGuard` in `src/guard/added.ts` sets it.
+- `onlySandbox`: it has no lock, so it never starts without a working sandbox. Only `addedGuard` in `src/agents/added.ts` sets it.
 
 A proof that fails stops the process, and a review goes to its fallback at once.
 
@@ -66,7 +66,7 @@ Never write a guard from docs or `--help` alone. A guard counts only when a **li
 
 ## The sandbox
 
-Where the sandbox works, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit, in every role it can have, on macOS and Linux (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). The data says what the agent itself needs. Orbit adds what a worker needs to build, such as its owned paths and the package registries. Checks run in the sandbox whichever agent wrote the code. Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/guard/guard.ts`:
+Where the sandbox works, an agent whose guard has `sandbox` data runs inside Anthropic's `srt`, which ships with Orbit, in every role it can have, on macOS and Linux (ADRs [0069](adr/0069-run-reviewers-inside-the-sandbox-where-its-installed.md), [0070](adr/0070-ship-the-sandbox-with-orbit-on-by-default.md), [0074](adr/0074-run-every-agent-that-only-reads-inside-the-sandbox.md), [0075](adr/0075-run-workers-and-orbits-checks-inside-the-sandbox.md) and [0081](adr/0081-run-the-orchestrator-inside-the-sandbox.md)). The data says what the agent itself needs. Orbit adds what a worker needs to build, such as its owned paths and the package registries. Checks run in the sandbox whichever agent wrote the code. Without the data, the agent is never sandboxed. An agent with no lock of its own never starts without the sandbox, as `onlySandbox` says. The type is `SandboxNeeds` in `src/agents/guard.ts`:
 
 - `sites`: the domains it reaches for its model and login. A reviewer is refused all others, and a worker all but those and the package registries. The other sandboxed roles also reach any site, or the ones the user listed.
 - `writes(session)`: the paths it writes outside its temp folder. Give only where the session is saved, so a resume works. Name the one file when the session is resumed. For the orchestrator, open all of its own session's folder too, and deny what earlier sessions saved. Never open a path that holds settings, hooks, skills or code: those run later, outside the sandbox. `deny` wins over `allow`, and `make` is a folder, or a list of them, that Orbit makes first. On Linux a path has to exist before the sandbox can open or shut it, so list each one there. `exact` says none of the paths is a pattern.

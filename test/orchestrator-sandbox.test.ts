@@ -15,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { denyGlobRegex, globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
-import { AGENTS } from "../src/acp/agents.ts";
+import { AGENTS } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type AgentEvent, type SandboxState, type SessionOptions } from "../src/acp/session.ts";
 import type { SandboxAllows } from "../src/config/without-sandbox.ts";

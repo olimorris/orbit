@@ -12,7 +12,7 @@ import {
   spec,
   type AgentKind,
   type Exec,
-} from "./agents.ts";
+} from "../agents/registry.ts";
 import type { OfferedOption, Probed } from "./session.ts";
 import { allowedSitesNow, offBy, SANDBOX_ALLOWS } from "../config/without-sandbox.ts";
 import { reachesGitHub } from "../guard/github.ts";
@@ -170,7 +170,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     const kept = a.guard.keptBy + (a.guard.setsModeToAccess ? ` ${needs.access}` : "");
     const refused =
       a.guard.covers === "none"
-        ? `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and describe that guard in src/guard/ (https://github.com/olimorris/orbit/blob/main/docs/adding-an-agent.md).`
+        ? `${a.label} can run no role yet: no guard for it has been verified live, so Orbit can't keep it in bounds and refuses to start it. Fix: log in to ${a.label}, then check live that a mode, sandbox or hook stops an edit, and describe that guard in src/agents/ (https://github.com/olimorris/orbit/blob/main/docs/adding-an-agent.md).`
         : roleRefusal(kind, needs.reviewer ? "review" : undefined);
     if (refused) problems.push(refused);
     if (a.guard.setsModeToAccess) {

@@ -1,4 +1,4 @@
-import { isAgent } from "../acp/agents.ts";
+import { isAgent } from "../agents/registry.ts";
 import type { AgentRef } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";
 import type { ChatItem, Model, SavedChat } from "../tui/model.ts";

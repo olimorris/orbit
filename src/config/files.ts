@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { inFull, linkedFrom, realPath } from "../guard/paths.ts";
+import { inFull, linkedFrom, realPath } from "../paths.ts";
 import {
   changeProblem,
   fenced,

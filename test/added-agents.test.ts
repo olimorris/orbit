@@ -13,7 +13,7 @@ import {
   useAddedAgents,
   withDefinition,
   type AddedAgent,
-} from "../src/acp/agents.ts";
+} from "../src/agents/registry.ts";
 import { limitOf } from "../src/acp/limits.ts";
 import {
   GuardError,
@@ -30,8 +30,8 @@ import { readAddedAgents } from "../src/config/added-agents.ts";
 import { takesEffect } from "../src/config/change.ts";
 import * as off from "../src/config/without-sandbox.ts";
 import { checkConfig, loadAddedAgents, loadWorkflow } from "../src/config/workflow.ts";
-import { addedGuard } from "../src/guard/added.ts";
-import { linkedFrom } from "../src/guard/paths.ts";
+import { addedGuard } from "../src/agents/added.ts";
+import { linkedFrom } from "../src/paths.ts";
 import { policyFor } from "../src/guard/sandbox.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
