@@ -104,7 +104,7 @@ A saved prompt has one run at a time. `/run` doesn't start it again while the or
 
 **To manage them**, ask in the chat to list, change, pause, unpause or delete one. Every change asks for your yes. Once one is deleted, a run of it that's still going has to ask before it creates tasks.
 
-Pausing stops a prompt from starting at [its set time](#run-one-at-a-set-time). It has no effect on `/run`.
+Pausing stops a prompt from starting by itself, at [its set time](#run-one-at-a-set-time) or [after merged PRs](#run-one-after-merged-prs). It has no effect on `/run`.
 
 Each one is a markdown file in `.orbit/state/saved-prompts/`, on this machine only. Git doesn't see them, and `orbit reset` keeps them.
 
@@ -127,6 +127,26 @@ A repeating time is one time of day, on one or more days of the week. All seven 
 **To see when each one runs next**, ask the orchestrator or type `/run` alone.
 
 **To change or remove a time**, ask in the chat, such as "run weak-tests on Fridays instead" or "stop running weak-tests on Mondays". Orbit asks for your yes again. A prompt has one time at most, so a new one replaces the old. Removing the time keeps the prompt.
+
+### Run one after merged PRs
+
+Orbit can run a saved prompt by itself each time a number of PRs have merged into your main branch. Ask in the chat, with the number:
+
+> Every 20 merged PRs, run worthwhile-tests over the test suite.
+
+The plan question shows the prompt and the number, and nothing is saved without your yes. To change the number or stop these runs, ask in the chat too.
+
+**What counts.** Orbit asks GitHub every minute, so PRs you merge on GitHub count, and so do those merged while Orbit was closed. These don't:
+
+- PRs merged before you said yes, or into another branch
+- Release Please's release PRs
+- PRs from tasks this saved prompt created
+
+**When it runs.** The chat says how many PRs merged, and the run goes as `/run` does. If the prompt is paused, or its last run isn't over, it waits and then runs once. Orbit has to be open, in the TUI or with [`orbit serve`](headless.md#serve).
+
+**The count restarts** when a run starts, whether `/run`, a set time or merged PRs started it, and when you change the number. If 50 PRs merge while Orbit is closed and the number is 20, it runs once and then counts from none.
+
+Ask the orchestrator to list your saved prompts to see how many PRs are left until the next run. If GitHub can't be read, the count stays as it is until Orbit can read it again.
 
 ## Code in a message
 

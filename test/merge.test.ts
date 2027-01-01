@@ -409,6 +409,61 @@ test("ghForge reads a branch's checks with the workflow run each GitHub Actions 
   expect(r.calls).toHaveLength(2);
 });
 
+const day = (n: number) => `2027-01-0${n}T00:00:00Z`;
+/** A page of merged PRs: each one's number, when it merged and when it was last updated, as days of January. */
+const mergedPage = (prs: [number, number, number][], next?: string, errors?: object[]) => {
+  const nodes = prs.map(([number, mergedAt, updatedAt]) => ({
+    number,
+    mergedAt: day(mergedAt),
+    updatedAt: day(updatedAt),
+    headRefName: `b${number}`,
+    labels: { nodes: [{ name: "bug" }] },
+  }));
+  const pullRequests = { pageInfo: { hasNextPage: !!next, endCursor: next ?? null }, nodes };
+  return `echo '${JSON.stringify({ data: { repository: { pullRequests } }, errors })}'; exit ${errors ? 1 : 0}`;
+};
+const mergedSince = (first: string, second = "exit 1") =>
+  withGh(
+    `case "$*" in *after=next*) ${second};; *) ${first};; esac`,
+    (d) => ghForge.mergedPulls!(d, "main", Date.parse(day(3))),
+    "api",
+    "api",
+  );
+
+test("ghForge reads every page of the PRs merged since a time, and stops at the first one last updated before it", async () => {
+  // 1 merged before the time and was only updated since. 2 is on both pages, as one updated between them can be.
+  const r = await mergedSince(
+    mergedPage(
+      [
+        [1, 2, 9],
+        [2, 6, 8],
+      ],
+      "next",
+    ),
+    mergedPage(
+      [
+        [2, 6, 8],
+        [3, 4, 5],
+        [4, 1, 2],
+      ],
+      "never read",
+    ),
+  );
+  expect(r.result).toEqual([
+    { number: 2, mergedAt: Date.parse(day(6)), head: "b2", labels: ["bug"] },
+    { number: 3, mergedAt: Date.parse(day(4)), head: "b3", labels: ["bug"] },
+  ]);
+  expect(r.calls.filter((c) => c.includes("base=main"))).toHaveLength(2);
+});
+
+test("ghForge gives no merged PRs when it can read only some of them", async () => {
+  const first = mergedPage([[2, 6, 8]], "next");
+  expect((await mergedSince(first)).result).toBeUndefined();
+  expect((await mergedSince(first, mergedPage([[3, 4, 5]], "next"))).result).toBeUndefined();
+  expect((await mergedSince(mergedPage([[2, 6, 8]], undefined, [{ message: "timeout" }]))).result).toBeUndefined();
+  expect((await mergedSince(mergedPage([[2, 6, 8]]).replace('"b2"', "null"))).result).toBeUndefined();
+});
+
 test("ghForge reads the commit a merged PR made on its base", async () => {
   const view = { state: "MERGED", headRefOid: "head1", mergeCommit: { oid: "merge1" }, statusCheckRollup: [] };
   const r = await withGh(`echo '${JSON.stringify(view)}'`, (d) => ghForge.view(d, "7"), "pr view");

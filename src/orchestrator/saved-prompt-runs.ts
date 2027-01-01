@@ -1,4 +1,4 @@
-// Starting a saved prompt's run (ADR 0087), for /run and for its set time (ADR 0088).
+// Starting a saved prompt's run (ADR 0087), for /run, for its set time (ADR 0088) and after merged PRs (ADR 0089).
 import { log } from "../log.ts";
 import type { Helpers } from "../helpers/helpers.ts";
 import {
@@ -40,7 +40,7 @@ type Options = {
   store: Pick<TaskStore, "openTasksOfRun">;
   /** The demo has none. */
   helpers?: Pick<Helpers, "readingForRun">;
-  conversation: Pick<Conversation, "runSavedPrompt" | "whereRunIs" | "refusesMessage">;
+  conversation: Pick<Conversation, "runSavedPrompt" | "whereRunIs" | "refusesMessage" | "session">;
   model: Model;
   note: (text: string, tone?: Parameters<Model["notice"]>[1]) => void;
 };
@@ -74,6 +74,15 @@ export function savedPromptRuns({ repo, store, helpers, conversation, model, not
     return why ? { problem: `"${name}" wasn't started again: ${why}.` } : { saved };
   };
 
+  /** Records and sends a run that nobody typed. The chat gets the notice, and the user's shell output stays for their next message. */
+  const beginByItself = (saved: SavedPrompt, by: "set_time" | "merged_prs", notice: string) => {
+    const run = recordRun(repo, saved.name);
+    log("engine", "saved_prompt_run", { ...run, by });
+    note(notice);
+    const options = { plan: model.state.plan?.text, leavesShell: true };
+    void conversation.runSavedPrompt(run, runPrompt(saved), options);
+  };
+
   /**
    * Starts a run of a saved prompt, paused or not, and shows it in the chat. When it can't start, the chat says why. It
    * checks and starts without a pause, so two calls can't both start one. Resolves to what the orchestrator said.
@@ -100,13 +109,22 @@ export function savedPromptRuns({ repo, store, helpers, conversation, model, not
     const found = findRunnable(name);
     if ("problem" in found) return didNotStart(found.problem);
     if (found.saved.paused) return didNotStart("It's paused.");
-    const run = recordRun(repo, name);
-    log("engine", "saved_prompt_run", { ...run, by: "set_time" });
     const late = isLate ? " It's late, because Orbit couldn't start it when the time came." : "";
-    note(`Orbit started the saved prompt "${name}" because of its set time (${when}).${late}`);
-    const options = { plan: model.state.plan?.text, leavesShell: true };
-    void conversation.runSavedPrompt(run, runPrompt(found.saved), options);
+    const notice = `Orbit started the saved prompt "${name}" because of its set time (${when}).${late}`;
+    beginByItself(found.saved, "set_time", notice);
   };
 
-  return { start, startAtSetTime };
+  /**
+   * Starts a run because enough PRs have merged. why: how many, for the chat. A paused prompt or one whose last run
+   * isn't over starts nothing and says nothing, as the trigger asks again. So does a run with no orchestrator to take
+   * it. Returns whether it started.
+   */
+  const startAfterMergedPrs = (name: string, why: string): boolean => {
+    const found = findRunnable(name);
+    if ("problem" in found || found.saved.paused || !conversation.session) return false;
+    beginByItself(found.saved, "merged_prs", `Orbit is running the saved prompt "${name}" by itself: ${why}.`);
+    return true;
+  };
+
+  return { start, startAtSetTime, startAfterMergedPrs };
 }

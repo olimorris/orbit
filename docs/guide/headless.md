@@ -46,6 +46,8 @@ Each prints plain text. Every command but `serve` takes `--json` for JSON.
 
 A saved prompt with a [set time](chat.md#run-one-at-a-set-time) starts by itself while `orbit serve` is running. Set the time with `orbit say`, such as `orbit say "run weak-tests every Monday at 9am"`, then `orbit say "yes"`. `orbit chat` shows each start and what came of it.
 
+A saved prompt can also [run after a number of merged PRs](chat.md#run-one-after-merged-prs) while `orbit serve` is running. Ask for it with `orbit say`, as you would in the chat, then answer its question. `orbit chat` shows when a run starts.
+
 `orbit say` is for you. An agent that Orbit runs is refused it, whatever it says, except in a test repo inside its own temp folder.
 
 The TUI's other Orbit commands don't work here.

@@ -7,6 +7,7 @@ import { parse, stringify } from "yaml";
 import { isYes as picksFirst, replaceFile, savePending } from "../config/change.ts";
 import { taskSkills } from "../config/workflow.ts";
 import { logError } from "../log.ts";
+import { removeMergeCount, removeTaskPrs, restartMergeCount } from "./saved-prompt-merges.ts";
 import { applyTimeChange, nextRunText, timeQuestionText, type TimeChange } from "./saved-prompt-times.ts";
 
 export type SavedPrompt = {
@@ -14,6 +15,8 @@ export type SavedPrompt = {
   prompt: string;
   skills: string[];
   paused: boolean;
+  /** Orbit runs it by itself each time this many PRs have merged into the main branch. Without it, merges start nothing. */
+  runEveryMergedPrs?: number;
   /** Every other field of its file, such as its set time. Kept as it is when Orbit writes the file. */
   otherFields: Record<string, unknown>;
 };
@@ -25,15 +28,11 @@ const ACTIONS = ["save", "pause", "unpause", "delete"] as const;
 type Action = (typeof ACTIONS)[number];
 export const SAVED_PROMPT_ACTIONS: string[] = [...ACTIONS];
 
-/** A change waiting for the user's answer to the plan question `question`. prompt and skills are there for a save, as the question showed them. */
-export type PendingSavedPrompt =
-  | { question: string; action: "save"; name: string; prompt: string; skills: string[] }
-  | { question: string; action: Exclude<Action, "save">; name: string }
-  | ({ question: string } & TimeChange);
-type ProposedChange =
-  | { action: "save"; name: string; prompt: string; skills: string[] }
-  | { action: Exclude<Action, "save">; name: string }
-  | TimeChange;
+/** What a save writes. */
+type ProposedSave = { action: "save" } & Pick<SavedPrompt, "name" | "prompt" | "skills" | "runEveryMergedPrs">;
+type ProposedChange = ProposedSave | { action: Exclude<Action, "save">; name: string } | TimeChange;
+/** A change waiting for the user's answer to the plan question `question`, as the question showed it. */
+export type PendingSavedPrompt = ProposedChange & { question: string };
 
 export const savedPromptsDir = ".orbit/state/saved-prompts";
 
@@ -44,6 +43,7 @@ const FILE = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
 const promptFile = (repo: string, name: string) => join(repo, savedPromptsDir, `${name}.md`);
 const lastRunFile = (repo: string, name: string) => join(repo, savedPromptsDir, `${name}.last-run.json`);
 const pendingFile = (repo: string) => join(repo, ".orbit/state/saved-prompt-change.json");
+const isMergeNumber = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1;
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // Reading and writing
@@ -62,17 +62,23 @@ export function readSavedPrompt(repo: string, name: string): SavedPrompt | undef
   }
   if (typeof fields !== "object" || Array.isArray(fields)) throw invalid("its fields aren't a map");
   // The file's name is the one /run takes, so it wins over the field.
-  const { name: _, skills = [], paused = false, ...otherFields } = fields;
+  const { name: _, skills = [], paused = false, runEveryMergedPrs, ...otherFields } = fields;
   const isSkillList = Array.isArray(skills) && skills.every((s) => typeof s === "string");
   if (!isSkillList) throw invalid("skills isn't a list of names");
   if (typeof paused !== "boolean") throw invalid("paused isn't true or false");
+  if (runEveryMergedPrs !== undefined && !isMergeNumber(runEveryMergedPrs))
+    throw invalid("runEveryMergedPrs isn't a whole number of 1 or more");
   const prompt = parts[2]!.trim();
   if (!prompt) throw invalid("it has no prompt text");
-  return { name, prompt, skills, paused, otherFields };
+  return { name, prompt, skills, paused, ...(runEveryMergedPrs ? { runEveryMergedPrs } : {}), otherFields };
 }
 
-export function writeSavedPrompt(repo: string, { name, prompt, skills, paused, otherFields }: SavedPrompt) {
-  const fields = stringify({ name, skills, paused, ...otherFields });
+export function writeSavedPrompt(
+  repo: string,
+  { name, prompt, skills, paused, runEveryMergedPrs, otherFields }: SavedPrompt,
+) {
+  const trigger = runEveryMergedPrs ? { runEveryMergedPrs } : {};
+  const fields = stringify({ name, skills, paused, ...trigger, ...otherFields });
   replaceFile(promptFile(repo, name), `---\n${fields}---\n\n${prompt}\n`);
 }
 
@@ -109,14 +115,24 @@ export function savedPromptNames(repo: string): string {
 
 // Runs
 
-/** The saved prompt's last run. Undefined when it hasn't been run since it was saved. */
+type LastRunRecord = { id: string; startedAt: string };
+
+/** What's on record of the saved prompt's last run. Undefined when it hasn't been run since it was saved. Throws on a file that can't be read. */
+export function lastRunRecord(repo: string, name: string): LastRunRecord | undefined {
+  if (!NAME.test(name) || !existsSync(lastRunFile(repo, name))) return undefined;
+  const record = JSON.parse(readFileSync(lastRunFile(repo, name), "utf8"));
+  if (typeof record?.id !== "string" || Number.isNaN(Date.parse(record.startedAt)))
+    throw new Error(`${savedPromptsDir}/${name}.last-run.json can't be read as a run.`);
+  return record;
+}
+
+/** The saved prompt's last run. Undefined when it hasn't been run since it was saved, or its record can't be read. */
 export function lastRunOf(repo: string, name: string): SavedPromptRun | undefined {
-  if (!NAME.test(name)) return undefined;
   try {
-    const saved = JSON.parse(readFileSync(lastRunFile(repo, name), "utf8"));
-    return typeof saved?.id === "string" ? { name, id: saved.id } : undefined;
+    const record = lastRunRecord(repo, name);
+    return record && { name, id: record.id };
   } catch (e) {
-    if ((e as { code?: string }).code !== "ENOENT") logError("engine", "read_last_run", e);
+    logError("engine", "read_last_run", e);
     return undefined;
   }
 }
@@ -124,7 +140,7 @@ export function lastRunOf(repo: string, name: string): SavedPromptRun | undefine
 /** Records that a new run starts, in place of the last one. */
 export function recordRun(repo: string, name: string): SavedPromptRun {
   const run = { name, id: randomUUID() };
-  const record = { id: run.id, startedAt: new Date().toISOString() };
+  const record: LastRunRecord = { id: run.id, startedAt: new Date().toISOString() };
   replaceFile(lastRunFile(repo, name), JSON.stringify(record, null, 2) + "\n");
   return run;
 }
@@ -155,7 +171,17 @@ const skillNames = (raw: unknown) => {
   return taskSkills(raw.map((name) => ({ name }))).map((s) => s.name);
 };
 
-/** What the orchestrator asked to change. Throws with what to fix. For a prompt that's saved already, text or skills left out stay as they are. */
+/** The number of merged PRs asked for. Undefined for 0, which takes the trigger off. */
+function mergeNumber(raw: unknown): number | undefined {
+  if (raw === 0) return undefined;
+  if (!isMergeNumber(raw))
+    throw new Error(
+      "runEveryMergedPrs must be a whole number of 1 or more, or 0 to stop running after merged PRs. Ask the user for the number if they gave none. Nothing was saved.",
+    );
+  return raw;
+}
+
+/** What the orchestrator asked to change. Throws with what to fix. For a prompt that's saved already, whatever is left out stays as it is. */
 export function parseSavedPromptChange(repo: string, args: Record<string, unknown>): ProposedChange {
   const action = ACTIONS.find((a) => a === args.action);
   if (!action) throw new Error(`action must be one of: ${ACTIONS.join(", ")}. Nothing was saved.`);
@@ -167,8 +193,10 @@ export function parseSavedPromptChange(repo: string, args: Record<string, unknow
   const saved = readSavedPrompt(repo, name);
   if (action !== "save") {
     if (!saved) throw new Error(`No saved prompt is called "${name}". ${savedPromptNames(repo)}`);
-    if (args.prompt !== undefined || args.skills !== undefined)
-      throw new Error(`prompt and skills go with the save action, not ${action}. Nothing was changed.`);
+    if (args.prompt !== undefined || args.skills !== undefined || args.runEveryMergedPrs !== undefined)
+      throw new Error(
+        `prompt, skills and runEveryMergedPrs go with the save action, not ${action}. Nothing was changed.`,
+      );
     if (action !== "delete" && saved.paused === (action === "pause"))
       throw new Error(`The saved prompt "${name}" is ${saved.paused ? "paused" : "not paused"} already.`);
     return { action, name };
@@ -176,10 +204,16 @@ export function parseSavedPromptChange(repo: string, args: Record<string, unknow
   const prompt = args.prompt === undefined ? saved?.prompt : String(args.prompt).replace(/\r\n/g, "\n").trim();
   if (!prompt) throw new Error("prompt can't be empty for a new saved prompt. Nothing was saved.");
   const skills = args.skills === undefined ? (saved?.skills ?? []) : skillNames(args.skills);
-  const isSame = saved?.prompt === prompt && saved.skills.join() === skills.join();
+  const runEveryMergedPrs =
+    args.runEveryMergedPrs === undefined ? saved?.runEveryMergedPrs : mergeNumber(args.runEveryMergedPrs);
+  const isSame =
+    saved?.prompt === prompt && saved.skills.join() === skills.join() && saved.runEveryMergedPrs === runEveryMergedPrs;
   if (isSame) throw new Error(`The saved prompt "${name}" holds that already, so there's nothing to change.`);
-  return { action, name, prompt, skills };
+  return { action, name, prompt, skills, ...(runEveryMergedPrs ? { runEveryMergedPrs } : {}) };
 }
+
+/** "every merged PR" or "every 20 merged PRs". */
+export const everyMergedPrs = (n: number) => (n === 1 ? "every merged PR" : `every ${n} merged PRs`);
 
 /** The text in a code block, so none of its own markdown or "a)" lines read as part of the question. */
 function codeBlock(text: string): string {
@@ -219,10 +253,17 @@ export function savedPromptQuestion(repo: string, change: ProposedChange): { tex
   }
   const saved = readSavedPrompt(repo, name);
   const ask = saved ? `Change the saved prompt "${name}" to this?` : `Save this prompt as "${name}"?`;
+  const { runEveryMergedPrs } = change;
+  const trigger = runEveryMergedPrs
+    ? [`Orbit also runs it by itself after ${everyMergedPrs(runEveryMergedPrs)} into the main branch.`]
+    : saved?.runEveryMergedPrs
+      ? ["It no longer runs by itself after merged PRs."]
+      : [];
   const text = [
     `${ask} Each run may create tasks without asking you first.`,
     codeBlock(change.prompt),
     `Skills: ${change.skills.join(", ") || "none"}.${saved?.paused ? " It stays paused." : ""}`,
+    ...trigger,
   ].join("\n\n");
   return { text, options };
 }
@@ -246,14 +287,22 @@ function applyChange(repo: string, change: PendingSavedPrompt): string {
     rmSync(promptFile(repo, name), { force: true });
     // A new prompt with this name hasn't been run, whatever this one did.
     rmSync(lastRunFile(repo, name), { force: true });
+    removeMergeCount(repo, name);
+    removeTaskPrs(repo, name);
     return `Orbit deleted the saved prompt "${name}".`;
   }
   // Read now, so a field added to the file since the question is kept.
   const saved = readSavedPrompt(repo, name);
   if (change.action === "save") {
-    const { prompt, skills } = change;
-    writeSavedPrompt(repo, { paused: false, otherFields: {}, ...saved, name, prompt, skills });
-    return `Orbit saved the prompt "${name}". Run it with /run ${name}.`;
+    const { prompt, skills, runEveryMergedPrs } = change;
+    // A new number starts a new count, and other changes leave the count alone.
+    if (!runEveryMergedPrs) removeMergeCount(repo, name);
+    else if (runEveryMergedPrs !== saved?.runEveryMergedPrs) restartMergeCount(repo, name);
+    writeSavedPrompt(repo, { paused: false, otherFields: {}, ...saved, name, prompt, skills, runEveryMergedPrs });
+    const trigger = runEveryMergedPrs
+      ? ` Orbit also runs it by itself after ${everyMergedPrs(runEveryMergedPrs)}.`
+      : "";
+    return `Orbit saved the prompt "${name}". Run it with /run ${name}.${trigger}`;
   }
   if (!saved) return `Orbit changed nothing: the saved prompt "${name}" is gone.`;
   writeSavedPrompt(repo, { ...saved, paused: change.action === "pause" });
