@@ -16,6 +16,7 @@ import { savePendingFiles } from "../src/config/files.ts";
 import { Machine } from "../src/machine.ts";
 import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
+import { fakeGh, loginStatus } from "./fixtures/gh.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { tempDir } from "./temp.ts";
@@ -2197,6 +2198,79 @@ test("Orbit starts while the npm lookup for a newer adapter hangs, and stopping 
   rt.stop();
   expect(looked[0]!.signal.aborted).toBe(true);
   expect(existsSync(join(home, ".config/orbit/adapters"))).toBe(false);
+});
+
+test("Orbit starts, runs a turn and stops while gh hangs, and no second gh starts", async () => {
+  const dir = await repo();
+  const gh = fakeGh(loginStatus({ state: "refresh_expired" }));
+  gh.hold();
+  onTestFinished(gh.release);
+  const a = agent();
+  let now = Date.now();
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    agents: { orchestrator: async () => a.session },
+    // Each look at the clock is an hour on, so only the hung one holds the next back.
+    ghLogin: { command: gh.command, now: () => (now += 3_600_000), tickMs: 5 },
+  });
+  running.push(r);
+  await until(() => gh.started().length === 1);
+  void r.say("one");
+  await until(() => a.prompts.length === 1);
+  a.end();
+  await r.idle();
+  r.stop();
+  expect(gh.finished()).toBe(0);
+  gh.release();
+  await until(() => gh.finished() === 1);
+  expect(gh.started()).toEqual(["auth status --active --json hosts"]);
+});
+
+test("gh's login is renewed while Orbit is idle and during a turn, and only a failure is said, in the chat alone", async () => {
+  const dir = await repo();
+  const expiresAt = (at: number) => loginStatus({ state: "success", tokenExpiresAt: new Date(at).toISOString() });
+  const hour = 3_600_000;
+  let now = Date.now();
+  const gh = fakeGh(expiresAt(now + 8 * hour));
+  const a = agent();
+  const r = await startRuntime({
+    cwd: dir,
+    demo: false,
+    home: dir,
+    agents: { orchestrator: async () => a.session },
+    ghLogin: { command: gh.command, now: () => now, tickMs: 5 },
+  });
+  running.push(r);
+  const notices = () => r.model.state.items.filter((i) => i.kind === "notice" && i.text.includes("gh's login"));
+  await r.ready;
+  await until(() => gh.finished() === 1);
+  await Bun.sleep(50);
+
+  // Idle, after a night asleep.
+  gh.answer(expiresAt(now + 20 * hour));
+  now += 12 * hour;
+  await until(() => gh.finished() === 2);
+  await Bun.sleep(50);
+  expect([notices(), a.prompts]).toEqual([[], []]);
+
+  void r.say("one");
+  await until(() => a.prompts.length === 1);
+  gh.answer(loginStatus({ state: "refresh_expired" }));
+  now += 8 * hour;
+  await until(() => notices().length === 1);
+  a.end();
+  await r.idle();
+  expect(a.prompts).toHaveLength(1);
+});
+
+test("the demo never runs gh", async () => {
+  const gh = fakeGh("");
+  const r = await startRuntime({ cwd: await repo(), demo: true, ghLogin: { command: gh.command, tickMs: 5 } });
+  running.push(r);
+  await Bun.sleep(100);
+  expect(gh.started()).toEqual([]);
 });
 
 test("the chat warns once at launch when the sandbox can't run, and not after a reload or where there's nothing to fix", async () => {

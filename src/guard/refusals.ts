@@ -69,7 +69,7 @@ const TOLD = "The sandbox refused the orchestrator";
  * Said of gh's own folders in place of a setting. Opening one can log the user out, or let a script change their login
  * (docs/findings.md, T436). gh writes there for other reasons too, hence the "if".
  */
-const RENEW_GH_LOGIN =
+export const RENEW_GH_LOGIN =
   "If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.";
 /** fix: what follows those that a setting opens. */
 function refusedText(all: Refused[], fix: string): string {

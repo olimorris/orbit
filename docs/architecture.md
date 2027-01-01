@@ -153,6 +153,18 @@ A worker or spec agent has no fallback, so it only waits ([ADR 0058](adr/0058-wa
 - `start_orchestrator` has `resumed`. It's false for a session taken over after a reload, since that never stopped.
 - `clear_worktrees` has how many it `removed` and `kept`.
 
+## How gh's login is kept renewed
+
+Some `gh` logins expire after about 8 hours, and `gh` can't save a new one from inside the sandbox. So `watchGhLogin` (`src/gh-login.ts`) runs `gh auth status --active --json hosts` from Orbit's own process, outside it. That one run reads each host's expiry, and `gh` renews a login that has 10 minutes or less left. `startRuntime` starts the watcher in the background, and nothing waits for it. The demo has none.
+
+- **When.** At start, when the earliest expiry has 10 minutes or less left, and once an hour so a new login is noticed. It compares the wall clock every 15 seconds, because one long timer would stop while the machine sleeps.
+- **What counts as a failed try.** The expiry is still 10 minutes away or less, or the login's state is `refresh_expired`. `gh` can call a failed renewal a success, so only the expiry says it worked. No `gh`, no login, a login that doesn't expire and output Orbit can't read don't count.
+- **What the user sees.** Nothing when it works. After three failed tries a minute apart, or at once on `refresh_expired`, one notice in the chat. Then it tries every 5 minutes, and can tell again only after a renewal has worked. This is kept in memory, so a reload or restart can tell once more.
+- **`gh` is never killed.** Each renewal replaces the saved refresh token, so stopping `gh` partway can lose the login. It runs in its own session with no timeout, and a quit or reload leaves it to finish. Only one runs at a time in each Orbit, and `gh`'s own lock covers several Orbits.
+- **What leaves it.** The log gets an `engine` `gh_login_checked` line with the `outcome`: `fresh`, `still_due`, `rejected`, `nothing_expires` or `unknown`. What `gh` printed goes nowhere. The command is fixed, and no tool, prompt or setting reaches it.
+
+`test/no-npm.ts` clears `realGh.command`, so no test reaches the real login. A test of the watcher passes a fake `gh`.
+
 ## What survives a reload
 
 | What | Where it's kept |
@@ -921,6 +933,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Who gets what you write in the chat or a thread | `src/orchestrator/messages.ts` |
 | How the parts are wired together | `src/runtime.ts` |
 | What a start waits for, says and logs | `src/starting.ts` |
+| Renewing `gh`'s login outside the sandbox | `src/gh-login.ts` |
 | What survives a reload | `src/supervisor/`, `src/tasks/live.ts`, `src/runtime.ts`, `src/orchestrator/` |
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |

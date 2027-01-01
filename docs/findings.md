@@ -1840,3 +1840,16 @@ Two faults could each leave an `orbit-sandbox-*` folder when Orbit quit. Both we
 - **The 401 wasn't reproduced.** The made-up host can't be reached, so each call failed on the network. The 401 was seen on the user's Ubuntu machine with Orbit 0.1.4.
 
 **Not tested:** a real login that runs out, `gh auth status` renewing one, a login in the keyring, an older `gh` logging the user out, `gh` in `srt` with an expired login, and a live orchestrator following the new instructions.
+
+## How gh renews a login, and how it shows one (T437, 1 Jan 2027)
+
+Orbit has `gh` renew an expiring login from outside the sandbox (`src/gh-login.ts`). **These facts were read from `cli/cli`'s source,** in `pkg/cmd/auth/status/status.go` and `internal/config/refreshable.go`. No real login that ran out was tried. The tests use a fake `gh`.
+
+- **Versions.** Expiring logins came in v2.103.0 as an opt-in. From v2.108.0, `gh auth login` asks for one by default. `gh auth status --json` has existed since v2.81.0.
+- **When it renews.** Any `gh` command that needs the login renews it once it has 10 minutes or less left, or has run out. Before that, `gh auth status` changes nothing. The 10 minutes are the same from v2.103.0 to v2.108.0.
+- **How it shows an expiry.** `gh auth status --active --json hosts` prints `{"hosts": {"<host>": [entry]}}`. An entry has `state`, `refreshable` and `tokenExpiresAt` (RFC 3339). The last two are left out for a login that doesn't expire, and for a token from the environment. The token is there only with `--show-token`.
+- **The exit code says nothing.** With `--json` it's 0 even when a login has failed.
+- **A failed renewal can look like a success.** If the old token still works, `state` is `success` and `tokenExpiresAt` is unchanged. A renewal worked only if the new expiry is more than 10 minutes away.
+- **A rejected renewal** has the state `refresh_expired`, and `gh` has normally removed the login. The user has to sign in again.
+- **Killing `gh` can lose the login.** Each renewal replaces the saved refresh token. `gh`'s own help warns against a short timeout. v2.107.0 and earlier don't ignore stop signals while renewing.
+- **Several at once are safe.** `gh` takes its own lock, and can wait up to 60 seconds for it.
