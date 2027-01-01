@@ -36,6 +36,7 @@ import { Helpers } from "./helpers/helpers.ts";
 import { chatCommands } from "./orchestrator/commands.ts";
 import { Conversation, type OnHeld } from "./orchestrator/conversation.ts";
 import { userMessages, type Routed } from "./orchestrator/messages.ts";
+import { savedPromptRuns } from "./orchestrator/saved-prompt-runs.ts";
 import { agentOffers, modelCommands } from "./orchestrator/models.ts";
 import { haltRefusal } from "./halt/state.ts";
 import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
@@ -560,7 +561,7 @@ export async function startRuntime(opts: {
         prompt: helperPrompt,
         usage: () => engine.usage(),
         unmetered: (agent) => engine.unmetered(agent, "run"),
-        news: ({ text, helper, wake }) => conversation.news({ text, helper }, !!wake),
+        news: ({ wake, ...news }) => conversation.news(news, wake),
         changed: (running) => model.setHelpers(running),
       });
   // The demo is look-only: no tools, so its sample tasks never mix with real ones.
@@ -754,6 +755,7 @@ export async function startRuntime(opts: {
   const orchestratorName = agentName(settings.orchestrator);
   const agentFor = (t: Task) => taskAgent(t, workflow, settings);
 
+  const savedPrompts = savedPromptRuns({ repo: opts.cwd, store, helpers, conversation, model, note });
   const messages = userMessages({
     repo: opts.cwd,
     home,
@@ -762,6 +764,7 @@ export async function startRuntime(opts: {
     chunks,
     conversation,
     engine,
+    savedPrompts,
     setupPrompt,
     autonomy: autonomyNow,
     configReload: (what) => configReload.request(what),

@@ -14,6 +14,14 @@ import { HELPER_TOOLS, type Helpers } from "../helpers/helpers.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
 import { taskName } from "../tasks/name.ts";
+import {
+  listSavedPrompts,
+  parseSavedPromptChange,
+  SAVED_PROMPT_ACTIONS,
+  savedPromptQuestion,
+  savePendingSavedPrompt,
+  settleSavedPrompt,
+} from "../tasks/saved-prompts.ts";
 import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
@@ -246,6 +254,11 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
             },
           },
         },
+        savedPrompt: {
+          type: "string",
+          description:
+            "The saved prompt whose run this task belongs to, like 'weak-tests'. Pass it for every task a run of a saved prompt needs, and leave it out otherwise. Refused when that prompt isn't saved or hasn't been run.",
+        },
         modelPick: {
           type: "object",
           properties: PICK,
@@ -273,6 +286,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
           reviewSpec: args.reviewSpec === true,
           skills: args.skills as { name: string; roles?: string[] }[] | undefined,
           modelPick: args.modelPick,
+          savedPrompt: args.savedPrompt as string | undefined,
         });
         const line = editRoadmap(t.id, (md) =>
           addTaskLine(md, taskLine(t.id, t.title, summary), args.section as string | undefined),
@@ -288,11 +302,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
         title: { type: "string", description: "A few words, like 'Architecture review'" },
         brief: { type: "string", description: "What to find out, what for, where to look and what's already known" },
         skills: { type: "array", description: "Names of skills it should use, like ['pdf']. Leave out for none." },
+        savedPrompt: {
+          type: "string",
+          description:
+            "The saved prompt whose run this helper belongs to, like 'weak-tests'. Pass it for every helper a run of a saved prompt needs, and leave it out otherwise. Refused when that prompt isn't saved or hasn't been run.",
+        },
       },
       required: ["title", "brief"],
       async run(args) {
         if (!helpers) throw new Error("This Orbit can't start helpers.");
-        return helpers.start(args as { title: string; brief: string; skills?: string[] });
+        return helpers.start(args as { title: string; brief: string; skills?: string[]; savedPrompt?: string });
       },
     },
     {
@@ -486,6 +505,58 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
       },
     },
     {
+      name: "list_saved_prompts",
+      description:
+        "List the prompts the user has saved to run again with /run <name>: each one's name, skills, whether it's paused, and its text.",
+      properties: {},
+      async run() {
+        const { prompts, problems } = listSavedPrompts(store.repo);
+        const entries = prompts.map((p) => {
+          const skills = p.skills.join(", ") || "none";
+          return `${p.name}: ${p.paused ? "paused" : "not paused"}, skills: ${skills}\n${p.prompt.replace(/^/gm, "  ")}`;
+        });
+        return [...entries, ...problems].join("\n\n") || "No prompts are saved yet.";
+      },
+    },
+    {
+      name: "propose_saved_prompt",
+      description:
+        "Save, change, pause, unpause or delete a saved prompt, when the user asks: one they want to run again and again with /run <name>. Write the prompt close to the user's own words, and pass the skills they name. It opens a plan question in the chat with the name, the full prompt and the skills, and returns at once. Orbit's code makes the change only if the user picks yes, at every autonomy level, and tells you in the answer turn what it did. To change one, read it with list_saved_prompts first, and send only what changes. Pausing doesn't stop /run.",
+      properties: {
+        action: {
+          type: "string",
+          enum: SAVED_PROMPT_ACTIONS,
+          description: "save adds a new one or changes the one with that name",
+        },
+        name: {
+          type: "string",
+          description:
+            "Its name, which the user types after /run: lowercase letters, digits and dashes, like 'weak-tests'",
+        },
+        prompt: {
+          type: "string",
+          description: "For save: the whole prompt. Leave out to keep the text of one that's saved",
+        },
+        skills: {
+          type: "array",
+          description:
+            "For save: every skill its runs need, like ['worthwhile-tests']. Leave out to keep those of one that's saved. [] means none",
+        },
+      },
+      required: ["action", "name"],
+      async run(args) {
+        noOpenQuestion();
+        const change = parseSavedPromptChange(store.repo, args);
+        if (change.action === "save") helpers?.loadableSkills(change.skills, "Nothing was saved.");
+        // The files it writes stay out of git in a repo that never ran orbit init.
+        await ignoreOrbitFiles(store.repo);
+        const { text: question, options } = savedPromptQuestion(store.repo, change);
+        engine.askPlan(question, options);
+        savePendingSavedPrompt(store.repo, { ...change, question: store.planQuestion()!.id });
+        return `Asked the user to confirm. The saved prompt "${change.name}" and the yes/no options show in the chat, so don't repeat them. Nothing changes unless they pick yes. It stays open until they answer it, and Orbit tells you what it did in their answer. Call close_question if their words settle it or make it out of date.`;
+      },
+    },
+    {
       name: "write_files",
       description:
         "Create or edit files outside this repo after the user says yes, such as a demo in their demos folder and a line in their dotfiles. Send every file of the change in one call. For a file that exists, prefer replacements, so you send only what changes. Send content, the whole new file, for a new one. Each file takes one of the two, not both. Orbit opens one plan question in the chat with each file's full path, its diff and yes/no options, and returns at once. Orbit's code writes them all only if the user picks yes, and tells you in the answer turn which files it wrote. There's no task, branch, PR or review. It writes only inside the folders the user lists in orchestrator.editableFolders in ~/.config/orbit/config.json. With none listed it writes nothing: offer to add the folder with update_config. It never writes in this repo (create a task), Orbit's own config or memory (update_config, update_memory) or a .git folder. One refused file refuses them all, and the result says why. It can't delete a file or run a command. Read a file before you edit it, change only what was asked and keep the rest. If a file changes before the user answers, Orbit writes nothing and you propose again. The question stays open until the user answers it. Call close_question to give it up. One plan question is open at a time.",
@@ -516,13 +587,16 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     {
       name: "close_question",
       description:
-        "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file or changes a model: a config change, files or a model waiting on the question are cleared.",
+        "Close your open plan question when the user's words settle it or make it out of date, without them picking an option. Then you can move on or ask a new one. It never writes a file or changes a model: a config change, files, a model or a change to a saved prompt waiting on the question is cleared.",
       properties: { reason: { type: "string", description: "Why, in a short sentence the user will see" } },
       required: ["reason"],
       async run(args) {
         const q = engine.closePlan(String(args.reason ?? ""));
         // An empty answer is never a yes, so this only clears what was waiting.
-        const changed = settlePending(store.repo, q.id, "", home)?.text ?? (await engine.settlePick(q.id, ""));
+        const changed =
+          settlePending(store.repo, q.id, "", home)?.text ??
+          settleSavedPrompt(store.repo, q.id, "") ??
+          (await engine.settlePick(q.id, ""));
         return `Closed the plan question.${changed ? ` ${changed}` : ""}`;
       },
     },
@@ -583,7 +657,7 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     {
       name: "recreate_task",
       description:
-        "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills, and any spec review the user asked for. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
+        "Give a task a fresh start: drop it as drop_task does, and create a copy with the same brief, owned paths and skills, any spec review the user asked for and the saved prompt's run it belongs to. Its title and after are copied too, unless you give new ones. The copy goes through the spec stage and builds from main or its after branches, never the old branch. If the old task had a branch, the copy's brief names it, so its worker can read it with git. Tasks waiting on the old task will wait on the copy. Use it instead of drop_task then create_task. Orbit gives the copy the old task's roadmap line, or adds one, so don't call update_roadmap for it.",
       properties: {
         id: { type: "string", description: "The task's ID, like 'T3'" },
         reason: { type: "string", description: "Why it needs a fresh start, in a short sentence" },

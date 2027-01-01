@@ -174,6 +174,10 @@ Some `gh` logins expire after about 8 hours, and `gh` can't save a new one from 
 | The orchestrator's queued turns and news | `.orbit/state/orchestrator-queue.json`. A full restart keeps only the turns with your words in them and a dismissed plan question's update (see "Your messages to the orchestrator") |
 | What ended or stopped, until the orchestrator is told the run is idle | `.orbit/state/idle-wake.json`. A full restart keeps it as well |
 | A Helper's progress and its hand-in | `.orbit/state/helpers/<id>.json`, with its findings beside it in `<id>.md` |
+| **Saved prompts** | `.orbit/state/saved-prompts/<name>.md`. A full restart and `orbit reset` keep them as well |
+| Which run of a saved prompt was the last | `<name>.last-run.json` beside it: the run's ID and when it started. A full restart keeps it as well |
+| Which saved prompt's run a task or a helper belongs to | `savedPromptRun` in the task's `task.json` or the helper's record. A full restart keeps it as well |
+| A change to a saved prompt the user is being asked about | `.orbit/state/saved-prompt-change.json`: the question's ID, the action and what it saves. A full restart keeps it as well |
 | The Chat | `.orbit/state/chat.json`, with the ID of the orchestrator session it belongs to |
 | Tasks and Threads | `.orbit/state/tasks/` |
 | Where you are: the tab, task, open views, scroll positions, the open question's row, the token figures and the last picture | `.orbit/state/view.json`. Every start removes it, and only a reload uses it |
@@ -238,7 +242,8 @@ A restart, a crash or `/restart` takes the supervisor too, and with it every age
 | The job a task's next turn is owed: a send-back's note, a fix round or a reply on the spec. A turn that hit a usage limit, or an outside error Orbit retries, is owed its job again | The task's `next-job.json`, until the prompt of the turn that carries it goes out. A rebase's own turn before it leaves it there |
 | The orchestrator's ACP session ID | `.orbit/state/orchestrator-session.json` |
 | The Chat | `chat.json`, which also names the ACP session ID (`acp`) it was with |
-| What you sent the orchestrator that it hasn't started on: messages, slash commands, plan answers, `/setup` and thread replies | `orchestrator-queue.json`. As a committed restart stops, `Conversation.stop` has `SavedConversation` leave only these and `quiet` news in it: **Wake-ups**, other news and an automatic `/compact` go. A quit deletes the file |
+| What you sent the orchestrator that it hasn't started on: messages, slash commands, plan answers, `/setup`, `/run` and thread replies | `orchestrator-queue.json`. As a committed restart stops, `Conversation.stop` has `SavedConversation` leave only these and `quiet` news in it: **Wake-ups**, other news and an automatic `/compact` go. A quit deletes the file |
+| **Saved prompts**, their last runs and a change waiting for an answer | The same files as across a reload |
 | Every past orchestrator chat | `.orbit/state/orchestrator-chats/<acp>.json`: agent, last used, first message and the chat. `/resume` lists and loads them, `/new`, `/resume` and a `/model` pick that starts a fresh session save the chat they leave first |
 | Every line sent from the chat | `.orbit/state/prompts.jsonl`, one per line, as typed: a JSON string, or `{"text", "longPastes"}` when it holds a long paste. `longPastes` is by the N in `[Pasted Text #N]`, and an entry that is its own placeholder is only words. That includes `!` and `/` lines, and `/mcp`'s arguments. A line that repeats the newest, long pastes and all, isn't saved again. Only a pasted image is saved as just its placeholder. `orbit reset` leaves it. The demo saves none |
 
@@ -605,7 +610,7 @@ Orbit serves its tools as one MCP server on localhost (`src/mcp/server.ts`). The
 
 | Path | Who gets it | Tools |
 |---|---|---|
-| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `propose_model`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
+| `/mcp/<token>` | The live orchestrator session | Every orchestrator tool: `create_task`, `start_helper`, `stop_helper`, `send_back`, `approve_spec`, `revise_spec`, `review_spec`, `add_owned_paths`, `overrule`, `waive`, `ask_user`, `update_config`, `propose_model`, `list_saved_prompts`, `propose_saved_prompt`, `write_files`, `close_question`, `update_memory`, `prioritise`, `drop_task`, `recreate_task`, `update_roadmap`, `list_tasks`, the knowledge tools and `docs_search` and `docs_read` (Orbit's own README and guides, read from its install) |
 | `/stage/<token>` | One stage agent session | Its stage's submit tool, `report_blocked`, `report_progress` and the knowledge tools. A worker also gets `run_checks` |
 | `/stage/<token>` | One helper's session | `submit_findings`, `report_blocked` and the knowledge tools |
 | `/knowledge` | An agent session started without a stage link. It has no token, so any local process can call it | The knowledge tools |
@@ -746,7 +751,7 @@ The **Orchestrator conversation** (`src/orchestrator/conversation.ts`) sends the
 
 An agent's slash command waits the same way but goes alone. A command, `/setup` or a plan answer marks the messages before it `closed`, so later ones queue behind it. Thread replies and **Wake-ups** don't. A saved turn with no `typed` is already in the chat, or was never shown there. A slash command like that is saved with `yours`, which tells it from Orbit's own `/compact`.
 
-`/setup` and a plan answer usually go in the chat at once. While a restart waits they're **Queued messages** too, with `typed` and `closed` set, so nothing joins them. The question still closes at once. A thread reply shows in its thread as always.
+`/setup` and a plan answer usually go in the chat at once. While a restart waits they're **Queued messages** too, with `typed` and `closed` set, so nothing joins them. The question still closes at once. `/run` waits like a message does, with `closed` set. A thread reply shows in its thread as always.
 
 `Conversation.run` holds each turn while a restart waits, and doesn't count it as running, so it never delays the restart. `say` and `reply` in `messages.ts` take `onHeld`, which is called when that happens. `orbit serve` uses it to answer `orbit say` and `orbit reply` at once with `held`. As the restart commits, serve gives its clients up to a second to collect the answers of turns that did run.
 
@@ -784,6 +789,23 @@ A **Helper** (ADR 0045) is an agent session for longer reading, such as an audit
 **Halt.** `orbit halt` closes every helper. That news waits for the orchestrator's next turn.
 
 **Tokens.** They're added to the orchestrator's total in `.orbit/state/orchestrator.json`, so the run budget and `orbit summary` count them there.
+
+### Saved prompts
+
+A **Saved prompt** ([ADR 0087](adr/0087-let-the-yes-to-a-saved-prompt-cover-the-tasks-its-runs.md)) is a markdown file in `.orbit/state/saved-prompts/`. Its frontmatter has `name`, `skills` and `paused`, and its body is the prompt. `src/tasks/saved-prompts.ts` reads and writes it. Any other field, such as a trigger, loads as `otherFields` and is written back as it was.
+
+**Changing one.** `propose_saved_prompt` checks the change and the skills, opens a plan question and saves the change in `saved-prompt-change.json`. `settleSavedPrompt` settles it where a config change is settled: in `answerPlan`, `dismissQuestion` and `close_question`. Only a yes writes. Deleting one removes its last run too, so a new one with that name hasn't been run.
+
+**Running one:**
+
+1. **Start.** `say` in `src/orchestrator/messages.ts` hands `/run <name>` to `start` (`src/orchestrator/saved-prompt-runs.ts`). Nothing in `start` needs the chat's input, so Orbit's code can call it too. It checks that the last run is over, records a new run ID and calls `Conversation.runSavedPrompt`. There's no `await` between the check and the record, so two calls can't both start one.
+2. **Turn.** The orchestrator gets the prompt's text, its skills and how to run it. The chat shows `/run <name>`.
+3. **Helper.** `start_helper` takes `savedPrompt`, and the helper's record keeps the run. Its news names the saved prompt and repeats that tasks may be created without asking. If the saved prompt has been deleted since, it says to ask first.
+4. **Tasks.** `create_task` takes `savedPrompt` too, and the task keeps the run as `savedPromptRun`. `recreate_task` copies it. Nothing else about the task differs.
+
+`start_helper` and `create_task` refuse a saved prompt that doesn't exist or hasn't been run. The orchestrator names it because other turns can come between `/run` and the helper's news, so Orbit can't tell from the timing.
+
+**When a run is over.** Nothing saves that a run has ended. `start` works it out from three places: the conversation's turns and news (`Conversation.whereRunIs`), the running helpers (`Helpers.readingForRun`) and the open tasks (`TaskStore.openTasksOfRun`). A queued turn, a turn in hand and a helper's waiting news each carry the run's ID in `orchestrator-queue.json`, so a reload keeps them. `onceRestored` (`src/starting.ts`) holds a `/run` until tasks and helpers are restored.
 
 ### Delegated decisions
 
@@ -968,6 +990,8 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
+| Saved prompts: their files and the question about a change | `src/tasks/saved-prompts.ts` |
+| What `/run` starts, and when it's refused | `src/orchestrator/saved-prompt-runs.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
 | What keeps an agent in bounds | `src/guard/guard.ts`, then the agent's file beside it |

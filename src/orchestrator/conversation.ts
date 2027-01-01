@@ -9,6 +9,7 @@ import type { ClientEvent, ClientSession, SupervisorClient } from "../supervisor
 import type { SessionInfo, SessionMeta } from "../supervisor/wire.ts";
 import type { Engine, StartAgent } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";
+import type { SavedPromptRun } from "../tasks/saved-prompts.ts";
 import type { Reload } from "../tasks/reload.ts";
 import { counted, type IdleWake, type TaskStore } from "../tasks/store.ts";
 import type { coalesce } from "../tui/coalesce.ts";
@@ -431,6 +432,42 @@ export class Conversation {
     );
   }
 
+  /**
+   * A saved prompt's run. The chat shows it as `/run <name>`. Sent while the orchestrator isn't idle or a restart waits,
+   * it's a queued message that no later one joins. prompt: what the orchestrator gets for it. plan, onHeld: as for say.
+   */
+  runSavedPrompt(
+    { name, id }: SavedPromptRun,
+    prompt: string,
+    { plan, onHeld }: { plan?: string; onHeld?: OnHeld } = {},
+  ): Promise<string> {
+    const line = `/run ${name}`;
+    const isQueued = !this.isIdle() || !!this.restart;
+    if (!isQueued) {
+      this.o.chunks.flush();
+      this.o.model.say(line);
+    }
+    this.busyWithYours();
+    this.closeQueued();
+    return this.turn(
+      {
+        text: messagePrompt(prompt, this.o.model.takeShell(), plan),
+        savedPromptRuns: [id],
+        ...(isQueued ? { typed: line, closed: true } : {}),
+      },
+      onHeld,
+    );
+  }
+
+  /** Where a saved prompt's run is with the orchestrator: a turn for it, or its helper's result, waits or is in hand. Undefined when it has neither. */
+  whereRunIs(id: string): "waiting" | "running" | undefined {
+    if (this.running?.savedPromptRuns?.includes(id)) return "running";
+    const isWaiting =
+      this.waiting.some((q) => q.savedPromptRuns?.includes(id)) ||
+      [...this.taken, ...this.updates].some((n) => n.savedPromptRun === id);
+    return isWaiting ? "waiting" : undefined;
+  }
+
   /** A reply in a task's thread, which the orchestrator answers there. */
   reply(
     taskId: string,
@@ -710,7 +747,12 @@ export class Conversation {
       const compact = command && queued.text === COMPACT;
       const before = this.lastUsed;
       this.compacting = compact;
-      this.running = { thread, ...(compact ? { compact } : {}) };
+      const savedPromptRuns = [...(queued.savedPromptRuns ?? []), ...news.flatMap((n) => n.savedPromptRun ?? [])];
+      this.running = {
+        thread,
+        ...(compact ? { compact } : {}),
+        ...(savedPromptRuns.length ? { savedPromptRuns } : {}),
+      };
       this.save();
       for (const u of news) if (u.helper) this.o.told(u.helper);
       const header = lines.length ? `[Orbit updates]\n${lines.join("\n")}\n\n` : "";
@@ -1009,8 +1051,14 @@ export class Conversation {
     this.live?.close();
     this.live = undefined;
     // Queued before the cut turn ends, so the orchestrator never looks idle between them. A cut compact is just run again when it's next due.
-    if (running && !this.running?.compact)
-      void this.turn({ text: CARRY_ON, ...(this.running?.thread ? { thread: this.running.thread } : {}) });
+    if (running && !this.running?.compact) {
+      const { thread, savedPromptRuns } = this.running ?? {};
+      void this.turn({
+        text: CARRY_ON,
+        ...(thread ? { thread } : {}),
+        ...(savedPromptRuns ? { savedPromptRuns } : {}),
+      });
+    }
     this.rejoined.resolve();
     if (!sessionId)
       this.note(

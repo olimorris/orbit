@@ -129,7 +129,7 @@ export type AppProps = {
   onCopy?: (text: string) => void;
   /** Opens a PR clicked in the rail. The browser, unless a test replaces it. */
   onOpenUrl?: (url: string) => void;
-  /** A slash command typed in the chat, by name: reload, restart, new, halt, summary, resume, mcp or quit. keys is handled here. Only mcp and `restart cancel` take args. */
+  /** A slash command typed in the chat, by name: reload, restart, new, halt, summary, resume, mcp or quit. keys is handled here. Only mcp and `restart cancel` take args. `/run <name>` goes to onSubmit, as typed. */
   onCommand?: (name: string, args?: string) => void;
   /** The prompts sent before, for up and down in the chat's input. Without it, they're kept in memory only. */
   prompts?: Prompts;
@@ -1078,7 +1078,7 @@ export function App(props: AppProps) {
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
     const all = slash();
-    const fits = Math.max(6, Math.min(13, dims().height - 14 - queuedRows()));
+    const fits = Math.max(6, Math.min(14, dims().height - 14 - queuedRows()));
     const from = Math.max(0, highlighted() - fits + 1);
     const shown = all.slice(from, from + fits);
     // Names line up in one column, which takes at most half the chat.

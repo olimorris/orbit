@@ -147,6 +147,8 @@ test("server/discover offers no tasks extension, and tools load up front", async
     "ask_user",
     "update_config",
     "propose_model",
+    "list_saved_prompts",
+    "propose_saved_prompt",
     "write_files",
     "close_question",
     "update_memory",

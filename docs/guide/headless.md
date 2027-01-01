@@ -42,6 +42,8 @@ Each prints plain text. Every command but `serve` takes `--json` for JSON.
 
 `orbit say "/setup"` works as [`/setup`](getting-started.md#plan-the-config) does in the chat. `orbit chat` has its questions and each file's diff. Answer with `orbit say`, such as `orbit say "yes"`. That goes for any plan question, such as one about [a task's model](tasks-and-threads.md#ask-in-the-chat).
 
+`orbit say "/run weak-tests"` runs a [saved prompt](chat.md#saved-prompts), as `/run` does in the chat. It prints the orchestrator's first reply, usually that a helper has started. Then `orbit wait` returns when something needs you or the run settles. If the saved prompt can't be run, `orbit chat` says why.
+
 `orbit say` is for you. An agent that Orbit runs is refused it, whatever it says, except in a test repo inside its own temp folder.
 
 The TUI's other Orbit commands don't work here.

@@ -1,13 +1,14 @@
 import { mkdir, readdir, appendFile, readFile, rm, stat } from "node:fs/promises";
 import type { SavedIssue } from "./found-issues.ts";
 import type { WalkthroughStep } from "./walkthrough.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stage } from "../tui/theme.ts";
 import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { NextJob, StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
 import type { ReviewsRanOut } from "./review.ts";
+import type { SavedPromptRun } from "./saved-prompts.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef, TaskSkill } from "../config/workflow.ts";
 
@@ -53,6 +54,8 @@ export type Task = {
   skills?: TaskSkill[];
   /** The user asked to review this task's spec, so it waits for them whatever the spec stage's advance says. Never cleared. */
   reviewSpec?: boolean;
+  /** The saved prompt's run that created it. A copy made with recreate_task has it too. Never cleared. */
+  savedPromptRun?: SavedPromptRun;
   branch?: string;
   /** The branch its PR targets. Set when the PR opens: the task it builds on while that one's PR is still open, else the repo's base branch. */
   prBase?: string;
@@ -313,6 +316,19 @@ export class TaskStore {
     } catch {
       return undefined;
     }
+  }
+  /** The tasks a saved prompt's run created that aren't done or dropped, oldest first. Read at once, so nothing changes between looking and starting another run. */
+  openTasksOfRun(runId: string): Task[] {
+    let ids: string[] = [];
+    try {
+      ids = readdirSync(join(this.repo, ".orbit/state/tasks"));
+    } catch (e) {
+      if ((e as { code?: string }).code !== "ENOENT") throw e;
+    }
+    return ids
+      .flatMap((id) => this.current(id) ?? [])
+      .filter((t) => t.savedPromptRun?.id === runId && t.status !== "done" && t.status !== "dropped")
+      .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
   }
   /**
    * What you picked for a task's workers and reviewers, and what each session runs. Its own file, so a pick is on disk

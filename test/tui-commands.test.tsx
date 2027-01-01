@@ -35,6 +35,7 @@ test("/ lists the commands, and a one-word match runs the first; anything else i
     "agents",
     "resume",
     "setup",
+    "run",
     "halt",
     "summary",
     "mcp",
@@ -245,6 +246,27 @@ test("/mcp with arguments is a command, never a message, and / lists it", async 
   expect(sent).toEqual(["/quit now"]);
 });
 
+test("/run alone is a command, and /run with a name is sent as typed, which starts that saved prompt", async () => {
+  const model = createModel();
+  const sent: string[] = [];
+  const commands: string[] = [];
+  const t = await testRender(
+    () => <App model={model} onSubmit={(x) => sent.push(x)} onQuit={() => {}} onCommand={(n) => commands.push(n)} />,
+    { width: 130, height: 30 },
+  );
+  await t.renderOnce();
+  await t.mockInput.typeText("/run");
+  await settle(t);
+  expect(t.captureCharFrame()).toContain("run a saved prompt: /run <name>");
+  t.mockInput.pressEnter();
+  await settle(t);
+  await t.mockInput.typeText("/run weak-tests");
+  t.mockInput.pressEnter();
+  await settle(t);
+  expect(commands).toEqual(["run"]);
+  expect(sent).toEqual(["/run weak-tests"]);
+});
+
 test("/restart is a command, and /restart cancel is the same command with cancel", async () => {
   const model = createModel();
   const sent: string[] = [];
@@ -306,6 +328,7 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
     "agents",
     "resume",
     "setup",
+    "run",
     "halt",
     "summary",
     "mcp",
@@ -329,6 +352,7 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
     "agents",
     "resume",
     "setup",
+    "run",
     "halt",
     "summary",
     "mcp",
@@ -347,6 +371,7 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
       "agents",
       "resume",
       "setup",
+      "run",
       "halt",
       "summary",
       "mcp",
@@ -354,7 +379,7 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
       "quit",
       "review",
       "›re",
-    ].slice(-13),
+    ].slice(-14),
   );
   expect(t.captureCharFrame()).toContain("review a PR");
   expect(t.captureCharFrame()).not.toContain("the agent's halt");
@@ -401,6 +426,7 @@ test("/ lists Orbit's commands then the agent's, and a later list replaces it", 
     "agents",
     "resume",
     "setup",
+    "run",
     "halt",
     "summary",
     "mcp",
@@ -441,7 +467,7 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
     await settle(t);
   };
 
-  // 23 commands, 6 rows.
+  // 24 commands, 6 rows.
   await type("/");
   expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents"]);
   await press("down");
@@ -451,12 +477,12 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
   // Before the first wraps to the last, and past the last to the first.
   await press("up");
   expect(rows()).toEqual(["extra4", "extra5", "extra6", "extra7", "extra8", "›extra9"]);
-  expect(t.captureCharFrame()).toContain("… 17 more");
+  expect(t.captureCharFrame()).toContain("… 18 more");
   await press("down");
   expect(rows()).toEqual(["›reload", "restart", "new", "clear", "model", "agents"]);
-  await press("down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down");
-  expect(rows()).toEqual(["setup", "halt", "summary", "mcp", "keys", "›quit"]);
-  expect(t.captureCharFrame()).toContain("… 17 more");
+  await press("down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down");
+  expect(rows()).toEqual(["run", "halt", "summary", "mcp", "keys", "›quit"]);
+  expect(t.captureCharFrame()).toContain("… 18 more");
 
   // Typing puts the highlight back on the first row.
   await type("h");
@@ -464,13 +490,13 @@ test("up and down move through the / list, which scrolls to the highlight", asyn
   t.mockInput.pressBackspace();
   await settle(t);
   expect(on()).toEqual(["›reload"]);
-  await press("down", "down", "down", "down", "down", "down", "down", "down");
+  await press("down", "down", "down", "down", "down", "down", "down", "down", "down");
   await enter();
   expect(commands).toEqual(["halt"]);
 
   // Tab completes the moved highlight.
   await type("/");
-  await press("down", "down", "down", "down", "down", "down", "down", "down", "down");
+  await press("down", "down", "down", "down", "down", "down", "down", "down", "down", "down");
   t.mockInput.pressTab();
   await settle(t);
   expect(model.state.screen).toBe("chat");
@@ -498,7 +524,7 @@ test("a long / list is capped and cut to fit", async () => {
   await t.mockInput.typeText("p");
   await settle(t);
   const f = t.captureCharFrame();
-  expect(f).toContain("… 27 more, type to narrow");
+  expect(f).toContain("… 26 more, type to narrow");
   expect(f).toMatch(/\/plugin-name:a-very-long\S*… +long/);
 });
 
