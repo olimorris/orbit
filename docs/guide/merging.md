@@ -44,7 +44,7 @@ Some things hold a PR whatever you set:
 
 Orbit gives checks up to 15 minutes to finish before it decides.
 
-With `maxRisk: none`, Orbit holds the PR without judging its checks. Nothing is rerun, sent back for a failed check or compared with main. It still waits for a review bot's check.
+With `maxRisk: none`, Orbit holds the PR without judging its checks. Nothing on the PR is rerun, sent back for a failed check or compared with main. It still waits for a review bot's check. Main is still checked [after a merge](#when-a-merge-breaks-main).
 
 ### Turning off a size limit
 
@@ -118,6 +118,24 @@ This needs a `maxRisk` other than `none`. Each step shows in the task's thread.
 Until that fix task ends, no other PR merges by itself. Each one that could have merged stays a draft, with a note naming the fix task, and asks nothing of you. When the fix merges, Orbit rebases them onto the new main and decides again. If you drop the fix task, Orbit decides again without a rebase. A PR you approve merges anyway.
 
 Orbit can only rerun GitHub Actions checks. If any other check fails, the PR waits for you at once. With `checkRetries: 0`, Orbit looks at main first.
+
+## When a merge breaks main
+
+Two PRs can each pass their checks and still break main together. So after a task's PR merges, by Orbit or by you on GitHub, Orbit follows the required checks on main's newest commit. This happens with `maxRisk: none` too.
+
+If they pass, you hear nothing. If one fails:
+
+1. **Orbit reruns it** on GitHub, up to `checkRetries` times.
+2. **If it still fails, Orbit creates one task to fix main**, first in line. If a task to fix main is already open, Orbit uses that one. Other PRs wait for it, as [above](#when-a-check-fails).
+3. **The orchestrator is told** which checks fail, on which commit, what merged since main last passed and which task fixes it.
+
+The merged task stays done, and nothing waits for these checks. If you drop the fix task, Orbit doesn't create another for the same commit.
+
+- Orbit reads main's checks once a minute, and only after a merge. It pauses while Orbit is halted, and carries on after a reload or restart.
+- A required check that hasn't appeared on the commit after 15 minutes is left out.
+- A failed check that Orbit can't rerun, such as one that isn't a GitHub Actions check, counts as broken at once.
+- Only the repo's default branch is followed. With no required checks, or none that Orbit can read, nothing is. `requiredChecks` names them yourself.
+- Orbit doesn't revert anything or work out which merge broke main.
 
 ## Merging on GitHub
 

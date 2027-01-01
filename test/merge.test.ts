@@ -377,6 +377,73 @@ test("ghForge marks a PR ready, takes one that isn't a draft as done, and says w
   );
 });
 
+/** What the stand-in gh answers, by what its arguments have in them. */
+const ghAnswers = (answers: Record<string, string>) =>
+  Object.entries(answers)
+    .map(([args, shell]) => `case "$*" in *"${args}"*) ${shell};; esac`)
+    .join("; ");
+
+test("ghForge reads a branch's checks with the workflow run each GitHub Actions one is part of", async () => {
+  const checkRuns = [
+    {
+      name: "ci",
+      status: "completed",
+      conclusion: "failure",
+      details_url: "https://github.com/o/r/actions/runs/12/job/3",
+    },
+    { name: "app", status: "completed", conclusion: "success", details_url: "https://app.example.test/9" },
+  ];
+  const shell = ghAnswers({
+    "/status": `echo '${JSON.stringify({ sha: "abc", statuses: [{ context: "old", state: "failure" }] })}'`,
+    "/check-runs": `echo '${JSON.stringify({ check_runs: checkRuns })}'`,
+  });
+  const r = await withGh(shell, (d) => ghForge.branchChecks!(d, "main"), "api", "api");
+  expect(r.result).toEqual({
+    sha: "abc",
+    checks: [
+      { name: "ci", state: "fail", workflowRun: "12" },
+      { name: "app", state: "pass" },
+      { name: "old", state: "fail" },
+    ],
+  });
+  expect(r.calls).toHaveLength(2);
+});
+
+test("ghForge reads the commit a merged PR made on its base", async () => {
+  const view = { state: "MERGED", headRefOid: "head1", mergeCommit: { oid: "merge1" }, statusCheckRollup: [] };
+  const r = await withGh(`echo '${JSON.stringify(view)}'`, (d) => ghForge.view(d, "7"), "pr view");
+  expect(r.result).toMatchObject({ state: "MERGED", sha: "head1", mergeCommit: "merge1" });
+});
+
+test("ghForge reruns the failed jobs of each workflow run once every run has ended", async () => {
+  const completed = `echo '{"status":"completed"}'`;
+  const rerun = (shell: string) => withGh(shell, (d) => ghForge.rerunWorkflows!(d, ["12", "13"]), "", "");
+  const bothEnded = await rerun(ghAnswers({ "actions/runs/12": completed, "actions/runs/13": completed }));
+  expect(bothEnded.result).toEqual({ result: "started" });
+  expect(bothEnded.calls.filter((c) => c.startsWith("run"))).toEqual([
+    "run rerun 12 --failed",
+    "run rerun 13 --failed",
+  ]);
+
+  const oneRunning = await rerun(
+    ghAnswers({ "actions/runs/12": completed, "actions/runs/13": `echo '{"status":"in_progress"}'` }),
+  );
+  expect(oneRunning.result).toEqual({ result: "still-running" });
+  expect(oneRunning.calls.filter((c) => c.startsWith("run"))).toEqual([]);
+
+  // A token may read checks but not Actions, so the rerun itself settles it.
+  const unreadable = "echo 'not accessible' >&2; exit 1";
+  const startedUnread = await rerun(ghAnswers({ "actions/runs": unreadable }));
+  expect(startedUnread.result).toEqual({ result: "started" });
+  const refusedUnread = await rerun(ghAnswers({ "actions/runs": unreadable, "run rerun": unreadable }));
+  expect(refusedUnread.result).toEqual({ result: "refused", why: "couldn't rerun run 12: not accessible" });
+
+  const refused = await rerun(
+    ghAnswers({ "actions/runs": completed, "run rerun": "echo 'no permission' >&2; echo more >&2; exit 1" }),
+  );
+  expect(refused.result).toEqual({ result: "refused", why: "couldn't rerun run 12: no permission" });
+});
+
 test("ghForge takes a PR out of draft just before it merges it, and doesn't merge when that fails", async () => {
   expect(await withGh("exit 0", (d) => ghForge.merge(d, "7", "abc"))).toEqual({
     result: undefined,

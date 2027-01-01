@@ -180,6 +180,7 @@ import { runHooks, type HookEvent, type HookVars } from "../hooks.ts";
 import { BOT_FILE, botPrompt, commentsText, parseBotRecord, type ReviewBot } from "../merge/bot.ts";
 import { ghForge, type Forge, type ThreadComment } from "../merge/forge.ts";
 import { isProtected } from "../merge/gate.ts";
+import { MAIN_CHECK_EVERY_MS } from "../merge/main-watch.ts";
 import { MergeStage, STATE_CHECK_EVERY_MS, type MergeWork } from "../merge/stage.ts";
 import { Rebase, type RebaseRejoin, type RebaseWorker } from "./rebase.ts";
 import { CHECK_EVERY_MS } from "../behind.ts";
@@ -561,8 +562,9 @@ export class Engine {
   private readonly rebases: Rebase;
   /** Tasks in a build's rebase now. One that fails while Orbit closes still blocks, saying why. */
   private rebasingBuild = new Set<string>();
-  /** Stops the check for held PRs' bases moving. */
+  /** Stops the timers that watchHeld started. */
   private unwatch: () => void;
+  /** Starts the timers for held PRs' bases, waiting PRs' states and the base branch after a merge. Returns how to stop them. */
   private readonly watchHeld: () => () => void;
   /** Set once resume() has restored the saved tasks. */
   private resumed = false;
@@ -662,7 +664,8 @@ export class Engine {
       budget?: Settings["budget"];
       checkWait?: { total: number; every: number } /** How often held PRs' bases are checked. Only tests set it. */;
       heldEvery?: number /** How often waiting PRs' states are checked. Only tests set it. */;
-      stateEvery?: number /** How long one run_checks call waits. Only tests set it. */;
+      stateEvery?: number /** How often the base branch's checks are read after a merge. Only tests set it. */;
+      mainCheckEvery?: number /** How long one run_checks call waits. Only tests set it. */;
       runChecksWait?: number /** Each agent kind's tool-call limit. Only tests set it. */;
       toolCallWait?: (agent: AgentKind) => number;
       retryWaits?: number[] /** The waits between checks that a merged branch left origin. Only tests set it. */;
@@ -774,9 +777,14 @@ export class Engine {
       const states = this.resumed
         ? this.mergeStage.watchStates(limits.stateEvery ?? STATE_CHECK_EVERY_MS, allowed)
         : undefined;
+      // It can create a task, so it waits for resume() too.
+      const main = this.resumed
+        ? this.mergeStage.watchMain(limits.mainCheckEvery ?? MAIN_CHECK_EVERY_MS, allowed)
+        : undefined;
       return () => {
         bases();
         states?.();
+        main?.();
       };
     };
     this.unwatch = this.watchHeld();
@@ -801,7 +809,7 @@ export class Engine {
       onWait: (task, what) => this.showCheckWait(task.id, what, task),
       stoodDown: (task) => this.stoodDown(task),
       change: (task, fields) => this.change(task, fields),
-      fixMain: (task, branch, base, cmd) => this.mergeStage.fixMain(task, branch, base, [cmd], true),
+      fixMain: (task, branch, base, cmd) => this.mergeStage.fixMain({ build: task }, branch, base, [cmd]),
       say: (task, text) => this.threadLine(task, text),
       update: (...news) => on.update?.(...news),
     });

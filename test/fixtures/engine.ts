@@ -140,6 +140,7 @@ export function harness(
   thread: string[] = [],
   workflow: Partial<Workflow> = {},
   retryWaits?: number[],
+  limits: Partial<ConstructorParameters<typeof Engine>[6]> = {},
 ) {
   const cards: Card[] = [];
   /** What the orchestrator dealt with, as "<task> <text>". */
@@ -173,7 +174,7 @@ export function harness(
       },
     },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers, budget, retryWaits },
+    { workers, budget, retryWaits, ...limits },
     forge,
   );
   /** The ID of the newest spec message for a task, once the spec agent has drafted it. */

@@ -5,7 +5,15 @@ import type { Check } from "./gate.ts";
 
 /** What a PR looks like on GitHub right now. */
 /** mergeable is GitHub's word: MERGEABLE, CONFLICTING, or UNKNOWN while it works it out. */
-export type PrView = { state: string; sha?: string; base?: string; mergeable?: string; checks: Check[] };
+export type PrView = {
+  state: string;
+  sha?: string;
+  base?: string;
+  mergeable?: string;
+  checks: Check[];
+  /** The commit a merged PR made on its base. */
+  mergeCommit?: string;
+};
 
 /** What the one request for every waiting PR says of a PR. sha is its head commit. checks is missing when they couldn't be read. */
 export type PrState = { state: string; sha?: string; checks?: Check[] };
@@ -18,6 +26,15 @@ export type ThreadComment = { author: string; path?: string; line?: number; body
 
 /** The PR a named workflow runs on. fork: its head is in another repo, so its code is a stranger's. */
 export type PrInfo = { number: number; url: string; title: string; sha: string; base: string; fork: boolean };
+
+/** A check on a branch's commit. workflowRun: the GitHub Actions run it's part of. Missing on a check from anywhere else. */
+export type BranchCheck = Check & { workflowRun?: string };
+
+/**
+ * What came of asking for a rerun. still-running: GitHub reruns a workflow's failed jobs only once the whole run has
+ * ended, so ask again later.
+ */
+export type WorkflowRerun = { result: "started" } | { result: "still-running" } | { result: "refused"; why: string };
 
 /** Orbit's only way to open, ready, merge and comment on a PR. Agents never get here: their sessions can't merge or push. */
 export type Forge = {
@@ -54,13 +71,15 @@ export type Forge = {
    * or undefined once they're running again. A forge without it can't rerun.
    */
   rerun?(cwd: string, pr: string, checks: string[]): Promise<string | undefined>;
+  /** Reruns the failed jobs of these GitHub Actions runs, for failed checks on a commit with no open PR. A forge without it can't rerun them. */
+  rerunWorkflows?(cwd: string, workflowRuns: string[]): Promise<WorkflowRerun>;
   /** The output of the named failed checks, trimmed, or undefined when it can't be read. A forge without it can't send a check back. */
   failures?(cwd: string, pr: string, checks: string[]): Promise<string | undefined>;
   /**
    * The state of every check on the latest commit of a branch, with that commit's sha. Undefined when it can't be read.
    * A forge without it can't tell a broken main from a broken PR.
    */
-  branchChecks?(cwd: string, branch: string): Promise<{ sha: string; checks: Check[] } | undefined>;
+  branchChecks?(cwd: string, branch: string): Promise<{ sha: string; checks: BranchCheck[] } | undefined>;
   /**
    * Every comment in the PR's unresolved review threads, whoever wrote it. Undefined when any of them can't be read. A
    * forge without it can't send a review bot's comments back.
@@ -177,6 +196,30 @@ async function runsOf(cwd: string, pr: string, names: string[]): Promise<{ runs:
   return { runs: [...runs] };
 }
 
+/** Reruns the failed jobs of one workflow run. Returns why it couldn't, or undefined once they're running again. */
+async function rerunFailedJobs(cwd: string, run: string): Promise<string | undefined> {
+  const r = await gh(cwd, ["run", "rerun", run, "--failed"]);
+  if (r.exitCode === 0) return undefined;
+  const error = r.stderr.toString().trim().split("\n")[0] || `gh run rerun exited with ${r.exitCode}`;
+  return `couldn't rerun run ${run}: ${error}`;
+}
+
+async function rerunWorkflows(cwd: string, workflowRuns: string[]): Promise<WorkflowRerun> {
+  // Every run is asked about first, so none is rerun while another has to wait.
+  for (const run of workflowRuns) {
+    const status = (await ghJson(cwd, ["api", `repos/{owner}/{repo}/actions/runs/${run}`]))?.status;
+    // One that waits for someone's approval may never end, and a status that can't be read may never be. Trying the
+    // rerun settles both: GitHub starts it or refuses.
+    const mayRerun = !status || status === "completed" || status === "waiting";
+    if (!mayRerun) return { result: "still-running" };
+  }
+  for (const run of workflowRuns) {
+    const why = await rerunFailedJobs(cwd, run);
+    if (why) return { result: "refused", why };
+  }
+  return { result: "started" };
+}
+
 const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 50, after: $after) {
     pageInfo { hasNextPage endCursor }
@@ -250,12 +293,8 @@ export const ghForge: Forge = {
     const found = await runsOf(cwd, pr, names);
     if ("missing" in found) return `check ${found.missing} isn't a GitHub Actions run, so Orbit can't rerun it`;
     for (const run of found.runs) {
-      const r = await gh(cwd, ["run", "rerun", run, "--failed"]);
-      if (r.exitCode !== 0)
-        return (
-          `couldn't rerun run ${run}: ` +
-          (r.stderr.toString().trim().split("\n")[0] || `gh run rerun exited with ${r.exitCode}`)
-        );
+      const error = await rerunFailedJobs(cwd, run);
+      if (error) return error;
     }
     // GitHub takes a moment to show the new run. Until it does, the gate would read the old failure.
     for (let i = 0; i < 15; i++) {
@@ -265,6 +304,7 @@ export const ghForge: Forge = {
     }
     return undefined;
   },
+  rerunWorkflows,
   async failures(cwd, pr, names) {
     const found = await runsOf(cwd, pr, names);
     if ("missing" in found) return undefined;
@@ -284,19 +324,25 @@ export const ghForge: Forge = {
     if (typeof sha !== "string") return undefined;
     const runs = await ghJson(cwd, ["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`]);
     if (!Array.isArray(runs?.check_runs) || !Array.isArray(status.statuses)) return undefined;
-    const rollup: Rollup[] = [
-      ...runs.check_runs.map((c: any) => ({
-        name: c.name,
-        status: String(c.status).toUpperCase(),
-        conclusion: String(c.conclusion ?? "").toUpperCase(),
-      })),
-      ...status.statuses.map((c: any) => ({
+    const checkRuns = runs.check_runs.map((c: any): BranchCheck => {
+      const [check] = checksOf([
+        {
+          name: c.name,
+          status: String(c.status).toUpperCase(),
+          conclusion: String(c.conclusion ?? "").toUpperCase(),
+        },
+      ]);
+      const workflowRun = runOf(c.details_url) ?? runOf(c.html_url);
+      return { ...check!, ...(workflowRun ? { workflowRun } : {}) };
+    });
+    const statuses = checksOf(
+      status.statuses.map((c: any) => ({
         __typename: "StatusContext",
         context: c.context,
         state: String(c.state).toUpperCase(),
       })),
-    ];
-    return { sha, checks: checksOf(rollup) };
+    );
+    return { sha, checks: [...checkRuns, ...statuses] };
   },
   open: openPr,
   async view(cwd, pr) {
@@ -305,7 +351,7 @@ export const ghForge: Forge = {
       "view",
       pr,
       "--json",
-      "state,headRefOid,baseRefName,mergeable,statusCheckRollup",
+      "state,headRefOid,baseRefName,mergeable,statusCheckRollup,mergeCommit",
     ]);
     return (
       v && {
@@ -314,6 +360,7 @@ export const ghForge: Forge = {
         base: v.baseRefName,
         mergeable: v.mergeable,
         checks: checksOf(v.statusCheckRollup),
+        ...(v.mergeCommit?.oid ? { mergeCommit: v.mergeCommit.oid } : {}),
       }
     );
   },

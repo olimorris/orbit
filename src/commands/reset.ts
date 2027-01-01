@@ -16,6 +16,7 @@ const RUN_FILES = [
   "budget.json",
   "orchestrator-queue.json",
   "idle-wake.json",
+  "main-watch.json",
   "next-task-id",
 ];
 

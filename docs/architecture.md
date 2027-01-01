@@ -185,6 +185,7 @@ Some `gh` logins expire after about 8 hours, and `gh` can't save a new one from 
 | The usage limits workers, spec agents and reviewers met, and when each resets | `.orbit/state/limits.json`, by agent and model. A full restart keeps it as well |
 | A task's wait for a usage limit | `limited` in the task's `task.json`. A full restart keeps it as well |
 | The job a task's next turn is owed, and that it waited for a usage limit | `next-job.json` in the task's folder. A full restart keeps it as well |
+| The watch on the base branch after a merge: the merges since the last good commit, that commit, the reruns used and what was reported | `.orbit/state/main-watch.json`. A full restart keeps it as well |
 | How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
 
 The **Orchestrator conversation** (`Conversation` in `src/orchestrator/conversation.ts`) owns the orchestrator's session, its turn queue and waiting news, its memory and compaction, and the saved chat. It also holds whether Orbit is reloading or restarting. `startRuntime` creates one and says what happened, such as a message from you, news of a task or Orbit stopping. The conversation decides what the orchestrator is sent, and when. [How a conversation starts, changes and ends](#how-a-conversation-starts-changes-and-ends) covers the commands. What the conversation needs of the engine and the helpers is passed in, so `test/orchestrator-conversation.test.ts` runs it without them.
@@ -536,10 +537,21 @@ A task at `merge` has given up its worker and its paths. When two tasks changed 
 
 ### The fix for a broken main
 
-1. `MergeStage.fixMain` returns the open main-fix task, or creates one marked `mainFix`, first in line. Calls go one at a time, so several tasks that find the breakage share one fix. A `done.checks` command that also fails on the base commit uses it too.
+1. `MergeStage.fixMain` returns the open main-fix task, or creates one marked `mainFix`, first in line. Calls go one at a time, so several tasks that find the breakage share one fix. A `done.checks` command that also fails on the base commit uses it too, and so does the watch after a merge.
 2. `holdForFix` saves the fix task's ID in the PR's task as `heldBy`. The task stays working at merge, with a note and no card.
 3. While a main-fix task is open, `fixFirst` stops the gate merging any other PR, just before the merge. Each is held the same way. A PR you approved skips this.
 4. When the fix task is done or dropped, `MergeStage.release` takes each task it held and runs the gate again. After a merge, it rebases each onto the new base first.
+
+**The watch after a merge.** PRs that each pass alone can break the base branch together. `MainWatch` (`src/merge/main-watch.ts`) looks for that, whatever `maxRisk` is:
+
+1. `MergeStage.finish` records each merged PR with its lifecycle's `requiredChecks` and `checkRetries`. It writes one file and asks GitHub for nothing, so the merged task waits for nothing.
+2. Each look reads the base's newest commit with `Forge.branchChecks`. The reading counts only if that commit contains every recorded merge. GitHub gives each PR's merge commit (`PrView.mergeCommit`), and git says whether it's in there. A newer commit replaces the one being followed, with its own reruns.
+3. The required checks are those the merges' lifecycles name. A lifecycle that names none uses GitHub's. One that hasn't appeared after 15 minutes is left out.
+4. Once all have finished, `Forge.rerunWorkflows` reruns the failed ones. GitHub refuses while any job of the workflow is running, so the look after tries again. When the workflow's status can't be read, the rerun is tried anyway, and a refusal counts as a breakage.
+5. If one still fails, the watch calls `fixMain`, then wakes the orchestrator with one update. While that fix task is open, a later commit that fails only the same checks sends nothing. A merged task isn't held and its thread gets no line.
+6. A pass makes the commit the last good one and clears the merges it has. After a failure they stay listed. The result of the last judged commit is saved, so it's never judged twice.
+
+A look checks for a reload or a halt after each slow call, and stops there. What it hadn't saved is done again by the next Orbit, which reuses the fix task. A failure inside the watch is only logged (`main_watch`).
 
 ### The review bot
 
@@ -772,6 +784,7 @@ Orbit used MCP tasks for this once (ADR 0004). A tool answered with a task handl
 | The orchestrator | One turn at a time, on a promise chain. Your messages and Wake-ups queue behind each other. | None |
 | A waiting task's PR, merged on GitHub | It asks GitHub for the state, head commit and checks of every waiting PR in one `gh` call, every 15 seconds, and first once `Engine.resume()` has restored the tasks (`MergeStage.watchStates`). Waiting means needs you or blocked at merge. Every merged PR is finished before any held PR is rebased. A finish that fails blocks the task and is tried once more, then waits for your retry. The timer stops at a reload. | None |
 | A held PR's base | It fetches the base on origin every 5 minutes (`MergeStage.watch`). A new sha runs the held-PR check, and so does an Orbit merge. It rebases only a PR GitHub says conflicts, and never one whose branch on origin has commits the task lacks. An approval given meanwhile is kept, and used when the rebase ends. The timer stops at a reload. | None |
+| The base branch's checks after a merge | It reads the newest commit's checks every minute, by one timer, and only while a merge hasn't been judged (`MergeStage.watchMain`). It starts once `Engine.resume()` has restored the tasks. The timer stops at a reload, which never waits for it, and reads nothing while Orbit is halted. | None for a check that's running. 15 minutes for one that hasn't appeared, or for a merge to show on the branch |
 | You | It doesn't. A task waiting on you is **Needs you**, and your answer starts the next step. | None |
 | A worker, a spec agent or a review whose agents are out of quota | The task is `queued` at its stage, with the time in `limited`. It holds no worker slot. The queue (`src/tasks/queue.ts`) skips it until then, and sets a timer for the first one due, a minute at most, as a timer stops while the machine sleeps. Then a build or review takes a slot as any queued task does, and a spec or merge starts without one. Its card has `waits` set. | Until the reset time. Tries are at least a minute apart |
 | A retry of an outside error | A timer in the engine. The task stays working and keeps its worker slot. | 30, 60 and 120 seconds, then the task blocks. A reviewer that still can't start goes to `fallback` instead, when one is set |
