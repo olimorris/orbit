@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, setSystemTime, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
-import { saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
+import { saveDraft, takeDraft, type Draft } from "../src/tui/input/draft.ts";
 import { holdPicture, pictureOf, saveView, takeView, type Picture, type Place } from "../src/tui/handover.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { createModel } from "../src/tui/model.ts";

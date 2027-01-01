@@ -8,11 +8,11 @@ import {
 } from "@opentui/core";
 import { render } from "@opentui/solid";
 import { createEffect, createRoot } from "solid-js";
-import { runShell } from "./shell.ts";
+import { runShell } from "./input/shell.ts";
 import { App } from "./app.tsx";
-import { filePrompts } from "./prompts.ts";
+import { filePrompts } from "./input/past-prompts.ts";
 import { fileColours } from "./theme.ts";
-import { fileRail } from "./rail.ts";
+import { fileRail } from "./rail-choice.ts";
 import { programStatus, statusReporter } from "./status.ts";
 import { startRuntime, type Runtime } from "../runtime.ts";
 import { log, logError } from "../log.ts";
@@ -21,7 +21,7 @@ import { autonomyOf } from "../config/autonomy.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createNotifier } from "../notify.ts";
+import { createNotifier } from "./notify.ts";
 import { createEditor, terminalWrites } from "./editor.ts";
 import {
   UnknownAgentError,
@@ -39,7 +39,7 @@ import { setKeys } from "./keys.ts";
 import { setParsers } from "./diff.tsx";
 import { createParsers } from "./parsers.ts";
 import { holdPicture, keptScreen, pictureOf, saveView, takeView, type Picture, type Place } from "./handover.ts";
-import { reloadGate, saveDraft, takeDraft, type Draft } from "./draft.ts";
+import { reloadGate, saveDraft, takeDraft, type Draft } from "./input/draft.ts";
 import { RELOAD_EXIT, RESTART_EXIT } from "../reload.ts";
 import { writeTerminal } from "../supervisor/screen.ts";
 import type { SupervisorClient } from "../supervisor/client.ts";

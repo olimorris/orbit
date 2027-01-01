@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createNotifier, notifySequence } from "../src/notify.ts";
+import { createNotifier, notifySequence } from "../src/tui/notify.ts";
 
 const tasks = [{ id: "T3", title: "Do it" }];
 const msg = (id: string, title = "T3 Do it - approve the spec") => ({ id, taskId: "T3", title });

@@ -1,13 +1,13 @@
-// The windows that take over the input (src/tui/windows.ts): with any of them open, keys, pastes and ctrl+c leave the
-// draft behind it alone, and ctrl+c still quits.
+// The windows that take over the input (src/tui/windows/windows.ts): with any of them open, keys, pastes and ctrl+c
+// leave the draft behind it alone, and ctrl+c still quits.
 import { expect, onTestFinished, test } from "bun:test";
 import type { Renderable } from "@opentui/core";
 import { App } from "../src/tui/app.tsx";
-import type { Draft } from "../src/tui/draft.ts";
+import type { Draft } from "../src/tui/input/draft.ts";
 import { createModel, type Model } from "../src/tui/model.ts";
-import { overlayId, type OverlayId } from "../src/tui/overlays.ts";
+import { overlayId, type OverlayId } from "../src/tui/windows/overlays.ts";
 import { colour, setColour } from "../src/tui/theme.ts";
-import type { WindowName } from "../src/tui/windows.ts";
+import type { WindowName } from "../src/tui/windows/windows.ts";
 import { block, img, settle, testRender } from "./fixtures/tui.tsx";
 import { pollUntil } from "./poll.ts";
 

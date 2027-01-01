@@ -1,5 +1,5 @@
 // The /resume picker's state and the lines it draws. Pure: the runtime fills it in, the App draws it and handles its keys.
-import { clip } from "./tools.ts";
+import { clip } from "../tools.ts";
 
 /** A past conversation: its agent session ID, when it was last used (ms) and your first message. */
 export type ResumeChat = { acp: string; at: number; first: string };

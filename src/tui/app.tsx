@@ -9,12 +9,12 @@ import {
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from "@opentui/solid";
 import { TextAttributes } from "@opentui/core";
-import { runShell } from "./shell.ts";
+import { runShell } from "./input/shell.ts";
 import { log, timed } from "../log.ts";
 import type { Image } from "../acp/session.ts";
-import { createInputDraft, type Draft } from "./draft.ts";
+import { createInputDraft, type Draft } from "./input/draft.ts";
 import type { Place as ViewPlace } from "./handover.ts";
-import { overlayId, type OverlayId } from "./overlays.ts";
+import { overlayId, type OverlayId } from "./windows/overlays.ts";
 import {
   answered,
   answeredInFull,
@@ -38,10 +38,10 @@ import {
   type SlashCommand,
   type TaskCommand,
 } from "./model.ts";
-import { memoryPrompts, type Prompts } from "./prompts.ts";
+import { memoryPrompts, type Prompts } from "./input/past-prompts.ts";
 import type { Task } from "./model.ts";
-import { Rail, askOf, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx";
-import type { RailChoice, RailStore } from "./rail.ts";
+import { Rail, askOf, railSize, railWidth, RAIL_MIN_COLUMNS } from "./rail.tsx";
+import type { RailChoice, RailStore } from "./rail-choice.ts";
 import { icons } from "./icons.ts";
 import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys, types } from "./keys.ts";
 import { dockOf, foldLead, shortTokens, movedAt } from "./thread/dock.ts";
@@ -67,10 +67,10 @@ import {
 } from "./tools.ts";
 import { codeInks, codeSyntax, type Ink, type Mark } from "./diff.tsx";
 import { OrbitView, nearestSpot, type OrbitSpot } from "./orbit.tsx";
-import { Picker } from "./picker.tsx";
-import { ResumePicker } from "./resume.tsx";
-import { createWindows } from "./windows.ts";
-import type { Pick } from "./picker.ts";
+import { Picker } from "./windows/picker.tsx";
+import { ResumePicker } from "./windows/resume.tsx";
+import { createWindows } from "./windows/windows.ts";
+import type { Pick } from "./windows/picker-state.ts";
 import { askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
 import { setOpen } from "./thread/fold.ts";
 import {
@@ -91,7 +91,7 @@ import { Keys, MarkdownStyles, OpenUrl, shellTail, spinnerFrames } from "./lines
 export { blend } from "./chat-view.tsx";
 
 /** The rail is one width, 36. By default it shows when the chat keeps 90 columns beside it (from 126). ctrl+r shows or hides it from 96. */
-export { RAIL_WIDTH, CHAT_MIN_COLUMNS, RAIL_MIN_COLUMNS, railWidth } from "./panel.tsx";
+export { RAIL_WIDTH, CHAT_MIN_COLUMNS, RAIL_MIN_COLUMNS, railWidth } from "./rail.tsx";
 
 export type AppProps = {
   model: Model;

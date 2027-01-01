@@ -7,7 +7,7 @@ import type { Engine } from "../tasks/engine.ts";
 import { ignoreOrbitFiles } from "../tasks/git.ts";
 import { settleSavedPrompt } from "../tasks/saved-prompts.ts";
 import { isQuestion } from "../tasks/thread.ts";
-import type { coalesce } from "../tui/coalesce.ts";
+import type { coalesce } from "./coalesce.ts";
 import { agentCommand, namesOption, type Message, type Model } from "../tui/model.ts";
 import type { Conversation, OnHeld } from "./conversation.ts";
 import { nameToRun, type savedPromptRuns } from "./saved-prompt-runs.ts";

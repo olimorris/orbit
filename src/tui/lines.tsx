@@ -22,7 +22,7 @@ import { onStep } from "./thread/dock.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import { noticeShape, type Answer, type ChatItem, type Model, type Task, type ToolSummary } from "./model.ts";
-import { fitIds } from "./panel.tsx";
+import { fitIds } from "./rail.tsx";
 import { colour, stageColour } from "./theme.ts";
 import {
   clip,

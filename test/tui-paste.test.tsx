@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
-import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
+import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/input/past-prompts.ts";
 import { closeRenders, darkTerminal, testRender, settle, pasting, img } from "./fixtures/tui.tsx";
 import { tempDir } from "./temp.ts";
 

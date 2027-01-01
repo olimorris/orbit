@@ -1,9 +1,18 @@
 import { For, Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { overlayId } from "./overlays.ts";
-import { colour, stageColour } from "./theme.ts";
-import { clip } from "./tools.ts";
-import { cursorOf, effortLine, footer, heading, listLines, subtitle, windowStart, type PickerState } from "./picker.ts";
+import { colour, stageColour } from "../theme.ts";
+import { clip } from "../tools.ts";
+import {
+  cursorOf,
+  effortLine,
+  footer,
+  heading,
+  listLines,
+  subtitle,
+  windowStart,
+  type PickerState,
+} from "./picker-state.ts";
 
 export const PICKER_WIDTH = 84;
 /** The rows the panel needs besides its list: borders 2, heading, subtitle, a gap, the effort line and its gap, the footer and its gap. */

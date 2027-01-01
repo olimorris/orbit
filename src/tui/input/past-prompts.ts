@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { log } from "../log.ts";
+import { log } from "../../log.ts";
 
 /**
  * A sent line as typed, with the long pastes it holds, if any. longPastes is by the N in [Pasted Text #N], and an entry

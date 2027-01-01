@@ -33,8 +33,8 @@ import {
   type Pick as ModelPick,
   type PickGroup,
   type PickerState,
-} from "./picker.ts";
-import type { ResumeChat, ResumeState } from "./resume.ts";
+} from "./windows/picker-state.ts";
+import type { ResumeChat, ResumeState } from "./windows/resume-state.ts";
 import type { WalkthroughStep } from "../tasks/results/walkthrough.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";

@@ -1,4 +1,4 @@
-// The orbit view (ADR 0026): the whole run as rings around the orchestrator. Geometry is in orbit.ts.
+// The orbit view (ADR 0026): the whole run as rings around the orchestrator. Geometry is in orbit-geometry.ts.
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { BoxRenderable } from "@opentui/core";
 import { TextAttributes } from "@opentui/core";
@@ -6,7 +6,7 @@ import type { StageKind } from "../config/lifecycle.ts";
 import type { Task } from "../tasks/store.ts";
 import { colour, mix, stageColour } from "./theme.ts";
 import { currentKind, defaultLifecycleName, repoLifecycle, stageAt, type LifecycleChoice } from "./stages.ts";
-import { askColour, askMark, markColour, statusMark, type Groups } from "./panel.tsx";
+import { askColour, askMark, markColour, statusMark, type Groups } from "./rail.tsx";
 import { ago } from "./lines.tsx";
 import { icons, padIcon, stateWidth } from "./icons.ts";
 import { clip } from "./tools.ts";
@@ -26,7 +26,7 @@ import {
   type Size,
   ringStages,
   ringsFor,
-} from "./orbit.ts";
+} from "./orbit-geometry.ts";
 
 /** How long a finished task drifts out past the outer ring before it disappears, in ms. */
 export const DONE_DRIFT_MS = 5000;

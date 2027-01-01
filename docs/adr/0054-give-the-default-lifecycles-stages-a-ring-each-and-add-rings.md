@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["tui"]
-paths: ["src/tui/orbit.ts", "src/tui/orbit.tsx", "src/tui/stages.ts"]
+paths: ["src/tui/orbit-geometry.ts", "src/tui/orbit.tsx", "src/tui/stages.ts"]
 amends: [26]
 ---
 

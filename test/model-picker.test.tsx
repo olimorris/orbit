@@ -3,7 +3,7 @@ import { testRender as render } from "@opentui/solid";
 import { useMode } from "../src/tui/theme.ts";
 import { App, slashMatches } from "../src/tui/app.tsx";
 import { createModel, SLASH_COMMANDS } from "../src/tui/model.ts";
-import type { PickerState, Pick } from "../src/tui/picker.ts";
+import type { PickerState, Pick } from "../src/tui/windows/picker-state.ts";
 
 const open: { renderer: { destroy(): void } }[] = [];
 const testRender: typeof render = async (...args) => {

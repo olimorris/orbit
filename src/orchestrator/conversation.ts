@@ -13,7 +13,7 @@ import { movesText } from "../tasks/moves.ts";
 import type { SavedPromptRun } from "../tasks/saved-prompts.ts";
 import type { Reload } from "../tasks/reload.ts";
 import { counted, type IdleWake, type TaskStore } from "../tasks/store.ts";
-import type { coalesce } from "../tui/coalesce.ts";
+import type { coalesce } from "./coalesce.ts";
 import type { Model } from "../tui/model.ts";
 import type { News, Queued, Saved, SavedPick } from "./files.ts";
 import { idleText, messagePrompt, sandboxInstructions, stillOpen, wakeUp } from "./prompts.ts";

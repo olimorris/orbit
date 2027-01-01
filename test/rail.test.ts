@@ -2,8 +2,8 @@ import { expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileRail } from "../src/tui/rail.ts";
-import { railWidth } from "../src/tui/panel.tsx";
+import { fileRail } from "../src/tui/rail-choice.ts";
+import { railWidth } from "../src/tui/rail.tsx";
 
 const repo = () => {
   const dir = mkdtempSync(join(tmpdir(), "orbit-rail-"));

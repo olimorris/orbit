@@ -1,6 +1,6 @@
 // The /model and /agents picker's state and the lines it draws. Pure: the runtime fills it in, the App draws it and handles its keys.
 // One picker, two views: the agents, and the models of one agent. Opened from a task, a third comes first: its workers and reviewers.
-import { clip } from "./tools.ts";
+import { clip } from "../tools.ts";
 
 /** A model or an effort the agent offers: its value, its name (the value when it has none) and a short description. */
 export type PickChoice = { value: string; name: string; desc?: string };

@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname } from "node:path";
-import type { Image } from "../acp/session.ts";
+import type { Image } from "../../acp/session.ts";
 
 const MIME: Record<string, string> = {
   ".png": "image/png",

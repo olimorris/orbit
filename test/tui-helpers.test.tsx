@@ -6,7 +6,7 @@ import { createStore } from "solid-js/store";
 import { App } from "../src/tui/app.tsx";
 import { helperTick, helperTickRunning } from "../src/tui/lines.tsx";
 import { createModel, type State, type Task } from "../src/tui/model.ts";
-import { Rail, type Groups } from "../src/tui/panel.tsx";
+import { Rail, type Groups } from "../src/tui/rail.tsx";
 import { colour, stageColour } from "../src/tui/theme.ts";
 import { helperText } from "../src/tui/tools.ts";
 import { closeRenders, darkTerminal, settle, setup, still, testRender, toTasks } from "./fixtures/tui.tsx";

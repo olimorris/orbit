@@ -20,8 +20,8 @@ import {
   type FrameInput,
   type OrbitSpot,
 } from "../src/tui/orbit.tsx";
-import { CELL_ASPECT, halfWidth, plotRing, ringStages, ringsFor, toBraille } from "../src/tui/orbit.ts";
-import type { Groups } from "../src/tui/panel.tsx";
+import { CELL_ASPECT, halfWidth, plotRing, ringStages, ringsFor, toBraille } from "../src/tui/orbit-geometry.ts";
+import type { Groups } from "../src/tui/rail.tsx";
 import type { Task } from "../src/tasks/store.ts";
 import { colour, mix, stageColour } from "../src/tui/theme.ts";
 import { writtenLifecycle as writtenStages } from "../src/tui/demo.ts";

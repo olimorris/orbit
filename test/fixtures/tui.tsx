@@ -13,7 +13,7 @@ import { setParsers } from "../../src/tui/diff.tsx";
 import { createParsers } from "../../src/tui/parsers.ts";
 import { createModel, recordDecision, recordReply } from "../../src/tui/model.ts";
 import { loadDemo } from "../../src/tui/demo.ts";
-import type { RailChoice } from "../../src/tui/rail.ts";
+import type { RailChoice } from "../../src/tui/rail-choice.ts";
 import { colour, setColour, useMode } from "../../src/tui/theme.ts";
 import { setKeys, type Keys as UserKeys } from "../../src/tui/keys.ts";
 import { tempDir } from "../temp.ts";

@@ -7,7 +7,7 @@ import { HELPER_TRACK, HelperTrack, helperTime } from "./lines.tsx";
 import { clip } from "./tools.ts";
 import { openInBrowser } from "./browser.ts";
 import { icons, padIcon, stateWidth } from "./icons.ts";
-import type { RailChoice, RailSize } from "./rail.ts";
+import type { RailChoice, RailSize } from "./rail-choice.ts";
 import { keyOf } from "./keys.ts";
 import { nameParts, taskName } from "../tasks/name.ts";
 import { waitedFor } from "../machine.ts";

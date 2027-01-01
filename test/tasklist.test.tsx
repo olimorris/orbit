@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { Rail, track } from "../src/tui/panel.tsx";
+import { Rail, track } from "../src/tui/rail.tsx";
 import type { Task } from "../src/tui/model.ts";
 
 type Name = "waiting" | "running" | "queued" | "finished";

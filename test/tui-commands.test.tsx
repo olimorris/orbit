@@ -6,7 +6,7 @@ import { RGBA } from "@opentui/core";
 import { expect, test } from "bun:test";
 import { renderUntil } from "./poll.ts";
 import { App, slashMatches } from "../src/tui/app.tsx";
-import { filePrompts, memoryPrompts, type Prompt, type Prompts } from "../src/tui/prompts.ts";
+import { filePrompts, memoryPrompts, type Prompt, type Prompts } from "../src/tui/input/past-prompts.ts";
 import { createModel, recordDecision } from "../src/tui/model.ts";
 import { loadDemo } from "../src/tui/demo.ts";
 import { colour } from "../src/tui/theme.ts";
@@ -747,7 +747,7 @@ test("a prompt with a long paste follows the older lines, and a line of any othe
 });
 
 test("resumeLine pads the number so 10+ rows keep their columns", async () => {
-  const { resumeLine, when } = await import("../src/tui/resume.ts");
+  const { resumeLine, when } = await import("../src/tui/windows/resume-state.ts");
   const c = { acp: "a", at: Date.UTC(2026, 11, 14, 12, 0), first: "hello" };
   const d = when(c.at);
   expect(resumeLine(c, 0, 80, 12)).toBe(` 1. ${d}  hello`);
