@@ -104,7 +104,7 @@ What to try
 - **Checks** says `None read by the gate.` when Orbit held the PR without judging its checks, such as with `maxRisk: none`, or when the PR has no checks. With a [review bot](#review-bot) set, the PR's checks are listed even with `maxRisk: none`.
 - **Review bot** comes after Checks when you've set one.
 
-Reply in the thread to have the orchestrator send the task back. The worker gets its note, the work is reviewed again unless it has used up its reviews, and Orbit updates the open PR.
+Reply in the thread to have the orchestrator send the task back. Orbit first [rebases it](tasks-and-threads.md#branches-and-rebases) onto the branch its PR targets and updates the PR, so the worker sees what has landed since. Then the worker gets the note, the work is reviewed again and Orbit updates the PR with the fix. A rebase doesn't add a review: if the task has used up `maxReviews`, no reviewer runs, and the PR waits for you with that reason.
 
 ## When a check fails
 
@@ -112,7 +112,7 @@ This needs a `maxRisk` other than `none`. Each step shows in the task's thread.
 
 1. **Orbit reruns the check** on GitHub, up to `checkRetries` times. `0` skips this step. A check that passes on a rerun counts as passed, and Orbit [records the flake](checks-and-hooks.md#checks-that-flake).
 2. **If it still fails, Orbit looks at the same check on main**, or whichever branch the PR targets.
-3. **It passes on main, or can't be read there.** The task goes back to its worker with the check's name and output. This happens once per task, and doesn't count against the orchestrator's send-backs. If a check fails after that, or Orbit can't read its output, the PR waits for you.
+3. **It passes on main, or can't be read there.** The task is rebased, then goes back to its worker with the check's name and output. This happens once per task, and doesn't count against the orchestrator's send-backs. If a check fails after that, or Orbit can't read its output, the PR waits for you.
 4. **It fails on main too.** Main is broken, not your task. Orbit creates one task to fix it, first in line.
 
 Until that fix task ends, no other PR merges by itself. Each one that could have merged stays a draft, with a note naming the fix task, and asks nothing of you. When the fix merges, Orbit rebases them onto the new main and decides again. If you drop the fix task, Orbit decides again without a rebase. A PR you approve merges anyway.
@@ -179,8 +179,10 @@ To set it up:
 Orbit waits for the bot's check before it merges a PR or hands it to you. The wait shares the 15 minutes the other checks get.
 
 - **It passes.** The merge policy decides as usual, even if the bot left comments. Skipped and neutral count as a pass.
-- **It fails.** The bot's unresolved review comments go to the worker, which fixes what it agrees with and gives a reason for the rest. Orbit's reviewers judge the fix, Orbit pushes it and the wait starts again.
+- **It fails.** The task is rebased, then the bot's unresolved review comments go to the worker, which fixes what it agrees with and gives a reason for the rest. Orbit's reviewers judge the fix, Orbit pushes it and the wait starts again.
 - **It never arrives or never finishes.** The PR waits for you. No round is used.
+
+The rebase updates the PR before the worker starts, so the PR's checks and the bot can run one extra time.
 
 `rounds` is how many times one task can go back for the bot, over its whole life. Each round allows one more review than `maxReviews`, and doesn't count against the orchestrator's send-backs.
 
@@ -188,7 +190,7 @@ A failed check brings the PR to you when:
 
 - the rounds have run out
 - the bot left no unresolved comments, or Orbit couldn't read them
-- the worker changed nothing
+- the worker changed nothing, and nor did the rebase
 
 The message says which. Its **Review bot** section has the comments left and what the worker said in each round.
 

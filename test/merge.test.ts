@@ -848,7 +848,7 @@ test("while halted no queued task starts, and it says why", async () => {
   expect(h.tasks.get("T1")?.note).toContain("orbit halt");
 });
 
-// A task blocked at merge stays blocked until a retry or a send-back. A send-back goes through the worker first.
+// A task blocked at merge stays blocked until a retry or a send-back. A send-back is rebased, then goes through the worker first.
 
 const note = "Couldn't open a PR. Rebasing orbit/t1 onto origin/main conflicts in src.txt.";
 
@@ -928,8 +928,12 @@ async function conflicting() {
   return { repo, start, f, h: engineWith(repo, {}, f.forge, start) };
 }
 
-for (const move of ["retry", "send_back"] as const) {
-  test(`after a restart, ${move} runs the merge again once, and a fresh conflict wakes the orchestrator`, async () => {
+for (const [move, stage] of [
+  ["retry", "merge"],
+  // Its rebase comes before the worker's turn, so a conflict nobody resolves stops it at build.
+  ["send_back", "build"],
+] as const) {
+  test(`after a restart, ${move} rebases once at ${stage}, and a fresh conflict wakes the orchestrator`, async () => {
     const c = await conflicting();
     await approvedTask(c.h);
     await until(() => c.h.wakes.some((w) => w.includes("T1 is blocked at merge")));
@@ -943,12 +947,12 @@ for (const move of ["retry", "send_back"] as const) {
       expect(next.wakes).toEqual([]);
       if (move === "retry") await next.engine.decide(next.cards[0]!.id, "approve");
       else await next.engine.sendBack("T1", "Try again.");
-      await until(() => next.wakes.some((w) => w.includes("T1 is blocked at merge")));
+      await until(() => next.wakes.some((w) => w.includes(`T1 is blocked at ${stage}`)));
       expect(g.rebase).toHaveBeenCalledTimes(1);
     } finally {
       g.restore();
     }
-    expect(await next.store.load("T1")).toMatchObject({ stage: "merge", status: "blocked" });
+    expect(await next.store.load("T1")).toMatchObject({ stage, status: "blocked" });
     expect((await next.store.load("T1"))!.sentBack ?? 0).toBe(move === "send_back" ? 1 : 0);
   });
 }

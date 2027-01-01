@@ -575,7 +575,21 @@ With `proof:` in `workflow.yaml`, the engine proves a task's tests after each co
 
 ### The rebase before a build
 
-A **Send back** or retry of a task stopped at build owes a rebase, noted in the task's `rebase-due.json`. The engine does it before the worker's turn, with the same `Rebase` the merge uses (`src/tasks/rebase.ts`). A worker's turn in it that outlives a reload is rejoined: the task's stage says it was a build's rebase, not a merge's. A reload anywhere else in it leaves the task to start the build again, which drops the unfinished rebase first.
+A task owes a rebase when its worker's turn comes next after a stop. It's noted in the task's `rebase-due.json` (`Engine.oweRebase`), before the task is queued:
+
+| What happens | Owes a rebase |
+| --- | --- |
+| The orchestrator sends the task back from build, review or merge | Yes |
+| Orbit sends it back for a failed check or the review bot | Yes. GitHub usually tests a PR merged with its base, so the failure can come from what landed since |
+| A retry at build, yours or Orbit's after an outside error | Yes |
+| A retry at review | Only when `next-job.json` has a note or a fix round. Otherwise only the reviewers run |
+| A retry at merge | No. It only runs the merge again |
+
+The engine does it before the worker's turn, with the same `Rebase` the merge uses (`src/tasks/rebase.ts`). It goes onto the branch `MergeStage.target` returns, and a task stacked on an unmerged parent isn't rebased. With a PR open, the rebased branch is pushed and `task.gate` is cleared before the worker's turn. If the base can't be found or fetched, the turn runs without the rebase and the chat says so.
+
+A reload, quit or halt before the rebase ends leaves `rebase-due.json` in place, and the note stays in `next-job.json`, so both come once Orbit carries on. A rebase that fails blocks the task with the branch as it was, and owes nothing until the next send-back or retry. A worker's turn in the rebase that outlives a reload is rejoined: the task's stage says it was a build's rebase, not a merge's. A reload anywhere else in the rebase leaves the task to start the build again, which drops the unfinished rebase first.
+
+When the base moved, the reviewers' sessions close, so new ones judge the whole change. The rebase doesn't add a review or raise `maxReviews`. With none left, `Engine.pastLastReview` runs no reviewer and the gate holds the PR for the user, with a reason that names `maxReviews`.
 
 An agent also reads the task's worktree. The task's own files, such as `brief.md` and `spec.md`, sit under `.orbit/state/` (ADR 0002).
 

@@ -265,6 +265,44 @@ test("your retry at merge rebases a conflicting PR with no worker turn, and goes
   expect(await onOrigin(s.repo, s.task.branch!, "other.txt")).toBe("main\n");
 });
 
+test("your retry at merge that only runs the merge again owes no rebase", async () => {
+  const s = await held({ errors: [POLICY] });
+  await s.approve();
+  const turns = s.prompts.length;
+  await s.engine.decide(s.cards.find((c) => c.id.startsWith("T1-blocked-"))!.id, "approve");
+  await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length === 2);
+  expect(await s.store.read("T1", "rebase-due.json")).toBeUndefined();
+  expect((await s.store.load("T1"))!.base).toBe(s.task.base);
+  expect(await remote(s.repo, s.task.branch!)).toBe(s.before);
+  expect(s.prompts.length).toBe(turns);
+});
+
+for (const owed of [undefined, { fix: "The reviewers asked for changes. Fix the name.", then: "review" }] as const) {
+  const how = owed
+    ? "gives the worker its owed fix round rebases first"
+    : "only runs the reviewers again owes no rebase";
+  test(`your retry at review that ${how}`, async () => {
+    const s = await held({ errors: [] });
+    await s.store.save({ ...s.task, stage: "review", step: "review", status: "blocked", note: "Stuck" });
+    if (owed) s.store.setNextJob("T1", { job: owed });
+    const turns = s.prompts.length,
+      reviews = s.reviews();
+    await s.engine.decide("T1-blocked-1", "approve");
+    await until(() => s.cards.filter((c) => c.id.startsWith("T1-merge-")).length === 2);
+    const task = (await s.store.load("T1"))!;
+    expect(s.reviews()).toBeGreaterThan(reviews);
+    expect(s.prompts.length).toBe(turns + (owed ? 1 : 0));
+    if (owed) {
+      expect(s.prompts.at(-1)).toContain("Fix the name.");
+      expect(task.base).not.toBe(s.task.base);
+      expect(await onOrigin(s.repo, s.task.branch!, "other.txt")).toBe("main\n");
+    } else {
+      expect(task.base).toBe(s.task.base);
+      expect(await s.store.read("T1", "rebase-due.json")).toBeUndefined();
+    }
+  });
+}
+
 test("a send-back at merge gives the worker the note, reviews again and updates the PR, up to the limit", async () => {
   const s = await held({ errors: [POLICY] });
   await s.approve();

@@ -536,7 +536,7 @@ let holds = 0;
 /** The task file there once the user has replied about the spec: from then on the spec is theirs. */
 const SPEC_USER = "spec-user";
 type Switched = { draft?: string; reply?: string };
-/** The task file there while a sent back or retried build still owes a rebase: the branch it goes onto, once it starts. */
+/** The task file there while a sent back or retried task still owes a rebase: the branch it goes onto, once it starts. */
 const DUE = "rebase-due.json";
 /** The task file there from a review's fix round until review starts again, from the first review stage. */
 const REFIX = "review-again";
@@ -1289,7 +1289,7 @@ export class Engine {
           await this.change(task, { rounds: 0, sentBack: 0, reviews: 0 });
         }
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
-        await this.oweRebase(task);
+        if (this.retryStartsWorker(task)) await this.oweRebase(task);
         if (task.limited && slotless(task)) {
           await this.change(task, { limited: undefined, note: undefined });
           this.forced.add(taskId);
@@ -1713,15 +1713,25 @@ export class Engine {
     return task;
   }
 
-  /** A task stopped at build with a branch to its name is rebased before its worker's next turn. */
+  /**
+   * Whether running the task's stage again starts with its worker. A review does when a note or a fix round is owed, and
+   * otherwise only its reviewers run. A merge never gives its worker the owed job.
+   */
+  private retryStartsWorker(task: Task): boolean {
+    if (task.stage !== "review") return task.stage === "build";
+    const job = this.store.nextJob(task.id)?.job;
+    return !!job && ("note" in job || "fix" in job);
+  }
+
+  /** A task with a branch to its name is rebased before its worker's next turn. Call it only when that turn comes next. */
   private async oweRebase(task: Task) {
-    if (task.stage !== "build" || !task.worktree || !task.branch) return;
+    if (!task.worktree || !task.branch) return;
     // One still owed keeps where it's going and where it started.
     if (!(await this.store.read(task.id, DUE))) await this.store.write(task.id, DUE, "{}");
   }
 
   /**
-   * The rebase a sent back or retried build owes, onto the branch its PR would target. A task stacked on an unmerged
+   * The rebase a sent back or retried task owes, onto the branch its PR would target. A task stacked on an unmerged
    * parent isn't rebased. rejoin: a worker's turn in it outlived a reload.
    */
   private async rebaseDue(task: Task, rejoin?: RebaseRejoin) {
@@ -1797,6 +1807,7 @@ export class Engine {
     this.forgetRetries(task.id);
     // The work got as far as its PR, so an earlier wait for a usage limit is over with.
     this.store.setNextJob(task.id, { job: { note } });
+    await this.oweRebase(task);
     await this.queue(task, `Orbit sent ${task.id} back for failed ${checks.length > 1 ? "checks" : "check"} ${names}.`);
   }
 
@@ -1825,6 +1836,7 @@ export class Engine {
     this.forgetRetries(task.id);
     // The work got as far as its PR, so an earlier wait for a usage limit is over with.
     this.store.setNextJob(task.id, { job: { note } });
+    await this.oweRebase(task);
     await this.queue(task, `Orbit sent ${task.id} back for the review bot's comments, ${round}.`);
   }
 
@@ -4339,7 +4351,7 @@ export class Engine {
     this.oweUnfinished(id);
     if (stage === "spec") return void this.draftOwed(task);
     // As your retry does. A rebase that failed is no longer owed, so without this it would be skipped.
-    await this.oweRebase(task);
+    if (this.retryStartsWorker(task)) await this.oweRebase(task);
     // It still holds its slot and paths, so it starts at once.
     if (this.taskQueue.hasSlot(id)) void this.build(task);
     else await this.queue(task, false);
