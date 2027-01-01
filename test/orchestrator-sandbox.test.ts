@@ -18,7 +18,7 @@ import { denyGlobRegex, globToRegex } from "@anthropic-ai/sandbox-runtime/dist/s
 import { AGENTS } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type AgentEvent, type SandboxState, type SessionOptions } from "../src/acp/session.ts";
-import type { SandboxAllows } from "../src/config/without-sandbox.ts";
+import type { SandboxAllows } from "../src/config/sandbox-settings.ts";
 import * as sandbox from "../src/sandbox/sandbox.ts";
 import { policyFor, type Policy } from "../src/sandbox/sandbox.ts";
 import { refusedForOrchestrator, refusedInChat, type Refused } from "../src/sandbox/refusals.ts";

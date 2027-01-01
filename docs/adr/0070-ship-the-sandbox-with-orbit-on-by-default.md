@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions", "config"]
-paths: ["package.json", "src/sandbox/sandbox.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
+paths: ["package.json", "src/sandbox/sandbox.ts", "src/config/sandbox-settings.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69]
 amended_by: [71, 72, 74, 75, 81]
 ---
@@ -62,6 +62,6 @@ Under 0069 a reviewer ran in the sandbox only for a user who had heard of `srt` 
 - Harder: a fix in `srt` reaches users only with an Orbit release.
 - Harder: an install is about 12 MB bigger, on Linux too, where it isn't used yet.
 - Harder: Node.js older than 22.12 loses the sandbox, and gets the warning.
-- `orbit run` has no engine to pass the setting on, so the session looks it up in the personal config itself. That's why the list is in `src/config/without-sandbox.ts`, which the supervisor can load without the rest of the config.
+- `orbit run` has no engine to pass the setting on, so the session looks it up in the personal config itself. That's why the list is in `src/config/sandbox-settings.ts`, which the supervisor can load without the rest of the config.
 - Before a new `srt` version ships: run a review with each sandboxed agent, and check that a held path still refuses a write.
 - The user means the sandbox to replace the agents' own locks in time. The way back to the lock alone is for the changeover.

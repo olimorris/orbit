@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { takeOutWorkers } from "../src/config/change.ts";
-import { listedNow } from "../src/config/without-sandbox.ts";
+import { listedNow } from "../src/config/sandbox-settings.ts";
 import { tempDir } from "./temp.ts";
 
 const setUp = (text?: string) => {

@@ -5,7 +5,7 @@ import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef } from "../config/workflow.ts";
 import { log } from "../log.ts";
 import type { FeedItem } from "./engine.ts";
-import { outsideError } from "./outside.ts";
+import { outsideError } from "./outside-errors.ts";
 import type { Reload } from "./reload.ts";
 import { trim, type Verdict } from "./review.ts";
 import type { Handoff } from "./stages.ts";

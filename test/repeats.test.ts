@@ -110,7 +110,7 @@ test("a failed edit does not reset the counts", () => {
 });
 
 test("a repeat stop is never read as an outside error, whatever the call's title says", async () => {
-  const { outsideError } = await import("../src/tasks/outside");
+  const { outsideError } = await import("../src/tasks/outside-errors");
   expect(
     outsideError(
       `The worker ran "curl: Could not resolve host" 8 times with the same input, so Orbit stopped the build stage.`,

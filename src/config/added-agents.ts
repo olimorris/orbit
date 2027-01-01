@@ -1,6 +1,6 @@
 import { AGENTS, agentNames, type AddedAgent } from "../agents/registry.ts";
 import { isMap } from "./lifecycle.ts";
-import { isSite } from "./without-sandbox.ts";
+import { isSite } from "./sandbox-settings.ts";
 
 /**
  * Reads `addedAgents`, the ACP agents a user adds (ADR 0072). Only the personal config may hold it: a cloned repo that could

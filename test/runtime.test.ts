@@ -12,7 +12,7 @@ import type { StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { halt, lift } from "../src/halt/state.ts";
 import { savePendingChange } from "../src/config/change.ts";
-import { savePendingFiles } from "../src/config/files.ts";
+import { savePendingFiles } from "../src/config/outside-write.ts";
 import { Machine } from "../src/machine.ts";
 import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";

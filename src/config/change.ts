@@ -18,14 +18,14 @@ import { parse } from "yaml";
 import { isMap } from "./lifecycle.ts";
 import { oldNames } from "./renamed.ts";
 import { FILES, liveIn, orchestratorsIn, reachOrchestrator } from "./settings.ts";
-import { isFullFolder, isListed } from "./without-sandbox.ts";
+import { isFullFolder, isListed } from "./sandbox-settings.ts";
 import { checkConfig } from "./load.ts";
 
 /**
  * A config change (ADR 0034): a config file the user said yes to. The orchestrator proposes the whole new
  * file, or text to replace in it (ADR 0042), Orbit's code checks it with the loaders' own checks, the user answers a plan question holding the diff, and only
  * a yes writes it. The pending change is saved in .orbit/state/config-change.json, so a reload or restart keeps it.
- * files.ts shares the replacing, the diff, the fence, the options and the write for files outside the repo.
+ * outside-write.ts shares the replacing, the diff, the fence, the options and the write for files outside the repo.
  */
 
 /** The only files the orchestrator can change. */

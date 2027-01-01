@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
-import { offBy } from "../config/without-sandbox.ts";
+import { offBy } from "../config/sandbox-settings.ts";
 import { isPlaceholder, removePlaceholders } from "../sandbox/linux/placeholders.ts";
 import { buildNote } from "../sandbox/refusals.ts";
 import {

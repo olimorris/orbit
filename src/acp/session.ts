@@ -5,7 +5,7 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
-import { allowedSitesNow, listedNow, offBy, type SandboxAllows } from "../config/without-sandbox.ts";
+import { allowedSitesNow, listedNow, offBy, type SandboxAllows } from "../config/sandbox-settings.ts";
 import {
   cantHold,
   checkSandbox,
@@ -18,7 +18,7 @@ import {
   type SandboxCheck,
   type Sandboxed,
 } from "../sandbox/sandbox.ts";
-import { killOutside, leadsInto, startOutside, type Outside } from "../mcp/outside.ts";
+import { killOutside, leadsInto, startOutside, type Outside } from "../mcp/user-servers.ts";
 import type { Refused } from "../sandbox/refusals.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import {

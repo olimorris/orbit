@@ -28,7 +28,7 @@ import { configReport } from "../src/commands/config.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { readAddedAgents } from "../src/config/added-agents.ts";
 import { takesEffect } from "../src/config/change.ts";
-import * as off from "../src/config/without-sandbox.ts";
+import * as off from "../src/config/sandbox-settings.ts";
 import { checkConfig, loadAddedAgents, loadWorkflow } from "../src/config/load.ts";
 import { addedGuard } from "../src/agents/added.ts";
 import { linkedFrom } from "../src/paths.ts";
