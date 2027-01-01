@@ -19,7 +19,7 @@ import { GuardError, killAgents, startAgent, type SessionOptions } from "../src/
 import { sandboxLine } from "../src/acp/capability.ts";
 import type { SandboxNeeds } from "../src/guard/guard.ts";
 import * as off from "../src/config/without-sandbox.ts";
-import { checkSandbox, policyFor, removeSandboxes, sandboxed } from "../src/guard/sandbox.ts";
+import { checkSandbox, policyFor, removeSandboxes, sandboxed, sandboxedCheck } from "../src/guard/sandbox.ts";
 import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { fakeSrt, onMachine, realSrt } from "./fixtures/srt.ts";
@@ -310,6 +310,89 @@ test("the policy and the temp folder go once the process has exited, and closing
   removeSandboxes();
   expect(existsSync(join(box.tmp, ".."))).toBe(false);
   expect(mine().every((f) => !tmp!.includes(f))).toBe(true);
+});
+
+/** The cache folder an orchestrator's session gets, with this home folder and XDG_CACHE_HOME. */
+async function orchestratorCache(home: string, xdgCacheHome?: string) {
+  const script = new URL("./fixtures/print-cache-folder.ts", import.meta.url).pathname;
+  const { XDG_CACHE_HOME: _, ...env } = process.env;
+  const p = Bun.spawn([process.execPath, script], {
+    cwd: temp("orbit-repo-"),
+    env: {
+      ...env,
+      HOME: home,
+      // The process running the script would put its own cache in the folder.
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      ...(xdgCacheHome === undefined ? {} : { XDG_CACHE_HOME: xdgCacheHome }),
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [printed, said] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  expect(await p.exited, said).toBe(0);
+  return JSON.parse(printed) as { cache: string; tmp: string; links: Record<string, string>; tmpLeft: boolean };
+}
+/** A cache folder with a tool's folder, a file and gh's own folder in it. */
+const fillCache = (folder: string) => {
+  for (const tool of ["foo", "gh"]) {
+    mkdirSync(join(folder, tool), { recursive: true });
+    writeFileSync(join(folder, tool, "kept"), tool);
+  }
+  writeFileSync(join(folder, "bar.json"), "{}");
+};
+
+test("the orchestrator gets its own cache folder, with a link to each entry of the user's but gh's", async () => {
+  const home = temp("orbit-home-"),
+    xdg = temp("orbit-xdg-");
+  fillCache(join(home, ".cache"));
+  fillCache(xdg);
+  for (const [setting, real] of [
+    [undefined, join(home, ".cache")],
+    ["", join(home, ".cache")],
+    [xdg, xdg],
+  ] as const) {
+    const { cache, tmp, links } = await orchestratorCache(home, setting);
+    expect(cache.startsWith(tmp + "/")).toBe(true);
+    expect(links).toEqual({ foo: join(real, "foo"), "bar.json": join(real, "bar.json") });
+  }
+});
+
+test("the orchestrator's cache folder is empty when the user has none", async () => {
+  const home = temp("orbit-home-");
+  expect((await orchestratorCache(home)).links).toEqual({});
+  expect((await orchestratorCache(home, join(home, "missing"))).links).toEqual({});
+  expect(readdirSync(home)).toEqual([]);
+});
+
+test("the temp folder goes with the orchestrator's session, and what its cache links to stays", async () => {
+  const home = temp("orbit-home-"),
+    real = join(home, ".cache");
+  fillCache(real);
+  const { links, tmpLeft } = await orchestratorCache(home);
+  expect(Object.keys(links)).toContain("foo");
+  expect(tmpLeft).toBe(false);
+  expect(readFileSync(join(real, "foo/kept"), "utf8")).toBe("foo");
+  expect(readFileSync(join(real, "bar.json"), "utf8")).toBe("{}");
+  expect(readFileSync(join(real, "gh/kept"), "utf8")).toBe("gh");
+});
+
+test("no other role and no check gets a cache folder, and the orchestrator's policy opens none of the user's", () => {
+  const { repo, cwd } = worktree();
+  const srt = { command: ["srt"], folders: [] },
+    session = { needs: { sites: [] }, cwd, lock: {} },
+    build = { owned: ["src/"], tmp: temp("orbit-build-") };
+  onMachine("darwin");
+  const boxes = [
+    sandboxed(srt, ["x"], session),
+    sandboxed(srt, ["x"], { ...session, shots: join(repo, "shots") }),
+    sandboxed(srt, ["x"], { ...session, build }),
+    sandboxedCheck(srt, "true", cwd, build),
+  ];
+  const boss = sandboxed(srt, ["x"], { ...session, cwd: repo, orchestrator: {} });
+  onTestFinished(() => [...boxes, boss].forEach((box) => box.remove()));
+  for (const box of boxes) expect(box.env).not.toHaveProperty("XDG_CACHE_HOME");
+  const policy = JSON.parse(readFileSync(join(boss.tmp, "../policy.json"), "utf8"));
+  expect(policy.filesystem.allowWrite).toEqual([boss.tmp]);
 });
 
 test("without a working srt a reviewer still starts with its own lock, and the log says why it isn't sandboxed", async () => {

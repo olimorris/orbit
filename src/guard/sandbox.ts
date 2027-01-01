@@ -3,11 +3,13 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -570,6 +572,30 @@ export function removeSandboxes() {
 /** srt gives the agent its TMPDIR from the first. It keeps its own sockets in the second, and leaves them when it's stopped. */
 const boxEnv = (box: { dir: string; tmp: string }) => ({ CLAUDE_CODE_TMPDIR: box.tmp, TMPDIR: box.dir });
 
+/** The names in a folder. None when it isn't there or can't be read. */
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Makes the orchestrator's own cache folder in its temp folder, and returns its path. `gh` saves a CI log in its cache before
+ * it prints it, and has no setting for where. XDG_CACHE_HOME moves every other tool's cache too, so each entry of the user's
+ * real one is linked here. The sandbox goes by real paths, so a link opens nothing.
+ */
+function makeCacheFolder(tmp: string, cwd: string): string {
+  const userCache = resolve(cwd, process.env.XDG_CACHE_HOME || join(homedir(), ".cache"));
+  const cache = join(tmp, "cache");
+  mkdirSync(cache);
+  for (const name of namesIn(userCache)) {
+    if (name !== "gh") symlinkSync(join(userCache, name), join(cache, name));
+  }
+  return cache;
+}
+
 /** What adds the rule for new folders to srt's policy. */
 const NEW_FOLDERS = pathToFileURL(join(import.meta.dir, "new-folders.mjs")).href;
 
@@ -740,6 +766,7 @@ export function sandboxed(
   const box = makeBox(() => owned?.close());
   const linux = onLinux();
   let ports: number[] = [];
+  let orchestratorEnv: Record<string, string> = {};
   const remove = () => {
     refusals?.stop();
     removeBox(box.dir);
@@ -751,6 +778,7 @@ export function sandboxed(
     const cwd = realpathSync(session.cwd);
     const { build, orchestrator } = session;
     if (build?.tmp) box.tmp = realTmp(build.tmp);
+    if (orchestrator) orchestratorEnv = { XDG_CACHE_HOME: makeCacheFolder(box.tmp, cwd) };
     if (build && linux) owned = openOwned(cwd, build.owned, !session.check);
     const policy = policyFor({
       needs: session.needs,
@@ -843,7 +871,7 @@ export function sandboxed(
     : {};
   return {
     command: wrap(srt, box.policy, marked, !!session.build && !linux),
-    env: { ...env, ...forBuild },
+    env: { ...env, ...orchestratorEnv, ...forBuild },
     tmp: box.tmp,
     remove,
     ...(owned ? { moved: owned.moved } : {}),

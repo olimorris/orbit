@@ -1863,3 +1863,31 @@ Orbit has `gh` renew an expiring login from outside the sandbox (`src/gh-login.t
 - **A rejected renewal** has the state `refresh_expired`, and `gh` has normally removed the login. The user has to sign in again.
 - **Killing `gh` can lose the login.** Each renewal replaces the saved refresh token. `gh`'s own help warns against a short timeout. v2.107.0 and earlier don't ignore stop signals while renewing.
 - **Several at once are safe.** `gh` takes its own lock, and can wait up to 60 seconds for it.
+
+## The orchestrator's own cache folder (T444, 1 Jan 2027)
+
+`gh run view --log-failed` downloads the log to `gh`'s cache before it prints it. In the sandbox that failed with `failed to get run log: creating cache entry: open ~/.cache/gh/run-log-….zip: operation not permitted`.
+
+**How `gh` picks the folder.** It uses `gh/` in `XDG_CACHE_HOME`, then `~/.cache/gh`. It has no setting of its own for this. Its config, state and login don't depend on `XDG_CACHE_HOME`. This was read in go-gh v2.17.1, which `gh` 2.107.0 uses.
+
+So the orchestrator's session gets an `XDG_CACHE_HOME` in its own temp folder. That variable moves every tool's cache, so the folder has a link to each entry of the user's real one, except `gh`. The real one is the `XDG_CACHE_HOME` Orbit was started with, or `~/.cache`.
+
+- **`gh`** starts each session with an empty cache, and can write it.
+- **A tool with a cache there already** reads the same files as before. The sandbox goes by real paths, so a link opens nothing, and a folder the user opened stays open.
+- **A tool that replaces a linked file,** by renaming a new one over it, changes only the session's copy.
+- **A tool with no cache there yet** writes to the temp folder, where before it was refused. That's gone when the session ends, even if the user opened all of `~/.cache`.
+- **A shell profile that sets `XDG_CACHE_HOME`** may win in the agent's shell. The log then fails as it did before.
+- **The user's MCP servers outside the sandbox** keep their own environment.
+
+**Run live** through `orbit serve`, with Claude Sonnet as the orchestrator. Versions: macOS 27.3, `srt` 0.0.84, `gh` 2.107.0 with its login in the keyring. Each session logged `sandbox: { on: true }`.
+
+| | Result |
+| --- | --- |
+| `gh run view <id> --log-failed` | Printed the failed run's log |
+| `gh auth status` | Found the login |
+| `XDG_CACHE_HOME` unset | 34 links into `~/.cache`, and none for `gh` |
+| `XDG_CACHE_HOME` set, in a resumed session | Linked to that folder. A file was read through a link, and a write through one was refused |
+| A new tool's folder | Made in the temp folder |
+| Stopping Orbit | The temp folder went. The real cache was still there |
+
+**Not checked:** Linux, and a write to GitHub from the orchestrator's own shell. Orbit's check before each start tried three, and the sandbox refused them all. That check has a policy of its own, with the same rules for GitHub.

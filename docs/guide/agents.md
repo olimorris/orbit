@@ -122,6 +122,7 @@ You don't have to work out what a tool needs. Use it once, and when the sandbox 
 - **A script can use whatever you open, too.** That includes one in a hostile repo that the orchestrator runs. It could change your notes, or ask the app for anything the app does.
 - **Open the narrowest folder.** One that holds settings or code can be changed to run something later, outside the sandbox. Never open `~`.
 - **Some things stay shut,** even when you open a folder that holds them: the repo, `.orbit/`, `~/.config/orbit` and Orbit's own socket.
+- **Some caches last only for the session.** That's `gh`'s, and the cache of any tool that had none in `~/.cache` when the session started. Other tools read the cache they already have there.
 - **It's for the orchestrator only.** No other agent gets it, and a repo's own `config.json` can't set it.
 - **A change counts in the orchestrator's next session.** Run `/restart`, which keeps the chat, or `/reload` and then `/new`.
 - **Some tools can't be opened this way.** One that opens an app, or controls it with AppleScript, doesn't work in the sandbox. Nor does one that comes inside a Mac app with a sandbox of its own. If it's an MCP server, add it to your personal config, where it runs outside.

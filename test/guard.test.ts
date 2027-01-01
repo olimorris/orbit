@@ -119,6 +119,36 @@ test("the orchestrator reads the repo and changes nothing", () => {
     expect(boss(c), c).toBeTruthy();
 });
 
+test("the orchestrator looks up releases, workflows, remotes, ignored paths and commits that aren't upstream", () => {
+  for (const c of [
+    "gh release list",
+    "gh release view v1",
+    "gh workflow list",
+    "git check-ignore -v x",
+    "git cherry -v main",
+    "git remote -v",
+    "git remote get-url origin",
+    "git remote get-url --push --all origin",
+  ])
+    expect(boss(c), c).toBeUndefined();
+  for (const c of [
+    "gh release create v1",
+    "gh release delete v1",
+    "gh release edit v1",
+    "gh release upload v1 a.zip",
+    "gh release download v1",
+    "gh workflow run ci.yml",
+    "gh workflow disable ci.yml",
+    "gh run rerun 1",
+    "gh run cancel 1",
+    "git remote add fork url",
+    "git remote set-url origin url",
+    "git remote remove origin",
+    "git remote get-url --other origin",
+  ])
+    expect(boss(c), c).toContain("blocked for the orchestrator");
+});
+
 test("the orchestrator can't run inline interpreter code, a worker can", () => {
   const t122 = "python3 - <<'EOF'\nfrom pathlib import Path\nPath('src/a.ts').write_text('x')\nEOF";
   expect(boss(t122)).toContain("Hand the change to a task");

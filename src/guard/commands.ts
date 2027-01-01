@@ -217,6 +217,8 @@ const READ_GIT = new Set([
   "for-each-ref",
   "rev-list",
   "show-ref",
+  "check-ignore",
+  "cherry",
   "version",
   "help",
 ]);
@@ -224,6 +226,9 @@ const READ_GIT = new Set([
 const LISTS = new Set(["branch", "tag", "remote", "worktree"]);
 const LIST_ARGS =
   /^(list|show|-a|-r|-v|-vv|-l|--list|--all|--show-current|--verbose|--porcelain|--get|--get-all|--short)$/;
+/** Whether these arguments to git remote only print a remote's URL. */
+const readsRemoteUrl = ([action, ...rest]: string[]) =>
+  action === "get-url" && rest.every((arg) => !arg.startsWith("-") || arg === "--push" || arg === "--all");
 const NEVER_GIT = new Set([
   "push",
   "pull",
@@ -262,6 +267,9 @@ const READ_GH = new Set([
   "repo view",
   "run list",
   "run view",
+  "release list",
+  "release view",
+  "workflow list",
   "auth status",
   "--version",
   "help",
@@ -464,6 +472,7 @@ function git(args: string[], role: Role, cwd: string, tmp?: string): string | un
       : undefined;
   if (READ_GIT.has(sub)) return undefined;
   if (LISTS.has(sub) && rest.every((a) => LIST_ARGS.test(a))) return undefined;
+  if (sub === "remote" && readsRemoteUrl(rest)) return undefined;
   if ((sub === "stash" && rest[0] === "list") || (sub === "config" && /^(--get|--list|-l$)/.test(rest[0] ?? "")))
     return undefined;
   return `git ${sub} is blocked for the orchestrator, which only reads the repo. Hand changes to a task.`;
