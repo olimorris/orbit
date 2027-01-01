@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { BOT_FILE, botComments, botFailure, parseBotRecord, type ReviewBot } from "./bot.ts";
 import type { Forge, PrState, ThreadComment } from "./forge.ts";
 import { reasonText, type Change } from "./gate.ts";
+import { failing, MainWatch, sinceWhen, type MainBreakage } from "./main-watch.ts";
 
 /** Why a task comes to the merge stage. */
 export type MergeWhy =
@@ -83,7 +84,7 @@ export type MergeDeps = {
   moves: Moves;
   forge: Forge;
   workflow: Workflow;
-  on: Pick<Listener, "task" | "notice" | "thread" | "answered">;
+  on: Pick<Listener, "task" | "notice" | "thread" | "answered" | "update">;
   /** How long to wait for checks and for GitHub's mergeable answer, and how often to look. */
   checkWait?: { total: number; every: number };
   /** The task's worker-resolved rebase. */
@@ -91,6 +92,9 @@ export type MergeDeps = {
   work: MergeWork;
   reload: MergeReload;
 };
+
+/** What found a check that fails on the base branch: a task's PR, its build's done.checks, or the watch after merges. */
+export type BreakageFinder = { pr: Task } | { build: Task } | { merges: MainBreakage };
 
 /** How often the waiting PRs' states are asked for. */
 export const STATE_CHECK_EVERY_MS = 15_000;
@@ -111,6 +115,35 @@ const countChecks = (checks: PrState["checks"] = []): PrChecks | undefined => {
 const MAX_FINISHES = 2;
 
 const message = (e: unknown) => String(e instanceof Error ? e.message : e);
+
+/** The fix task's brief, and how the notice about it opens, for whatever found the breakage. */
+function fixWording(finder: BreakageFinder, base: string, sha: string, checks: string[]) {
+  const names = checks.join(", ");
+  const plural = checks.length > 1;
+  const heading = `# Fix the broken ${base}\n\n`;
+  const ask = `Fix ${base} so ${plural ? "they pass" : "it passes"} again, with the smallest change that does. Don't add features.`;
+  if ("merges" in finder) {
+    const { merges, lastGood } = finder.merges;
+    const ids = merges.map(({ task }) => task).join(", ");
+    return {
+      brief:
+        `${heading}Required ${failing(checks)} on \`${base}\`, at ${sha}. Orbit saw it after a merge. ` +
+        `These PRs merged ${sinceWhen(lastGood)}:\n\n` +
+        merges.map(({ task, pr }) => `- ${task}: ${pr}`).join("\n") +
+        `\n\nAny of them may have broken it, alone or together. ${ask}`,
+      notice: `Required ${failing(checks)} on ${base}. Merged ${lastGood ? "since it last passed" : "since Orbit began watching"}: ${ids}.`,
+    };
+  }
+  const fromBuild = "build" in finder;
+  const found = fromBuild ? finder.build : finder.pr;
+  const what = `${fromBuild ? "" : "required "}${plural ? "checks" : "check"} ${names}`;
+  return {
+    brief:
+      `${heading}The ${what} fail on \`${base}\` itself, at ${sha}. ` +
+      `${found.id}'s ${fromBuild ? "build" : "PR"} found it, and fails them for the same reason. ${ask}`,
+    notice: `${found.id}'s ${what} fail on ${base} too.`,
+  };
+}
 
 /** The failed checks of a held PR, with the head they ran on. The review bot's isn't one: it has its own reason. */
 function failedChecks(result: Attempt): { checks: string[]; head: string } | undefined {
@@ -148,8 +181,19 @@ export class MergeStage {
   private tidying = 0;
   /** Main-fix tasks are found or created one at a time. */
   private fixing: Promise<unknown> = Promise.resolve();
+  /** Follows the base branch's checks after a merge. */
+  private mainWatch: MainWatch;
 
-  constructor(private d: MergeDeps) {}
+  constructor(private d: MergeDeps) {
+    this.mainWatch = new MainWatch({
+      repo: d.repo,
+      forge: d.forge,
+      reload: d.reload,
+      openFix: () => this.openFix(),
+      fixMain: (breakage) => this.fixMain({ merges: breakage }, breakage.branch, breakage.sha, breakage.checks),
+      wakeOrchestrator: (text) => d.on.update?.(text, true),
+    });
+  }
 
   /** The one way in for a task: its committed work, or your approval of its held PR. */
   run(task: Task, why: MergeWhy = { why: "deliver" }): Promise<void> {
@@ -210,6 +254,14 @@ export class MergeStage {
       stopped = true;
       clearInterval(timer);
     };
+  }
+
+  /**
+   * Every `every` ms, while a merge waits to be judged, reads the required checks on the base branch's newest commit.
+   * Returns how to stop. allowed: false while nothing may start.
+   */
+  watchMain(every: number, allowed: () => boolean): () => void {
+    return this.mainWatch.watch(every, allowed);
   }
 
   /** Finishes every waiting task whose PR is merged, after any batch already under way. Returns the first it finished. */
@@ -961,6 +1013,11 @@ export class MergeStage {
       },
       { gate: undefined, walkthrough: undefined, question: undefined },
     );
+    const policy = this.policy(task);
+    this.mainWatch.merged(
+      { task: task.id, pr: task.pr!, base: result.base, head: result.sha },
+      { requiredChecks: policy?.required, checkRetries: policy?.checkRetries ?? 0 },
+    );
     // A reload waits for all of this, so it can't stop Orbit part way through the update or the cleanup.
     await this.d.reload.around("tidy", task.id, async () => {
       this.tidying++;
@@ -1063,7 +1120,7 @@ export class MergeStage {
       const broken = there ? checks.filter((n) => there.checks.some((c) => c.name === n && c.state === "fail")) : [];
       if (!there || !broken.length) return false;
       log("engine", "main_broken", { base, sha: there.sha, checks: broken }, task.id);
-      const fix = await this.fixMain(task, base, there.sha, broken);
+      const fix = await this.fixMain({ pr: task }, base, there.sha, broken);
       if (!fix) return false;
       await this.holdForFix(task, fix.id);
       return true;
@@ -1075,37 +1132,31 @@ export class MergeStage {
 
   /**
    * The open main-fix task, or a new one. One at a time, even when several tasks find the breakage together. Undefined
-   * when it couldn't be created. local: the checks are done.checks commands run after the task's build, not the
-   * required checks of its PR, and the caller writes the thread line.
+   * when it couldn't be created. A build's caller writes the thread line itself, and a merged task gets none.
    */
-  fixMain(found: Task, base: string, sha: string, checks: string[], local = false): Promise<Task | undefined> {
+  fixMain(finder: BreakageFinder, base: string, sha: string, checks: string[]): Promise<Task | undefined> {
+    const foundBy = "pr" in finder ? finder.pr.id : "build" in finder ? finder.build.id : undefined;
     const next = this.fixing
       .then(async () => {
         const open = await this.openFix();
         if (open) return open;
         const names = checks.join(", ");
-        const what = `${local ? "" : "required "}${checks.length > 1 ? "checks" : "check"} ${names}`;
-        const brief =
-          `# Fix the broken ${base}\n\nThe ${what} fail on \`${base}\` itself, at ${sha}. ` +
-          `${found.id}'s ${local ? "build" : "PR"} found it, and fails them for the same reason. Fix ${base} so ${checks.length > 1 ? "they pass" : "it passes"} again, with the smallest change that does. Don't add features.`;
+        const { brief, notice } = fixWording(finder, base, sha, checks);
         const fix = await this.d.work.createTask(
           { title: `Fix the broken ${base}: ${names}`, brief, owned: [] },
           { mainFix: true, priority: Date.now() },
         );
-        log("engine", "main_fix_created", { fix: fix.id, base, sha, checks }, found.id);
-        this.d.on.notice(
-          `${found.id}'s ${what} fail on ${base} too. Orbit created ${fix.id} to fix it, first in line.`,
-          "bad",
-        );
-        if (!local)
+        log("engine", "main_fix_created", { fix: fix.id, base, sha, checks }, foundBy);
+        this.d.on.notice(`${notice} Orbit created ${fix.id} to fix it, first in line.`, "bad");
+        if ("pr" in finder)
           this.line(
-            found,
+            finder.pr,
             `${names} fail on ${base} as well, so ${base} is broken. Orbit created ${fix.id} to fix it. This PR waits for it.`,
           );
         return fix;
       })
       .catch((e) => {
-        logError("engine", "fix_main", e, found.id);
+        logError("engine", "fix_main", e, foundBy);
         return undefined;
       });
     this.fixing = next;

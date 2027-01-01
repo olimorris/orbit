@@ -26,6 +26,7 @@ async function usedRepo() {
     "merges.jsonl",
     "budget.json",
     "idle-wake.json",
+    "main-watch.json",
     "knowledge/note.md",
   ])
     writeFileSync(join(state, f), "{}");
@@ -48,6 +49,7 @@ test("reset lists what it removes, removes it, and keeps knowledge and the roadm
     ".orbit/state/merges.jsonl",
     ".orbit/state/budget.json",
     ".orbit/state/idle-wake.json",
+    ".orbit/state/main-watch.json",
   ]);
   expect(describe(repo, plan).join("\n")).toContain(".orbit/state/budget.json");
   expect(describe(repo, plan).join("\n")).toContain("local branch orbit/t2-old");
