@@ -47,7 +47,7 @@ The table shows the defaults. A key with `-` for its action is fixed. "Works in"
 | `enter` | - | Go to the input | Chat |
 | `a` | `approve` | Approve. The message says what that does, such as retry or merge | Thread |
 | `r` | `reject` | Reject. The message says what that does, such as drop or leave it | Thread |
-| `e` | `runChecksAgain` | Run the checks again, on a message that offers it | Thread |
+| `e` | `runChecksAgain` | Run the checks again, or [allow one more review](merging.md#when-the-reviews-run-out) of a PR held because its reviews ran out. Each works only on a message that offers it | Thread |
 | `a`, `b`, `c`… | - | Answer the open question with that option | Thread |
 | `i` | `reply` | Start a reply | Thread |
 | `enter` | - | Start a reply, or pick the highlighted option of an open question | Thread |
