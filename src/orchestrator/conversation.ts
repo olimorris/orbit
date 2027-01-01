@@ -435,11 +435,12 @@ export class Conversation {
   /**
    * A saved prompt's run. The chat shows it as `/run <name>`. Sent while the orchestrator isn't idle or a restart waits,
    * it's a queued message that no later one joins. prompt: what the orchestrator gets for it. plan, onHeld: as for say.
+   * leavesShell: nobody sent it, so shell output waiting for the user's next message stays there.
    */
   runSavedPrompt(
     { name, id }: SavedPromptRun,
     prompt: string,
-    { plan, onHeld }: { plan?: string; onHeld?: OnHeld } = {},
+    { plan, onHeld, leavesShell }: { plan?: string; onHeld?: OnHeld; leavesShell?: boolean } = {},
   ): Promise<string> {
     const line = `/run ${name}`;
     const isQueued = !this.isIdle() || !!this.restart;
@@ -451,7 +452,7 @@ export class Conversation {
     this.closeQueued();
     return this.turn(
       {
-        text: messagePrompt(prompt, this.o.model.takeShell(), plan),
+        text: messagePrompt(prompt, leavesShell ? undefined : this.o.model.takeShell(), plan),
         savedPromptRuns: [id],
         ...(isQueued ? { typed: line, closed: true } : {}),
       },

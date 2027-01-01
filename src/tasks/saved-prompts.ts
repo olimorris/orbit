@@ -7,13 +7,14 @@ import { parse, stringify } from "yaml";
 import { isYes as picksFirst, replaceFile, savePending } from "../config/change.ts";
 import { taskSkills } from "../config/workflow.ts";
 import { logError } from "../log.ts";
+import { applyTimeChange, nextRunText, timeQuestionText, type TimeChange } from "./saved-prompt-times.ts";
 
 export type SavedPrompt = {
   name: string;
   prompt: string;
   skills: string[];
   paused: boolean;
-  /** Every other field of its file, such as a trigger. Kept as it is when Orbit writes the file. */
+  /** Every other field of its file, such as its set time. Kept as it is when Orbit writes the file. */
   otherFields: Record<string, unknown>;
 };
 
@@ -27,10 +28,12 @@ export const SAVED_PROMPT_ACTIONS: string[] = [...ACTIONS];
 /** A change waiting for the user's answer to the plan question `question`. prompt and skills are there for a save, as the question showed them. */
 export type PendingSavedPrompt =
   | { question: string; action: "save"; name: string; prompt: string; skills: string[] }
-  | { question: string; action: Exclude<Action, "save">; name: string };
+  | { question: string; action: Exclude<Action, "save">; name: string }
+  | ({ question: string } & TimeChange);
 type ProposedChange =
   | { action: "save"; name: string; prompt: string; skills: string[] }
-  | { action: Exclude<Action, "save">; name: string };
+  | { action: Exclude<Action, "save">; name: string }
+  | TimeChange;
 
 export const savedPromptsDir = ".orbit/state/saved-prompts";
 
@@ -68,7 +71,7 @@ export function readSavedPrompt(repo: string, name: string): SavedPrompt | undef
   return { name, prompt, skills, paused, otherFields };
 }
 
-function writeSavedPrompt(repo: string, { name, prompt, skills, paused, otherFields }: SavedPrompt) {
+export function writeSavedPrompt(repo: string, { name, prompt, skills, paused, otherFields }: SavedPrompt) {
   const fields = stringify({ name, skills, paused, ...otherFields });
   replaceFile(promptFile(repo, name), `---\n${fields}---\n\n${prompt}\n`);
 }
@@ -95,9 +98,12 @@ export function listSavedPrompts(repo: string): { prompts: SavedPrompt[]; proble
   return { prompts, problems };
 }
 
-/** A line naming every saved prompt, for a name that isn't one. */
+/** A line naming every saved prompt, with when it runs next if it has a time. For a name that isn't one. */
 export function savedPromptNames(repo: string): string {
-  const names = listSavedPrompts(repo).prompts.map((p) => p.name);
+  const names = listSavedPrompts(repo).prompts.map((saved) => {
+    const next = nextRunText(saved);
+    return next ? `${saved.name} (${next})` : saved.name;
+  });
   return names.length ? `Saved prompts: ${names.join(", ")}.` : "No prompts are saved yet.";
 }
 
@@ -182,11 +188,22 @@ function codeBlock(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
-const YES: Record<Action, string> = {
+const YES: Record<PendingSavedPrompt["action"], string> = {
   save: "Yes, save it",
   pause: "Yes, pause it",
   unpause: "Yes, unpause it",
   delete: "Yes, delete it",
+  "set-time": "Yes, set this time",
+  "remove-time": "Yes, remove the time",
+};
+/** What a change does, after "a yes to" and "couldn't". */
+const DOES: Record<PendingSavedPrompt["action"], string> = {
+  save: "save",
+  pause: "pause",
+  unpause: "unpause",
+  delete: "delete",
+  "set-time": "set a time for",
+  "remove-time": "remove the time from",
 };
 const NO = "No, leave things as they are";
 
@@ -194,6 +211,8 @@ const NO = "No, leave things as they are";
 export function savedPromptQuestion(repo: string, change: ProposedChange): { text: string; options: string[] } {
   const options = [YES[change.action], NO];
   const { name } = change;
+  if (change.action === "set-time" || change.action === "remove-time")
+    return { text: timeQuestionText(repo, change), options };
   if (change.action !== "save") {
     const verb = change.action[0]!.toUpperCase() + change.action.slice(1);
     return { text: `${verb} the saved prompt "${name}"?`, options };
@@ -222,6 +241,7 @@ export const savePendingSavedPrompt = (repo: string, pending: PendingSavedPrompt
 /** Makes the change the user said yes to, and returns the line that says so. */
 function applyChange(repo: string, change: PendingSavedPrompt): string {
   const { name } = change;
+  if (change.action === "set-time" || change.action === "remove-time") return applyTimeChange(repo, change);
   if (change.action === "delete") {
     rmSync(promptFile(repo, name), { force: true });
     // A new prompt with this name hasn't been run, whatever this one did.
@@ -252,10 +272,10 @@ export function settleSavedPrompt(repo: string, question: string, answer: string
   if (pending.question !== question) return undefined;
   const isYes = picksFirst(answer) || answer.trim().toLowerCase() === YES[pending.action].toLowerCase();
   if (!isYes)
-    return `Orbit changed nothing: the answer wasn't a yes to ${pending.action} the saved prompt "${pending.name}".`;
+    return `Orbit changed nothing: the answer wasn't a yes to ${DOES[pending.action]} the saved prompt "${pending.name}".`;
   try {
     return applyChange(repo, pending);
   } catch (e) {
-    return `Orbit couldn't ${pending.action} the saved prompt "${pending.name}": ${messageOf(e)}`;
+    return `Orbit couldn't ${DOES[pending.action]} the saved prompt "${pending.name}": ${messageOf(e)}`;
   }
 }
