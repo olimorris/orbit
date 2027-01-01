@@ -88,6 +88,7 @@ import {
   cardId,
   parseCardId,
   type Approval,
+  reviewsHoldPr,
   type CardKind,
 } from "./moves.ts";
 import { overlaps, overTaskBudget, TaskQueue, type Decision } from "./queue.ts";
@@ -103,6 +104,7 @@ import {
   VERDICTS,
   workerSkills,
   workerSkillsText,
+  type ReviewsRanOut,
   type StageReview,
   type Verdict,
 } from "./review.ts";
@@ -958,10 +960,17 @@ export class Engine {
   private async judged(task: Task): Promise<{ verdicts: Verdict[]; risk?: Verdict["risk"] }> {
     const verdicts = await latestVerdicts(this.store, task.id);
     const held: string[] = [];
-    for (const s of this.reviewStages(task)) held.push((await this.stageReview(task, s.name)).held ?? "");
-    const overruled = held.filter(Boolean).join("; ") || undefined;
-    const risk = verdicts.length ? combine(verdicts).risk : overruled ? "high" : undefined;
-    await this.change(task, { risk, overruled });
+    const ranOut: ReviewsRanOut[] = [];
+    for (const s of this.reviewStages(task)) {
+      const review = await this.stageReview(task, s.name);
+      if (review.held) held.push(review.held);
+      if (review.ranOut) ranOut.push(review.ranOut);
+    }
+    const overruled = held.join("; ") || undefined;
+    const reviewsRanOut = ranOut.length ? ranOut : undefined;
+    const riskWithoutVerdicts = overruled || reviewsRanOut ? "high" : undefined;
+    const risk = verdicts.length ? combine(verdicts).risk : riskWithoutVerdicts;
+    await this.change(task, { risk, overruled, reviewsRanOut });
     return { verdicts, risk };
   }
 
@@ -1238,6 +1247,7 @@ export class Engine {
     this.forgetRetries(taskId);
     // Every decision says at once what happens next.
     if (kind === "sandbox") return this.sandboxDecided(task, choice === "approve");
+    if (choice === "again" && kind === "merge") return this.allowReview(task);
     if (choice === "again") {
       // Only a checks stop offers it, and a stale card must not rerun a task that has moved on.
       if (kind !== "review" || task.stage !== "build" || task.status !== "needs-you") return;
@@ -1286,7 +1296,7 @@ export class Engine {
         if (task.rounds || task.sentBack || task.reviews) {
           for (const s of this.reviewStages(task))
             if (await this.store.read(task.id, stageFile(s.name))) await this.saveReview(task, s.name, { reviews: 0 });
-          await this.change(task, { rounds: 0, sentBack: 0, reviews: 0 });
+          await this.change(task, { rounds: 0, sentBack: 0, reviews: 0, extraReviews: undefined });
         }
         this.on.notice(`Retrying ${task.id} from ${task.stage}.`);
         if (this.retryStartsWorker(task)) await this.oweRebase(task);
@@ -1310,6 +1320,7 @@ export class Engine {
         await this.change(task, {
           risk: verdicts.length ? combine(verdicts).risk : "high",
           overruled: "you opened the PR though the reviewers wanted changes or checks failed",
+          reviewsRanOut: undefined,
         });
         void this.mergeStage.run(task);
       } else
@@ -1331,6 +1342,23 @@ export class Engine {
         await this.cleanUp(task);
       }
     }
+  }
+
+  /** You allowed one more review of a task whose held PR has none left: it goes back to its first review stage, with no worker turn first. */
+  private async allowReview(task: Task) {
+    // Checked again on the saved task, so a stale card or a second press allows nothing.
+    if (!reviewsHoldPr(task)) return;
+    const extraReviews = (task.extraReviews ?? 0) + 1;
+    const allowed = await this.queue(
+      task,
+      `Reviewing ${task.id} again.`,
+      "",
+      { extraReviews, step: this.reviewStages(task)[0]!.name },
+      reviewsHoldPr,
+    );
+    if (!allowed) return;
+    log("engine", "review_allowed", { extraReviews }, task.id);
+    this.on.update?.(`The user allowed one more review of ${task.id}.`, false, task.id);
   }
 
   /**
@@ -1491,25 +1519,33 @@ export class Engine {
     return saved ? JSON.parse(saved) : undefined;
   }
 
-  /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. also: what else changes with it. */
-  private async queue(task: Task, said?: string | false, starting = "A worker is starting.", also: Partial<Task> = {}) {
+  /** Puts a task in line for a worker. It starts once its dependencies are done and a worker is free. also: what else changes with it. holds: as in change(). Returns whether it was queued. */
+  private async queue(
+    task: Task,
+    said?: string | false,
+    starting = "A worker is starting.",
+    also: Partial<Task> = {},
+    holds?: Holds,
+  ): Promise<boolean> {
     // A task blocked in review goes back to review, not the start of build. A note from the orchestrator sends it to the worker instead.
-    const stage = this.atReviewStage(task) && !this.owesNote(task.id) ? "review" : "build";
+    const stage = this.atReviewStage({ ...task, ...also }) && !this.owesNote(task.id) ? "review" : "build";
     // A task that moves on waits for no approval.
     await this.store.write(task.id, APPROVAL, "");
-    if (!(await this.change(task, { ...also, stage, status: "queued", note: undefined, limited: undefined }))) return;
+    const queuedFields: Partial<Task> = { ...also, stage, status: "queued", note: undefined, limited: undefined };
+    if (!(await this.change(task, queuedFields, holds))) return false;
     const pumped = this.pump(task.id);
     // resume() queues tasks with no message, and pump() waits for resume(), so waiting here would never end.
-    if (said === false && this.taskQueue.isHeld) return;
+    if (said === false && this.taskQueue.isHeld) return true;
     // A pass already under way may have started it first, and then ours reports that it started nothing.
     const started = (await pumped) || this.taskQueue.hasSlot(task.id);
-    if (said === false) return;
+    if (said === false) return true;
     const note = (await this.store.load(task.id))?.note;
     const queued = note
       ? `It's queued: ${note.replace(/^Waiting for /, "waiting for ").replace(/\.$/, "")}.`
       : "It's queued.";
     const why = started ? starting : queued;
     this.on.notice([said ?? `Retrying ${task.id}.`, why].filter(Boolean).join(" "));
+    return true;
   }
 
   /** Starts every queued task that can run (TaskQueue.pump). resume() holds it, so nothing resume() waits for may wait for it. Returns whether `id` started. */
@@ -1850,9 +1886,45 @@ export class Engine {
     await this.store.write(task.id, BOT_FILE, JSON.stringify(record, null, 2));
   }
 
-  /** The most times a review stage judges this task. Each review bot round adds one, so its fix is always reviewed. */
+  /** The most times a review stage judges this task. Each review bot round adds one, so its fix is always reviewed. So does each review you allow. */
   private reviewCap(task: Task, stage: ReviewStage): number {
-    return stage.maxReviews + (task.botSentBack?.length ?? 0);
+    return stage.maxReviews + (task.botSentBack?.length ?? 0) + (task.extraReviews ?? 0);
+  }
+
+  /** Says in the thread, and to the orchestrator, that the review starting now is the stage's last. Once for each last review, even if it starts again. */
+  private async sayLastReview(task: Task, stage: ReviewStage) {
+    if ((await this.reviewsOf(task, stage.name)) + 1 < this.reviewCap(task, stage)) return;
+    if ((await this.stageReview(task, stage.name)).saidLast) return;
+    await this.saveReview(task, stage.name, { saidLast: true });
+    const several = this.reviewStages(task).length > 1;
+    const at = several ? ` at the ${stage.name} stage` : "";
+    const there = several ? " there" : "";
+    this.threadLine(
+      task,
+      `This is the task's last review${at}. Changes after it won't be reviewed${there} unless you allow another.`,
+      { what: "last-review" },
+    );
+    this.on.update?.(
+      `${task.id} is starting its last review${at}. Changes after it, a send-back's included, won't be reviewed${there} unless the user allows another.`,
+      false,
+      task.id,
+    );
+  }
+
+  /** Keeps whether the worker's latest round changed the code on every other review stage's record, before this stage's review clears the round's. */
+  private async keepRound(task: Task, reviewing: ReviewStage) {
+    const { changed } = await this.lastRound(task);
+    if (changed === undefined) return;
+    for (const { name } of this.reviewStages(task)) {
+      if (name === reviewing.name) continue;
+      const { changedAfter } = await this.stageReview(task, name);
+      await this.saveReview(task, name, { changedAfter: changedAfter || changed });
+    }
+  }
+
+  /** Whether the worker's latest round changed the code. Empty when a reload or restart cut the round off, or an older Orbit ran it. */
+  private async lastRound(task: Task): Promise<RoundRecord> {
+    return JSON.parse((await this.store.read(task.id, ROUND)) || "{}");
   }
 
   /**
@@ -4768,6 +4840,8 @@ export class Engine {
           delete s.review;
         });
         await this.change(task, { stage: "review", status: "working", step: stage.name });
+        await this.sayLastReview(task, stage);
+        await this.keepRound(task, stage);
         // An earlier round's record says nothing about the fix for this review.
         await this.handIns.forgetRound(task);
       }
@@ -4775,7 +4849,12 @@ export class Engine {
       rejoined = false;
       const { pass, risk } = combine(verdicts);
       const reviews = (await this.reviewsOf(task, stage.name)) + 1;
-      await this.saveReview(task, stage.name, { verdicts, held: undefined });
+      await this.saveReview(task, stage.name, {
+        verdicts,
+        held: undefined,
+        ranOut: undefined,
+        changedAfter: undefined,
+      });
       // Saved with the verdicts, before the round that holds it is forgotten. The held-PR message lists what came after it.
       await this.change(task, { reviewedHead: this.store.state(task.id).review?.head });
       this.forgetRetries(task.id);
@@ -4783,7 +4862,7 @@ export class Engine {
         delete s.review;
       });
       // Counted after the round is forgotten, so a restart in between can't count it twice.
-      await this.saveReview(task, stage.name, { reviews });
+      await this.saveReview(task, stage.name, { reviews, saidLast: undefined });
       await this.change(task, (saved) => ({ reviews: (saved.reviews ?? 0) + 1 }));
       if (pass) {
         const all = await this.judged(task);
@@ -4832,41 +4911,41 @@ export class Engine {
 
   /** The stage has no reviews left: it doesn't judge again, so the task moves on and its PR waits for you. */
   private async pastLastReview(task: Task, stage: ReviewStage, i: number) {
-    const n = this.reviewCap(task, stage),
-      extra = n - stage.maxReviews;
     const several = this.reviewStages(task).length > 1;
-    const { verdicts } = await this.stageReview(task, stage.name);
-    log(
-      "engine",
-      "review_cap",
-      { stage: stage.name, reviews: await this.reviewsOf(task, stage.name), max: n },
-      task.id,
-    );
-    // No record: a reload or restart cut the fix round off, or an older Orbit ran it. build.md may be from before the review.
-    const { changed } = JSON.parse((await this.store.read(task.id, ROUND)) ?? "{}") as RoundRecord;
-    let did = "Orbit has no record of a fix round after it";
-    if (changed !== undefined)
-      did = changed
-        ? "the worker made changes without another review"
-        : "the worker kept the code, with no further review";
-    const passed = several
-      ? "the last review passed before later changes"
-      : "the last review passed before a send-back";
-    const last =
-      verdicts.length && combine(verdicts).pass ? passed : "the reviewers wanted changes on their last review";
-    const cap = several ? `the ${stage.name} stage's maxReviews` : "review.maxReviews";
+    const reviews = await this.reviewsOf(task, stage.name);
+    log("engine", "review_cap", { stage: stage.name, reviews, max: this.reviewCap(task, stage) }, task.id);
+    const record = await this.stageReview(task, stage.name);
     await this.saveReview(task, stage.name, {
-      held: `${last} (${cap} is ${stage.maxReviews}${extra ? `, plus ${extra} for the review bot's rounds, so ${n}` : ""}), and ${did}`,
+      held: undefined,
+      ranOut: {
+        ...(several ? { stage: stage.name } : {}),
+        reviews,
+        lastPassed: combine(record.verdicts).pass,
+        changedAfter: await this.changedAfterLastReview(task, record),
+      },
+      // It's in ranOut now. A later round with no record mustn't read this one's.
+      changedAfter: undefined,
     });
     await this.judged(task);
     const to = await this.onward(task, i);
-    this.on.notice(
-      `${task.id} has had ${n} ${several ? `${stage.name} ` : ""}review${n === 1 ? "" : "s"}, ${extra ? `the most it can have: ${stage.maxReviews} from workflow.yaml and ${extra} for the review bot` : "the most workflow.yaml allows"}. ` +
-        (this.stagesOf(task)[to]!.kind === "merge"
-          ? "Opening its PR for you to judge."
-          : "It carries on, and its PR waits for you."),
-    );
+    const count = `${reviews} ${several ? `${stage.name} ` : ""}review${reviews === 1 ? "" : "s"}`;
+    const next =
+      this.stagesOf(task)[to]!.kind === "merge"
+        ? "Opening its PR for you to judge."
+        : "It carries on, and its PR waits for you.";
+    this.on.notice(`${task.id} has had ${count}, the most it can have. ${next}`);
     return this.advance(task, to);
+  }
+
+  /** Whether the worker has changed the code since the stage's last review, over every round since. Undefined when Orbit has no record of one of them. */
+  private async changedAfterLastReview(
+    task: Task,
+    { ranOut, changedAfter }: StageReview,
+  ): Promise<boolean | undefined> {
+    const { changed } = await this.lastRound(task);
+    if (changed || changedAfter || ranOut?.changedAfter) return true;
+    const earlierUnknown = !!ranOut && ranOut.changedAfter === undefined;
+    return earlierUnknown ? undefined : (changed ?? changedAfter);
   }
 
   private reviewersOf(task: Task, stage: ReviewStage): ReviewerSeat[] {

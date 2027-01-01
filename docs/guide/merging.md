@@ -36,7 +36,7 @@ Some things hold a PR whatever you set:
 
 - Any check on it failed or is still pending, required or not.
 - A reviewer was overruled, or you opened the PR past reviewers or checks that hadn't passed.
-- It used up its reviews (`stages.review.maxReviews`).
+- It [used up its reviews](#when-the-reviews-run-out) (`stages.review.maxReviews`).
 - [Red-green proof](checks-and-hooks.md#red-green-proof) is on, and its latest commit has neither passed nor been exempted.
 - Orbit is halted. `a` can't merge it either until you run `orbit halt --lift`.
 - Its lifecycle is no longer in `workflow.yaml`.
@@ -104,7 +104,24 @@ What to try
 - **Checks** says `None read by the gate.` when Orbit held the PR without judging its checks, such as with `maxRisk: none`, or when the PR has no checks. With a [review bot](#review-bot) set, the PR's checks are listed even with `maxRisk: none`.
 - **Review bot** comes after Checks when you've set one.
 
-Reply in the thread to have the orchestrator send the task back. Orbit first [rebases it](tasks-and-threads.md#branches-and-rebases) onto the branch its PR targets and updates the PR, so the worker sees what has landed since. Then the worker gets the note, the work is reviewed again and Orbit updates the PR with the fix. A rebase doesn't add a review: if the task has used up `maxReviews`, no reviewer runs, and the PR waits for you with that reason.
+Reply in the thread to have the orchestrator send the task back. Orbit first [rebases it](tasks-and-threads.md#branches-and-rebases) onto the branch its PR targets and updates the PR, so the worker sees what has landed since. Then the worker gets the note, the work is reviewed again and Orbit updates the PR with the fix. A rebase doesn't add a review: if the task has [used up its reviews](#when-the-reviews-run-out), no reviewer runs, and the PR waits for you with that reason.
+
+## When the reviews run out
+
+A task gets at most [`maxReviews`](lifecycles.md#stages) reviews. Before the last one starts, a line in its thread says so. Code that changes after that review isn't reviewed, so the PR waits for you. The reason says how many reviews the task has had and what happened after the last one:
+
+```
+The task has had 3 reviews, the most it can have. The last review passed. The worker then changed the code, and nobody has reviewed those changes. You can allow one more review. To raise the limit for new tasks, change stages.review.maxReviews.
+```
+
+Press `a` to merge it, `r` to leave it open or `e` to review it again.
+
+`e` allows one more review of that task and changes no config. With several `review` stages, each can judge the task once more, starting from the first.
+
+- **The reviewers pass it.** The merge policy decides as usual.
+- **They want changes.** The worker gets its usual fix rounds. If the reviews run out again, the PR waits for you and offers `e` again.
+
+Only you can allow a review. The orchestrator can still send the task back, but the PR then returns to you without another review.
 
 ## When a check fails
 

@@ -58,10 +58,12 @@ Answer with a key:
 | Reviewers still want changes | open the PR anyway. It then waits for you to merge it | stop, which drops the task | |
 | Checks still fail | open the PR anyway. It then waits for you to merge it | stop, which drops the task | run checks again |
 | A held PR | merge | leave it: the PR stays open and the task is done | |
+| A PR held because [its reviews ran out](merging.md#when-the-reviews-run-out) | merge | leave it: the PR stays open and the task is done | review again |
 | Edits [left in a git stash](merging.md#your-local-branch-after-a-merge) | dismiss | | |
 
 - **Dropping a task** that has a PR closes it and deletes its branch on GitHub.
 - **Running the checks again** is for a failure that wasn't the work's fault, such as a flaky test. It starts no worker and uses no fix round.
+- **Reviewing again** allows one more review of that task. The reviewers start at once, with no worker turn first.
 - **Fix rounds.** A task gets 2, across failed checks and review findings. The orchestrator can also send it back twice. Your retry of a blocked task starts both counts again, and its reviews.
 
 ### Replying in words
@@ -114,7 +116,7 @@ Press `/` in a thread to list what you can do to its task. Type to filter, `↑`
 | `/review` | Go to the newest round's reviews, open | | The thread has a review |
 | `/cost` | Show tokens and models by stage | `c` | Always |
 | `/lifecycle` | Switch the task's [lifecycle](lifecycles.md#several-lifecycles). Its spec is drafted again | `s` | The task is at spec, in a repo with another lifecycle |
-| `/checks` | Run the checks again | `e` | The open message offers it |
+| `/checks` | Run the checks again | `e` | The checks still fail, and the open message offers it |
 
 Commands take no arguments, so `/model is too slow` is sent as a reply. You can't approve or reject from the list, only with `a` and `r`. If you have an unsent reply, clear it with `ctrl+c` to see the list.
 

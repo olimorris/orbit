@@ -19,7 +19,9 @@ import {
   specDiff,
   withoutReasons,
 } from "../src/tui/dock.ts";
+import type { Task } from "../src/tasks/store.ts";
 import { heldText } from "../src/merge/gate.ts";
+import { answerKeys, threadItems } from "../src/tui/thread.tsx";
 import {
   closeRenders,
   darkTerminal,
@@ -492,6 +494,58 @@ test("a checks stop has a third key, e, which answers it and does nothing on oth
   expect(JSON.stringify(model.chatSince())).toContain("You ran T1's checks again");
   expect(t.captureCharFrame()).toContain("You ran the checks again");
   t.renderer.destroy();
+});
+
+test("e on a PR held because its reviews ran out allows one more, and nothing calls it a checks run", async () => {
+  const model = createModel();
+  model.upsertTask({ ...base, stage: "merge", status: "needs-you", pr: "https://github.com/o/r/pull/1" });
+  const held = {
+    ...msg("T1-merge-a", "merge", "T1 Add a - PR held for you"),
+    actions: ["merge", "leave it", "review again"] as [string, string, string],
+  };
+  model.message(held);
+  model.openThread("T1");
+  const decided: string[] = [];
+  const t = await testRender(
+    () => (
+      <App
+        model={model}
+        onSubmit={() => {}}
+        onQuit={() => {}}
+        onDecide={(id, choice) => {
+          decided.push(id + " " + choice);
+          recordDecision(model, id, choice);
+        }}
+      />
+    ),
+    { width: 130, height: 40 },
+  );
+  await settle(t);
+  expect(t.captureCharFrame()).toMatch(/a merge +r leave it +e review again/);
+  // The room at 60 columns, with a walkthrough to open: every key still fits.
+  const withWalkthrough = {
+    ...model.state.tasks[0]!,
+    walkthrough: [{ title: "A", why: "b", refs: [] }] as unknown as Task["walkthrough"],
+  };
+  const narrow = answerKeys({ message: held, task: withWalkthrough }, 58);
+  expect(narrow.map((k) => k.join(" ")).join("   ")).toBe("a merge   r reject   e re-review   w walkthrough   i reply");
+  t.mockInput.pressKey("e");
+  await settle(t);
+  expect(decided).toEqual(["T1-merge-a again"]);
+  expect(JSON.stringify(model.chatSince())).toContain("You allowed one more review of T1");
+  expect(t.captureCharFrame()).toContain("You allowed one more review");
+  expect(t.captureCharFrame()).not.toContain("check");
+  t.renderer.destroy();
+});
+
+test("the last-review line shows in quiet, which is the default", () => {
+  const text = "This is the task's last review. Changes after it won't be reviewed unless you allow another.";
+  const model = createModel();
+  model.upsertTask({ ...base, stage: "review", status: "working" });
+  model.addThread("T1", { kind: "move", stage: "review", text: "Moved to review", what: "stage" });
+  model.addThread("T1", { kind: "move", stage: "review", text, what: "last-review" });
+  const quiet = threadItems(model.state.threads.T1!, [], [], undefined, false, true);
+  expect(quiet).toContainEqual(expect.objectContaining({ kind: "answered", text }));
 });
 
 for (const width of [130, 60]) {

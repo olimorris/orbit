@@ -61,11 +61,55 @@ test("a PR no reviewer gave a verdict on is held, even when every other rule pas
 });
 
 test("a hold past the reviewers is told in its own words, so only an overrule says overruled", () => {
-  const cap = "the reviewers wanted changes on their last review (review.maxReviews is 1)";
-  expect(reasonText({ why: "overruled", note: cap })).toBe(cap);
+  const opened = "you opened the PR though the reviewers wanted changes or checks failed";
+  expect(reasonText({ why: "overruled", note: opened })).toBe(opened);
   expect(held([{ why: "overruled", note: "claude overruled: wrong about tabs" }])).toStartWith(
     "### Held because\n- claude overruled: wrong about tabs\n\n",
   );
+});
+
+const AFTER: [lastPassed: boolean, changedAfter: boolean | undefined, says: string][] = [
+  [true, true, "The last review passed. The worker then changed the code, and nobody has reviewed those changes"],
+  [true, false, "The last review passed, and the worker didn't change the code after it"],
+  [true, undefined, "The last review passed. Orbit has no record of what the worker did after it"],
+  [
+    false,
+    true,
+    "The reviewers still wanted changes on the last review. The worker then changed the code, and nobody has reviewed those changes",
+  ],
+  [
+    false,
+    false,
+    "The reviewers still wanted changes on the last review, and the worker didn't change the code after it",
+  ],
+  [
+    false,
+    undefined,
+    "The reviewers still wanted changes on the last review. Orbit has no record of what the worker did after it",
+  ],
+];
+for (const [lastPassed, changedAfter, says] of AFTER)
+  test(`reviews that ran out hold the PR and say: ${says}`, () => {
+    const reviewsRanOut = [{ reviews: 3, lastPassed, changedAfter }];
+    const gate = mergeGate(ok({ reviewsRanOut }, { maxRisk: "high" }));
+    expect(gate).toEqual({ verdict: "hold", reasons: [{ why: "reviews-ran-out", stages: reviewsRanOut }] });
+    expect(reasonText({ why: "reviews-ran-out", stages: reviewsRanOut })).toBe(
+      `the task has had 3 reviews, the most it can have. ${says}. You can allow one more review. To raise the limit for new tasks, change stages.review.maxReviews`,
+    );
+  });
+
+test("with several review stages, the reason names each that ran out and its setting", () => {
+  const code = { stage: "code", reviews: 1, lastPassed: true, changedAfter: true };
+  const security = { stage: "security", reviews: 2, lastPassed: false, changedAfter: false };
+  const one = reasonText({ why: "reviews-ran-out", stages: [code] });
+  expect(one).toStartWith("the task has had 1 review at the code stage, the most it can have. ");
+  // Another stage may have reviewed them.
+  expect(one).toContain("that stage hasn't reviewed those changes");
+  expect(one).toEndWith("change maxReviews on the code stage");
+  const both = reasonText({ why: "reviews-ran-out", stages: [security, code] });
+  expect(both).toContain("2 reviews at the security stage");
+  expect(both).toContain("1 review at the code stage");
+  expect(both).toEndWith("change maxReviews on the security and code stages");
 });
 
 test("a protected path, too many lines and too many files each hold it", () => {
@@ -348,6 +392,9 @@ test("a held PR's message has the six sections, from the facts", () => {
   );
   // With nothing overruled, the last review's findings aren't waiting on a re-review.
   expect(heldText({ ...facts, overruled: undefined })).toContain("### Not re-reviewed\nNone.\n\n");
+  expect(heldText({ ...facts, overruled: undefined, reviewsRanOut: [{ reviews: 1, lastPassed: false }] })).toContain(
+    "### Not re-reviewed\n- claude: Tabs break",
+  );
   // Overruled with no findings, no checks and no waivers: every section is still there.
   const bare = heldText({ reasons: [{ why: "user-merges" }], checks: [], verdicts: [], overruled: "x", waivers: [] });
   expect(heldText({ ...facts, commits: ["1234abc fix: a", "5678def fix: b"] })).toContain(

@@ -6,6 +6,7 @@ import { botState, type BotFailure, type ReviewBot } from "./bot.ts";
 import { isConflict, type Forge, type PrView, type ThreadComment } from "./forge.ts";
 import {
   mergeGate,
+  pastReviewReasons,
   reasonText,
   type Change,
   type Check,
@@ -15,6 +16,7 @@ import {
   type Risk,
 } from "./gate.ts";
 import { loadWorkflow } from "../config/workflow.ts";
+import type { ReviewsRanOut } from "../tasks/review.ts";
 import { parseProof, PROOF_FILE } from "../tasks/proof.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
@@ -44,6 +46,8 @@ export type AttemptInput = {
   forge: Forge;
   risk?: Risk;
   overruled?: string;
+  /** The review stages with no reviews left for the task. */
+  reviewsRanOut?: ReviewsRanOut[];
   /** Whether any reviewer gave a verdict on the task. */
   reviewed: boolean;
   /** Whether the task's lifecycle has a review stage. */
@@ -132,7 +136,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   if (!merge)
     return hold(o, [
       { why: "no-lifecycle", name: o.lifecycle },
-      ...(o.overruled ? [{ why: "overruled" as const, note: o.overruled }] : []),
+      ...pastReviewReasons(o),
       ...(o.reviewed ? [] : [{ why: "no-review" as const }]),
     ]);
   // The review bot comes before any hold.
@@ -179,6 +183,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
       merge,
       risk: o.risk,
       overruled: o.overruled,
+      reviewsRanOut: o.reviewsRanOut,
       reviewed: o.reviewed,
       hasReviewStage: o.hasReviewStage,
       checks: [],
@@ -216,6 +221,7 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
       merge,
       risk: o.risk,
       overruled: o.overruled,
+      reviewsRanOut: o.reviewsRanOut,
       reviewed: o.reviewed,
       hasReviewStage: o.hasReviewStage,
       required,

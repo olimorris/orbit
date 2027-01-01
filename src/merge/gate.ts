@@ -1,4 +1,4 @@
-import type { Verdict } from "../tasks/review.ts";
+import type { ReviewsRanOut, Verdict } from "../tasks/review.ts";
 import { waiverList, type Waiver } from "../tasks/spec.ts";
 import { botSection, type BotHold, type BotRecord, type ReviewBot } from "./bot.ts";
 
@@ -130,6 +130,7 @@ export type Reason =
   | { why: "no-lifecycle"; name?: string }
   | { why: "user-merges" }
   | { why: "overruled"; note: string }
+  | { why: "reviews-ran-out"; stages: ReviewsRanOut[] }
   | { why: "no-review" }
   | { why: "max-risk"; risk: Risk; max: Risk }
   | { why: "required-unreadable" }
@@ -157,8 +158,10 @@ export type GateInput = {
   merge: MergeConfig;
   /** The highest risk any reviewer gave. Missing counts as medium. */
   risk?: Risk;
-  /** Why the PR is past the reviewers: an overrule, the review cap or you opening it. Shown as written. Holds the PR for you. */
+  /** Why the PR is past the reviewers: an overrule or you opening it. Shown as written. Holds the PR for you. */
   overruled?: string;
+  /** The review stages with no reviews left for the task. Holds the PR for you. */
+  reviewsRanOut?: ReviewsRanOut[];
   /** Whether any reviewer gave a verdict on the task. Without one the PR is held, whatever the policy. */
   reviewed: boolean;
   /** Whether the task's lifecycle has a review stage. With none, merge.withoutReview drops the no-review hold. */
@@ -201,12 +204,24 @@ export function mergeGate(i: GateInput): Gate {
 export const needsReview = (merge: MergeConfig, reviewed: boolean, hasReviewStage = true) =>
   !reviewed && !(merge.withoutReview && !hasReviewStage);
 
-function configReasons({ merge, risk, overruled, reviewed, hasReviewStage, halted }: GateInput): Reason[] {
+/** Why the PR is past its reviewers: an overrule, you opening it, or no reviews left. */
+export function pastReviewReasons({
+  overruled,
+  reviewsRanOut,
+}: Pick<GateInput, "overruled" | "reviewsRanOut">): Reason[] {
+  return [
+    ...(overruled ? [{ why: "overruled" as const, note: overruled }] : []),
+    ...(reviewsRanOut?.length ? [{ why: "reviews-ran-out" as const, stages: reviewsRanOut }] : []),
+  ];
+}
+
+function configReasons(i: GateInput): Reason[] {
+  const { merge, risk, reviewed, hasReviewStage, halted } = i;
   return [
     ...(halted ? [{ why: "halted" as const, since: halted }] : []),
     ...(merge.problem ? [{ why: "bad-config" as const, problem: merge.problem }] : []),
     ...(merge.maxRisk === "none" ? [{ why: "user-merges" as const }] : []),
-    ...(overruled ? [{ why: "overruled" as const, note: overruled }] : []),
+    ...pastReviewReasons(i),
     ...(needsReview(merge, reviewed, hasReviewStage) ? [{ why: "no-review" as const }] : []),
     ...(merge.maxRisk !== "none" && above(risk, merge.maxRisk)
       ? [{ why: "max-risk" as const, risk: risk ?? "medium", max: merge.maxRisk }]
@@ -275,6 +290,30 @@ const some = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} an
 const checkList = (names: string[], one: string, many: string) =>
   `${names.length > 1 ? "checks" : "check"} ${andList(names)} ${names.length > 1 ? many : one}`;
 
+/** What happened at and after a review stage's last review. */
+function lastReviewText({ stage, lastPassed, changedAfter }: ReviewsRanOut): string {
+  const last = lastPassed ? "The last review passed" : "The reviewers still wanted changes on the last review";
+  if (changedAfter === undefined) return `${last}. Orbit has no record of what the worker did after it`;
+  if (!changedAfter) return `${last}, and the worker didn't change the code after it`;
+  // A later review stage may have seen them.
+  const unseenBy = stage ? "that stage hasn't" : "nobody has";
+  return `${last}. The worker then changed the code, and ${unseenBy} reviewed those changes`;
+}
+
+/** Why the PR is held when its reviews ran out, and what the user can do about it. */
+function ranOutText(stages: ReviewsRanOut[]): string {
+  const facts = stages.map((s) => {
+    const count = `${s.reviews} ${s.reviews === 1 ? "review" : "reviews"}`;
+    const where = s.stage ? ` at the ${s.stage} stage` : "";
+    return `the task has had ${count}${where}, the most it can have. ${lastReviewText(s)}`;
+  });
+  const names = stages.flatMap((s) => s.stage ?? []);
+  const setting = names.length
+    ? `maxReviews on the ${andList(names)} ${names.length > 1 ? "stages" : "stage"}`
+    : "stages.review.maxReviews";
+  return `${facts.join("; ")}. You can allow one more review. To raise the limit for new tasks, change ${setting}`;
+}
+
 /** One rule that held a PR, in words. */
 export function reasonText(r: Reason): string {
   switch (r.why) {
@@ -288,9 +327,11 @@ export function reasonText(r: Reason): string {
         : `its lifecycle "${r.name}" isn't in .orbit/workflow.yaml, so there's no merge policy for it`;
     case "user-merges":
       return 'merge.maxRisk is "none", so you merge every PR';
-    // The note says why itself: an overrule, the review cap or you opening it.
+    // The note says why itself: an overrule or you opening it.
     case "overruled":
       return r.note;
+    case "reviews-ran-out":
+      return ranOutText(r.stages);
     case "no-review":
       return "no reviewer gave a verdict on it";
     case "max-risk":
@@ -355,6 +396,8 @@ export function tryText(r: Reason): string {
       return "Read the PR, then merge it.";
     case "overruled":
       return "Read the PR and anything under Not re-reviewed before you merge it.";
+    case "reviews-ran-out":
+      return "Read the PR and anything under Not re-reviewed before you merge it, or allow one more review.";
     case "no-review":
       return "Review the PR yourself before you merge it.";
     case "max-risk":
@@ -399,8 +442,9 @@ export type Held = {
   checks: Check[];
   /** The last review's verdicts. */
   verdicts: Verdict[];
-  /** Why the PR is past the reviewers. Unset, nothing is left to re-review. */
+  /** Why the PR is past the reviewers. With this and reviewsRanOut unset, nothing is left to re-review. */
   overruled?: string;
+  reviewsRanOut?: ReviewsRanOut[];
   waivers: Waiver[];
   /** The PR's commits no reviewer saw, as "<short sha> <subject>", oldest first. Unset, there's no reviewed commit to count from. */
   commits?: string[];
@@ -414,9 +458,10 @@ export type Held = {
  * The held-PR message, for the task's thread. Built only from what code holds. The sections and
  * their order never change: an empty one says so. Only "Review bot" is left out, with no bot configured.
  */
-export function heldText({ reasons, checks, verdicts, overruled, waivers, commits, bot, messages = [] }: Held): string {
+export function heldText(held: Held): string {
+  const { reasons, checks, verdicts, waivers, commits, bot, messages = [] } = held;
   const list = (xs: string[]) => xs.map((x) => "- " + x.replace(/\n/g, "\n  ")).join("\n");
-  const unreviewed = overruled
+  const unreviewed = pastReviewReasons(held).length
     ? verdicts.filter((v) => v.verdict === "changes").flatMap((v) => v.findings.map((f) => `${v.reviewer}: ${f}`))
     : [];
   const sections: [string, string][] = [

@@ -255,15 +255,20 @@ for (const changes of [true, false]) {
     expect(h.seen.filter((s) => s.role === "worker").flatMap((s) => s.prompts).length).toBe(2);
     const saved = (await h.store.load(t.id))!;
     expect(saved.reviews).toBe(1);
-    expect(saved.overruled).toContain("maxReviews is 1");
-    expect(saved.overruled).toContain(
-      changes ? "the worker made changes without another review" : "the worker kept the code",
+    expect(saved.overruled).toBeUndefined();
+    expect(saved.reviewsRanOut).toEqual([{ reviews: 1, lastPassed: false, changedAfter: changes }]);
+    const { summary } = h.cards.find((c) => c.id.startsWith("T1-merge-"))!;
+    expect(summary).toContain(
+      changes
+        ? "The worker then changed the code, and nobody has reviewed those changes"
+        : "and the worker didn't change the code after it",
     );
-    expect(saved.overruled).not.toContain("fixed");
+    expect(summary).toContain("stages.review.maxReviews");
+    expect(summary).not.toContain("fixed");
     // The worker's summary is in the thread, so the reason doesn't quote it.
-    expect(saved.overruled).not.toContain("It said:");
-    expect(saved.overruled).not.toContain("The finding is wrong, because reasons.");
-    expect(saved.note).toContain("maxReviews is 1");
+    expect(summary).not.toContain("It said:");
+    expect(summary).not.toContain("The finding is wrong, because reasons.");
+    expect(saved.note).toContain("the task has had 1 review, the most it can have");
     expect(saved.note).not.toContain("a reviewer was overruled");
   });
 }
@@ -369,9 +374,11 @@ test("a reload during the last review doesn't claim a fix round that never ran",
   await next.engine.resume();
   await until(() => next.cards.some((c) => c.id.startsWith("T1-merge-")));
   const saved = (await next.store.load("T1"))!;
-  expect(saved.overruled).toContain("maxReviews is 1");
-  expect(saved.overruled).toContain("no record of a fix round");
-  expect(saved.overruled).not.toContain("Done.");
+  expect(saved.reviewsRanOut).toEqual([{ reviews: 1, lastPassed: false }]);
+  const { summary } = next.cards.find((c) => c.id.startsWith("T1-merge-"))!;
+  expect(summary).toContain("Orbit has no record of what the worker did after it");
+  expect(summary).not.toContain("changed the code");
+  expect(summary).not.toContain("Done.");
   expect(saved.reviews).toBe(1);
 });
 
@@ -399,8 +406,8 @@ for (const verdict of ["approve", "changes"] as const) {
     expect(next.seen.some((s) => s.role === "reviewer")).toBe(true);
     const saved = (await next.store.load("T1"))!;
     expect(saved.reviews).toBe(1);
-    if (verdict === "approve") expect(saved.overruled).toBeUndefined();
-    else expect(saved.overruled).toContain("the worker");
+    if (verdict === "approve") expect(saved.reviewsRanOut).toBeUndefined();
+    else expect(saved.reviewsRanOut).toEqual([{ reviews: 1, lastPassed: false, changedAfter: expect.any(Boolean) }]);
   });
 }
 

@@ -385,7 +385,7 @@ const TASKS_LEFT = [
   "",
   "Change",
   " /           commands, such as /model",
-  " e           run checks again",
+  " e           check or review again",
   " s           switch lifecycle",
 ];
 const TASKS_RIGHT = [
