@@ -17,16 +17,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
 import { offBy } from "../config/sandbox-settings.ts";
-import { isPlaceholder, removePlaceholders } from "../sandbox/linux/placeholders.ts";
 import { buildNote } from "../sandbox/refusals.ts";
-import {
-  checkSandbox,
-  onLinux,
-  sandboxedCheck,
-  type Build,
-  type SandboxCheck,
-  type Sandboxed,
-} from "../sandbox/sandbox.ts";
+import { checkSandbox, sandboxedCheck, type Build, type SandboxCheck, type Sandboxed } from "../sandbox/sandbox.ts";
+import { sandboxSystem } from "../sandbox/system.ts";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { HOLD_MS, type Machine, type Short } from "../machine.ts";
@@ -235,7 +228,10 @@ export async function worktreeTree(worktree: string): Promise<string> {
     // From HEAD, so a tracked file that an ignore rule matches still counts.
     await logged(worktree, "git read-tree HEAD", $`git read-tree HEAD`.cwd(worktree).env(env).quiet());
     await logged(worktree, "git add -A", $`git add -A`.cwd(worktree).env(env).quiet());
-    const leave = onLinux() ? (await untracked(worktree)).filter((f) => isPlaceholder(worktree, f)) : [];
+    const { placeholders } = sandboxSystem();
+    const leave = placeholders
+      ? (await untracked(worktree)).filter((file) => placeholders.isPlaceholder(worktree, file))
+      : [];
     if (leave.length) await $`git rm -q --cached --ignore-unmatch -- ${leave}`.cwd(worktree).env(env).quiet();
     return (await logged(worktree, "git write-tree", $`git write-tree`.cwd(worktree).env(env).quiet())).text().trim();
   } finally {
@@ -291,8 +287,9 @@ export async function restoreContents(worktree: string, held: Contents): Promise
   }
 }
 
-/** On Linux, whether an untracked file is one the sandbox put there and nothing has written (src/sandbox/linux/placeholders.ts). */
-const notTheTasks = (worktree: string, file: string) => onLinux() && isPlaceholder(worktree, file);
+/** Whether an untracked file is one the sandbox put there and nothing has written. */
+const notTheTasks = (worktree: string, file: string) =>
+  sandboxSystem().placeholders?.isPlaceholder(worktree, file) ?? false;
 
 /** Every untracked file, but for ignored ones. */
 const untracked = async (worktree: string) =>
@@ -823,7 +820,7 @@ async function spawnIn(
     const output = (out + err + note).slice(-4000);
     const exit = timedOut ? "timeout" : code;
     const ok = !timedOut && code === 0;
-    const refused = !ok && box ? buildNote((await box.refusals?.settled("")) ?? "", out + err, onLinux()) : "";
+    const refused = !ok && box ? buildNote((await box.refusals?.settled("")) ?? "", out + err) : "";
     log(
       "check",
       "run",
@@ -853,7 +850,8 @@ async function spawnIn(
  */
 export async function removeWorktree(repo: string, path: string, { aside = false } = {}): Promise<boolean> {
   // Git keeps one with a file it doesn't know, and a session that was killed can leave an empty one.
-  if (onLinux() && existsSync(path)) removePlaceholders(path, await untracked(path).catch(() => []));
+  const { placeholders } = sandboxSystem();
+  if (placeholders && existsSync(path)) placeholders.remove(path, await untracked(path).catch(() => []));
   const remove = async () => $`git worktree remove ${path}`.cwd(repo).quiet().nothrow();
   const r = await logged(repo, `git worktree remove ${path}`, aside ? remove() : oneAtATime(repo, remove));
   return r.exitCode === 0;
@@ -1380,7 +1378,8 @@ export async function sitsOn(cwd: string, onto: string): Promise<boolean> {
 export async function rebaseOnto(cwd: string, onto: string, from: string): Promise<{ conflicts: string[] }> {
   await rebaseAbort(cwd);
   // Git won't write over a file it doesn't know. A session that had one open starts again (session.ts).
-  if (onLinux()) removePlaceholders(cwd, await untracked(cwd));
+  const { placeholders } = sandboxSystem();
+  if (placeholders) placeholders.remove(cwd, await untracked(cwd));
   const r = await logged(
     cwd,
     `git rebase --onto ${onto} ${from}`,

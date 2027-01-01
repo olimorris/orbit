@@ -3,13 +3,13 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { WorksWithout } from "../agents/guard.ts";
 import { realPath } from "../paths.ts";
+import { sandboxSystem, type Report } from "./system.ts";
 
 /**
  * What the sandbox refused one session or check. It's watched for a build (a worker or a check), which the user can take
  * out of the sandbox, for the orchestrator, whose tools the user can open more for, and for an added agent, the same. srt says which sites on stderr, when it's
- * asked to. macOS says which writes in its log (Linux says nothing), under a tag that holds the start of the command, so a session's ID there
- * tells its own from any other's. Neither is asked for when the needs are
- * fixed.
+ * asked to. The system's own log says which writes, where it has one (RefusalLog in system.ts). Neither is asked for when the
+ * needs are fixed.
  */
 
 /** The start of the command, a whole number of base64's 3-byte groups. So the ID after it reads the same in any tag. */
@@ -18,23 +18,20 @@ const MOST = 3,
   KEEP = 50;
 /** How long an agent takes to start, with all it looks for then. */
 const STARTING_MS = 60_000;
-/** macOS's log is a moment behind what it reports. */
-const LATE_MS = 400;
 
 const DEBUG = "[SandboxDebug] ";
 const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):(\d+)$/;
 /** A connection srt can't look inside, such as a database's. It's refused where GitHub is in reach, whatever the site (ADR 0076). */
 const OPAQUE = /^\[SandboxDebug\] SOCKS CONNECT to "([^"\s]+)":(\d+) refused/;
-const DENIED = /^(?:\d+ duplicate reports? for )?Sandbox: (.*?) deny\(\d+\) (\S+) (.*)/;
 
 export type Refusals = {
   /** Reads one line of stderr. True when it's srt's own, not the agent's. */
   line(line: string): boolean;
-  /** Reads what a tool said as it failed. Only Linux needs it, because nothing there reports a refused write. */
+  /** Reads what a tool said as it failed. It counts only where the system has no log of refusals. */
   failed(output: string): void;
   /** The refusals so far in a sentence or two, or "" when nothing was reported. */
   note(agent: string): string;
-  /** The same, once macOS has had time to report the last ones. */
+  /** The same, once the system has had time to report the last ones. */
   settled(agent: string): Promise<string>;
   /** For the orchestrator: what was refused since this was last asked. */
   news(): Refused[];
@@ -43,7 +40,7 @@ export type Refusals = {
    * one line for them all, or none. by: the program and what it tried, such as "git(123) file-write-times".
    */
   objectWrites(): ObjectWrites[];
-  /** Stops reading macOS's log, once the last reports are in. */
+  /** Stops reading the system's log, once the last reports are in. */
   stop(): void;
 };
 
@@ -155,23 +152,17 @@ const some = (all: string[]) =>
     ? `${all.slice(0, MOST).join(", ")} and ${all.length - MOST} more`
     : all.join(" and ").replace(/ and (?=.* and )/g, ", ");
 
-/**
- * Runs the log reader and kills it once Orbit's end of the pipe closes. The system closes that however Orbit ends, so no
- * reader outlives an Orbit that quits early or is killed. It ends when the reader does, so Orbit can start another. The
- * shell itself ignores what a terminal sends to stop Orbit.
- */
-const UNTIL_CLOSED = `exec 3<&0; "$@" </dev/null 3<&- & log=$!; trap '' HUP INT QUIT TERM; { read -r _ <&3; kill -9 $log; } >/dev/null & wait $log; kill -9 $!`;
-/** What closes the pipe of each log reader still running. */
-const readers = new Set<() => void>();
+/** What closes each log that's still being read. */
+const openLogs = new Set<() => void>();
 export function stopRefusals() {
-  for (const close of readers) {
+  for (const close of openLogs) {
     try {
       close();
     } catch {
       /* its pipe is closed already, and the others still have to be */
     }
   }
-  readers.clear();
+  openLogs.clear();
 }
 
 /** What every message about a build's refusals starts with. */
@@ -191,12 +182,6 @@ export function seenRefused(note = ""): string {
   const at = note.indexOf(BEFORE);
   return at >= 0 && note.endsWith(AFTER) ? note.slice(at + BEFORE.length, -AFTER.length) : "";
 }
-/** What a program says when the system refused it. macOS doesn't tag every refusal, such as `ps` or a sandbox inside this one. */
-const REFUSED = /operation not permitted|\bEPERM\b|permission denied[^\n]*docker|bootstrap_check_in/i;
-
-/** The same on Linux, where a path that's shut is mounted to be read, one that's open can't be replaced, and there's no network but srt's proxy. */
-const REFUSED_ON_LINUX =
-  /operation not permitted|\bEPERM\b|read-only file system|\bEROFS\b|device or resource busy|\bEBUSY\b|network is unreachable|\bENETUNREACH\b|\bEAI_AGAIN\b|temporary failure in name resolution|permission denied[^\n]*docker/i;
 
 /**
  * What common tools try on every run and don't miss: mise's list of its config files, Go's usage counts and pytest's record
@@ -222,20 +207,21 @@ const SHARED = ["/private/tmp", "/private/var/tmp"];
 const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){0,3}|\[?::1\]?)$/i;
 
 /** The message for a build that failed, or "" when nothing says the sandbox had a part in it. note: what was refused, when that's known. */
-export const buildNote = (note: string, output = "", linux = false) =>
-  note ||
-  (output.split("\n").some((l) => (linux ? REFUSED_ON_LINUX : REFUSED).test(l) && !NOT_MISSED.test(l))
-    ? `${MAY_BE_WHY}: something it ran was refused${linux ? "" : " by macOS"}. ${TAKE_OUT}`
-    : "");
+export function buildNote(note: string, output = ""): string {
+  if (note) return note;
+  const { printedRefusal, refusedBy } = sandboxSystem();
+  const wasRefused = output.split("\n").some((line) => printedRefusal.test(line) && !NOT_MISSED.test(line));
+  return wasRefused ? `${MAY_BE_WHY}: something it ran was refused${refusedBy}. ${TAKE_OUT}` : "";
+}
 
 /**
  * id: the session's, 24 characters. shutSite: whether the policy never opens a site, so no setting helps. githubClosed: why
- * GitHub is shut to it, and the fix. onNew runs on each new refusal. log: the command that reads macOS's log.
+ * GitHub is shut to it, and the fix. onNew runs on each new refusal. log: the command that reads the system's log.
  * For an added agent, shut: paths the policy never opens, so no setting helps, and widenIn: where the user opens more.
  * build: the folder a build works in. Everything it was refused is named, since one setting takes it all out. breaks: how
  * many line breaks its command has, because srt says the command back. without: for a worker and the orchestrator, what its agent
  * works without. opens: for the orchestrator, the settings that open more. The rest it was refused is said too, with none.
- * linux: there's no log to read, so only sites are known, and a build's own output is what hints at the rest.
+ * Where the system has no log, only sites are known, and a build's own output is what hints at the rest.
  */
 export function watchRefusals({
   id,
@@ -248,8 +234,7 @@ export function watchRefusals({
   breaks = 0,
   without,
   onNew,
-  log = "/usr/bin/log",
-  linux = false,
+  log: logCommand,
 }: {
   opens?: Opens;
   id: string;
@@ -262,8 +247,9 @@ export function watchRefusals({
   without?: WorksWithout;
   onNew?: () => void;
   log?: string;
-  linux?: boolean;
 }): Refusals {
+  const system = sandboxSystem(),
+    log = system.refusalLog;
   /** What a build's failed tools hint at. */
   let hint = "";
   const sites = new Set<string>(),
@@ -282,8 +268,7 @@ export function watchRefusals({
   };
   const tell = (what: string, setting?: string, only?: string) =>
     tellOnce({ what, ...(setting ? { setting } : {}), ...(only ? { only } : {}) });
-  const port = (n: string) =>
-    tell(`a connection to port \`${n}\``, opens!.ports, `if it's on this ${linux ? "machine" : "Mac"}`);
+  const port = (n: string) => tell(`a connection to port \`${n}\``, opens!.ports, `if it's on this ${system.computer}`);
   const site = (host: string, at: string, setting?: string) =>
     tell(`the site \`${host}${at === "443" || at === "80" ? "" : `:${at}`}\``, setting);
   const isShut = (path: string) => shut.some((s) => inside(path, s));
@@ -338,8 +323,7 @@ export function watchRefusals({
   /** The lines still to come of the command srt says back. */
   let command = 0;
 
-  const denied = (message: string) => {
-    const [, program = "", operation = "", what = ""] = DENIED.exec(message.split("\n")[0]!) ?? [];
+  const denied = ({ program, operation, what }: Report) => {
     if (opens) return deniedInChat(program, operation, what);
     if (operation.startsWith("file-write")) {
       if (
@@ -362,66 +346,18 @@ export function watchRefusals({
       add(other, "macOS's certificate check (`allowSystemCertificateCheck`)");
   };
 
-  let close: (() => void) | undefined,
-    stopped = false;
-  const read = () => {
-    try {
-      const about = [
-        "file-write",
-        "network-bind",
-        ...(opens ? ["network-outbound"] : ["com.apple.trustd"]),
-        ...(build ? ["network-outbound", "mach-register"] : []),
-      ]
-        .map((w) => `eventMessage CONTAINS "${w}"`)
-        .join(" OR ");
-      const reader = Bun.spawn(
-        [
-          "/bin/sh",
-          "-c",
-          UNTIL_CLOSED,
-          "sh",
-          log,
-          "stream",
-          "--style",
-          "ndjson",
-          "--timeout",
-          "1d",
-          "--predicate",
-          `eventMessage CONTAINS "${btoa(id)}" AND (${about})`,
-        ],
-        { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
-      );
-      const closeIt = (close = () => {
-        readers.delete(closeIt);
-        void reader.stdin.end();
-      });
-      readers.add(closeIt);
-      const began = performance.now();
-      // A session can outlive the time limit. A reader that ends at once isn't tried again.
-      void reader.exited.then(() => {
-        if (readers.delete(closeIt) && !stopped && performance.now() - began > STARTING_MS) read();
-      });
-      const out = reader.stdout;
-      void (async () => {
-        const decoder = new TextDecoder();
-        let rest = "";
-        for await (const chunk of out) {
-          const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
-          rest = lines.pop()!;
-          for (const l of lines) {
-            try {
-              denied(String(JSON.parse(l).eventMessage));
-            } catch {
-              /* its first line isn't JSON */
-            }
-          }
-        }
-      })().catch(() => {});
-    } catch {
-      /* with no log to read, only srt's sites are known */
-    }
-  };
-  if (!linux) read();
+  const closeLog = log?.watch({
+    id,
+    mentions: [
+      "file-write",
+      "network-bind",
+      ...(opens ? ["network-outbound"] : ["com.apple.trustd"]),
+      ...(build ? ["network-outbound", "mach-register"] : []),
+    ],
+    command: logCommand,
+    onReport: denied,
+  });
+  if (closeLog) openLogs.add(closeLog);
 
   /** A path as a build's own output would show it. */
   const short = (path: string) => (build && inside(path, build) ? path.slice(build.length + 1) || "." : home(path));
@@ -481,8 +417,8 @@ export function watchRefusals({
       return true;
     },
     failed(output) {
-      if (!linux || !build || hint) return;
-      hint = buildNote("", output, true);
+      if (log || !build || hint) return;
+      hint = buildNote("", output);
       if (hint) onNew?.();
     },
     note,
@@ -497,13 +433,16 @@ export function watchRefusals({
       return all;
     },
     async settled(agent) {
-      if (!linux) await Bun.sleep(LATE_MS);
+      if (log) await Bun.sleep(log.lateMs);
       return note(agent);
     },
     // Orbit quitting before then stops it too.
     stop() {
-      stopped = true;
-      setTimeout(() => close?.(), 2 * LATE_MS).unref();
+      if (!log || !closeLog) return;
+      setTimeout(() => {
+        openLogs.delete(closeLog);
+        closeLog();
+      }, 2 * log.lateMs).unref();
     },
   };
 }

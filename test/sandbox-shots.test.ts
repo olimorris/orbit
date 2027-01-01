@@ -15,7 +15,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ORBIT_ROOT } from "../src/agents/registry.ts";
-import { checkSandbox, machine, sandboxed } from "../src/sandbox/sandbox.ts";
+import { checkSandbox, sandboxed } from "../src/sandbox/sandbox.ts";
+import { machine } from "../src/sandbox/system.ts";
 import { saveShots } from "../src/tasks/shots.ts";
 
 // test/no-npm.ts takes the machine's own sandbox away from every test. This file is about that one.

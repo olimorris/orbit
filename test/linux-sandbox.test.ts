@@ -774,14 +774,16 @@ test("a check that fails on a refused write on Linux says the sandbox may be why
   }
   expect((await check(s, "echo expected 1 to be 2; exit 1")).refused).toBeUndefined();
   // A Mac says nothing new.
+  onMachine("darwin");
   expect(buildNote("", "Read-only file system")).toBe("");
 });
 
 test("on Linux a worker's failed tool says the sandbox may be why, a site is still named, and no log is read", async () => {
+  onMachine("linux");
   const ran = join(temp("orbit-log-ran-"), "ran");
   let news = 0;
   const watch = (more: object) =>
-    watchRefusals({ id: "x".repeat(24), linux: true, log: `touch '${ran}'`, onNew: () => news++, ...more });
+    watchRefusals({ id: "x".repeat(24), log: `touch '${ran}'`, onNew: () => news++, ...more });
   const worker = watch({ build: "/w" });
   worker.failed("TypeError: x is not a function");
   expect(worker.note("Claude")).toBe("");

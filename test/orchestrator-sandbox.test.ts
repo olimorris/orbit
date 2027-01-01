@@ -640,6 +640,8 @@ test("gh's folders are known by the real path macOS reports, when they're links 
   // The home folder is read once for each process, so this needs one of its own.
   const code = `
     import { watchRefusals } from ${JSON.stringify(new URL("../src/sandbox/refusals.ts", import.meta.url).pathname)};
+    import { machine } from ${JSON.stringify(new URL("../src/sandbox/system.ts", import.meta.url).pathname)};
+    machine.platform = "darwin";
     const news = [];
     const refusals = watchRefusals({
       id: "a".repeat(24),

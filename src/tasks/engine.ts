@@ -52,7 +52,8 @@ import { isOwned } from "../guard/owned.ts";
 import { cantOpen } from "../sandbox/owned-policy.ts";
 import { ownedPathFix, type OwnedPathFix } from "../sandbox/linux/placeholders.ts";
 import { seenRefused, TAKE_OUT } from "../sandbox/refusals.ts";
-import { checkSandbox, onLinux } from "../sandbox/sandbox.ts";
+import { checkSandbox } from "../sandbox/sandbox.ts";
+import { sandboxSystem } from "../sandbox/system.ts";
 import type { Stage } from "../tui/theme.ts";
 import { Flakes } from "./flakes.ts";
 import * as git from "./git.ts";
@@ -4004,7 +4005,7 @@ export class Engine {
     const named = [...new Set(got.paths)];
     const agent = this.workers.current(task.id)?.agent;
     if (!named.length || !agent) return stageBlocked("worker", w, got);
-    const mounted = onLinux() && (await this.sandboxesWorker(agent));
+    const mounted = sandboxSystem().mountsPaths && (await this.sandboxesWorker(agent));
     const editable = await this.workerMayEdit(task);
     const fixes = named
       .map((path) => ownedPathFix(task.worktree!, path, editable, mounted))
