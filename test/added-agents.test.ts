@@ -571,6 +571,26 @@ test("a site srt refused and a folder macOS did are named with their keys, in an
   expect(crashed.message).not.toContain('"allowed"');
 });
 
+test("a refused write in gh's folders says how to renew its login, and names no setting for it", async () => {
+  const data = temp("orbit-data-"),
+    inHome = (path: string) => `Sandbox: gh(12) deny(1) file-write-create ${homedir()}/${path}`,
+    renew =
+      "The sandbox refused my-agent a write to ~/.local/state/gh and ~/.config/gh. If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.";
+  const ghOnly = [inHome(".local/state/gh/refresh.lock"), inHome(".local/state/gh"), inHome(".config/gh/hosts.yml")];
+  onMachine("darwin", "installed", { reported: ghOnly });
+  const alone = await failure(review(added(["sh", "-c", "exit 1"])));
+  expect(alone.message).toContain(renew);
+  expect(alone.message).not.toContain("writableFolders");
+
+  onMachine("darwin", "installed", {
+    reported: [...ghOnly, `Sandbox: node(12) deny(1) file-write-create ${data}/log.txt`],
+  });
+  const together = await failure(review(added(["sh", "-c", "exit 1"])));
+  expect(together.message).toContain(
+    `The sandbox refused a write to ${data} (\`writableFolders\`). If my-agent needs that, set the key in brackets in its \`addedAgents\` entry in ~/.config/orbit/config.json, then /reload. ${renew}`,
+  );
+});
+
 test("a refused folder of the repo's own is never blamed, even inside a folder the agent may write to", async () => {
   const cwd = temp();
   onMachine("darwin", "installed", { reported: [`Sandbox: node(12) deny(1) file-write-create ${cwd}/src/a.ts`] });

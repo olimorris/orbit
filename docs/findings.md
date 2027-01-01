@@ -1814,3 +1814,29 @@ Two faults could each leave an `orbit-sandbox-*` folder when Orbit quit. Both we
 - **`process.exit` skips a `finally`.** A check of the sandbox deleted its folder only there, so a quit in the middle of one left it. That folder is now on the same list as a session's.
 
 `scripts/sandbox-live-test.ts` now says what kind of folder was left, and names the files in it.
+
+## gh's login runs out in the sandbox (T436, 1 Jan 2027)
+
+`gh` can't renew its login from inside the sandbox. It says it skipped the refresh, and then each call fails with HTTP 401.
+
+**Decided: Orbit doesn't open `gh`'s folders, and doesn't suggest it.** The orchestrator, the chat and the guide say to run `gh auth status` in a terminal outside Orbit, then `gh auth login` if that doesn't work.
+
+**Read in `gh`'s PRs (cli/cli #14845, #15310, #15360), not tested:**
+
+- To renew a login, `gh` writes a lock, `refresh.lock`, in `~/.local/state/gh`. It writes the new login to the keyring, or to `hosts.yml` in `~/.config/gh`.
+- GitHub replaces the refresh token each time, so the old one stops working at once.
+- #14845 made `gh` skip the refresh when it can't write the lock. Only #15310, merged on 10 December 2026, also checks first that it can save the login. So with only `~/.local/state/gh` open, an older `gh` can use up the token, fail to save the new one and log the user out.
+- With the config folder open too, any script the orchestrator runs could change the user's `gh` login and settings, which `gh` then uses outside the sandbox.
+- The sandbox may also refuse the renewal request to GitHub.
+
+**Tested by hand** with `gh` 2.107.0 on macOS 27.3, outside Orbit. The login was made up and had run out. It was in a temp `hosts.yml`, under `refreshable_oauth_token`, for a made-up host, `gh.invalid`. `gh` looks in the keyring by host and account first, so a made-up host can't match a real login. `chmod` shut the folders, in place of `srt`.
+
+| Shut | Command | What `gh` printed |
+| --- | --- | --- |
+| State folder | `gh api user`, `gh auth status` | ``Skipped refreshing the token of account made-up on gh.invalid because gh's state directory (<temp>/gh) is not writable. The token has expired or is about to expire. To fix this, grant gh write access to that directory. If gh is running in a sandbox, you may need to run `gh auth status` outside of it.`` |
+| `hosts.yml` only | `gh api user` | `Skipped refreshing the token of account made-up on gh.invalid because gh could not store credentials (plaintext): open <temp>/hosts.yml: permission denied. The token has expired or is about to expire. If gh is running in a sandbox, it may not be allowed to write to the system keyring or gh's configuration directory; run the command outside of it.` |
+
+- **`gh`'s own advice is to open the folder.** So the orchestrator is told not to offer that, whatever `gh` says.
+- **The 401 wasn't reproduced.** The made-up host can't be reached, so each call failed on the network. The 401 was seen on the user's Ubuntu machine with Orbit 0.1.4.
+
+**Not tested:** a real login that runs out, `gh auth status` renewing one, a login in the keyring, an older `gh` logging the user out, `gh` in `srt` with an expired login, and a live orchestrator following the new instructions.

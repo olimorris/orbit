@@ -173,6 +173,39 @@ test("the chat says each thing the sandbox refused once, also after a restart, a
   expect(notices(r)).toEqual([says(folder.what)]);
 });
 
+test("gh's folder is said once with how to renew its login, in the chat and to the orchestrator", async () => {
+  const sup = supervisor(),
+    r = await start(repo(), sup);
+  const refused = () =>
+    sup.event({
+      kind: "refused",
+      note: "",
+      news: [{ what: "a write to `~/.local/state/gh`", inGhFolder: true }],
+    } as ClientEvent);
+  const says =
+    "The sandbox refused the orchestrator a write to `~/.local/state/gh`. If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.";
+  refused();
+  refused();
+  expect(notices(r)).toEqual([says]);
+  expect(await ask(r, sup, "one")).toBe(`[Orbit updates]\n- ${says} ${DATA}\n\none`);
+  refused();
+  expect(await ask(r, sup, "two")).toBe("two");
+});
+
+test("only a session inside the sandbox is told how gh's login is renewed", () => {
+  const ghLine = sandboxInstructions("inside")
+    .split("\n")
+    .find((line) => line.includes("Skipped refreshing the token"))!;
+  for (const part of [
+    "401",
+    "`gh auth status` in a terminal outside Orbit",
+    "`gh auth login`",
+    "Never offer `writableFolders`",
+  ])
+    expect(ghLine).toContain(part);
+  for (const state of ["outside", "none"] as const) expect(sandboxInstructions(state)).not.toContain("gh auth");
+});
+
 for (const ending of ["reload", "restart"] as const)
   test(`what the sandbox refused before a ${ending} isn't said again after it, and something new is`, async () => {
     const dir = repo(),

@@ -145,8 +145,25 @@ You can still make the change by hand. If you trust the tool, add what the messa
 - **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on your own machine only.
 - **"No setting opens that":** the sandbox never opens it to the orchestrator, such as a file in the repo or Orbit's own config. For a change to the repo, ask for a task.
 - **You already listed it:** check for a warning about the entry, and run `/restart`. `/reload` alone doesn't reach the orchestrator. A socket entry that is a folder, or Orbit's own socket, is dropped with no warning.
-- **On Linux, a tool says `Read-only file system` or `Operation not permitted` and the chat says nothing:** Linux reports no refused write. If the tool needs a folder, add it to `writableFolders`. A Unix socket [can't be opened there](agents.md#what-doesnt-work-on-linux).
+- **On Linux, a tool says `Read-only file system` or `Operation not permitted` and the chat says nothing:** Linux reports no refused write. If the tool needs a folder, add it to `writableFolders`, unless the tool is `gh`: [renew its login](#a-gh-login-that-has-run-out) instead. A Unix socket [can't be opened there](agents.md#what-doesnt-work-on-linux).
 - **On a Mac, a tool says `Operation not permitted` and the chat says nothing:** macOS doesn't report everything, such as a tool that opens an app. No setting allows that. The same goes for a tool that ends at once with exit code 134, which is what one from a Mac app with its own sandbox does. If it has an MCP server, [add that](skills-and-tools.md#servers-that-run-outside-the-sandbox) to your personal config. Otherwise you can [turn the sandbox off](agents.md#turn-it-off-for-a-repo) for the repo.
+
+### A `gh` login that has run out
+
+> Skipped refreshing the token of account you on github.com because gh's state directory (/home/you/.local/state/gh) is not writable. The token has expired or is about to expire. To fix this, grant gh write access to that directory. If gh is running in a sandbox, you may need to run `gh auth status` outside of it.
+
+Newer versions of `gh` can also say `because gh could not store credentials`. Each call then fails with `HTTP 401`. On a Mac, the chat may say this too:
+
+> The sandbox refused the orchestrator a write to `~/.local/state/gh`. If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.
+
+**Why.** Some `gh` logins expire, and `gh` renews them as it runs. To do that it writes to its own folders, which the sandbox keeps shut. `gh` can write there for other reasons, so if it still works, do nothing.
+
+**What to do.**
+
+1. Run `gh auth status` in a terminal outside Orbit. That renews the login.
+2. If it doesn't, run `gh auth login`.
+
+Don't add `~/.local/state/gh` or `~/.config/gh` to `writableFolders`, even though `gh` says to grant it access. With only the first open, an older `gh` can use up the old login, fail to save the new one and log you out. With `~/.config/gh` open, any script the orchestrator runs could change your `gh` login and settings.
 
 ## An MCP server didn't start
 
