@@ -4,7 +4,7 @@ import type { Socket } from "bun";
 import { GuardError, type SessionOptions } from "../src/acp/session.ts";
 import { sessionStore } from "../src/supervisor/sessions.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
-import { Stages } from "../src/tasks/stages.ts";
+import { Stages } from "../src/tasks/results/stage-tools.ts";
 import { connect, type ClientEvent, type SupervisorClient } from "../src/supervisor/client.ts";
 import {
   PROTOCOL,

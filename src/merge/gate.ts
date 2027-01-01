@@ -1,5 +1,5 @@
-import type { ReviewsRanOut, Verdict } from "../tasks/review.ts";
-import { waiverList, type Waiver } from "../tasks/spec.ts";
+import type { ReviewsRanOut, Verdict } from "../tasks/results/review.ts";
+import { waiverList, type Waiver } from "../tasks/results/spec.ts";
 import { botSection, type BotHold, type BotRecord, type ReviewBot } from "./bot.ts";
 
 /** How risky reviewers rated a task. */

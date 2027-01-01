@@ -35,7 +35,7 @@ import {
   type PickerState,
 } from "./picker.ts";
 import type { ResumeChat, ResumeState } from "./resume.ts";
-import type { WalkthroughStep } from "../tasks/walkthrough.ts";
+import type { WalkthroughStep } from "../tasks/results/walkthrough.ts";
 export type Tone = "good" | "bad";
 export type { Task, TaskStatus } from "../tasks/store.ts";
 export type { Answer, Message, ThreadEvent } from "../tasks/thread.ts";

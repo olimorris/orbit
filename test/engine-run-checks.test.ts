@@ -1,6 +1,6 @@
 // A worker's run_checks, and one that repeats itself.
 import { toolCallWaitMs } from "../src/acp/session.ts";
-import { CheckRuns, RUN_CHECKS_WAIT_MS } from "../src/tasks/checks.ts";
+import { CheckRuns, RUN_CHECKS_WAIT_MS } from "../src/tasks/results/checks.ts";
 import { expect, onTestFinished, test } from "bun:test";
 import { $ } from "bun";
 import { existsSync, readFileSync } from "node:fs";

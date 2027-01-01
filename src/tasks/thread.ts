@@ -1,6 +1,6 @@
 import type { Stage } from "../tui/theme.ts";
-import type { FoundIssue } from "./found-issues.ts";
-import type { StageRole } from "./stages.ts";
+import type { FoundIssue } from "./results/found-issues.ts";
+import type { StageRole } from "./results/stage-tools.ts";
 import type { Task } from "./store.ts";
 import type { TaskSkill } from "../config/load.ts";
 

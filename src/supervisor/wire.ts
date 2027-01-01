@@ -1,6 +1,6 @@
 // What the supervisor and the reloadable part send each other (ADR 0019): one JSON object per line, in UTF-8.
 import type { AgentCommand, AgentEvent, Image, OfferedOption, SandboxState, SessionOptions } from "../acp/session.ts";
-import type { GrantContext, StageRole } from "../tasks/stages.ts";
+import type { GrantContext, StageRole } from "../tasks/results/stage-tools.ts";
 
 /** Raise it when a change means an old supervisor and a new client can't talk. */
 export const PROTOCOL = 1;

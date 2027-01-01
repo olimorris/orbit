@@ -74,9 +74,9 @@ import {
 } from "./comment.ts";
 import { DiffBlock, DiffLine } from "../diff.tsx";
 import { isQuestion, REVIEW_AGAIN, resultLabel, sentBack, skillsGiven, type Happened } from "../../tasks/thread.ts";
-import type { FoundIssue } from "../../tasks/found-issues.ts";
-import { shotLabel } from "../../tasks/shots.ts";
-import type { WalkthroughStep } from "../../tasks/walkthrough.ts";
+import type { FoundIssue } from "../../tasks/results/found-issues.ts";
+import { shotLabel } from "../../tasks/results/shots.ts";
+import type { WalkthroughStep } from "../../tasks/results/walkthrough.ts";
 import { openInBrowser } from "../browser.ts";
 import { cardKind } from "../../tasks/moves.ts";
 import { FOLD_LINES, foldKey, foldLine, foldName, isOpen, selectShown } from "./fold.ts";
@@ -157,7 +157,7 @@ export type ReviewNote = { ref: string; text: string };
 const REF = /[\w.@\/-]+:\d+(?:-\d+)?/;
 
 /**
- * A review's text: the summary, then `- finding` lines (src/tasks/stages.ts). A note's `file:line` is the first `path:N`
+ * A review's text: the summary, then `- finding` lines (src/tasks/results/stage-tools.ts). A note's `file:line` is the first `path:N`
  * or `path:N-M` in it, and it leaves the words when they start with it.
  */
 export function parseReview(text: string): { summary: string; notes: ReviewNote[] } {

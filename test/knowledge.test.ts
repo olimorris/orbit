@@ -4,7 +4,7 @@ import { Knowledge } from "../src/knowledge.ts";
 import { createRouter, createServer, OrchestratorLink } from "../src/mcp/server.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import type { Engine } from "../src/tasks/engine.ts";
-import { Stages } from "../src/tasks/stages.ts";
+import { Stages } from "../src/tasks/results/stage-tools.ts";
 import { tempDir } from "./temp.ts";
 
 const fresh = async () => {

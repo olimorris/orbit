@@ -6,14 +6,14 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
 import type { Card, Listener } from "../../src/tasks/engine.ts";
-import { Flakes, type FlakeRecord } from "../../src/tasks/flakes.ts";
+import { Flakes, type FlakeRecord } from "../../src/tasks/results/flakes.ts";
 import { Moves } from "../../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../../src/tasks/store.ts";
 import type { Forge, PrView } from "../../src/merge/forge.ts";
 import { type MergeConfig } from "../../src/merge/gate.ts";
 import { MergeStage, type MergeDeps, type MergeWork } from "../../src/merge/stage.ts";
 import { Reload } from "../../src/tasks/reload.ts";
-import { saveShots } from "../../src/tasks/shots.ts";
+import { saveShots } from "../../src/tasks/results/shots.ts";
 import { fromSeed, initWithOrigin } from "../repo.ts";
 import { tempDir } from "../temp.ts";
 

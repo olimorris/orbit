@@ -2,7 +2,7 @@
 import { $ } from "bun";
 import { basename } from "node:path";
 import { log, logError } from "../log.ts";
-import { shotLabel, type Shot } from "../tasks/shots.ts";
+import { shotLabel, type Shot } from "../tasks/results/shots.ts";
 
 /** The branch the screenshots live on. No task branch or main ever holds an image. */
 export const SHOTS_BRANCH = "orbit/shots";

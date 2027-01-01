@@ -12,9 +12,9 @@ import {
   recordIssues,
   unsentIssuesText,
   unshownIssues,
-} from "../src/tasks/found-issues.ts";
+} from "../src/tasks/results/found-issues.ts";
 import { DECIDES, Moves, type Said } from "../src/tasks/moves.ts";
-import type { StageEvent } from "../src/tasks/stages.ts";
+import type { StageEvent } from "../src/tasks/results/stage-tools.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";

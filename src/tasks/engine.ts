@@ -55,7 +55,7 @@ import { seenRefused, TAKE_OUT } from "../sandbox/refusals.ts";
 import { checkSandbox } from "../sandbox/sandbox.ts";
 import { sandboxSystem } from "../sandbox/system.ts";
 import type { Stage } from "../tui/theme.ts";
-import { Flakes } from "./flakes.ts";
+import { Flakes } from "./results/flakes.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
@@ -75,7 +75,7 @@ import {
   waiverList,
   withoutFolderMark,
   checkSpec,
-} from "./spec.ts";
+} from "./results/spec.ts";
 import {
   Moves,
   type Holds,
@@ -91,7 +91,7 @@ import {
   type CardKind,
 } from "./moves.ts";
 import { overlaps, overTaskBudget, TaskQueue, type Decision } from "./queue.ts";
-import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./checks.ts";
+import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./results/checks.ts";
 import {
   combine,
   trim,
@@ -106,7 +106,7 @@ import {
   type ReviewsRanOut,
   type StageReview,
   type Verdict,
-} from "./review.ts";
+} from "./results/review.ts";
 import {
   FallbackFailed,
   RETRY_OR_CHANGE,
@@ -126,7 +126,14 @@ import {
   type OpenWorker,
   type WorkerSeat,
 } from "./worker-seat.ts";
-import { Stages, type GrantContext, type Grant, type Handoff, type StageRole, type StageEvent } from "./stages.ts";
+import {
+  Stages,
+  type GrantContext,
+  type Grant,
+  type Handoff,
+  type StageRole,
+  type StageEvent,
+} from "./results/stage-tools.ts";
 import {
   BROKEN_ON_BASE,
   checkText,
@@ -135,7 +142,7 @@ import {
   ROUND,
   type Checked,
   type Round as RoundRecord,
-} from "./hand-in.ts";
+} from "./results/hand-in.ts";
 import type { Places } from "./places.ts";
 import {
   findSeat,
@@ -204,10 +211,10 @@ import {
   type TurnRecord,
   type WorkerFlow,
 } from "./live.ts";
-import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
-import { takePrDescription, templateLine } from "./pr-template.ts";
-import { markIssuesShown, recordedIssuesText, recordIssues, unshownIssues } from "./found-issues.ts";
-import { takeWalkthrough } from "./walkthrough.ts";
+import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./results/shots.ts";
+import { takePrDescription, templateLine } from "./results/pr-template.ts";
+import { markIssuesShown, recordedIssuesText, recordIssues, unshownIssues } from "./results/found-issues.ts";
+import { takeWalkthrough } from "./results/walkthrough.ts";
 const MCP_ROLE: Record<StageRole, McpRole> = {
   spec: "spec",
   research: "report",

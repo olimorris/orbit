@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { failedTests, Flakes, FLAKES_FILE, type FlakeRecord } from "../src/tasks/flakes.ts";
+import { failedTests, Flakes, FLAKES_FILE, type FlakeRecord } from "../src/tasks/results/flakes.ts";
 import { tempDir } from "./temp.ts";
 
 const named: [string, string[]][] = [

@@ -16,7 +16,7 @@ import {
   takeWalkthrough,
   SAVED,
   PENDING,
-} from "../src/tasks/walkthrough.ts";
+} from "../src/tasks/results/walkthrough.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import { callTool, specMarkdown, verdictArgs } from "./fixtures/stage.ts";

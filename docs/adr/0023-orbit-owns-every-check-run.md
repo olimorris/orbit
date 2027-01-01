@@ -1,7 +1,7 @@
 ---
 date: 2026-12-11
 topics: ["checks"]
-paths: ["src/tasks/checks.ts", "src/tasks/git.ts", "src/tasks/engine.ts", "src/tasks/hand-in.ts", "src/mcp/server.ts", "prompts/worker.md"]
+paths: ["src/tasks/results/checks.ts", "src/tasks/git.ts", "src/tasks/engine.ts", "src/tasks/results/hand-in.ts", "src/mcp/server.ts", "prompts/worker.md"]
 amends: [13]
 amended_by: [36, 60, 61, 75]
 ---

@@ -1,9 +1,9 @@
 import { $ } from "bun";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ProofConfig } from "../config/workflow.ts";
+import type { ProofConfig } from "../../config/workflow.ts";
 import { errorLines } from "./failure.ts";
-import { taskType, type CommitFormat } from "./git.ts";
+import { taskType, type CommitFormat } from "../git.ts";
 
 /** Times each test file runs on each side. More than one, so a flaky test can't pass the proof by luck. */
 export const PROOF_RUNS = 3;

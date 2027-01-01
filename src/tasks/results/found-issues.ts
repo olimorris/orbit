@@ -1,5 +1,5 @@
 // The issues a worker found outside its task (submit_build's foundIssues): kept with the task, shown once in its thread and sent once to the orchestrator.
-import type { Task, TaskStore } from "./store.ts";
+import type { Task, TaskStore } from "../store.ts";
 
 /** A real problem a worker came across outside its task and didn't fix. */
 export type FoundIssue = { file: string; problem: string };

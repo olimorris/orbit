@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { checkConfig, loadWorkflow } from "../src/config/load.ts";
 import { proofOf, proofProblems } from "../src/config/workflow.ts";
 import * as git from "../src/tasks/git.ts";
-import { classifyRun, judgeFile, parseProof, proofLine, prove, type ProofResult } from "../src/tasks/proof.ts";
+import { classifyRun, judgeFile, parseProof, proofLine, prove, type ProofResult } from "../src/tasks/results/proof.ts";
 import { tempDir } from "./temp.ts";
 
 const dirs: string[] = [];

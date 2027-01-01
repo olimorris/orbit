@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { skillFile } from "../acp/session.ts";
+import { skillFile } from "../../acp/session.ts";
 
 /** Every review stage's latest verdicts, in stage order. The merge stage, the held PR and the summary read it. */
 export const VERDICTS = "review.json";

@@ -6,7 +6,7 @@ import { Engine, type Card, type StartAgent } from "../../src/tasks/engine.ts";
 import { flushLog } from "../../src/log.ts";
 import { TaskStore, type Task, type TaskStatus } from "../../src/tasks/store.ts";
 import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
-import type { StageEvent } from "../../src/tasks/stages.ts";
+import type { StageEvent } from "../../src/tasks/results/stage-tools.ts";
 import { serveMcp } from "../../src/mcp/server.ts";
 import { UsageLimitError } from "../../src/acp/limits.ts";
 import type { Forge } from "../../src/merge/forge.ts";

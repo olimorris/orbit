@@ -110,7 +110,7 @@ A **Worker seat** (`src/tasks/worker-seat.ts`) is the worker of one build stage 
 
 The engine then prompts `WorkerSeats.current`. A seat never closes a session to replace it during a handover, and it starts none while you're being asked about that worker's model: it throws `PickWait`. `Engine.startWorker` opens the session for it. `switchSession` in the same file changes the model and effort on a live session, for reviewers too. `test/worker-seat.test.ts` runs a seat with no engine or git repo.
 
-**Hand-ins** (`src/tasks/hand-in.ts`) is what happens to a piece of work once its agent hands it in: the checks run, what's broken on the base is noted, the round is committed and its tests are proven. It writes `base-broken.json`, `round.json` and `proof.json`. The engine keeps the rounds, the prompts, the turns, stopping a task and what happens after a pass. It asks:
+**Hand-ins** (`src/tasks/results/hand-in.ts`) is what happens to a piece of work once its agent hands it in: the checks run, what's broken on the base is noted, the round is committed and its tests are proven. It writes `base-broken.json`, `round.json` and `proof.json`. The engine keeps the rounds, the prompts, the turns, stopping a task and what happens after a pass. It asks:
 
 | When | What the engine asks |
 |---|---|
@@ -553,7 +553,7 @@ A task at `merge` has given up its worker and its paths. When two tasks changed 
 `MergeStage.gate` handles a failed check on a PR before it holds the PR. With `maxRisk: none` or a broken policy, the gate names no failed check, so none of this runs.
 
 1. `MergeStage.rerun` reruns the failed checks through `Forge.rerun`, up to `merge.checkRetries` times for one head, and runs the gate after each. The count is saved with the head in `task.checkReruns`. A check that isn't a GitHub Actions run can't be rerun, so the PR is held.
-   - Before each rerun it reads each check's output through `Forge.failures`, and `Flakes` (`src/tasks/flakes.ts`) saves it with the head in the task's `pr-reruns.json`. Afterwards GitHub shows the new attempt.
+   - Before each rerun it reads each check's output through `Forge.failures`, and `Flakes` (`src/tasks/results/flakes.ts`) saves it with the head in the task's `pr-reruns.json`. Afterwards GitHub shows the new attempt.
    - After every gate attempt, and each time a waiting PR's state is read, `Flakes.prSeen` records each rerun check that has passed on that head. One that failed again, a new head or a PR merged outside Orbit clears the entry.
 2. When the reruns run out, `MergeStage.mainBroken` reads the same checks on the latest commit of the PR's base (`Forge.branchChecks`). If one failed there too, main is broken.
 3. Otherwise `Engine.sendBackForChecks` queues the task with the checks' names and the end of their output. It sets `task.checkSentBack`, so it happens once per task, and it doesn't count towards `MAX_ROUNDS`. With output that can't be read, or a task already sent back, the PR is held.
@@ -590,7 +590,7 @@ With `merge.reviewBot` set ([ADR 0037](adr/0037-wait-for-a-review-bot-before-mer
 
 ### Red-green proof
 
-With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/proof.ts`, called from `src/tasks/hand-in.ts`), so it reads the head the PR will carry. The base side runs in the same clean checkout as [a check on the base](#a-check-that-fails-after-a-build), set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
+With `proof:` in `workflow.yaml`, the engine proves a task's tests after each commit of a worker's round: the build stage, the build stage's fix rounds and the review fix rounds. It runs after the round's checks pass and Orbit has committed (`src/tasks/results/proof.ts`, called from `src/tasks/results/hand-in.ts`), so it reads the head the PR will carry. The base side runs in the same clean checkout as [a check on the base](#a-check-that-fails-after-a-build), set up with `worktreeSetup`, with only the test files from the head written onto it. The result goes in the task's folder as `proof.json`: pass, fail or exempt, each file's runs, the head sha and the reason. A proof already saved as pass or exempt for the current head isn't run again, so a reload or retry reads it. A fail goes to the worker as a fix round, like a failed check. After a review fix it stops the task for the user instead, as failed checks do there. `attemptMerge` (`src/merge/deliver.ts`) reads `proof.json` and the config from the files, and `mergeGate` holds the PR when the result isn't pass or exempt for the PR's head. A rebase moves the head and the proof isn't rerun for it, so that PR waits for the user.
 
 ### The rebase before a build
 
@@ -669,7 +669,7 @@ The picker's `Dismiss question` row calls `dismissQuestion` in `src/orchestrator
 
 `say` also runs `/setup`, from the TUI and `orbit say` alike. The chat shows `/setup`, and the orchestrator's turn gets the text of `prompts/setup.md` in its place, with the two skill folders filled in from `skillFolders`. It's an ordinary turn in the same conversation, so it queues, survives a reload and leaves an open plan question open. The guidance is in no other turn and not in the session's instructions, so it costs nothing until it's used. Beside the turn, `startSetup` calls `ignoreOrbitFiles`, so `config.json` stays out of git in a repo that never ran `orbit init`. Once there's an orchestrator to run it, it writes `.orbit/state/setup.json`. `isSetUp` (`src/commands/init.ts`) reads that file and compares the two config files with what `init` writes. The runtime calls it at launch, and `newCommand` has it called again on `/new` and `/clear`, to decide whether the empty chat shows its hint.
 
-Each stage session gets its own token, held in a **Grant** (`src/tasks/stages.ts`). The token ties every call to one task and role. It stops working when the session closes. A call to another stage's tool is refused.
+Each stage session gets its own token, held in a **Grant** (`src/tasks/results/stage-tools.ts`). The token ties every call to one task and role. It stops working when the session closes. A call to another stage's tool is refused.
 
 ### The hand-in
 
@@ -708,7 +708,7 @@ A worker on a TUI task (one that owns a path under `src/tui`) hands in screensho
 
 ### Walkthrough
 
-A held PR has a walkthrough: numbered steps the user reads with `w`. It travels in the worker's hand-in, so it adds no session or turn (`src/tasks/walkthrough.ts`).
+A held PR has a walkthrough: numbered steps the user reads with `w`. It travels in the worker's hand-in, so it adds no session or turn (`src/tasks/results/walkthrough.ts`).
 
 1. The worker passes `submit_build` an optional `walkthrough`: steps of `{ title, why, refs }`. A ref is `src/a.ts:10-24`, `src/a.ts:10` or a deleted file's path. A malformed one is ignored and logged, never refused.
 2. When the turn ends, the engine keeps it in `walkthrough-pending.json` in the task's state folder, with the worktree's git tree. A later hand-in without one drops it once the files have changed.
@@ -718,7 +718,7 @@ A held PR has a walkthrough: numbered steps the user reads with `w`. It travels 
 
 ### Found issues
 
-A worker lists real problems it came across outside its task and didn't fix. They go to the thread and the orchestrator, never to `build.md` or the reviewers (`src/tasks/found-issues.ts`).
+A worker lists real problems it came across outside its task and didn't fix. They go to the thread and the orchestrator, never to `build.md` or the reviewers (`src/tasks/results/found-issues.ts`).
 
 1. The worker passes `submit_build` an optional `foundIssues`: a list of `{ file, problem }`. An entry with a missing or empty field refuses the hand-in and says which, so no issue is lost.
 2. `Stages.onHandoff` adds them to `found-issues.json` in the task's state folder as the call arrives. A second hand-in in the same turn replaces the first, so waiting for the turn's end would lose the first one's issues. Two entries are the same issue when their file and problem match, ignoring case and whitespace.
@@ -730,7 +730,7 @@ Both marks are in the file, so a reload or a restart neither loses an issue nor 
 
 ### Pull request description
 
-The worker fills in the repo's own pull request template, in the same hand-in (`src/tasks/pr-template.ts`).
+The worker fills in the repo's own pull request template, in the same hand-in (`src/tasks/results/pr-template.ts`).
 
 1. `findTemplate` looks for `pull_request_template.md`, then `.txt`, in any letter case, in `.github/`, then the root, then `docs/`. The first is the default template. A `PULL_REQUEST_TEMPLATE/` folder isn't read. When the worktree has one, the build prompt names its path and gives the checkbox rule. With none, the prompt says nothing about it.
 2. The worker passes `submit_build` an optional `prDescription`: the whole filled template. One that isn't a string is ignored and logged, never refused.
@@ -911,11 +911,11 @@ The reload after a config change waits for checks first ([ADR 0079](adr/0079-rel
 
 Checks aren't held while the reload waits for the user. `Engine.drain()` lets held ones go, because a restart, and a reload with no supervisor, wait for the work they're part of. The log has `check`/`held` and `let_go`, and `engine`/`config_reload_owed` and `config_reload`.
 
-A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/checks.ts`). It isn't a hand-in. At hand-in the engine reuses a passing run when the git tree of the worktree's files (`git.worktreeTree`) is the same as when the run started, and logs `check`/`reused`. A run still going is waited for first. The run and its result are in memory, so a reload stops the run and forgets the result. The reload after a config change is the exception: `Engine.handOver` saves each run that passed as `checks-ran.json` in the task's folder, and each whose result no call has had yet. An agent with a short tool limit can be between two calls as its run ends, and its next call gets that result, passed or failed. The next Orbit reads it once, and drops it if `done.checks` changed.
+A worker's `run_checks` runs `done.checks` in its worktree (`src/tasks/results/checks.ts`). It isn't a hand-in. At hand-in the engine reuses a passing run when the git tree of the worktree's files (`git.worktreeTree`) is the same as when the run started, and logs `check`/`reused`. A run still going is waited for first. The run and its result are in memory, so a reload stops the run and forgets the result. The reload after a config change is the exception: `Engine.handOver` saves each run that passed as `checks-ran.json` in the task's folder, and each whose result no call has had yet. An agent with a short tool limit can be between two calls as its run ends, and its next call gets that result, passed or failed. The next Orbit reads it once, and drops it if `done.checks` changed.
 
 An agent's turn has no time limit. A turn that never ends keeps its task working until you drop or retry it.
 
-A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage session's identical tool calls (same title, same input), once per call ID when it completes or fails. A completed edit, delete or move clears the counts. A `run_checks` call counts only when Orbit answered it with a finished run's results. `CheckRuns` (`src/tasks/checks.ts`) keeps track of those answers, so nothing is read from the agent's text. A call isn't counted when Orbit said the run was still going, when the agent gave up on it, or when the supervisor or the engine answered that Orbit is reloading. Nor does it use up a file change. Rerunning the checks after files changed, by any means, isn't a repeat: when the worktree's git tree differs from the one the previous run started with, the `run_checks` count starts over with that call. Other tools' counts carry on. At the 4th identical call Orbit cancels the turn and the session's next prompt is a nudge, in place of the reminder and without using it up. At the 8th the stage stops and the task blocks, retryable, naming the call. Both log `repeat_nudge` and `repeat_stop`. The counts are in memory, so a reload starts them at zero. The supervisor then replays the running turn's events, and other tools' calls in it are counted again. Replayed `run_checks` calls aren't, because the new engine never answered them. So the first one to get results after a reload is number 1. The orchestrator's session isn't watched.
+A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage session's identical tool calls (same title, same input), once per call ID when it completes or fails. A completed edit, delete or move clears the counts. A `run_checks` call counts only when Orbit answered it with a finished run's results. `CheckRuns` (`src/tasks/results/checks.ts`) keeps track of those answers, so nothing is read from the agent's text. A call isn't counted when Orbit said the run was still going, when the agent gave up on it, or when the supervisor or the engine answered that Orbit is reloading. Nor does it use up a file change. Rerunning the checks after files changed, by any means, isn't a repeat: when the worktree's git tree differs from the one the previous run started with, the `run_checks` count starts over with that call. Other tools' counts carry on. At the 4th identical call Orbit cancels the turn and the session's next prompt is a nudge, in place of the reminder and without using it up. At the 8th the stage stops and the task blocks, retryable, naming the call. Both log `repeat_nudge` and `repeat_stop`. The counts are in memory, so a reload starts them at zero. The supervisor then replays the running turn's events, and other tools' calls in it are counted again. Replayed `run_checks` calls aren't, because the new engine never answered them. So the first one to get results after a reload is number 1. The orchestrator's session isn't watched.
 
 ### A check that fails after a build
 
@@ -1017,9 +1017,9 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Which task starts next, why one waits, and whether the run is idle | `src/tasks/queue.ts` |
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
 | What a worker runs and whether it keeps its session: its model pick, `escalate` and a live model change | `src/tasks/worker-seat.ts` |
-| What happens to a hand-in: its checks, reruns, base runs, commit and proof | `src/tasks/hand-in.ts` |
-| What counts as a flake, how a failing test is named, and what the orchestrator hears of it | `src/tasks/flakes.ts` |
-| A stage tool or its schema | `src/tasks/stages.ts` |
+| What happens to a hand-in: its checks, reruns, base runs, commit and proof | `src/tasks/results/hand-in.ts` |
+| What counts as a flake, how a failing test is named, and what the orchestrator hears of it | `src/tasks/results/flakes.ts` |
+| A stage tool or its schema | `src/tasks/results/stage-tools.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |
 | Saved prompts: their files and the question about a change | `src/tasks/saved-prompts.ts` |

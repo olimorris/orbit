@@ -1,8 +1,8 @@
 // What a reload needs to carry a step on (ADR 0019): the sessions that outlived it, and what the engine saves for them.
 import type { AgentEvent, AgentKind, AgentSession, Image, SessionOptions } from "../acp/session.ts";
 import type { SessionMeta } from "../supervisor/wire.ts";
-import type { Verdict } from "./review.ts";
-import type { Handoff } from "./stages.ts";
+import type { Verdict } from "./results/review.ts";
+import type { Handoff } from "./results/stage-tools.ts";
 
 /** A stage session. setMeta is there when something else keeps the session, and needs its meta kept current. */
 export type StageSession = AgentSession & { setMeta?(meta: SessionMeta): unknown };

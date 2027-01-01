@@ -4,7 +4,7 @@ import * as git from "./git.ts";
 import { isOwned } from "../guard/owned.ts";
 import { log } from "../log.ts";
 import type { Listener } from "./engine.ts";
-import { ChecksStillFail, type Checked } from "./hand-in.ts";
+import { ChecksStillFail, type Checked } from "./results/hand-in.ts";
 import type { RebaseFlow, TurnMarks } from "./live.ts";
 import type { Moves } from "./moves.ts";
 import type { Reload } from "./reload.ts";

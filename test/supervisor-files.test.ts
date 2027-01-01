@@ -20,8 +20,8 @@ test("nothing changed, or only the reloadable part, lists nothing", async () => 
   const dir = await copy();
   const changed = watchFiles(dir);
   expect(changed()).toEqual([]);
-  // wire.ts imports only types from stages.ts, so the supervisor never runs it. The registry points to every guard, so src/agents/ is the supervisor's.
-  for (const path of ["src/tui/app.tsx", "src/runtime.ts", "src/tasks/stages.ts"])
+  // wire.ts imports only types from stage-tools.ts, so the supervisor never runs it. The registry points to every guard, so src/agents/ is the supervisor's.
+  for (const path of ["src/tui/app.tsx", "src/runtime.ts", "src/tasks/results/stage-tools.ts"])
     appendFileSync(join(dir, path), "\n// edited\n");
   expect(changed()).toEqual([]);
 });

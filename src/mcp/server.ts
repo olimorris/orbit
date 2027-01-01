@@ -26,7 +26,7 @@ import {
   type SavedPrompt,
 } from "../tasks/saved-prompts.ts";
 import { machineTimeText, nextRunText, parseTimeChange, WEEK } from "../tasks/saved-prompt-times.ts";
-import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/stages.ts";
+import { STAGE_TOOLS, type Grant, type Stages } from "../tasks/results/stage-tools.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
 /**

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-10
 topics: ["lifecycle", "config", "merging"]
-paths: ["src/config/lifecycle.ts", "src/config/workflow.ts", "src/config/load.ts", "src/tasks/engine.ts", "src/tasks/stages.ts", "src/tasks/review.ts", "src/merge/gate.ts", "src/merge/stage.ts", "src/commands/run.ts", "src/tui/stages.ts"]
+paths: ["src/config/lifecycle.ts", "src/config/workflow.ts", "src/config/load.ts", "src/tasks/engine.ts", "src/tasks/results/stage-tools.ts", "src/tasks/results/review.ts", "src/merge/gate.ts", "src/merge/stage.ts", "src/commands/run.ts", "src/tui/stages.ts"]
 supersedes: [3]
 amends: [9, 13, 21]
 amended_by: [24, 25, 30, 32, 34, 38, 40, 41]
@@ -228,9 +228,9 @@ The guarantees that apply: code-run checks, hand-in through a tool, read-only ac
 
 1. **Load a lifecycle.** Read `lifecycle:` into a validated stage list, and build the default list from `stages:`. A written lifecycle is refused as not supported yet until task 7. Touches `src/config/workflow.ts`, `src/commands/doctor.ts`. Depends on: nothing.
 2. **Track a task's stages by name.** Save the stage list with each task, and key its stage, results, tokens and models by name. Read old keys. Touches `src/tasks/store.ts`, `moves.ts`, `thread.ts`, `src/commands/summary.ts`. Depends on: 1.
-3. **Hand in by kind.** Grant tools by stage kind, and replace `submit_research` and `submit_design` with `submit_report`. Touches `src/tasks/stages.ts`, `src/mcp/`, `prompts/`. Depends on: 1.
+3. **Hand in by kind.** Grant tools by stage kind, and replace `submit_research` and `submit_design` with `submit_report`. Touches `src/tasks/results/stage-tools.ts`, `src/mcp/`, `prompts/`. Depends on: 1.
 4. **Walk the stage list.** The engine runs `spec`, `report` and `build` stages from the list, each with its checks and `advance`, and resumes there after a reload or retry. Touches `src/tasks/engine.ts`, `live.ts`, `reload.ts`, `prompts/`. Depends on: 2, 3.
-5. **Several review stages, or none.** Run each in order, rerun them after a fix, and give the merge gate the highest risk. Touches `src/tasks/engine.ts`, `review.ts`, `src/merge/`. Depends on: 4.
+5. **Several review stages, or none.** Run each in order, rerun them after a fix, and give the merge gate the highest risk. Touches `src/tasks/engine.ts`, `src/tasks/results/review.ts`, `src/merge/`. Depends on: 4.
 6. **Draw any lifecycle.** Track, ladder, stage headings, cost view and colours come from the task's stage list. Touches `src/tui/`, `docs/design-system.md`. Depends on: 2.
 7. **Turn on `lifecycle:`.** Accept a written lifecycle, test one end to end and document it. Touches `src/config/workflow.ts`, `src/commands/init.ts`, `README.md`, `docs/architecture.md`, `docs/GLOSSARY.md`, `AGENTS.md`. Depends on: 5, 6.
 8. **Load named workflows.** Read and validate `workflows:`. Touches `src/config/workflow.ts`, `src/commands/doctor.ts`. Depends on: 1.

@@ -1,8 +1,8 @@
 // The walkthrough of a held PR: the worker's numbered steps (submit_build), with each step's lines taken from git.
 import { $ } from "bun";
-import { log, logError } from "../log.ts";
-import * as git from "./git.ts";
-import type { Task, TaskStore } from "./store.ts";
+import { log, logError } from "../../log.ts";
+import * as git from "../git.ts";
+import type { Task, TaskStore } from "../store.ts";
 
 /** A step as the worker hands it in. A ref is "src/a.ts:10-24", "src/a.ts:10", or a deleted file's path alone. */
 export type HandedStep = { title: string; why: string; refs: string[] };

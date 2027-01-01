@@ -12,7 +12,7 @@ import { reasonText, tryText, type Check } from "../src/merge/gate.ts";
 import { type MergeDeps } from "../src/merge/stage.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import { runMerges } from "../src/merge/record.ts";
-import { takeWalkthrough } from "../src/tasks/walkthrough.ts";
+import { takeWalkthrough } from "../src/tasks/results/walkthrough.ts";
 import { setUpMergeStage, PR, type Setup, setup, handedShots } from "./fixtures/merge-stage.ts";
 
 setUpMergeStage();

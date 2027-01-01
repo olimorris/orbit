@@ -1,7 +1,7 @@
 ---
 date: 2026-12-16
 topics: ["lifecycle"]
-paths: ["src/tasks/engine.ts", "src/tasks/spec.ts", "src/config/lifecycle.ts", "src/config/workflow.ts", "src/mcp/server.ts", "prompts/orchestrator.md"]
+paths: ["src/tasks/engine.ts", "src/tasks/results/spec.ts", "src/config/lifecycle.ts", "src/config/workflow.ts", "src/mcp/server.ts", "prompts/orchestrator.md"]
 amends: [10, 22]
 ---
 # Let small tasks skip the spec agent

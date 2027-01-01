@@ -1,7 +1,7 @@
 ---
 date: 2026-12-22
 topics: ["checks", "supervisor"]
-paths: ["src/tasks/reload.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts", "src/tasks/hand-in.ts"]
+paths: ["src/tasks/reload.ts", "src/tasks/git.ts", "src/tasks/results/checks.ts", "src/tasks/engine.ts", "src/tasks/results/hand-in.ts"]
 amends: [19, 23]
 amended_by: [79]
 ---

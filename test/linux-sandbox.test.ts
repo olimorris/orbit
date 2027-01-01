@@ -29,7 +29,7 @@ import { buildNote, seenRefused, watchRefusals } from "../src/sandbox/refusals.t
 import { sandboxed } from "../src/sandbox/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
-import { parseOwnedPaths } from "../src/tasks/spec.ts";
+import { parseOwnedPaths } from "../src/tasks/results/spec.ts";
 import { onMachine, realSrt } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";

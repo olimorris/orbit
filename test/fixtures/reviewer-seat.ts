@@ -4,7 +4,7 @@ import type { AgentRef } from "../../src/config/workflow.ts";
 import { Reload } from "../../src/tasks/reload.ts";
 import { ReviewerSeats, type Round, type SeatSession } from "../../src/tasks/reviewer-seat.ts";
 import { TaskStore, refName, reviewerKey, type Task } from "../../src/tasks/store.ts";
-import type { Handoff } from "../../src/tasks/stages.ts";
+import type { Handoff } from "../../src/tasks/results/stage-tools.ts";
 import { tempDir } from "../temp.ts";
 import { verdictArgs } from "./stage.ts";
 

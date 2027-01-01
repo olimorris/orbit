@@ -4,7 +4,7 @@ import { serveMcp } from "../src/mcp/server.ts";
 import { startRuntime } from "../src/runtime.ts";
 import type { SessionMeta } from "../src/supervisor/wire.ts";
 import type { Engine } from "../src/tasks/engine.ts";
-import { Stages } from "../src/tasks/stages.ts";
+import { Stages } from "../src/tasks/results/stage-tools.ts";
 import { TaskStore } from "../src/tasks/store.ts";
 import { supervisor, until } from "./fixtures/orchestrator.ts";
 import { initRepo } from "./repo.ts";

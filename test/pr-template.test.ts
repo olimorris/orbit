@@ -12,7 +12,7 @@ import {
   takePrDescription,
   templateLine,
   unusable,
-} from "../src/tasks/pr-template.ts";
+} from "../src/tasks/results/pr-template.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { tempDir } from "./temp.ts";
 
