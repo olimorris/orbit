@@ -208,8 +208,10 @@ async function rerunWorkflows(cwd: string, workflowRuns: string[]): Promise<Work
   // Every run is asked about first, so none is rerun while another has to wait.
   for (const run of workflowRuns) {
     const status = (await ghJson(cwd, ["api", `repos/{owner}/{repo}/actions/runs/${run}`]))?.status;
-    // One that waits for someone's approval may never end, so GitHub is left to refuse it.
-    if (status !== "completed" && status !== "waiting") return { result: "still-running" };
+    // One that waits for someone's approval may never end, and a status that can't be read may never be. Trying the
+    // rerun settles both: GitHub starts it or refuses.
+    const mayRerun = !status || status === "completed" || status === "waiting";
+    if (!mayRerun) return { result: "still-running" };
   }
   for (const run of workflowRuns) {
     const why = await rerunFailedJobs(cwd, run);

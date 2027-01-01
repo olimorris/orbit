@@ -431,6 +431,13 @@ test("ghForge reruns the failed jobs of each workflow run once every run has end
   expect(oneRunning.result).toEqual({ result: "still-running" });
   expect(oneRunning.calls.filter((c) => c.startsWith("run"))).toEqual([]);
 
+  // A token may read checks but not Actions, so the rerun itself settles it.
+  const unreadable = "echo 'not accessible' >&2; exit 1";
+  const startedUnread = await rerun(ghAnswers({ "actions/runs": unreadable }));
+  expect(startedUnread.result).toEqual({ result: "started" });
+  const refusedUnread = await rerun(ghAnswers({ "actions/runs": unreadable, "run rerun": unreadable }));
+  expect(refusedUnread.result).toEqual({ result: "refused", why: "couldn't rerun run 12: not accessible" });
+
   const refused = await rerun(
     ghAnswers({ "actions/runs": completed, "run rerun": "echo 'no permission' >&2; echo more >&2; exit 1" }),
   );

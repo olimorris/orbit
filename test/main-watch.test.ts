@@ -164,6 +164,32 @@ test("a merge that was taken off the branch is dropped after 15 minutes", async 
   expect(h.updates).toEqual([]);
 });
 
+test("a merge commit that git never got is dropped after 15 minutes, and a later merge is still judged", async () => {
+  const h = await watching();
+  h.merge("T1", "f".repeat(40));
+  const later = await pushCommit(h.repo, "T2");
+  h.merge("T2", later);
+  h.at(later, ci("fail"));
+  await h.tick(14);
+  expect(h.updates).toEqual([]);
+  expect(h.saved().merges).toHaveLength(2);
+  await h.tick();
+  await h.tick();
+  expect(h.updates).toHaveLength(1);
+  expect(h.updates[0]).toContain(`: T2 (${pr("T2")}).`);
+});
+
+test("a merge commit git hasn't got is waited for while origin can't be fetched", async () => {
+  const h = await watching();
+  h.merge("T1", "f".repeat(40));
+  h.at(await headOf(h.repo), ci("fail"));
+  // The branch is read once first, so only the fetch fails.
+  await h.tick();
+  await $`git remote set-url origin /nowhere/at/all`.cwd(h.repo).quiet();
+  await h.tick(20);
+  expect(h.saved().merges).toHaveLength(1);
+});
+
 test("a required check that hasn't appeared counts as pending for 15 minutes, then is left out", async () => {
   const h = await watching({ required: () => ["ci", "e2e"] });
   h.merge("T1", "c1");

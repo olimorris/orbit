@@ -547,7 +547,7 @@ A task at `merge` has given up its worker and its paths. When two tasks changed 
 1. `MergeStage.finish` records each merged PR with its lifecycle's `requiredChecks` and `checkRetries`. It writes one file and asks GitHub for nothing, so the merged task waits for nothing.
 2. Each look reads the base's newest commit with `Forge.branchChecks`. The reading counts only if that commit contains every recorded merge. GitHub gives each PR's merge commit (`PrView.mergeCommit`), and git says whether it's in there. A newer commit replaces the one being followed, with its own reruns.
 3. The required checks are those the merges' lifecycles name. A lifecycle that names none uses GitHub's. One that hasn't appeared after 15 minutes is left out.
-4. Once all have finished, `Forge.rerunWorkflows` reruns the failed ones. GitHub refuses while any job of the workflow is running, so the look after tries again.
+4. Once all have finished, `Forge.rerunWorkflows` reruns the failed ones. GitHub refuses while any job of the workflow is running, so the look after tries again. When the workflow's status can't be read, the rerun is tried anyway, and a refusal counts as a breakage.
 5. If one still fails, the watch calls `fixMain`, then wakes the orchestrator with one update. While that fix task is open, a later commit that fails only the same checks sends nothing. A merged task isn't held and its thread gets no line.
 6. A pass makes the commit the last good one and clears the merges it has. After a failure they stay listed. The result of the last judged commit is saved, so it's never judged twice.
 

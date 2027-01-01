@@ -238,7 +238,9 @@ export class MainWatch {
       // GitHub names no merge commit for a PR whose commits were pushed to the base. Then the PR's head is there.
       const commit = mergeCommit ?? merge.head;
       if (commit !== sha && !fetched) fetched = await git.fetchBranch(this.d.repo, branch);
-      const contained = commit === sha || (await this.isAncestor(commit, sha));
+      // After a fetch, a commit git hasn't got isn't on the branch, such as one a force push replaced before Orbit fetched it.
+      const neverArrived = fetched && !(await this.hasCommit(commit));
+      const contained = commit === sha || (neverArrived ? false : await this.isAncestor(commit, sha));
       if (contained) {
         this.changeMerge(merge, { mergeCommit, seenOn: sha });
         continue;
@@ -259,6 +261,11 @@ export class MainWatch {
     const view = await this.d.forge.view(this.d.repo, merge.pr);
     if (!view) throw new Error(`Couldn't read ${merge.pr} from GitHub, so its merge commit isn't known yet.`);
     return view.mergeCommit;
+  }
+
+  private async hasCommit(commit: string): Promise<boolean> {
+    const r = await $`git cat-file -e ${`${commit}^{commit}`}`.cwd(this.d.repo).quiet().nothrow();
+    return r.exitCode === 0;
   }
 
   /** Undefined when git can't tell, such as when a commit isn't here yet. */
