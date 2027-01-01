@@ -1,11 +1,13 @@
 // Orbit's question when the sandbox stops a task: turn it off for this repo's workers?
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
 import type { Autonomy } from "../src/config/autonomy.ts";
 import type { Card, StartAgent } from "../src/tasks/engine.ts";
 import type { Task } from "../src/tasks/store.ts";
+import { openOwned } from "../src/guard/placeholders.ts";
 import { seenRefused } from "../src/guard/refusals.ts";
 import { setUpEngine, until, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
@@ -18,7 +20,7 @@ const YES = "Yes runs this repo's workers and checks without the sandbox. Review
 
 type Options = {
   /** What the worker reports in its first turns, in place of a hand-in. `more` is each turn's own setup. */
-  says?: { reason: string; stoppedBySandbox?: boolean };
+  says?: { reason: string; stoppedBySandbox?: boolean; paths?: string[] };
   turns?: number /** Turns that hand in before it. */;
   skip?: number;
   inTurn?: (o: SessionOptions) => void;
@@ -32,6 +34,8 @@ type Options = {
   workflow?: Partial<Workflow>;
   /** The worker's session that doesn't start: 1 is its first. */
   failsToStart?: number;
+  /** Opens the owned paths for each worker as its sandbox does on Linux, and removes what that made when the worker closes. */
+  opensOwned?: boolean;
 };
 async function setUp(o: Options = {}) {
   const repo = o.repo ?? (await tempRepo()),
@@ -67,8 +71,13 @@ async function setUp(o: Options = {}) {
         (await h.store.load("T1"))!,
         { rounds: 2 },
       );
+    const opened = o.opensOwned ? openOwned(realpathSync(opts.cwd), opts.owned!) : undefined;
     return {
       ...s,
+      close: () => {
+        opened?.close();
+        s.close();
+      },
       prompt: async (t: string) => {
         if (!o.says || blocked >= (o.turns ?? 1) || skip-- > 0) return s.prompt(t);
         blocked++;
@@ -91,7 +100,8 @@ async function setUp(o: Options = {}) {
         taken.push(repo);
       });
   if (o.level) h.engine.autonomy = () => o.level!;
-  const add = (title = "Add a", owned = "src") => h.engine.createTask({ title, brief: "x", owned: [owned] });
+  const add = (title = "Add a", ...owned: string[]) =>
+    h.engine.createTask({ title, brief: "x", owned: owned.length ? owned : ["src"] });
   const card = async (kind: string, id = "T1") => {
     const of = (c: Card) => c.id.startsWith(`${id}-${kind}-`);
     await until(() => h.cards.some(of));
@@ -137,7 +147,7 @@ test("a worker that says the sandbox stopped it asks, and a yes gives it a turn 
   expect(await Bun.$`git show --stat ${task.branch}`.cwd(h.repo).text()).toContain("src/half.ts");
 });
 
-test("what Orbit saw the sandbox refuse the worker is stated as fact, beside its claim", async () => {
+test("what Orbit saw the sandbox refuse the worker comes after its reason, and isn't called the cause", async () => {
   onMachine("darwin", "installed");
   skipSandboxWaits();
   const h = await setUp({
@@ -150,7 +160,7 @@ test("what Orbit saw the sandbox refuse the worker is stated as fact, beside its
   });
   await h.add();
   expect((await h.card("sandbox")).summary).toBe(
-    `${YES}\nThe sandbox refused the worker a write to dist/a.js. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`,
+    `${YES}\nThe worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.\n\nThe sandbox refused the worker a write to dist/a.js. That may not be why the worker stopped.`,
   );
 });
 
@@ -181,7 +191,7 @@ test("a claim after a failed check cites what the sandbox refused the check, not
   });
   await h.add();
   expect((await h.card("sandbox")).summary).toBe(
-    `${YES}\nThe sandbox refused the checks a write to /elsewhere/x. The worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`,
+    `${YES}\nThe worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.\n\nThe sandbox refused the checks a write to /elsewhere/x. That may not be why the worker stopped.`,
   );
 });
 
@@ -458,4 +468,132 @@ test("a setting that can't be saved says why, and the task stays stopped with it
   fails = false;
   await h.engine.decide(again.id, "approve");
   await until(() => h.tasks.get("T1")?.status === "done");
+});
+
+const refuseSite = (o: SessionOptions) =>
+  o.onEvent({
+    kind: "refused",
+    note: "The sandbox may be why this failed: it refused api.github.com. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox` in ~/.config/orbit/config.json, then /reload.",
+  });
+const BLOCKED_BY_PATHS = "The worker can't go on: the task's owned paths need a change.";
+
+test("a new folder owned by its bare name blocks the task with what to own, and owning that lets the worker carry on", async () => {
+  onMachine("linux", "installed");
+  skipSandboxWaits();
+  const says = { reason: "I can't make the folder docs/api.", paths: ["docs/api"], stoppedBySandbox: true };
+  const startsAsFolder: boolean[] = [];
+  const h = await setUp({ says, opensOwned: true, inTurn: refuseSite });
+  const start = (h.engine as unknown as { startAgent: StartAgent }).startAgent;
+  (h.engine as unknown as { startAgent: StartAgent }).startAgent = async (o) => {
+    const s = await start(o);
+    if (o.role === "implement") startsAsFolder.push(statSync(join(o.cwd, "docs/api")).isDirectory());
+    return s;
+  };
+  await h.add("Add a", "src/a.ts", "src/half.ts", "docs/api");
+  await until(() => h.cards.some((c) => c.id.includes("-sandbox-") || c.id.includes("-blocked-")));
+  expect(h.cards.filter((c) => c.id.includes("-sandbox-"))).toEqual([]);
+  const { summary } = await h.card("blocked");
+  expect(summary).toContain(
+    `${BLOCKED_BY_PATHS}\n- \`docs/api\`: Orbit made an empty file at \`docs/api\`, because the task owns it by its bare name. If it's meant to be a folder, own \`docs/api/**\`.\n\nThe worker's reason: I can't make the folder docs/api.`,
+  );
+  expect(summary).not.toContain("api.github.com");
+  expect(summary).not.toContain("reposWithoutWorkerSandbox");
+  const task = (await h.store.load("T1"))!;
+  expect([task.status, task.sandboxAsk]).toEqual(["blocked", undefined]);
+
+  await h.engine.addOwnedPaths("T1", ["docs/api/**"], "It's a folder.");
+  expect(existsSync(join(task.worktree!, "docs/api"))).toBe(false);
+  await h.engine.sendBack("T1", "You own the folder now.");
+  await until(() => h.tasks.get("T1")?.status === "done");
+  expect(startsAsFolder).toEqual([false, true]);
+});
+
+/** A repo with files in it, for a task whose owned paths open only some of them. */
+async function repoWith(...files: string[]) {
+  const repo = await tempRepo();
+  for (const f of files) await Bun.write(join(repo, f), "x\n");
+  await Bun.$`git add -A && git commit -qm files`.cwd(repo).quiet();
+  return repo;
+}
+const OWNED = ["src/a.ts", "src/half.ts"];
+
+for (const [what, platforms, owned, path, said] of [
+  ["a path the task doesn't own", ["linux", "darwin"], [], "lib/b.ts", "The task doesn't own it. Own `lib/b.ts`."],
+  [
+    "a path inside a new folder owned by its bare name",
+    ["linux"],
+    ["docs/api"],
+    "docs/api/index.md",
+    "Orbit made an empty file at `docs/api`, because the task owns it by its bare name. If it's meant to be a folder, own `docs/api/**`.",
+  ],
+  [
+    "a file owned by its full name that has to be replaced",
+    ["linux"],
+    ["lib/a.ts"],
+    "lib/a.ts",
+    "The task owns this file and not its folder, so the sandbox lets the worker write in it, but not delete, rename or replace it. Own `lib/**`.",
+  ],
+  [
+    "a new file that only a pattern covers",
+    ["linux"],
+    ["lib/*.ts"],
+    "lib/new.ts",
+    "It's a new file that only a pattern covers, and the sandbox can't open one of those. Own `lib/new.ts`.",
+  ],
+] as const)
+  test(`${what} blocks the task with what to own, whether or not the worker blames the sandbox`, async () => {
+    skipSandboxWaits();
+    for (const platform of platforms)
+      for (const stoppedBySandbox of [true, false]) {
+        onMachine(platform, "installed");
+        const h = await setUp({
+          repo: await repoWith("lib/a.ts"),
+          opensOwned: platform === "linux",
+          says: { reason: "I can't go on.", paths: [path], stoppedBySandbox },
+          inTurn: refuseSite,
+        });
+        await h.add("Add a", ...OWNED, ...owned);
+        await until(() => h.cards.some((c) => c.id.includes("-sandbox-") || c.id.includes("-blocked-")));
+        expect(h.cards.some((c) => c.id.includes("-sandbox-"))).toBe(false);
+        expect((await h.store.load("T1"))!.note).toBe(
+          `${BLOCKED_BY_PATHS}\n- \`${path}\`: ${said}\n\nThe worker's reason: I can't go on.`,
+        );
+      }
+  });
+
+test("a worker that blames the sandbox still asks when a path it names isn't one that owning more would fix", async () => {
+  skipSandboxWaits();
+  const asks = async (platform: "darwin" | "linux", paths: string[], ...owned: string[]) => {
+    onMachine(platform, "installed");
+    const h = await setUp({
+      repo: await repoWith("lib/a.ts", "bun.lock"),
+      opensOwned: platform === "linux",
+      says: { ...CLAIM, paths },
+    });
+    await h.add("Add a", ...OWNED, ...owned);
+    expect((await h.card("sandbox")).summary).toBe(
+      `${YES}\nThe worker says the sandbox stopped it.\n\nThe worker's reason: The tests need Docker.`,
+    );
+  };
+  await asks("linux", []);
+  // Nothing is wrong with it.
+  await asks("linux", ["lib/a.ts"], "lib");
+  // On a Mac, a file owned by its full name can be replaced.
+  await asks("darwin", ["lib/a.ts"], "lib/a.ts");
+  await asks("linux", ["/elsewhere/x"]);
+  await asks("linux", [".vscode/settings.json"], ".vscode/settings.json");
+  await asks("linux", ["bun.lock"], "bun.lock");
+  // One of several is enough.
+  await asks("linux", ["lib/b.ts", "/elsewhere/x"]);
+});
+
+test("a path that owning more would fix is judged by what the worker's session may edit too", async () => {
+  onMachine("darwin", "installed");
+  skipSandboxWaits();
+  const h = await setUp({
+    says: { ...CLAIM, paths: ["lib/b.ts"] },
+    workflow: { owned: { alsoEditable: ["lib/**"] } },
+  });
+  await h.add();
+  await h.card("sandbox");
 });

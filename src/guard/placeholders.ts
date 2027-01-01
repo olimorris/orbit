@@ -1,8 +1,9 @@
 import { lstatSync, mkdirSync, rmdirSync, unlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { isOwned } from "./owned.ts";
 import { ALWAYS_SHUT, cantOpen } from "./owned-policy.ts";
-import { realPath } from "./paths.ts";
+import { inFull, realPath } from "./paths.ts";
 
 /**
  * Opens a build's owned paths on Linux (ADR 0084). The sandbox there mounts each path a build may write, so a path has to
@@ -63,6 +64,13 @@ export function removePlaceholders(worktree: string, untracked: string[]) {
  * file unless the task says otherwise: with a `/` at the end, or by owning something in it.
  */
 const meansFolder = (p: string, owned: string[]) => p.endsWith("/") || owned.some((o) => o.startsWith(`${p}/`));
+
+/** An owned path that opens a whole folder, which is in the first group. The group is empty for the whole repo. */
+const FOLDER_PATTERN = /^(?:(.*)\/)?\*\*(?:\/\*)?$/;
+
+/** Whether an owned path covers everything in a folder, asked of isOwned itself. */
+const ownsAllIn = (cwd: string, folder: string, owned: string) =>
+  ["x", ".x", "x/y", ".x/.y"].every((below) => isOwned(cwd, folder ? `${folder}/${below}` : below, [owned]));
 
 /** Every file git knows of or would add. */
 function filesOf(cwd: string): string[] {
@@ -137,9 +145,7 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
     files = new Set<string>();
   let listed: string[] | undefined;
   const all = () => (listed ??= filesOf(cwd));
-  /** That everything in a folder is owned, asked of isOwned itself. */
-  const whole = (rel: string, p: string) =>
-    ["x", ".x", "x/y", ".x/.y"].every((below) => isOwned(cwd, rel ? `${rel}/${below}` : below, [p]));
+  const whole = (rel: string, p: string) => ownsAllIn(cwd, rel, p);
   const isName = (n: string) => n !== "" && n !== "." && n !== "..";
   const before = new Set([".claude", ...ALWAYS_SHUT].filter((n) => at(full(n))));
   const close = () => {
@@ -180,7 +186,7 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
         continue;
       }
       if (p.startsWith("!")) continue;
-      const base = /^(?:(.*)\/)?\*\*(?:\/\*)?$/.exec(p);
+      const base = FOLDER_PATTERN.exec(p);
       if (base && base[1] === undefined) {
         if (whole("", p)) folders.add("");
         continue;
@@ -240,4 +246,92 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
   for (const path of [...made.files, ...made.folders]) users.set(path, (users.get(path) ?? 0) + 1);
   const ids = paths.map((path) => [path, at(path)?.ino] as const);
   return { paths, shut, moved: () => ids.some(([path, ino]) => at(path)?.ino !== ino), close };
+}
+
+/** Why a worker couldn't make, write or replace a path, and what to own so that it can. Both are sentences for the user. */
+export type OwnedPathFix = { path: string; problem: string; advice: string };
+
+/**
+ * Checks a path a worker says it couldn't make, write or replace. Undefined when nothing is wrong with it, or when no owned
+ * path would help. editable: every path and pattern its session may edit. mounted: it's in the Linux sandbox. Call it
+ * before the session closes, because the placeholders go then.
+ */
+export function ownedPathFix(
+  worktree: string,
+  named: string,
+  editable: string[],
+  mounted: boolean,
+): OwnedPathFix | undefined {
+  const root = realPath(worktree);
+  const path = pathInRepo(root, named);
+  if (!path || cantOpen([path]).length) return undefined;
+  const fix = (problem: string, own: string, when = ""): OwnedPathFix | undefined => {
+    // It has that already, so owning it isn't what's missing.
+    if (editable.includes(own)) return undefined;
+    return { path, problem, advice: when ? `${when}, own \`${own}\`.` : `Own \`${own}\`.` };
+  };
+  const asNamed = named.endsWith("/") ? `${path}/**` : path;
+
+  const owned = isOwned(root, path, editable) || editable.some((p) => ownsAllIn(root, path, p));
+  if (!owned) return fix("The task doesn't own it.", asNamed);
+  if (!mounted) return undefined;
+
+  // From the top, because looking inside a file throws.
+  const firstNotFolder = withParents(path)
+    .reverse()
+    .find((p) => !at(join(root, p))?.isDirectory());
+  // It's a folder, so the worker has it already.
+  if (!firstNotFolder) return undefined;
+  if (isPlaceholder(root, firstNotFolder))
+    return fix(
+      `Orbit made an empty file at \`${firstNotFolder}\`, because the task owns it by its bare name.`,
+      `${firstNotFolder}/**`,
+      "If it's meant to be a folder",
+    );
+  const found = at(join(root, firstNotFolder));
+  const isBelowFile = found && firstNotFolder !== path;
+  if (isBelowFile || isInOpenFolder(root, path, editable)) return undefined;
+
+  if (!found)
+    return fix("It's a new file that only a pattern covers, and the sandbox can't open one of those.", asNamed);
+  const folder = dirname(path);
+  // Only owning the whole repo would let it replace a file at the top.
+  if (!found.isFile() || folder === ".") return undefined;
+  return fix(
+    "The task owns this file and not its folder, so the sandbox lets the worker write in it, but not delete, rename or replace it.",
+    `${folder}/**`,
+  );
+}
+
+/** Where a path the worker named really is, from the repo's root. Undefined for the root itself, and for one outside it. */
+function pathInRepo(root: string, named: string): string | undefined {
+  const full = named.startsWith("~") ? inFull(named, homedir()) : resolve(root, named);
+  const path = relative(root, throughLinks(full) ?? dirname(root));
+  // isOwned takes any name that starts like this as outside.
+  return path === "" || path.startsWith("..") ? undefined : path;
+}
+
+/** realPath for a path that may have a file where one of its folders would be. Undefined when its links loop. */
+function throughLinks(path: string): string | undefined {
+  try {
+    return realPath(path);
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ENOTDIR") return undefined;
+  }
+  const parent = throughLinks(dirname(path));
+  return parent && join(parent, basename(path));
+}
+
+/** A path and each folder it's in, up to the repo's root, which is left out. */
+function withParents(path: string): string[] {
+  const parent = dirname(path);
+  return parent === "." ? [path] : [path, ...withParents(parent)];
+}
+
+/** Whether a folder above this path is there and opened whole, so anything can be done to what's in it. */
+function isInOpenFolder(root: string, path: string, editable: string[]): boolean {
+  const opensFolders = editable.filter((p) => !isGlob(p) || (!p.startsWith("!") && FOLDER_PATTERN.test(p)));
+  return [...withParents(path).slice(1), ""].some(
+    (folder) => at(join(root, folder))?.isDirectory() && opensFolders.some((p) => ownsAllIn(root, folder, p)),
+  );
 }

@@ -24,7 +24,7 @@ import { claudeGuard } from "../src/guard/claude.ts";
 import { withMounts } from "../src/guard/linux.mjs";
 import type { SandboxNeeds } from "../src/guard/guard.ts";
 import { isOwned } from "../src/guard/owned.ts";
-import { isPlaceholder, MOST_MOUNTS, openOwned } from "../src/guard/placeholders.ts";
+import { isPlaceholder, MOST_MOUNTS, openOwned, ownedPathFix } from "../src/guard/placeholders.ts";
 import { buildNote, seenRefused, watchRefusals } from "../src/guard/refusals.ts";
 import { sandboxed } from "../src/guard/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
@@ -597,6 +597,60 @@ test("only a file nothing wrote is a placeholder, and a session's outlives the c
   expect([existsSync(at("dead.ts")), existsSync(at("live.ts"))]).toEqual([false, true]);
 });
 
+test("a path the worker couldn't write is traced to what the task should own, or to nothing it could", async () => {
+  const dir = temp("orbit-fix-");
+  await $`git init -q ${dir}`;
+  put(dir, { "src/a.ts": "a", "src/deep/b.ts": "b", "lib/c.ts": "c", "top.lock": "t" });
+  symlinkSync(join(dir, "lib"), join(dir, "linked"));
+  symlinkSync(tmpdir(), join(dir, "out"));
+  const owned = ["docs/api", "src/*.ts", "lib/**", "top.lock", "packages/*/src/**", ".vscode/x.json"];
+  const open = openOwned(dir, owned);
+  const own = (path: string, mounted = true) =>
+    /own `(.*)`\.$/i.exec(ownedPathFix(dir, path, owned, mounted)?.advice ?? "")?.[1];
+  const found = (paths: string[], mounted = true) => paths.map((p) => [p, own(p, mounted)]);
+
+  // An empty file where a folder was meant, and what would be in it.
+  expect(found(["docs/api", "docs/api/", "docs/api/v1/index.md", join(dir, "docs/api/x.md")])).toEqual([
+    ["docs/api", "docs/api/**"],
+    ["docs/api/", "docs/api/**"],
+    ["docs/api/v1/index.md", "docs/api/**"],
+    [join(dir, "docs/api/x.md"), "docs/api/**"],
+  ]);
+  // Not owned. A slash says it's a folder.
+  expect(found(["./src/deep/b.ts", "new/", "src"])).toEqual([
+    ["./src/deep/b.ts", "src/deep/b.ts"],
+    ["new/", "new/**"],
+    ["src", "src"],
+  ]);
+  // Opened one file at a time, so it can't be replaced, and a new one isn't open at all.
+  expect(found(["src/a.ts", "src/new.ts", "packages/x/src/a.ts"])).toEqual([
+    ["src/a.ts", "src/**"],
+    ["src/new.ts", "src/new.ts"],
+    ["packages/x/src/a.ts", "packages/x/src/a.ts"],
+  ]);
+  const notFixable = [
+    "lib/c.ts/x",
+    "lib",
+    "lib/c.ts",
+    "lib/new.ts",
+    "linked/c.ts",
+    "top.lock",
+    ".vscode/x.json",
+    ".git/config",
+  ];
+  const outside = [".", "../x", "/elsewhere/x", "~/x", "out/x"];
+  for (const path of [...notFixable, ...outside]) expect([path, own(path)]).toEqual([path, undefined]);
+
+  // With no mounts, only a path the task doesn't own is at fault.
+  expect(found(["docs/api", "src/a.ts", "src/new.ts", "new.ts"], false)).toEqual([
+    ["docs/api", undefined],
+    ["src/a.ts", undefined],
+    ["src/new.ts", undefined],
+    ["new.ts", "new.ts"],
+  ]);
+  open.close();
+});
+
 test("what srt leaves in a folder it's killed in goes, and what was there before stays", async () => {
   const dir = temp("orbit-left-");
   await $`git init -q ${dir}`;
@@ -670,6 +724,7 @@ test("a worker on Linux is told how its files differ, and one on a Mac isn't", a
     const { append } = JSON.parse(said).session._meta.systemPrompt;
     expect(append).toStartWith("OWN");
     expect(append.includes("Read-only file system")).toBe(platform === "linux");
+    expect(append.includes("with each path in `paths`, and leave `stoppedBySandbox` out")).toBe(platform === "linux");
   }
 });
 

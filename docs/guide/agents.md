@@ -161,14 +161,20 @@ When the sandbox stops a task at build, Orbit asks you about it in the task's th
 
 > **T12 Add checkout - turn the sandbox off for this repo's workers?**
 > Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.
-> The sandbox refused the checks a write to dist/index.js. The worker says the sandbox stopped it.
+> The worker says the sandbox stopped it.
+>
+> The worker's reason: The tests start a Postgres container, and that needs Docker.
+>
+> The sandbox refused the checks a write to dist/index.js. That may not be why the worker stopped.
 
-What Orbit saw the sandbox refuse is stated as fact. Anything else is the worker's word, so check it before you say yes.
+The reason is the worker's word, so check it before you say yes. The last part is what Orbit saw the sandbox refuse the worker or its checks. It's left out when there was nothing.
 
 - **`a`, yes.** Orbit adds the repo to `reposWithoutWorkerSandbox` in your personal `config.json`, and nothing else in the file changes. The task carries on at once with its work so far, and uses no fix round. A worker that's already running on another task stays in the sandbox until its next session.
 - **`r`, no.** The sandbox stays on. The task shows its usual message, such as retry or drop.
 
 It asks when the worker says the task can't be done in the sandbox, or when the checks still fail after their fix rounds and Orbit saw the sandbox refuse them something. Only you can answer, at every autonomy level.
+
+It doesn't ask when the worker names the paths it couldn't write and the task's owned paths are why. The task is blocked instead, and [the message says what to own](troubleshooting.md#the-tasks-owned-paths-need-a-change).
 
 It asks once for each repo. While the question is open, or after a no, other tasks get their usual message. To turn the sandbox off after a no, or before anything fails, list the repo in your personal `config.json` yourself, then run `/reload`:
 
@@ -219,8 +225,10 @@ The sandbox needs each path to exist before it can open it, and it gives everyth
 For workers and checks:
 
 - **A new file that only a pattern covers,** such as `src/*.ts`, or a new `src/cart.test.ts` under `**/*.test.*`. It's refused. Files that already match can be edited. Have the task own the folder, as `src/**`, or name the new file in full.
-- **Deleting, renaming or replacing a file the task owns by name.** Editing it in place works. A tool that saves by swapping in a new file fails, and Bun's lockfile is saved that way. Own the folder it's in instead.
+- **Deleting, renaming or replacing a file the task owns by name.** Editing it in place works. A tool that saves by swapping in a new file fails, and Bun's lockfile is saved that way. Own the folder it's in instead. For a file at the top of the repo that means the whole repo.
 - **A new folder the task owns by its bare name,** such as `docs/api`. Orbit can't tell it from a file such as `bin/deploy`, so it makes an empty file there. Write it as `docs/api/` or `docs/api/**`. A folder that's already there is fine.
+
+  When one of these first three stops a worker, [the blocked message says what to own](troubleshooting.md#the-tasks-owned-paths-need-a-change).
 - **More than 700 paths.** The rest stay shut. A folder counts once, however much is in it.
 - **Unix sockets,** even in the task's temp folder. So Docker, and a test that starts a server on a socket, fail.
 - **Servers that run outside,** such as a database on `localhost`. A test has to start its own.

@@ -104,6 +104,24 @@ test("a worker can say the sandbox stopped it, in a field of its own, and no oth
     expect(await report(role, { stoppedBySandbox: true })).toEqual(plain as any);
 });
 
+test("a worker can name the paths it couldn't write, and no other role's count", async () => {
+  const { open } = await server();
+  const report = async (role: StageRole, paths: unknown) => {
+    const grant = open(role);
+    const r = await callTool({ mcp: [{ name: "orbit", url: grant.url }] }, "report_blocked", {
+      reason: "Stuck",
+      paths,
+    });
+    return r.isError ? r.text : grant.take();
+  };
+  const plain = { kind: "blocked", reason: "Stuck" };
+  expect(await report("implement", ["docs/api"])).toEqual({ ...plain, paths: ["docs/api"] } as any);
+  expect(await report("implement", [])).toEqual(plain as any);
+  expect(await report("implement", "docs/api")).toContain("paths must be an array of strings");
+  for (const role of ["spec", "research", "design", "review"] as const)
+    expect(await report(role, ["docs/api"])).toEqual(plain as any);
+});
+
 test("a bad submission is refused with what to fix, and the retry counts", async () => {
   const { open } = await server();
   const report = open("research");

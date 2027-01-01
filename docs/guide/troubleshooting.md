@@ -203,6 +203,25 @@ When such a check fails on the base commit too, Orbit doesn't create a task to f
 
 **What to do.** Make that edit yourself, or turn the sandbox off for the repo's workers and checks.
 
+## The task's owned paths need a change
+
+> The worker can't go on: the task's owned paths need a change.
+>
+> - `docs/api`: Orbit made an empty file at `docs/api`, because the task owns it by its bare name. If it's meant to be a folder, own `docs/api/**`.
+>
+> The worker's reason: I can't make the folder docs/api.
+
+**Why.** The worker named a path it couldn't make, write or replace, and the task's owned paths are the reason. The sandbox can stay on.
+
+| What's wrong with the path | Where |
+| --- | --- |
+| The task doesn't own it | Any system |
+| Orbit made an empty file there. It can't tell a new folder from a file by its bare name | Linux |
+| The task owns the file and not its folder, so it can't be deleted, renamed or replaced | Linux |
+| It's a new file that only a pattern such as `src/*.ts` covers | Linux |
+
+**What to do.** The orchestrator can add the path the message names and send the task back. To ask for it yourself, reply in the task's thread.
+
 ## `orbit sandbox setup` fails
 
 > The sandbox doesn't work on this machine: srt didn't run a write it should allow: the system refused it a user namespace.

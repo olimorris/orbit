@@ -1030,7 +1030,7 @@ const MOUNTED_FILES = `In this sandbox:
 - A new folder the task owns with no \`/\` or \`/**\` at its end is an empty file, because Orbit can't tell it's a folder. You can't make it.
 - A file the task owns by its full name can't be deleted, renamed or replaced, only written in place. "Device or resource busy" means you tried.
 - "Read-only file system" means the task doesn't own that path, or the sandbox can't open it.
-If the task needs one of these, call \`report_blocked\` with \`stoppedBySandbox: true\`.`;
+If the task needs one of these, call \`report_blocked\` with each path in \`paths\`, and leave \`stoppedBySandbox\` out. Orbit then says what the task should own instead. Add \`stoppedBySandbox: true\` only for a path that owning more can't fix: a file at the top of the repo that has to be replaced, or one you were told the sandbox never opens.`;
 
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
   // Fails closed, before anything is spawned.
