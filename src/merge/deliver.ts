@@ -57,7 +57,7 @@ export type AttemptInput = {
   runStart: number;
   /** You approved the held PR: the gate is skipped, but a halt still stops it. */
   byUser?: boolean;
-  /** The commit just sent to the PR. GitHub gets time to show it, and its required checks time to finish. */
+  /** The commit just sent to the PR. GitHub gets time to show it, and its required checks time to start. */
   head?: string;
   now?: () => number;
   /** How long to wait for checks that are pending or haven't started, and how often to look. */
@@ -114,12 +114,14 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   }
   if (conflicts(view)) return conflicted(o, view);
   if (o.byUser) {
-    // A new head's required checks start again, and GitHub refuses the merge until they finish.
-    if (o.head) {
+    // GitHub refuses the merge until the required checks finish.
+    if (o.head || view.checks.some((c) => c.state === "pending")) {
       const required = o.merge?.required ?? (await o.forge.required(o.repo, await baseOf(o, view))) ?? [];
+      // A new head's checks can take a moment to start. With no new head, one that's missing may never run.
+      const stateIfMissing = o.head ? "pending" : undefined;
       for (let waited = 0; waited < wait.total; waited += wait.every) {
         const unsettled = required.filter(
-          (n) => (view!.checks.find((c) => c.name === n)?.state ?? "pending") === "pending",
+          (n) => (view!.checks.find((c) => c.name === n)?.state ?? stateIfMissing) === "pending",
         );
         if (!unsettled.length) break;
         if (!waited) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);

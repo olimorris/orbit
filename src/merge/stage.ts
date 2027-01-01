@@ -558,6 +558,8 @@ export class MergeStage {
             if (head && task.gate) await moves.change(task, { gate: undefined });
           }
           opened();
+          // An approval is only on the task here when Orbit stopped during its merge, maybe just after a push.
+          if (task.approved) head ??= await this.originHead(task);
           await this.gate(task, reviewed, task.approved, head, joined?.merge.path === "gate");
         },
       );
@@ -819,6 +821,13 @@ export class MergeStage {
     );
   }
 
+  /** The head of the task's branch on origin. Undefined when it's gone or can't be read. */
+  private async originHead(task: Task): Promise<string | undefined> {
+    if (!task.branch) return undefined;
+    const head = await git.remoteHead(this.d.repo, task.branch).catch(() => undefined);
+    return head || undefined;
+  }
+
   /** Whether a task's work is on the base branch: its PR merged, or its branch is gone from origin. */
   async landed(dep: Task): Promise<boolean> {
     if (dep.pr) {
@@ -839,8 +848,7 @@ export class MergeStage {
     /** The bot's unresolved comments, as the gate last read them. */
     let left: { comments?: ThreadComment[] } | undefined;
     // GitHub can still show the last head, with the bot's result for it, so the gate is told which one to expect.
-    if (bot && !byUser)
-      pushed ??= (task.branch && (await git.remoteHead(this.d.repo, task.branch).catch(() => undefined))) || undefined;
+    if (bot && !byUser) pushed ??= await this.originHead(task);
     const attempt = async (head?: string) => {
       left = undefined;
       let lastView: PrView | undefined;

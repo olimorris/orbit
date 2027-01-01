@@ -349,6 +349,88 @@ test("approving a held PR right after a push waits for its required checks", asy
   expect(f.calls.filter((c) => c.startsWith("merge"))).toEqual(["merge https://example.test/pr/1 h1"]);
 });
 
+/** An open PR at h1 whose checks are in the given states. */
+const viewAtH1 = (...checks: PrView["checks"]): PrView => ({ state: "OPEN", sha: "h1", base: "main", checks });
+
+test("approving a held PR waits for a required check that's still running, with no push from Orbit", async () => {
+  const pending = viewAtH1({ name: "ci", state: "pending" });
+  const f = fakeForge({}, { views: [pending, pending, viewAtH1({ name: "ci", state: "pass" })] });
+  let slept = 0;
+  const r = await attemptMerge(
+    input(await tmp(), f.forge, {
+      byUser: true,
+      wait: { total: 60_000, every: 1000 },
+      sleep: async () => {
+        slept++;
+      },
+    }),
+  );
+  expect(r).toEqual({ merged: true, sha: "h1", base: "main" });
+  expect(slept).toBe(2);
+});
+
+const mergedAtOnce: [string, PrView["checks"]][] = [
+  ["every required check has passed", [{ name: "ci", state: "pass" }]],
+  ["a required check has failed", [{ name: "ci", state: "fail" }]],
+  ["a required check never ran", []],
+  [
+    "only a check that isn't required is running",
+    [
+      { name: "ci", state: "pass" },
+      { name: "slow", state: "pending" },
+    ],
+  ],
+];
+for (const [what, checks] of mergedAtOnce) {
+  test(`approving a held PR Orbit didn't just push tries the merge at once when ${what}`, async () => {
+    const f = fakeForge({}, { views: [viewAtH1(...checks)] });
+    let slept = 0;
+    await attemptMerge(
+      input(await tmp(), f.forge, {
+        byUser: true,
+        wait: { total: 60_000, every: 1000 },
+        sleep: async () => {
+          slept++;
+        },
+      }),
+    );
+    expect(slept).toBe(0);
+    expect(f.calls).toContain("merge https://example.test/pr/1 h1");
+  });
+}
+
+test("an approved PR whose required check never finishes is tried once the wait is up", async () => {
+  const mergeError = "the base branch policy prohibits the merge";
+  const f = fakeForge({}, { views: [viewAtH1({ name: "ci", state: "pending" })], mergeError });
+  let slept = 0;
+  const r = await attemptMerge(
+    input(await tmp(), f.forge, {
+      byUser: true,
+      wait: { total: 3000, every: 1000 },
+      sleep: async () => {
+        slept++;
+      },
+    }),
+  );
+  expect(r).toEqual({ error: mergeError });
+  expect(slept).toBe(3);
+});
+
+test("a halt that lands while an approved PR waits for its checks stops the merge", async () => {
+  const repo = await tmp();
+  const views = [viewAtH1({ name: "ci", state: "pending" }), viewAtH1({ name: "ci", state: "pass" })];
+  const f = fakeForge({}, { views });
+  const r = await attemptMerge(
+    input(repo, f.forge, {
+      byUser: true,
+      wait: { total: 60_000, every: 1000 },
+      sleep: async () => void halt(repo),
+    }),
+  );
+  expect(r).toMatchObject({ merged: false, reasons: [{ why: "halted" }] });
+  expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+});
+
 /** Runs `run` with a stand-in gh, which runs the given shell for a call that starts with `on`. Returns the answer and each gh call that starts with `keep`. */
 async function withGh<T>(ready: string, run: (cwd: string) => Promise<T>, on = "pr ready", keep = "pr ") {
   const bin = await tmp();
@@ -688,6 +770,7 @@ function engineWith(
   forge: Forge,
   start: StartAgent = agents,
   workflow: Partial<Workflow> = {},
+  checkWait = { total: 0, every: 1 },
 ) {
   const cards: Card[] = [],
     notices: string[] = [],
@@ -713,7 +796,7 @@ function engineWith(
       },
     },
     { worker: "You are a worker", reviewer: "You are a reviewer", spec: "You are a spec agent" },
-    { workers: 3, checkWait: { total: 0, every: 1 } },
+    { workers: 3, checkWait },
     forge,
   );
   servers.push(serveMcp(engine, store));
@@ -952,6 +1035,57 @@ for (const parked of [undefined, true]) {
     expect(h.cards).toMatchObject([{ taskId: "T1", actions: ["retry", "drop"] }]);
     expect(h.wakes).toEqual([]);
     await until(() => h.updates.some((u) => u.includes("Picked up from the last run: T1 is blocked at merge")));
+  });
+}
+
+for (const how of ["reload", "restart"] as const) {
+  test(`a PR you approved, pushed just before a ${how}, waits for its required checks and then merges`, async () => {
+    const repo = await remoteRepo();
+    await $`git checkout -qb orbit/t1 && echo x > src.txt && git add src.txt && git commit -qm x && git push -q origin main orbit/t1`
+      .cwd(repo)
+      .quiet();
+    const pushed = (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
+    await new TaskStore(repo).save({
+      id: "T1",
+      title: "Add a",
+      stage: "merge",
+      status: "working",
+      approved: true,
+      owned: ["src.txt"],
+      branch: "orbit/t1",
+      base: "main",
+      worktree: repo,
+      pr: "https://example.test/pr/1",
+      prBase: "main",
+      ...(how === "reload" ? { parked: true } : {}),
+    });
+    const viewAt = (sha: string, ...checks: PrView["checks"]): PrView => ({ state: "OPEN", sha, base: "main", checks });
+    const beforePush = viewAt("old", { name: "ci", state: "pass" });
+    // GitHub still shows the old head for a while, then the new one before its checks have started.
+    const views = [
+      beforePush,
+      beforePush,
+      beforePush,
+      viewAt(pushed),
+      viewAt(pushed, { name: "ci", state: "pending" }),
+      viewAt(pushed, { name: "ci", state: "pass" }),
+    ];
+    let shown = beforePush;
+    const merges: string[] = [];
+    const forge: Forge = {
+      ...fakeForge().forge,
+      view: async () => (shown = views.shift() ?? shown),
+      merge: async (_cwd, _pr, sha) => {
+        merges.push(sha);
+        const checksPassed = shown.sha === pushed && shown.checks.some((c) => c.state === "pass");
+        return checksPassed ? undefined : "the base branch policy prohibits the merge";
+      },
+    };
+    const h = engineWith(repo, {}, forge, agents, {}, { total: 1000, every: 1 });
+    await h.engine.resume();
+    await until(() => ["done", "blocked"].includes(h.tasks.get("T1")?.status ?? ""));
+    expect(h.tasks.get("T1")).toMatchObject({ status: "done", note: "Merged by Orbit, as you approved." });
+    expect(merges).toEqual([pushed]);
   });
 }
 
