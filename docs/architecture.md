@@ -697,6 +697,18 @@ A held PR has a walkthrough: numbered steps the user reads with `w`. It travels 
 4. When the merge gate holds the PR, `MergeStage.held` compares that fingerprint with the change at the PR's head commit on GitHub. Line numbers and blob ids aren't part of it, so a clean rebase matches. Whitespace is.
 5. On a match the steps are saved on the task as `walkthrough`, which is what the TUI shows. Otherwise the field is cleared.
 
+### Found issues
+
+A worker lists real problems it came across outside its task and didn't fix. They go to the thread and the orchestrator, never to `build.md` or the reviewers (`src/tasks/found-issues.ts`).
+
+1. The worker passes `submit_build` an optional `foundIssues`: a list of `{ file, problem }`. An entry with a missing or empty field refuses the hand-in and says which, so no issue is lost.
+2. `Stages.onHandoff` adds them to `found-issues.json` in the task's state folder as the call arrives. A second hand-in in the same turn replaces the first, so waiting for the turn's end would lose the first one's issues. Two entries are the same issue when their file and problem match, ignoring case and whitespace.
+3. When the turn ends, `Engine.handoff` puts the issues not marked `shown` on the build's `result` thread event, as `foundIssues`, then marks them. They aren't in the event's `text`, because the orchestrator can be given that with a user's reply.
+4. `Moves.sendNews` sends the news of a task that stopped or ended. It adds the issues not marked `sent`, and marks them once the update is in the orchestrator's saved queue. The news alone decides whether the orchestrator wakes. When the orchestrator drops a task itself there's no news, so the issues go alone, with its next turn.
+5. Every new worker session on the task has the recorded issues in its instructions, so it doesn't report them again in other words.
+
+Both marks are in the file, so a reload or a restart neither loses an issue nor repeats one. If Orbit is killed between the send and the mark, the issue is sent twice rather than lost.
+
 ### Pull request description
 
 The worker fills in the repo's own pull request template, in the same hand-in (`src/tasks/pr-template.ts`).

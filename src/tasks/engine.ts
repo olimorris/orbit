@@ -205,6 +205,7 @@ import {
 } from "./live.ts";
 import { isTuiTask, readShots, saveShots, shotLabel, NO_SHOTS } from "./shots.ts";
 import { takePrDescription, templateLine } from "./pr-template.ts";
+import { markIssuesShown, recordedIssuesText, recordIssues, unshownIssues } from "./found-issues.ts";
 import { takeWalkthrough } from "./walkthrough.ts";
 const MCP_ROLE: Record<StageRole, McpRole> = {
   spec: "spec",
@@ -825,11 +826,15 @@ export class Engine {
     });
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);
-    this.stages.onHandoff = (grant, got) =>
+    this.stages.onHandoff = (grant, got) => {
+      // Not once the turn ends: a second hand-in in the same turn replaces this one, and may leave its issues out.
+      if (got.kind === "submitted" && grant.role === "implement")
+        recordIssues(this.store, grant.task, got.value.foundIssues);
       this.store.patchState(grant.task, (s) => {
         const turn = s.seats?.[grant.session]?.turn;
         if (turn) turn.got = got;
       });
+    };
     // Every session is tracked, so orbit halt can stop them all.
     const start = this.startAgent;
     this.startAgent = async (o) => {
@@ -4021,7 +4026,12 @@ export class Engine {
     const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
       cwd: task.worktree!,
       ...this.role(ref, "workspace-write", [...this.ownedNow(task), ...also, ...this.workflow.owned.alsoEditable]),
-      instructions: [this.prompts.worker, contributingRule("worker", task.worktree!), stage.instructions]
+      instructions: [
+        this.prompts.worker,
+        contributingRule("worker", task.worktree!),
+        stage.instructions,
+        recordedIssuesText(this.store, task.id),
+      ]
         .filter(Boolean)
         .join("\n\n"),
       headless: true,
@@ -5813,9 +5823,13 @@ export class Engine {
           this.keepShots(task, got.value);
           await takeWalkthrough(this.store, task, got.value);
           await takePrDescription(this.store, task, got.value);
+          got.value.foundIssues = unshownIssues(this.store, task.id);
         }
         const result = got?.kind === "submitted" ? w.grant.result(got.value) : undefined;
-        if (result && !this.stoodDown(task)) this.on.report?.(task.id, result);
+        if (result && !this.stoodDown(task)) {
+          this.on.report?.(task.id, result);
+          if (w.grant.role === "implement") markIssuesShown(this.store, task.id);
+        }
         if (w.watch && before) await this.untouched(task, who, w.watch, before);
         const agent = this.agents.get(w.grant);
         if (sentNow && agent && !this.metered.has(w.grant) && !this.stoodDown(task)) await this.unmetered(agent);

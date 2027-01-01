@@ -790,3 +790,15 @@ test("a path that's too long is cut at its end, inside the width", () => {
     expect(line).toBe(width >= full.length ? full : full.slice(0, width - 1) + "…");
   }
 });
+
+test("a build's found issues are an item under its summary, in quiet too, and a build with none has no such item", () => {
+  const foundIssues = [{ file: "src/a.ts", problem: "It loses the last line." }];
+  const events: ThreadEvent[] = [
+    { kind: "move", at: 1, stage: "build", text: "Moved to build", what: "stage" },
+    { kind: "result", at: 2, stage: "build", role: "implement", text: "First.", foundIssues },
+    { kind: "result", at: 3, stage: "build", role: "implement", text: "Second." },
+  ];
+  const items = threadItems(events, [], []);
+  expect(items.map((i) => i.kind)).toEqual(["stage", "result", "found-issues", "result"]);
+  expect(items[2]).toMatchObject({ issues: foundIssues });
+});

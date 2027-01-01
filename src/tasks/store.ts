@@ -1,4 +1,5 @@
 import { mkdir, readdir, appendFile, readFile, rm, stat } from "node:fs/promises";
+import type { SavedIssue } from "./found-issues.ts";
 import type { WalkthroughStep } from "./walkthrough.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -249,6 +250,7 @@ const LIMITS = ".orbit/state/limits.json";
 const MODELS = "models.json";
 const PR_CHECKS = "pr-checks.json";
 const NEXT_JOB = "next-job.json";
+const FOUND_ISSUES = "found-issues.json";
 
 /** A task's files live in .orbit/state/tasks/<id>/. Plain files, no database. */
 /** Numbers each save's temporary file, so saves of one task at the same moment never share one. */
@@ -687,6 +689,14 @@ export class TaskStore {
   saveWarning(id: string, text: string | undefined) {
     if (text === undefined) return rmSync(join(this.dir(id), WARNING), { force: true });
     this.replace(id, WARNING, text);
+  }
+  /** The issues the task's workers found outside it, oldest first. Missing or unreadable counts as none. */
+  foundIssues(id: string): SavedIssue[] {
+    const saved = this.json<SavedIssue[]>(id, FOUND_ISSUES);
+    return Array.isArray(saved) ? saved : [];
+  }
+  saveFoundIssues(id: string, issues: SavedIssue[]) {
+    this.replace(id, FOUND_ISSUES, JSON.stringify(issues, null, 2) + "\n");
   }
   /** What the user told a task's worker directly (ADR 0024), oldest first. Saved before it's sent. */
   workerMessages(id: string): WorkerMessage[] {

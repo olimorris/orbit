@@ -1,4 +1,5 @@
 import type { Stage } from "../tui/theme.ts";
+import type { FoundIssue } from "./found-issues.ts";
 import type { StageRole } from "./stages.ts";
 import type { Task } from "./store.ts";
 import type { TaskSkill } from "../config/workflow.ts";
@@ -86,6 +87,8 @@ export type ThreadEvent =
       owned?: string[];
       checks?: string[] /** A build's screenshots, in the task's state folder. */;
       shots?: { name: string; size?: string; path: string }[];
+      /** What a build's worker found outside the task, if no earlier build summary lists it. Not in `text`, which the orchestrator can be given again. */
+      foundIssues?: FoundIssue[];
     }
   /** One line a stage agent posted while it worked. */
   | { kind: "progress"; at: number; stage: Stage; role: StageRole; reviewer?: string; text: string };

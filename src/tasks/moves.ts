@@ -6,6 +6,7 @@ import type { Stage } from "../tui/theme.ts";
 import type { Forge } from "../merge/forge.ts";
 import { heldText } from "../merge/gate.ts";
 import { BOT_FILE, parseBotRecord } from "../merge/bot.ts";
+import { markIssuesSent, unsentIssuesText } from "./found-issues.ts";
 import { parseWaivers } from "./spec.ts";
 import { REVIEW_AGAIN, RUN_CHECKS_AGAIN } from "./thread.ts";
 import type { Autonomy } from "../config/autonomy.ts";
@@ -366,7 +367,21 @@ export class Moves {
   /** News of a stopped task that wakes the orchestrator. */
   private wake(task: Task, news: string, stopped?: string) {
     this.ended(task);
-    this.d.on.update?.(news, true, task.id, undefined, stopped);
+    this.sendNews(task, news, true, stopped);
+  }
+
+  /**
+   * Sends the orchestrator a task's news, and with it the issues the task's worker found that it hasn't heard of. With no
+   * news they go alone. stopped: the token of a stop it's handed first.
+   */
+  private sendNews(task: Task, news: string | undefined, wake: boolean, stopped?: string) {
+    if (!this.d.on.update) return;
+    const issues = unsentIssuesText(this.d.store, task);
+    const text = [news, issues].filter(Boolean).join("\n\n");
+    if (!text) return;
+    this.d.on.update(text, wake, task.id, undefined, stopped);
+    // The update is in the saved queue now. Marked before it, a crash in between would lose them.
+    if (issues) markIssuesSent(this.d.store, task.id);
   }
 
   /**
@@ -428,7 +443,7 @@ export class Moves {
     if (this.level() !== "hands-off" || final || !allows(task, "send_back")) {
       post();
       if (wake) this.wake(task, news);
-      else this.d.on.update?.(news, false, task.id);
+      else this.sendNews(task, news, false);
       return;
     }
     const token = `${Date.now().toString(36)}${(handing++).toString(36)}`;
@@ -436,7 +451,7 @@ export class Moves {
     log("engine", "handed_to_orchestrator", { stage: task.stage, status: task.status }, task.id);
     this.d.on.delegated?.(task.id, true);
     if (wake) this.wake(task, `${news}\n\n${DECIDES}`, token);
-    else this.d.on.update?.(`${news}\n\n${DECIDES}`, false, task.id, undefined, token);
+    else this.sendNews(task, `${news}\n\n${DECIDES}`, false, token);
   }
 
   private level = (): Autonomy => this.d.level?.() ?? "balanced";
@@ -493,10 +508,10 @@ export class Moves {
     this.sandboxCard(task, ask);
     this.d.on.notice(`${task.id} asks whether to turn the sandbox off. It's waiting in its thread.`, "bad");
     this.ended(task);
-    this.d.on.update?.(
+    this.sendNews(
+      task,
       `${task.id} stopped at ${stop.stage}: ${stop.note}\n\nOrbit asked the user whether to turn the sandbox off for this repo's workers. Only they can answer, so leave the task until they do.\n\n${ask.text}`,
       false,
-      task.id,
     );
     return true;
   }
@@ -671,7 +686,7 @@ export class Moves {
     if (said.answered) this.d.on.answered?.(task.id, said.answered);
     this.d.on.notice(said.notice, said.tone);
     // News of a task that ended is queued for the orchestrator's next prompt. No move is left, so it doesn't wake it. If the run is idle, the engine does.
-    if (said.news) this.d.on.update?.(said.news, false, task.id);
+    this.sendNews(task, said.news, false);
   }
 
   /** restored: it was up before, and is posted again. */

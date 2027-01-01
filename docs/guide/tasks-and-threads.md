@@ -10,6 +10,8 @@ The top of a thread has the task's ID and title, then its stages. Once there's a
 
 Below that, each stage is a section, such as `── build · round 2 ───── 22:09 ──`. A section holds the specs, build summaries and reviews handed in there, and what you and the agents said. Lines that are new since you last looked have a yellow bar beside them.
 
+If a worker found problems outside its task, they're listed under its build summary as `Found outside this task, not fixed`, each with its file. A later summary lists only new ones. [Issues found along the way](autonomy.md#issues-found-along-the-way) says what happens to them.
+
 - **While a task is being worked**, its thread ends with the agent, the round and the time on this stage: `▸ claude (opus-5.6) · round 1 · 2m51s`.
 - **Threads open quiet.** `f` switches to full, which adds tool calls and progress lines. It also brings back the earlier rounds, which quiet hides while a message waits on you. [`tui.threads`](configuration.md#settings) sets which one you start with.
 - **To scroll**, use `ctrl+d` and `ctrl+u`, page up and page down, or `home` and `end`.

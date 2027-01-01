@@ -759,3 +759,48 @@ test("report_progress leaves the hand-in as it was, and refuses empty text", asy
   const refused = grant.submit("report_progress", { text: " \n " });
   expect(refused.ok ? "" : refused.error).toContain("text can't be empty");
 });
+
+test("submit_build takes foundIssues, and refuses an entry with no file or problem with a reason the worker can act on", () => {
+  const sent = (foundIssues: unknown) => validate("submit_build", { summary: "Done.", foundIssues });
+  expect(validate("submit_build", { summary: "Done." }).ok).toBe(true);
+  expect(sent([]).ok).toBe(true);
+  expect(sent([{ file: " src/a.ts ", problem: "It loses\n  the last line." }])).toEqual({
+    ok: true,
+    value: { summary: "Done.", foundIssues: [{ file: "src/a.ts", problem: "It loses the last line." }] },
+  });
+  const refusals: [unknown, string][] = [
+    [[{ problem: "Broken." }], "foundIssues.0.file: file must be a string"],
+    [[{ file: "a.ts", problem: "x" }, { file: "a.ts" }], "foundIssues.1.problem: problem must be a string"],
+    [[{ file: " ", problem: "Broken." }], "foundIssues.0.file: file can't be empty"],
+    [[{ file: "a.ts", problem: "" }], "foundIssues.0.problem: problem can't be empty"],
+    [["src/a.ts is broken"], "foundIssues.0: each issue must be { file, problem }"],
+    ["src/a.ts is broken", "foundIssues: foundIssues must be an array of { file, problem }"],
+  ];
+  for (const [foundIssues, why] of refusals) {
+    const refused = sent(foundIssues);
+    expect(!refused.ok && refused.error).toBe(
+      `submit_build was refused:\n- ${why}\nFix it and call \`submit_build\` again.`,
+    );
+  }
+});
+
+test("a worker's foundIssues reach Orbit through its link, and the field's schema names both keys", async () => {
+  const { engine, open } = await server();
+  const grant = open("implement");
+  const got: unknown[] = [];
+  const record = engine.stages.onHandoff!;
+  engine.stages.onHandoff = (g, handoff) => {
+    record(g, handoff);
+    got.push(handoff);
+  };
+  const o = { mcp: [{ name: "orbit", url: grant.url }] };
+  const issue = { file: "src/a.ts", problem: "It loses the last line." };
+  const refused = await callTool(o, "submit_build", { summary: "Done.", foundIssues: [{ file: "src/a.ts" }] });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("foundIssues.0.problem");
+  expect((await callTool(o, "submit_build", { summary: "Done.", foundIssues: [issue] })).isError).toBe(false);
+  expect(got).toEqual([{ kind: "submitted", tool: "submit_build", value: { summary: "Done.", foundIssues: [issue] } }]);
+  const build = (await rpc(grant.url, "tools/list")).result.tools.find((t: any) => t.name === "submit_build");
+  expect(build.inputSchema.required).toEqual(["summary"]);
+  expect(build.inputSchema.properties.foundIssues.items.required).toEqual(["file", "problem"]);
+});
