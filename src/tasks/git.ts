@@ -17,8 +17,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
 import { offBy } from "../config/without-sandbox.ts";
-import { isPlaceholder, removePlaceholders } from "../guard/placeholders.ts";
-import { buildNote } from "../guard/refusals.ts";
+import { isPlaceholder, removePlaceholders } from "../sandbox/linux/placeholders.ts";
+import { buildNote } from "../sandbox/refusals.ts";
 import {
   checkSandbox,
   onLinux,
@@ -26,7 +26,7 @@ import {
   type Build,
   type SandboxCheck,
   type Sandboxed,
-} from "../guard/sandbox.ts";
+} from "../sandbox/sandbox.ts";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
 import { HOLD_MS, type Machine, type Short } from "../machine.ts";
@@ -291,7 +291,7 @@ export async function restoreContents(worktree: string, held: Contents): Promise
   }
 }
 
-/** On Linux, whether an untracked file is one the sandbox put there and nothing has written (src/guard/placeholders.ts). */
+/** On Linux, whether an untracked file is one the sandbox put there and nothing has written (src/sandbox/linux/placeholders.ts). */
 const notTheTasks = (worktree: string, file: string) => onLinux() && isPlaceholder(worktree, file);
 
 /** Every untracked file, but for ignored ones. */

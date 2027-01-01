@@ -4,7 +4,7 @@ import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { linuxReady } from "../src/commands/sandbox.ts";
-import { sandboxFix } from "../src/guard/sandbox.ts";
+import { sandboxFix } from "../src/sandbox/sandbox.ts";
 import { onMachine } from "./fixtures/srt.ts";
 
 const reviewer = [{ role: "reviewer", agent: "claude" }] as const;

@@ -15,10 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent } from "../src/acp/session.ts";
-import { attached } from "../src/commands/apparmor.ts";
+import { attached } from "../src/sandbox/linux/apparmor.ts";
 import { linuxReady, PROFILE, sandboxSetup, sandboxUndo, thisSystem, type System } from "../src/commands/sandbox.ts";
 import { forbiddenCommand } from "../src/guard/commands.ts";
-import { tryShippedSrt, type SandboxCheck } from "../src/guard/sandbox.ts";
+import { tryShippedSrt, type SandboxCheck } from "../src/sandbox/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 

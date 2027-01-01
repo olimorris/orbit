@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions"]
-paths: ["src/commands/sandbox.ts", "src/commands/apparmor.ts", "src/guard/sandbox.ts", "src/guard/commands.ts", "src/acp/capability.ts"]
+paths: ["src/commands/sandbox.ts", "src/sandbox/linux/apparmor.ts", "src/sandbox/sandbox.ts", "src/guard/commands.ts", "src/acp/capability.ts"]
 amends: [70]
 amended_by: [84]
 ---

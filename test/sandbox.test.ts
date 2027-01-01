@@ -19,7 +19,7 @@ import { GuardError, killAgents, startAgent, type SessionOptions } from "../src/
 import { sandboxLine } from "../src/acp/capability.ts";
 import type { SandboxNeeds } from "../src/agents/guard.ts";
 import * as off from "../src/config/without-sandbox.ts";
-import { checkSandbox, policyFor, removeSandboxes, sandboxed, sandboxedCheck } from "../src/guard/sandbox.ts";
+import { checkSandbox, policyFor, removeSandboxes, sandboxed, sandboxedCheck } from "../src/sandbox/sandbox.ts";
 import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { fakeSrt, onMachine, realSrt } from "./fixtures/srt.ts";
@@ -542,7 +542,7 @@ test("a session that may reach any site still can't reach this machine through s
   expect(check.srt.folders).toEqual([
     modules,
     ...["any-site", "github-writes", "github-query"].map((f) =>
-      expect.stringMatching(new RegExp(`/src/guard/${f}\\.mjs$`)),
+      expect.stringMatching(new RegExp(`/src/sandbox/${f}\\.mjs$`)),
     ),
   ]);
   const policy = join(temp("orbit-policy-"), "policy.json");

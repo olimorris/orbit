@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions", "checks", "config"]
-paths: ["src/guard/sandbox.ts", "src/guard/owned-policy.ts", "src/guard/new-folders.mjs", "src/guard/refusals.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts", "src/tasks/hand-in.ts"]
+paths: ["src/sandbox/sandbox.ts", "src/sandbox/owned-policy.ts", "src/sandbox/new-folders.mjs", "src/sandbox/refusals.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/tasks/git.ts", "src/tasks/checks.ts", "src/tasks/engine.ts", "src/tasks/hand-in.ts"]
 amends: [23, 69, 70, 73, 74]
 amended_by: [77]
 ---

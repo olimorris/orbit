@@ -15,8 +15,8 @@ import {
 } from "../agents/registry.ts";
 import type { OfferedOption, Probed } from "./session.ts";
 import { allowedSitesNow, offBy, SANDBOX_ALLOWS } from "../config/without-sandbox.ts";
-import { reachesGitHub } from "../guard/github.ts";
-import { checkSandbox, machine, onLinux, sandboxFix, type SandboxCheck } from "../guard/sandbox.ts";
+import { reachesGitHub } from "../sandbox/github.ts";
+import { checkSandbox, machine, onLinux, sandboxFix, type SandboxCheck } from "../sandbox/sandbox.ts";
 
 export { sandboxFix };
 export type { Exec };

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["agents", "permissions"]
-paths: ["src/guard/**", "src/acp/session.ts", "src/acp/capability.ts"]
+paths: ["src/guard/**", "src/sandbox/**", "src/acp/session.ts", "src/acp/capability.ts"]
 amends: [74]
 amended_by: [81]
 ---
@@ -24,7 +24,7 @@ Changed in part by [0081](0081-run-the-orchestrator-inside-the-sandbox.md): the 
 
 ## Decision
 
-**A sandboxed session that can reach GitHub can read it and change nothing there.** The proxy refuses the request, so it makes no difference which program sent it, which agent started that, or whose login it has. The rule is in `src/guard/github.ts`, and says nothing about agents.
+**A sandboxed session that can reach GitHub can read it and change nothing there.** The proxy refuses the request, so it makes no difference which program sent it, which agent started that, or whose login it has. The rule is in `src/sandbox/github.ts`, and says nothing about agents.
 
 **It applies wherever GitHub is within reach:** any site is allowed, or a site in the agent's own list or the user's is GitHub's. That includes an added reviewer whose `allowedSites` names it. A session that can't reach GitHub keeps the policy it had. Workers and checks ([0075](0075-run-workers-and-orbits-checks-inside-the-sandbox.md)) are that today: none of their sites is GitHub's. A worker would get the rule if its agent's own sites named it.
 
@@ -35,7 +35,7 @@ Changed in part by [0081](0081-run-the-orchestrator-inside-the-sandbox.md): the 
 - `git-upload-pack` on a repo, which is how git fetches.
 - A GraphQL request that is purely a query. `gh` sends its reads this way.
 
-**A GraphQL request has to be readable to get through.** `src/guard/github-query.mjs` reads the body and the document. GitHub reads them again afterwards, so anything two readers could take differently is refused: a key given twice, an unknown key, a form, a packed body, another charset, a block string, or more than 256 KB. `srt` takes this callback only through its API, so `github-writes.mjs` adds it with `node --import`, as `any-site.mjs` is.
+**A GraphQL request has to be readable to get through.** `src/sandbox/github-query.mjs` reads the body and the document. GitHub reads them again afterwards, so anything two readers could take differently is refused: a key given twice, an unknown key, a form, a packed body, another charset, a block string, or more than 256 KB. `srt` takes this callback only through its API, so `github-writes.mjs` adds it with `node --import`, as `any-site.mjs` is.
 
 **The proxy opens HTTPS for every site in such a session, the agent's own included.** What it can't see into, it refuses (`refuseOpaqueTunnels`). This matters more than it looks. Anyone can have a name that leads to GitHub's address, such as one under `nip.io`. Through a SOCKS connection to that name, [a live run](../findings.md#blocking-writes-to-github-from-inside-the-sandbox-t391-30-dec-2026) reached GitHub's API with every other rule here in place.
 

@@ -1,4 +1,4 @@
-// Tells a GraphQL query from anything that could change something, for src/guard/github-writes.mjs. `gh` sends its reads as
+// Tells a GraphQL query from anything that could change something, for src/sandbox/github-writes.mjs. `gh` sends its reads as
 // POSTs to /graphql, so the address alone doesn't say. It's plain JavaScript because node runs it beside srt.
 //
 // GitHub reads the request again after this does. So whatever two readers could take differently is refused, not guessed at.

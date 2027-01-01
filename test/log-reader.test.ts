@@ -2,7 +2,7 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { stopRefusals, watchRefusals } from "../src/guard/refusals.ts";
+import { stopRefusals, watchRefusals } from "../src/sandbox/refusals.ts";
 import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";
 
@@ -85,7 +85,7 @@ for (const [how, end] of [
         process.execPath,
         "-e",
         `
-    import { watchRefusals } from ${JSON.stringify(join(import.meta.dir, "../src/guard/refusals.ts"))};
+    import { watchRefusals } from ${JSON.stringify(join(import.meta.dir, "../src/sandbox/refusals.ts"))};
     const refusals = watchRefusals({ id: "a".repeat(24), log: ${JSON.stringify(log)} });
     for await (const _ of process.stdin) break;
     ${end}

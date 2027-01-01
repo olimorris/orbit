@@ -21,7 +21,7 @@ import {
 } from "./config/workflow.ts";
 import { takeOutWorkers } from "./config/change.ts";
 import { isListed, offBy } from "./config/without-sandbox.ts";
-import { checkSandbox, isSandboxed, reachOf } from "./guard/sandbox.ts";
+import { checkSandbox, isSandboxed, reachOf } from "./sandbox/sandbox.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { readFileSync } from "node:fs";

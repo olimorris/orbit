@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions", "config"]
-paths: ["package.json", "src/guard/sandbox.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
+paths: ["package.json", "src/sandbox/sandbox.ts", "src/config/without-sandbox.ts", "src/acp/session.ts", "src/acp/capability.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69]
 amended_by: [71, 72, 74, 75, 81]
 ---

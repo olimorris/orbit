@@ -21,12 +21,12 @@ import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { killAgents, startAgent, type AgentEvent, type SessionOptions } from "../src/acp/session.ts";
 import { claudeGuard } from "../src/agents/claude.ts";
-import { withMounts } from "../src/guard/linux.mjs";
+import { withMounts } from "../src/sandbox/linux/linux.mjs";
 import type { SandboxNeeds } from "../src/agents/guard.ts";
 import { isOwned } from "../src/guard/owned.ts";
-import { isPlaceholder, MOST_MOUNTS, openOwned, ownedPathFix } from "../src/guard/placeholders.ts";
-import { buildNote, seenRefused, watchRefusals } from "../src/guard/refusals.ts";
-import { sandboxed } from "../src/guard/sandbox.ts";
+import { isPlaceholder, MOST_MOUNTS, openOwned, ownedPathFix } from "../src/sandbox/linux/placeholders.ts";
+import { buildNote, seenRefused, watchRefusals } from "../src/sandbox/refusals.ts";
+import { sandboxed } from "../src/sandbox/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
 import { parseOwnedPaths } from "../src/tasks/spec.ts";
@@ -129,7 +129,7 @@ test("on Linux a worker's policy names only real paths, and holds nothing that o
   // What starts inside is the relay, for Orbit's port alone, and then the agent.
   const command = s.started();
   expect(command[1]).toMatch(/^ORBIT_SANDBOX=/);
-  expect(command[3]).toEndWith("src/guard/linux-relay.mjs");
+  expect(command[3]).toEndWith("src/sandbox/linux/linux-relay.mjs");
   expect(command.slice(4, 6)).toEqual(["4567", "bun"]);
   session.close();
   await pollUntil(() => !existsSync(join(s.cwd, "new")));
@@ -256,7 +256,7 @@ async function realRun(
       Object.defineProperty(process, "platform", { value: "linux" });\n`,
   });
   const node = Bun.which("node") ?? process.execPath,
-    loads = [join(dir, "linux.mjs"), join(import.meta.dir, "../src/guard/linux.mjs")];
+    loads = [join(dir, "linux.mjs"), join(import.meta.dir, "../src/sandbox/linux/linux.mjs")];
   const cli = realpathSync(realSrt("dist/cli.js"));
   const box = sandboxed(
     { command: [node, ...loads.flatMap((f) => ["--import", pathToFileURL(f).href]), cli], folders: [] },
@@ -377,7 +377,7 @@ test("the relay carries bytes both ways, passes the exit code on, and closes wha
     const p = Bun.spawn(
       [
         Bun.which("node") ?? process.execPath,
-        join(import.meta.dir, "../src/guard/linux-relay.mjs"),
+        join(import.meta.dir, "../src/sandbox/linux/linux-relay.mjs"),
         free.join(","),
         process.execPath,
         "-e",

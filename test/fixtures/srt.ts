@@ -2,8 +2,8 @@ import { onTestFinished, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import * as refusals from "../../src/guard/refusals.ts";
-import * as sandbox from "../../src/guard/sandbox.ts";
+import * as refusals from "../../src/sandbox/refusals.ts";
+import * as sandbox from "../../src/sandbox/sandbox.ts";
 
 const { machine } = sandbox;
 const SRT = "@anthropic-ai/sandbox-runtime",

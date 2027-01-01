@@ -17,9 +17,9 @@ import {
   sandboxed,
   type SandboxCheck,
   type Sandboxed,
-} from "../guard/sandbox.ts";
+} from "../sandbox/sandbox.ts";
 import { killOutside, leadsInto, startOutside, type Outside } from "../mcp/outside.ts";
-import type { Refused } from "../guard/refusals.ts";
+import type { Refused } from "../sandbox/refusals.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
 import {
   addedSpec,
@@ -1024,7 +1024,7 @@ function agentOf(kind: AgentKind, added?: AddedAgent): AgentSpec {
 /** The usage limit's name for an agent. limitOf reads it back as one word that starts with a letter. */
 const limitName = (kind: AgentKind) => (/^[a-z]/i.test(kind) ? kind : `agent_${kind}`).replace(/\W/g, "_");
 
-/** What a worker is told on Linux, where the sandbox mounts each file it owns (src/guard/placeholders.ts). */
+/** What a worker is told on Linux, where the sandbox mounts each file it owns (src/sandbox/linux/placeholders.ts). */
 const MOUNTED_FILES = `In this sandbox:
 - A new file the task owns by its full name is there already, and empty. Read it, then write it. Orbit removes the ones you leave empty.
 - A new folder the task owns with no \`/\` or \`/**\` at its end is an empty file, because Orbit can't tell it's a folder. You can't make it.

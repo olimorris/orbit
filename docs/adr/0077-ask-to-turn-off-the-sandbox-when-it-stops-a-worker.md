@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["agents", "permissions", "checks", "config"]
-paths: ["src/tasks/engine.ts", "src/tasks/hand-in.ts", "src/tasks/moves.ts", "src/tasks/stages.ts", "src/config/change.ts", "src/guard/commands.ts", "src/guard/refusals.ts", "src/runtime.ts", "prompts/worker.md"]
+paths: ["src/tasks/engine.ts", "src/tasks/hand-in.ts", "src/tasks/moves.ts", "src/tasks/stages.ts", "src/config/change.ts", "src/guard/commands.ts", "src/sandbox/refusals.ts", "src/runtime.ts", "prompts/worker.md"]
 amends: [75]
 amended_by: [86]
 ---

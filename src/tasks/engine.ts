@@ -51,10 +51,10 @@ import {
 } from "../config/workflow.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
-import { cantOpen } from "../guard/owned-policy.ts";
-import { ownedPathFix, type OwnedPathFix } from "../guard/placeholders.ts";
-import { seenRefused, TAKE_OUT } from "../guard/refusals.ts";
-import { checkSandbox, onLinux } from "../guard/sandbox.ts";
+import { cantOpen } from "../sandbox/owned-policy.ts";
+import { ownedPathFix, type OwnedPathFix } from "../sandbox/linux/placeholders.ts";
+import { seenRefused, TAKE_OUT } from "../sandbox/refusals.ts";
+import { checkSandbox, onLinux } from "../sandbox/sandbox.ts";
 import type { Stage } from "../tui/theme.ts";
 import { Flakes } from "./flakes.ts";
 import * as git from "./git.ts";

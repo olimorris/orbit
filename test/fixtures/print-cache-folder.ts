@@ -3,7 +3,7 @@
 // session ends.
 import { existsSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { machine, sandboxed } from "../../src/guard/sandbox.ts";
+import { machine, sandboxed } from "../../src/sandbox/sandbox.ts";
 
 // Nothing watches macOS's log.
 Object.assign(machine, { platform: "none", log: "/usr/bin/true" });

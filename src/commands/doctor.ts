@@ -17,7 +17,7 @@ import {
 } from "../acp/capability.ts";
 import { linuxReady } from "./sandbox.ts";
 import { checkPlugins } from "../acp/plugins.ts";
-import { checkSandbox } from "../guard/sandbox.ts";
+import { checkSandbox } from "../sandbox/sandbox.ts";
 import { filtersSkills, keepsAgentMcp, loadsPlugins, type OfferedOption, type Probed } from "../acp/session.ts";
 import {
   checkConfig,

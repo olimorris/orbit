@@ -17,7 +17,7 @@ import type { AddressInfo } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import type { Status } from "../src/commands/serve.ts";
-import { checkSandbox, type Srt, sandboxed } from "../src/guard/sandbox.ts";
+import { checkSandbox, type Srt, sandboxed } from "../src/sandbox/sandbox.ts";
 import { taskTmpOf } from "../src/guard/scratch.ts";
 import { describeBox, savedAs, withoutPrivateText } from "../test/fixtures/left-boxes.ts";
 import { scaffoldNew } from "./scaffold.ts";
@@ -227,7 +227,7 @@ async function tryPolicy(srt: Srt, box: string, role: string, cwd: string) {
   for (const f of readdirSync(box).filter((f) => f.endsWith(".json"))) copyFileSync(join(box, f), join(copy, f));
   const [node, ...cli] = srt.command;
   const folders = existsSync(join(copy, "folders.json"))
-    ? ["--import", join(import.meta.dir, "../src/guard/new-folders.mjs")]
+    ? ["--import", join(import.meta.dir, "../src/sandbox/new-folders.mjs")]
     : [];
   const command = [
     node!,

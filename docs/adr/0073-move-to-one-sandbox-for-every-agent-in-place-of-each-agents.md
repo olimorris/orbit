@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions"]
-paths: ["src/agents/**", "src/guard/**", "src/acp/session.ts", "docs/adding-an-agent.md"]
+paths: ["src/agents/**", "src/guard/**", "src/sandbox/**", "src/acp/session.ts", "docs/adding-an-agent.md"]
 amends: [67]
 amended_by: [74, 75, 81]
 ---
