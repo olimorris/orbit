@@ -7,6 +7,7 @@ import type { Forge } from "../merge/forge.ts";
 import { heldText } from "../merge/gate.ts";
 import { BOT_FILE, parseBotRecord } from "../merge/bot.ts";
 import { parseWaivers } from "./spec.ts";
+import { REVIEW_AGAIN, RUN_CHECKS_AGAIN } from "./thread.ts";
 import type { Autonomy } from "../config/autonomy.ts";
 import type { Card, Listener } from "./engine.ts";
 import { agentLabel } from "../acp/agents.ts";
@@ -88,6 +89,12 @@ export function allowedMoves(task: Task): { moves: Move[]; sendBacksLeft: number
 }
 
 export const allows = (task: Task, move: Move) => allowedMoves(task).moves.includes(move);
+
+/** Whether the task's PR is held for the user because its reviews ran out, so they can allow one more. */
+export const reviewsHoldPr = (task: Task) =>
+  task.stage === "merge" &&
+  task.status === "needs-you" &&
+  !!task.gate?.reasons.some((reason) => reason.why === "reviews-ran-out");
 
 /** What ends a task's line for the orchestrator, space included. */
 export function movesText(task: Task): string {
@@ -546,6 +553,7 @@ export class Moves {
       reasons: gate?.reasons ?? [],
       checks: gate?.checks ?? [],
       overruled: task.overruled,
+      reviewsRanOut: task.reviewsRanOut,
       commits: gate?.commits,
       messages: this.d.store.workerMessages(task.id).map((m) => m.text),
       verdicts: JSON.parse((await this.d.store.read(task.id, "review.json")) ?? "[]"),
@@ -771,13 +779,14 @@ export class Moves {
         title: `${task.id} ${task.title} - ${title.toLowerCase()}`,
         summary,
         // At build it's the checks that stopped it.
-        actions: stage === "build" ? ["open PR anyway", "stop", "run checks again"] : ["open PR anyway", "stop"],
+        actions: stage === "build" ? ["open PR anyway", "stop", RUN_CHECKS_AGAIN] : ["open PR anyway", "stop"],
       },
       restored,
     );
   }
 
   private heldCard(task: Task, text: string, restored = false) {
+    const canReviewAgain = reviewsHoldPr(task);
     // At hands-off it waits in Needs you, with no signal while other work runs.
     this.card(
       "merge",
@@ -786,8 +795,8 @@ export class Moves {
         stage: "merge",
         from: "Orbit",
         title: `${task.id} ${task.title} - PR held for you`,
-        summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.`,
-        actions: ["merge", "leave it"],
+        summary: `${task.pr}\n\n${text}\n\nApprove to merge it now, or leave it open to merge yourself.${canReviewAgain ? " Or allow one more review." : ""}`,
+        actions: canReviewAgain ? ["merge", "leave it", REVIEW_AGAIN] : ["merge", "leave it"],
         ...(this.level() === "hands-off" ? { waits: true } : {}),
       },
       restored,

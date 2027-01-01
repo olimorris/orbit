@@ -314,6 +314,13 @@ test("a typed choice is the key's label, approve or reject, or a or r", () => {
     "again",
     "again",
   ]);
+  const ranOut = { actions: ["merge", "leave it", "review again"] as [string, string, string] };
+  expect(["review again", "review-again", "e", "run checks again"].map((c) => pickChoice(ranOut, c))).toEqual([
+    "again",
+    "again",
+    "again",
+    undefined,
+  ]);
   expect(["run checks again", "e"].map((c) => pickChoice(retry, c))).toEqual([undefined, undefined]);
 });
 

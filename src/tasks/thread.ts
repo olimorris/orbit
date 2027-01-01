@@ -7,7 +7,11 @@ import type { TaskSkill } from "../config/workflow.ts";
 export type Choice = "approve" | "reject" | "again";
 /** The choices in the order a message's actions name them. */
 export const choiceOrder: readonly Choice[] = ["approve", "reject", "again"];
-/** What a, r and e do. A warning has only the first, and only a checks stop has the third. */
+/** The third action of a checks stop. */
+export const RUN_CHECKS_AGAIN = "run checks again";
+/** The third action of a PR held because the task's reviews ran out. */
+export const REVIEW_AGAIN = "review again";
+/** What a, r and e do. A warning has only the first. Only a checks stop and a PR held because its reviews ran out have the third. */
 export type Actions = [string, string?, string?];
 
 /** How a message was answered: a key, a written reply, or the orchestrator dealt with it. */
@@ -22,7 +26,7 @@ export type SentBack = { what: "sent-back"; note?: string };
 export type Happened =
   | SentBack
   | { what: "ended"; outcome: "done" | "dropped"; note?: string }
-  | { what: "stage" | "decided" | "model" | "lifecycle" | "note" };
+  | { what: "stage" | "decided" | "model" | "lifecycle" | "last-review" | "note" };
 
 /** A send-back, with the first line of its note. The whole note is in the sentence. */
 export function sentBack(note = ""): SentBack {

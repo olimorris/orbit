@@ -1,3 +1,4 @@
+import { REVIEW_AGAIN } from "../tasks/thread.ts";
 import type { Model, Task } from "./model.ts";
 import type { PickGroup } from "./picker.ts";
 import { setFallbackLifecycle } from "./stages.ts";
@@ -675,8 +676,8 @@ const dockEvidence: Record<number, Partial<Task>> = {
       reasons: [
         ...crowdedReasons,
         {
-          why: "overruled",
-          note: "the last review passed before a send-back (review.maxReviews is 2), and the worker made changes without another review",
+          why: "reviews-ran-out",
+          stages: [{ reviews: 3, lastPassed: true, changedAfter: true }],
         },
       ],
     },
@@ -965,6 +966,13 @@ export function loadHeavyDemo(m: Model) {
       risk: "low",
       text: long,
     });
+  m.addThread("T17", {
+    kind: "move",
+    stage: "review",
+    what: "last-review",
+    text: "This is the task's last review. Changes after it won't be reviewed unless you allow another.",
+    at: now,
+  });
   m.addThread("T17", { kind: "move", stage: "merge", text: "Moved to merge", at: now + 1 });
   m.loadSeen({ T2: 1, T1: 1 });
   for (let i = 0; i < 12; i++)
@@ -992,7 +1000,7 @@ export function loadHeavyDemo(m: Model) {
     stage: "merge",
     from: "Orbit",
     title: "T17 " + heavyTitle + " - PR waiting",
-    actions: ["merge", "leave it"],
+    actions: ["merge", "leave it", REVIEW_AGAIN],
     summary: "### Held because\n- it changes 12340 lines\n\n### Checks\n- test: pass",
   });
   // Last, so it waits behind the others in Needs you.

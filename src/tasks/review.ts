@@ -7,8 +7,32 @@ import { skillFile } from "../acp/session.ts";
 export const VERDICTS = "review.json";
 /** One review stage's own record, by its name. */
 export const stageFile = (name: string) => `verdicts-${name}.json`;
-/** A review stage's latest verdicts, how often it has judged the task, and why it leaves the PR held. */
-export type StageReview = { verdicts: Verdict[]; reviews?: number; held?: string };
+/** A review stage's own record. */
+export type StageReview = {
+  /** Its latest verdicts. */
+  verdicts: Verdict[];
+  /** How often it has judged the task. */
+  reviews?: number;
+  /** Why an overrule at this stage leaves the PR held. */
+  held?: string;
+  /** Set when the stage had no reviews left for the task, which holds the PR. Its next review clears it. */
+  ranOut?: ReviewsRanOut;
+  /** Whether the worker changed the code after this stage's last review, kept when another stage's review clears the round's own record. */
+  changedAfter?: boolean;
+  /** The thread has said that the review starting now is the stage's last. */
+  saidLast?: true;
+};
+
+/** A review stage that has used all its reviews of a task, and what happened at and after the last one. */
+export type ReviewsRanOut = {
+  /** The stage's name, when the task has several review stages. */
+  stage?: string;
+  /** How many reviews it has had. */
+  reviews: number;
+  lastPassed: boolean;
+  /** Whether the worker changed the code after the last review. Missing when Orbit has no record of it. */
+  changedAfter?: boolean;
+};
 
 export async function latestVerdicts(
   store: { read(id: string, name: string): Promise<string | undefined> },

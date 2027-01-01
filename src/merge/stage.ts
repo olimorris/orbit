@@ -26,7 +26,7 @@ import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
 import { BOT_FILE, botComments, botFailure, parseBotRecord, type ReviewBot } from "./bot.ts";
 import type { Forge, PrState, PrView, ThreadComment } from "./forge.ts";
-import { reasonText, type Change } from "./gate.ts";
+import { pastReviewReasons, reasonText, type Change } from "./gate.ts";
 import { failing, MainWatch, sinceWhen, type MainBreakage } from "./main-watch.ts";
 
 /** Why a task comes to the merge stage. */
@@ -854,6 +854,7 @@ export class MergeStage {
         forge: this.d.forge,
         risk: task.risk,
         overruled: task.overruled,
+        reviewsRanOut: task.reviewsRanOut,
         // A PR no reviewer gave a verdict on is held for you.
         reviewed: (await latestVerdicts(this.d.store, task.id)).length > 0,
         hasReviewStage: this.hasReviewStage(task),
@@ -1129,7 +1130,7 @@ export class MergeStage {
     const verdicts = await latestVerdicts(this.d.store, task.id);
     if (!verdicts.length) return `${task.id} had no review`;
     if (!combine(verdicts).pass) return `${task.id}'s reviewers wanted changes`;
-    return task.overruled ? `${task.id}'s last changes had no review` : `${task.id} passed review`;
+    return pastReviewReasons(task).length ? `${task.id}'s last changes had no review` : `${task.id} passed review`;
   }
 
   /** The open main-fix task: one that's not done or dropped. */

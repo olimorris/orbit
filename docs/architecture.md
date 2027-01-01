@@ -476,7 +476,9 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 
 - A stage with `advance: approve` waits for you once it passes.
 - After a review's fix, every review stage runs again, from the first. The same goes for a build stage that's redone. Build stages already passed are skipped on the way.
-- The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you.
+- The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you. `Engine.pastLastReview` saves what happened as the stage's `ranOut`, and `judged` gathers them into `task.reviewsRanOut`, which the gate reports as `reviews-ran-out`. It's kept apart from `task.overruled`, as only this hold offers `review again`.
+- `review again` (`Engine.allowReview`) adds one to `task.extraReviews`, which raises every review stage's cap for that task, and queues it at its first review stage. Only your answer to the held PR's message calls it: no MCP tool or orchestrator move does.
+- `Engine.sayLastReview` tells the thread and the orchestrator when a stage's last review starts. The stage's record keeps that it was said, so a reload or restart doesn't repeat it.
 - When the merge gate holds a PR for you, `MergeStage.held` marks it ready for review through `Forge.ready`. A failure is only logged. A PR that waits for a main-fix task isn't marked.
 - A task's fix rounds are capped across all its stages.
 

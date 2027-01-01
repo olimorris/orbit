@@ -7,6 +7,8 @@ import type { FeedItem } from "../tasks/engine.ts";
 import { cardKind } from "../tasks/moves.ts";
 import {
   choiceOrder,
+  REVIEW_AGAIN,
+  RUN_CHECKS_AGAIN,
   isQuestion,
   resultLabel,
   skillsGiven,
@@ -262,6 +264,8 @@ export const past: Record<string, string> = {
 const messageNoun = (id: string) =>
   (({ spec: "spec", review: "review", merge: "merge" }) as Record<string, string>)[cardKind(id) ?? ""];
 
+const ALLOWED_REVIEW = "allowed one more review";
+
 /** An answer in plain words, after "You": a's and r's labels say what you chose, not what you did. */
 export function answerWords(text: string, id: string): string {
   const noun = messageNoun(id) ?? "message";
@@ -276,7 +280,8 @@ export function answerWords(text: string, id: string): string {
     drop: "dropped it",
     "open PR anyway": "opened the PR anyway",
     stop: "stopped it",
-    "run checks again": "ran the checks again",
+    [RUN_CHECKS_AGAIN]: "ran the checks again",
+    [REVIEW_AGAIN]: ALLOWED_REVIEW,
     dismissed: "dismissed the warning",
   };
   return words[text] ?? text;
@@ -287,6 +292,7 @@ export function answerWordsFor(text: string, id: string, taskId: string): string
   const words = answerWords(text, id);
   // It's about the whole repo.
   if (cardKind(id) === "sandbox") return words;
+  if (words === ALLOWED_REVIEW) return `${words} of ${taskId}`;
   if (words === text) return `${text} ${taskId}`;
   return / the /.test(words) ? words.replace(/ the /, ` ${taskId}'s `) : words.replace(/ it$/, " " + taskId);
 }

@@ -6,6 +6,7 @@ import type { Stage } from "../tui/theme.ts";
 import type { PlanQuestion, ThreadEvent } from "./thread.ts";
 import type { NextJob, StepState } from "./live.ts";
 import type { Check, Reason } from "../merge/gate.ts";
+import type { ReviewsRanOut } from "./review.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef, TaskSkill } from "../config/workflow.ts";
 
@@ -69,14 +70,18 @@ export type Task = {
   risk?: "low" | "medium" | "high";
   /** Why a reviewer was overruled, or that you opened the PR past one. Holds the PR for you. */
   overruled?: string;
+  /** The review stages with no reviews left for the task. Holds the PR for you, and you can allow one more review. */
+  reviewsRanOut?: ReviewsRanOut[];
   /** Reviewers the orchestrator overruled, each with its reason. */
   overruledReviewers?: Record<string, string>;
   /** Times the orchestrator sent the task back for another worker turn. Capped at MAX_ROUNDS for the task's life. */
   sentBack?: number;
   /** Fix rounds the worker has had after failed checks or review findings. Capped at MAX_ROUNDS for the task's life: a send-back doesn't reset it. Only your retry does. */
   rounds?: number;
-  /** Times the reviewers have judged the task. Capped by review.maxReviews in workflow.yaml, plus one for each review bot round. */
+  /** Times the reviewers have judged the task. Capped by review.maxReviews in workflow.yaml, plus one for each review bot round and each extra review. */
   reviews?: number;
+  /** Reviews you allowed on its held PR after they ran out. Each one lets every review stage judge the task once more. Your retry of a blocked task clears them, as it starts the count of reviews again. */
+  extraReviews?: number;
   /** The commit the last finished review round judged. */
   reviewedHead?: string;
   /** You approved the held PR and it isn't merged yet, so a reload still merges it as yours. */

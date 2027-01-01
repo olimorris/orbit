@@ -24,7 +24,7 @@ The keys under `stages`, with their defaults at `balanced` [autonomy](autonomy.m
 | `stages.build.implement.escalate` | `agent`, `model`, `effort`. Runs the fix rounds once checks or a review fail, unless you [picked the worker's model](tasks-and-threads.md#changing-the-model-for-a-task) | Unset, so the same worker carries on |
 | `stages.review.reviewers` | A list of `agent`, `model`, `effort` | Two on the default agent |
 | `stages.review.fallback` | `agent`, `model`, `effort`. [Takes over](agents.md#review-fallback) from a reviewer that can't give a verdict | Unset |
-| `stages.review.maxReviews` | A whole number above 0: the most times a task is reviewed. Each [review bot](merging.md#review-bot) round adds one | `3` |
+| `stages.review.maxReviews` | A whole number above 0: the most times a task is reviewed. Each [review bot](merging.md#review-bot) round adds one, and so does each review you [allow on a held PR](merging.md#when-the-reviews-run-out) | `3` |
 | `stages.merge` | The [merge policy](merging.md#merge-policy) | You merge every PR |
 
 - An unset `agent` is your [`defaultAgent`](agents.md#the-default-agent). An unset `model` or `effort` is the agent's own.
@@ -132,7 +132,7 @@ lifecycle:
 - When a build's checks fail, its worker fixes them. When a review asks for changes, the nearest `build` stage before it gets the findings.
 - A report whose checks fail goes to the nearest `build` stage before it too. With none, its own agent tries again.
 - After a review's fix, every `review` stage runs again, from the first. All of them must pass.
-- When a stage's last review still asks for changes, the worker gets one more fix. Then the PR opens and waits for you.
+- When a stage's last review still asks for changes, the worker gets one more fix. Then the PR opens and waits for you, and you can [allow one more review](merging.md#when-the-reviews-run-out).
 - The task's risk is the highest any reviewer gave.
 - With no `review` stage there's no verdict, so you merge every PR, unless you set [`withoutReview`](merging.md#merge-policy).
 

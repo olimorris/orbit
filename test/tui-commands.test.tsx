@@ -922,6 +922,20 @@ test("each command is listed only when it can run on the open task", async () =>
       }),
     ),
   ).toContain("/checks");
+  // A held PR's third action is a review, not a checks run.
+  expect(
+    await listed("T6", (m) =>
+      m.message({
+        id: "T6-merge-a",
+        taskId: "T6",
+        stage: "merge",
+        from: "Orbit",
+        title: "x",
+        summary: "x",
+        actions: ["merge", "leave it", "review again"],
+      }),
+    ),
+  ).not.toContain("/checks");
   expect(
     await listed("T6", (m) => m.upsertTask({ ...m.state.tasks.find((x) => x.id === "T6")!, status: "dropped" })),
   ).not.toContain("/model");

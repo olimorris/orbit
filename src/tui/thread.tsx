@@ -73,7 +73,7 @@ import {
   type Row,
 } from "./comment.ts";
 import { DiffBlock, DiffLine } from "./diff.tsx";
-import { isQuestion, resultLabel, sentBack, skillsGiven, type Happened } from "../tasks/thread.ts";
+import { isQuestion, REVIEW_AGAIN, resultLabel, sentBack, skillsGiven, type Happened } from "../tasks/thread.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
@@ -543,6 +543,7 @@ function buildItems(
         keep: true,
         ...(h.what === "model" ? { model: true } : {}),
       });
+    else if (h?.what === "last-review") add(e.at, { kind: "answered", answer: "handled", text: e.text, at: e.at });
     else if (isNote(e)) add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move") {
       if (e.stage !== section) enter(e, e.stage);
@@ -2412,19 +2413,15 @@ function answerRow(props: AnswerProps, room: number): AnswerKey[] {
   const short = full.map(([k, l, does]): AnswerKey => [k, does === "reply" ? "reply" : l, does]);
   // yes and no are as short as it gets.
   const yesNo = props.message?.actions?.[0] === "yes";
+  const yes = props.message?.actions?.[0] ?? "approve";
   const plainLabel: Partial<Record<ActionName, string>> = {
+    approve: ["dismiss", "yes", "merge"].includes(yes) ? yes : "approve",
     reject: yesNo ? "no" : "reject",
-    runChecksAgain: "recheck",
+    runChecksAgain: props.message?.actions?.[2] === REVIEW_AGAIN ? "re-review" : "recheck",
     switchLifecycle: "lifecycle",
     reply: "reply",
   };
-  const plain = full.map(
-    ([k, l, does]): AnswerKey => [
-      k,
-      does === "approve" ? (l === "dismiss" || yesNo ? l : "approve") : (plainLabel[does!] ?? l),
-      does,
-    ],
-  );
+  const plain = full.map(([k, l, does]): AnswerKey => [k, plainLabel[does!] ?? l, does]);
   return [full, short, plain].find((ks) => wide(ks) <= room) ?? plain;
 }
 

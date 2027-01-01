@@ -199,6 +199,7 @@ test("a failed bot check goes to the worker with the bot's comments, is reviewed
   // maxReviews is 1, and the fix was still reviewed.
   expect(r.reviews()).toBe(2);
   expect(r.task.overruled).toBeUndefined();
+  expect(r.task.reviewsRanOut).toBeUndefined();
   expect([r.task.rounds ?? 0, r.task.sentBack ?? 0, r.task.checkSentBack]).toEqual([0, 0, undefined]);
 });
 
@@ -254,7 +255,7 @@ test("a worker that changes nothing brings the PR to you, and the same head neve
   expect(section(r.held, "Review bot")).toContain("> SUMMARY 1");
 });
 
-test("a review fix after a bot round doesn't overwrite what the worker said to the bot, and the cap in force is named", async () => {
+test("a review fix after a bot round doesn't overwrite what the worker said to the bot, and the reviews it had are counted", async () => {
   const r = await run({
     merge: { maxRisk: "none" },
     bot: (n) => (n ? "pass" : "fail"),
@@ -265,7 +266,7 @@ test("a review fix after a bot round doesn't overwrite what the worker said to t
   expect(r.reviews()).toBe(2);
   expect(section(r.held, "Review bot")).toContain("> SUMMARY 1");
   expect(section(r.held, "Review bot")).not.toContain("SUMMARY 2");
-  expect(section(r.held, "Held because")).toContain("review.maxReviews is 1, plus 1 for the review bot's rounds, so 2");
+  expect(section(r.held, "Held because")).toContain("the task has had 2 reviews, the most it can have");
 });
 
 for (const maxRisk of ["none", "high"] as const)

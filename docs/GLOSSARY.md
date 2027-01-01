@@ -190,8 +190,12 @@ Code's check that a **Task**'s new and changed tests test the change (`proof:` i
 _Avoid_: test proof, mutation check
 
 **Review cap**:
-The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it, the **Worker** fixes once and the PR waits for the **User**. Each **Bot round** raises it by one for that task.
+The most times the **Reviewers** judge a **Task** (`review.maxReviews`). Past it, the **Worker** fixes once and the PR waits for the **User**. Each **Bot round** and each **Extra review** raises it by one for that task.
 _Avoid_: max rounds
+
+**Extra review**:
+One more review of a **Task** that the **User** allows with `review again`, on a PR held because its reviews ran out. Each review stage may judge the task once more. No config changes.
+_Avoid_: bonus review, review retry
 
 **Reload**:
 Starting the **Reloadable part** again on the code and config on disk. The **User** types `/reload`, or Orbit does it by itself after a confirmed **Config change** or a merge that changed its own source. **Agents** keep running in the **Supervisor**, and working **Tasks** carry on in the new part.

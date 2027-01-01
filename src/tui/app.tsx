@@ -51,7 +51,7 @@ import type { Autonomy } from "../config/autonomy.ts";
 import { recipientOf, ruleLabel } from "./recipient.ts";
 import type { Place } from "./editor.ts";
 import { commentLabel, commentText, placeOf, quoted } from "./comment.ts";
-import { isQuestion, type Choice } from "../tasks/thread.ts";
+import { isQuestion, RUN_CHECKS_AGAIN, type Choice } from "../tasks/thread.ts";
 import {
   blockRows,
   blockText,
@@ -362,7 +362,7 @@ const TASK_KEYS: { title: string; right?: boolean; rows: TaskKeyRow[] }[] = [
     title: "Change",
     rows: [
       ["/", "commands, such as /model"],
-      [["runChecksAgain"], "run checks again"],
+      [["runChecksAgain"], "check or review again"],
       [["switchLifecycle"], "switch lifecycle"],
     ],
   },
@@ -1485,7 +1485,7 @@ export function App(props: AppProps) {
     review: { can: hasReview, run: toReviews },
     cost: { can: () => !!openedTask(), run: toggleCost },
     lifecycle: { can: canSwitch, run: openPicker },
-    checks: { can: () => !!offering("again"), run: () => decide("again") },
+    checks: { can: () => offering("again")?.actions?.[2] === RUN_CHECKS_AGAIN, run: () => decide("again") },
   };
   /** Sends your reply in the open thread. onReply records it there before it returns, so scrolling to the end shows it. */
   const sendReply = (id: string, text: string, images?: Image[]) => {
