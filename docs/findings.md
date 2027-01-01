@@ -1293,7 +1293,7 @@ Run by hand, with `denyWrite`, `requireHostMatch` and `deniedDomains` on and `re
 - **A live test of this needs a check longer than 5 minutes.** A shorter one misses the second limit.
 
 - **Codex** (codex-acp 2.13.0 as pinned, codex-cli 0.177.4 installed): `tool_timeout_sec` per MCP server in Codex's config, default 60 seconds. Source: Codex's documented default, and the key is present in the installed binary. The binary doesn't show the default, so 60 is from the docs and not confirmed live. Orbit passes its servers over ACP, which has no field for it, so a Codex call that holds past 60 seconds fails.
-- **So the wait is set per agent.** `RUN_CHECKS_WAIT_MS` (30 minutes, `src/tasks/checks.ts`) is for Claude. `toolCallWaitMs` in `src/acp/session.ts` caps it: 31 minutes for Claude, 50 seconds for Codex and any other agent. The engine reads it by the worker's agent kind, because the supervisor's proxy session carries no limit.
+- **So the wait is set per agent.** `RUN_CHECKS_WAIT_MS` (30 minutes, `src/tasks/results/checks.ts`) is for Claude. `toolCallWaitMs` in `src/acp/session.ts` caps it: 31 minutes for Claude, 50 seconds for Codex and any other agent. The engine reads it by the worker's agent kind, because the supervisor's proxy session carries no limit.
 
 ## MCP tasks and tool search in Claude Code
 

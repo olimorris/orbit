@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { SessionOptions } from "../src/acp/session.ts";
 import { init } from "../src/commands/init.ts";
 import { startRuntime } from "../src/runtime.ts";
-import { checksText } from "../src/tasks/review.ts";
+import { checksText } from "../src/tasks/results/review.ts";
 import { instructionsOf } from "./fixtures/orchestrator.ts";
 import { tempDir } from "./temp.ts";
 

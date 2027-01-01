@@ -1,7 +1,7 @@
 ---
 date: 2026-12-06
 topics: ["lifecycle", "agents"]
-paths: ["src/tasks/stages.ts", "src/mcp/server.ts", "src/commands/run.ts", "src/helpers/helpers.ts", "prompts/**"]
+paths: ["src/tasks/results/stage-tools.ts", "src/mcp/server.ts", "src/commands/run.ts", "src/helpers/helpers.ts", "prompts/**"]
 amended_by: [19, 22, 23, 66]
 ---
 # Stage agents submit through tools

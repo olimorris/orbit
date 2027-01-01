@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { combine, type Verdict } from "../tasks/review.ts";
+import { combine, type Verdict } from "../tasks/results/review.ts";
 import { allMerges, type MergeRecord } from "../merge/record.ts";
 import { loadWorkflow } from "../config/load.ts";
 import { defaultWorkflow, type Workflow } from "../config/workflow.ts";

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Forge } from "../src/merge/forge.ts";
 import { type Joined } from "../src/merge/stage.ts";
 import { initLog, stopLog } from "../src/log.ts";
-import { takePrDescription } from "../src/tasks/pr-template.ts";
+import { takePrDescription } from "../src/tasks/results/pr-template.ts";
 import { setUpMergeStage, PR, type Setup, setup, handedShots } from "./fixtures/merge-stage.ts";
 
 setUpMergeStage();

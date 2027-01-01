@@ -12,8 +12,8 @@ import { serveStages } from "../mcp/server.ts";
 import { ghForge, type Forge, type PrInfo } from "../merge/forge.ts";
 import type { StartAgent } from "../tasks/engine.ts";
 import * as git from "../tasks/git.ts";
-import { combine, type Verdict } from "../tasks/review.ts";
-import { Stages } from "../tasks/stages.ts";
+import { combine, type Verdict } from "../tasks/results/review.ts";
+import { Stages } from "../tasks/results/stage-tools.ts";
 import { counted, TaskStore, type Tokens } from "../tasks/store.ts";
 import { short } from "./summary.ts";
 

@@ -1,8 +1,8 @@
 // Flakes: checks that failed and then passed on a rerun of the same code. Keeps the record, and names what flaked.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { PrState } from "../merge/forge.ts";
-import { logError } from "../log.ts";
+import type { PrState } from "../../merge/forge.ts";
+import { logError } from "../../log.ts";
 import { errorLines } from "./failure.ts";
 
 /** The record, from the repo's root. */

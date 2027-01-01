@@ -1,8 +1,8 @@
 // The repo's pull request template: found in the worktree, filled in by the worker (submit_build), used as the PR's description.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { log, logError } from "../log.ts";
-import type { Task, TaskStore } from "./store.ts";
+import { log, logError } from "../../log.ts";
+import type { Task, TaskStore } from "../store.ts";
 
 /** The task's file: the filled template as the worker last handed it in. */
 export const FILLED = "pr-description.md";

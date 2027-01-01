@@ -10,7 +10,7 @@ import { guardRefusal, type StartAgent } from "../tasks/engine.ts";
 import type { LiveEvent, LiveSession, StageSessionOptions } from "../tasks/live.ts";
 import type { Reload } from "../tasks/reload.ts";
 import { isStillSaved, runNamed, type SavedPromptRun } from "../tasks/saved-prompts.ts";
-import type { Stages, StageToolDef } from "../tasks/stages.ts";
+import type { Stages, StageToolDef } from "../tasks/results/stage-tools.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
 /**

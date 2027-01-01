@@ -6,7 +6,7 @@ import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { gather, renderSummary } from "../src/commands/summary.ts";
-import { combine } from "../src/tasks/review.ts";
+import { combine } from "../src/tasks/results/review.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { callTool, verdictArgs } from "./fixtures/stage.ts";
 import { withStages } from "./fixtures/lifecycle.ts";

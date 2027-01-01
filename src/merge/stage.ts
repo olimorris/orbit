@@ -2,10 +2,10 @@
 import { $ } from "bun";
 import * as git from "../tasks/git.ts";
 import { log, logError } from "../log.ts";
-import { combine, latestVerdicts, trim, verdictText, type Verdict } from "../tasks/review.ts";
+import { combine, latestVerdicts, trim, verdictText, type Verdict } from "../tasks/results/review.ts";
 import { taskLifecycle, type Workflow } from "../config/workflow.ts";
 import type { Listener } from "../tasks/engine.ts";
-import type { FailedPrCheck, Flakes } from "../tasks/flakes.ts";
+import type { FailedPrCheck, Flakes } from "../tasks/results/flakes.ts";
 import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
 import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
@@ -20,9 +20,9 @@ import {
 } from "../tasks/store.ts";
 import { attemptMerge, type Attempt } from "./deliver.ts";
 import { githubSlug, shotsSection } from "./shots.ts";
-import { filledTemplate, linkOrbit, placeReview, placeShots, sameBody, WRITTEN } from "../tasks/pr-template.ts";
-import { readShots } from "../tasks/shots.ts";
-import { currentWalkthrough } from "../tasks/walkthrough.ts";
+import { filledTemplate, linkOrbit, placeReview, placeShots, sameBody, WRITTEN } from "../tasks/results/pr-template.ts";
+import { readShots } from "../tasks/results/shots.ts";
+import { currentWalkthrough } from "../tasks/results/walkthrough.ts";
 import { join } from "node:path";
 import { BOT_FILE, botComments, botFailure, parseBotRecord, type ReviewBot } from "./bot.ts";
 import type { Forge, PrState, PrView, ThreadComment } from "./forge.ts";

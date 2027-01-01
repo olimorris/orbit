@@ -16,8 +16,8 @@ import {
   type Risk,
 } from "./gate.ts";
 import { loadWorkflow } from "../config/load.ts";
-import type { ReviewsRanOut } from "../tasks/review.ts";
-import { parseProof, PROOF_FILE } from "../tasks/proof.ts";
+import type { ReviewsRanOut } from "../tasks/results/review.ts";
+import { parseProof, PROOF_FILE } from "../tasks/results/proof.ts";
 import { recordMerge, runMerges } from "./record.ts";
 
 export type Attempt =

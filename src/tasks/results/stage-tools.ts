@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { log } from "../log.ts";
+import { log } from "../../log.ts";
 import { checkSpec } from "./spec.ts";
 import { checkShots } from "./shots.ts";
-import type { StageKind } from "../config/lifecycle.ts";
-import type { Stage } from "../tui/theme.ts";
-import type { NewThreadEvent } from "./thread.ts";
-import type { SessionMeta } from "../supervisor/wire.ts";
+import type { StageKind } from "../../config/lifecycle.ts";
+import type { Stage } from "../../tui/theme.ts";
+import type { NewThreadEvent } from "../thread.ts";
+import type { SessionMeta } from "../../supervisor/wire.ts";
 
 /**
  * How a stage agent hands its work to Orbit: by calling a tool, never by what it says. Each stage agent session

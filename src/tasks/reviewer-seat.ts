@@ -7,8 +7,8 @@ import { log } from "../log.ts";
 import type { FeedItem } from "./engine.ts";
 import { outsideError } from "./outside-errors.ts";
 import type { Reload } from "./reload.ts";
-import { trim, type Verdict } from "./review.ts";
-import type { Handoff } from "./stages.ts";
+import { trim, type Verdict } from "./results/review.ts";
+import type { Handoff } from "./results/stage-tools.ts";
 import {
   refName,
   reviewerKey,

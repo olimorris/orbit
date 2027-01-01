@@ -1,4 +1,4 @@
-import type { CheckFailure } from "./store.ts";
+import type { CheckFailure } from "../store.ts";
 
 /** Error lines kept per failure. The dock shows 3 and counts the rest. */
 export const MAX_ERROR_LINES = 12;

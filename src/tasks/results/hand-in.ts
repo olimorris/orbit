@@ -1,22 +1,22 @@
 // What Orbit does with a hand-in: runs its checks, notes what's broken on the base, commits, and proves its tests.
 import { join } from "node:path";
-import type { Workflow } from "../config/workflow.ts";
-import { isOwned } from "../guard/owned.ts";
-import { seenRefused } from "../sandbox/refusals.ts";
-import { runHooks } from "../hooks.ts";
-import { log, logError } from "../log.ts";
-import type { Short } from "../machine.ts";
+import type { Workflow } from "../../config/workflow.ts";
+import { isOwned } from "../../guard/owned.ts";
+import { seenRefused } from "../../sandbox/refusals.ts";
+import { runHooks } from "../../hooks.ts";
+import { log, logError } from "../../log.ts";
+import type { Short } from "../../machine.ts";
 import type { CheckResult, CheckRuns } from "./checks.ts";
-import type { Listener } from "./engine.ts";
+import type { Listener } from "../engine.ts";
 import { errorLines, failureOf } from "./failure.ts";
 import type { Flakes } from "./flakes.ts";
-import * as git from "./git.ts";
-import type { TurnRecord } from "./live.ts";
-import { MAX_ROUNDS } from "./moves.ts";
+import * as git from "../git.ts";
+import type { TurnRecord } from "../live.ts";
+import { MAX_ROUNDS } from "../moves.ts";
 import { parseProof, PROOF_FILE, prove, proofLine, type ProofResult } from "./proof.ts";
-import type { Rebase } from "./rebase.ts";
-import type { CheckSet, Reload } from "./reload.ts";
-import type { Task, TaskStore } from "./store.ts";
+import type { Rebase } from "../rebase.ts";
+import type { CheckSet, Reload } from "../reload.ts";
+import type { Task, TaskStore } from "../store.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
 
 /** The task file naming the done checks the last build left failing, because they fail on its base commit too. */

@@ -4,7 +4,7 @@
 import type { Renderable, ScrollBoxRenderable } from "@opentui/core";
 import { expect, test } from "bun:test";
 import { Show, createSignal } from "solid-js";
-import type { WalkthroughStep } from "../src/tasks/walkthrough.ts";
+import type { WalkthroughStep } from "../src/tasks/results/walkthrough.ts";
 import { setOpen } from "../src/tui/thread/fold.ts";
 import { MarkdownStyles } from "../src/tui/lines.tsx";
 import { createModel } from "../src/tui/model.ts";

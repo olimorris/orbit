@@ -8,7 +8,7 @@ import {
   parseAddedPaths,
   parseOwnedPaths,
   parseWaivers,
-} from "../src/tasks/spec.ts";
+} from "../src/tasks/results/spec.ts";
 
 test("owned paths come from the backticked bullets under the heading", () => {
   const spec =

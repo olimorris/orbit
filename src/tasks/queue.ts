@@ -11,7 +11,7 @@ import { askedNote, type PendingPick } from "./model-pick.ts";
 import { limitedNote, runIsIdle, slotless } from "./moves.ts";
 import type { Places } from "./places.ts";
 import type { Reload } from "./reload.ts";
-import { withoutFolderMark } from "./spec.ts";
+import { withoutFolderMark } from "./results/spec.ts";
 import { spent, type IdleWake, type Task, type TaskStore } from "./store.ts";
 
 /** The longest the queue sleeps before it looks at the tasks waiting for a usage limit again. A timer stops while the machine sleeps, so a long one would come late. */

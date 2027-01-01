@@ -2,7 +2,7 @@
 import { log } from "../../log.ts";
 import { fenceTracker } from "./spec.ts";
 import { mdBlocks, trimmedCode } from "../tools.ts";
-import type { WalkthroughBlock, WalkthroughStep } from "../../tasks/walkthrough.ts";
+import type { WalkthroughBlock, WalkthroughStep } from "../../tasks/results/walkthrough.ts";
 import type { SpecItem } from "./thread.tsx";
 
 /** A line you can comment on. n counts the pickable lines from the top. */

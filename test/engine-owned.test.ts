@@ -5,7 +5,7 @@ import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openOwned } from "../src/sandbox/linux/placeholders.ts";
 import { type StartAgent } from "../src/tasks/engine.ts";
-import { parseAddedPaths } from "../src/tasks/spec.ts";
+import { parseAddedPaths } from "../src/tasks/results/spec.ts";
 import { type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import * as sync from "../src/merge/sync.ts";

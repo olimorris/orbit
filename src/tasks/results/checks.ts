@@ -1,9 +1,9 @@
 // The done checks a worker runs with run_checks (ADR 0023). Kept in memory, so a reload forgets them,
 // and stops a run still going. Only the reload after a config change hands on the ones still of use (ADR 0079).
 
-import * as git from "./git.ts";
-import { Paused, type CheckSet } from "./reload.ts";
-import type { Short } from "../machine.ts";
+import * as git from "../git.ts";
+import { Paused, type CheckSet } from "../reload.ts";
+import type { Short } from "../../machine.ts";
 
 /**
  * How long one run_checks call holds before it says the checks are still running. An agent that ends a call sooner has

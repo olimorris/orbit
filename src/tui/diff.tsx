@@ -11,7 +11,7 @@ import {
 } from "@opentui/core";
 import { createMemo, createSignal, For, Index, type Accessor } from "solid-js";
 import { log } from "../log.ts";
-import type { WalkthroughBlock } from "../tasks/walkthrough.ts";
+import type { WalkthroughBlock } from "../tasks/results/walkthrough.ts";
 import type { Highlighter, Parsers } from "./parsers.ts";
 import { colour, mix, readable, stageColour, syntaxColour } from "./theme.ts";
 import { clip, drawnCode, trimmedCode } from "./tools.ts";

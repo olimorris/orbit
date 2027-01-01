@@ -1,7 +1,7 @@
 ---
 date: 2027-01-01
 topics: ["agents", "permissions"]
-paths: ["src/tasks/engine.ts", "src/tasks/stages.ts", "src/sandbox/linux/placeholders.ts", "src/acp/session.ts", "prompts/worker.md"]
+paths: ["src/tasks/engine.ts", "src/tasks/results/stage-tools.ts", "src/sandbox/linux/placeholders.ts", "src/acp/session.ts", "prompts/worker.md"]
 amends: [77]
 ---
 

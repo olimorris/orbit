@@ -1,7 +1,7 @@
 ---
 date: 2027-01-01
 topics: ["skills", "agents"]
-paths: ["src/agents/**", "src/acp/session.ts", "src/tasks/engine.ts", "src/tasks/review.ts", "src/commands/doctor.ts"]
+paths: ["src/agents/**", "src/acp/session.ts", "src/tasks/engine.ts", "src/tasks/results/review.ts", "src/commands/doctor.ts"]
 amends: [33, 43, 51]
 ---
 

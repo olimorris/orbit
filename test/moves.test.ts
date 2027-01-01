@@ -15,7 +15,7 @@ import {
   type Move,
 } from "../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import { addWaiver } from "../src/tasks/spec.ts";
+import { addWaiver } from "../src/tasks/results/spec.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import { tempDir } from "./temp.ts";

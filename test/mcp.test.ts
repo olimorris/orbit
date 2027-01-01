@@ -8,7 +8,7 @@ import { TaskStore } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { createRouter, createServer, OrchestratorLink, serveMcp } from "../src/mcp/server.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
-import { parseWaivers } from "../src/tasks/spec.ts";
+import { parseWaivers } from "../src/tasks/results/spec.ts";
 import { projectMemoryPath } from "../src/memory.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { withStages } from "./fixtures/lifecycle.ts";

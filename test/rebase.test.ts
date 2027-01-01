@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as git from "../src/tasks/git.ts";
 import { isOwned } from "../src/guard/owned.ts";
 import type { Forge } from "../src/merge/forge.ts";
-import { ChecksStillFail } from "../src/tasks/hand-in.ts";
+import { ChecksStillFail } from "../src/tasks/results/hand-in.ts";
 import { Moves } from "../src/tasks/moves.ts";
 import { Rebase, type RebaseRejoin, type RebaseTurn } from "../src/tasks/rebase.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
