@@ -90,6 +90,8 @@ Agents sometimes report an issue outside their task. `orchestrator.foundIssues` 
 - `roadmap`: adds it to the roadmap and tells you
 - `task`: creates a task to fix it and tells you
 
+It covers a [check that flakes twice](checks-and-hooks.md#checks-that-flake) too.
+
 Any other value counts as `roadmap`.
 
 ## Review nits

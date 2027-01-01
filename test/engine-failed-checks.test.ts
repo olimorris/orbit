@@ -7,6 +7,7 @@ import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import type { Forge } from "../src/merge/forge.ts";
+import { prune, prunePlan } from "../src/commands/prune.ts";
 import { withStages } from "./fixtures/lifecycle.ts";
 import {
   setUpEngine,
@@ -346,6 +347,28 @@ test("a check that passes on a rerun goes to review with no fix round", async ()
     expect(said[0]).toContain("FAIL flaky test");
     expect(said[0]).toContain("passed on a rerun");
   }
+});
+
+test("a test that flakes in two tasks wakes the orchestrator once, and the record outlives the tasks", async () => {
+  const runs = await runsFile();
+  // Fails on the first run in each worktree.
+  const r = await checked(
+    `pwd >> ${runs}; test $(grep -cx "$PWD" ${runs}) -gt 1 || { echo '(fail) cart > adds [5ms]'; exit 1; }`,
+  );
+  const flakeNews = () => r.woke.map((w) => w.text).filter((u) => u.startsWith("Flaky checks"));
+  await r.create();
+  await until(() => r.tasks.get("T1")?.status === "done");
+  expect(flakeNews()).toEqual([]);
+  await r.create();
+  await until(() => r.tasks.get("T2")?.status === "done");
+  expect(flakeNews()).toHaveLength(1);
+  expect(flakeNews()[0]).toContain("`cart > adds` has flaked 2 times.");
+  await prune(r.repo, await prunePlan(r.repo, 1, Date.now() + 7 * 24 * 60 * 60_000));
+  expect(await r.store.list()).toEqual([]);
+  const { things } = await Bun.file(join(r.repo, ".orbit/state/flakes.json")).json();
+  expect(things).toMatchObject([
+    { name: "cart > adds", timesFlaked: 2, latestFlakes: [{ task: "T1" }, { task: "T2" }] },
+  ]);
 });
 
 test("a check that fails only on the task's branch gets a fix round, and the base checkout is removed", async () => {

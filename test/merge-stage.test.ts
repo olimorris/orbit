@@ -1042,3 +1042,155 @@ test("a held PR that stopped being held while origin was asked isn't rebased", a
   expect(await h.load()).toMatchObject({ stage: "build", status: "queued" });
   expect(h.asked).toEqual([]);
 });
+
+const rerunsFile = (h: Awaited<ReturnType<typeof setup>>) => Bun.file(join(h.store.dir("T1"), "pr-reruns.json"));
+type Ci = "pass" | "fail" | "pending";
+/** The view's checks, by name. */
+const checksAre = (states: Record<string, Ci>) => ({
+  checks: Object.entries(states).map(([name, state]) => ({ name, state })),
+});
+/** A line as `gh run view --log-failed` prints it. */
+const logLine = (job: string, text: string) => `${job}\tRun tests\t2027-01-01T10:00:00.1234567Z ${text}`;
+
+test("a PR check that passes on its rerun is a flake, with the output from before the rerun", async () => {
+  const h = await setup({ ci: (n) => (n < 1 ? "fail" : "pass") });
+  h.forge.failures = async () => (h.calls.reruns ? "NEW ATTEMPT" : logLine("ci", "(fail) a > b [3ms]"));
+  await h.stage.run(h.task);
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.flakes()?.things).toMatchObject([
+    {
+      kind: "test",
+      name: "a > b",
+      timesFlaked: 1,
+      latestFlakes: [{ task: "T1", check: "ci", output: logLine("ci", "(fail) a > b [3ms]") }],
+    },
+  ]);
+  expect(await rerunsFile(h).exists()).toBe(false);
+  expect(h.flakeNews).toEqual([]);
+});
+
+test("a PR that other rules still hold has its flake recorded", async () => {
+  const h = await setup({ ci: (n) => (n < 1 ? "fail" : "pass"), merge: { maxLines: 0 } });
+  await h.stage.run(h.task);
+  expect((await h.load()).status).toBe("needs-you");
+  expect(h.flakes()?.things).toMatchObject([{ kind: "check", name: "ci", timesFlaked: 1 }]);
+});
+
+test("output that can't be read still leaves a flake under the check's name", async () => {
+  for (const failures of [
+    undefined,
+    async () => undefined,
+    async () => {
+      throw new Error("offline");
+    },
+  ]) {
+    const h = await setup({ ci: (n) => (n < 1 ? "fail" : "pass") });
+    h.forge.failures = failures;
+    await h.stage.run(h.task);
+    expect(h.calls.merged).toEqual([PR]);
+    expect(h.flakes()?.things).toMatchObject([{ kind: "check", name: "ci" }]);
+    expect(h.flakes()?.things[0]?.latestFlakes[0]?.output).toBeUndefined();
+  }
+});
+
+/** ci was rerun and was still pending when Orbit gave up waiting, so the PR is held. */
+async function rerunStillGoing() {
+  const world: { ci?: Ci; sha: string } = { ci: "fail", sha: "abc123" };
+  const h = await setup({ view: () => ({ sha: world.sha, ...checksAre(world.ci ? { ci: world.ci } : {}) }) });
+  h.forge.failures = async () => "(fail) a > b";
+  h.forge.rerun = async () => {
+    world.ci = "pending";
+    return undefined;
+  };
+  await h.stage.run(h.task);
+  expect(h.flakes()).toBeUndefined();
+  return { h, world };
+}
+
+test("a rerun check that passes only after Orbit restarts is recorded", async () => {
+  const { h, world } = await rerunStillGoing();
+  world.ci = "pass";
+  await h.newStage().run(await h.load());
+  expect(h.flakes()?.things).toMatchObject([{ name: "a > b", latestFlakes: [{ output: "(fail) a > b" }] }]);
+});
+
+test("a rerun check that passes while its PR is held is recorded when Orbit next looks", async () => {
+  const { h } = await rerunStillGoing();
+  h.forge.states = async (_c, prs) =>
+    new Map(prs.map((pr) => [pr, { state: "OPEN", sha: "abc123", ...checksAre({ ci: "pass" }) }]));
+  const stop = h.stage.watchStates(5, () => true);
+  for (const end = Date.now() + 5000; !h.flakes() && Date.now() < end; ) await Bun.sleep(5);
+  await Bun.sleep(30);
+  stop();
+  expect(h.flakes()?.things).toMatchObject([{ name: "a > b", timesFlaked: 1 }]);
+});
+
+test("no PR flake is recorded for a check that's missing, on a new head, or on a PR merged outside Orbit", async () => {
+  const missing = await rerunStillGoing();
+  missing.world.ci = undefined;
+  await missing.h.newStage().run(await missing.h.load());
+  expect(missing.h.flakes()).toBeUndefined();
+  expect(await rerunsFile(missing.h).exists()).toBe(true);
+
+  const pushed = await rerunStillGoing();
+  Object.assign(pushed.world, { ci: "pass", sha: "def456" });
+  await pushed.h.newStage().run(await pushed.h.load());
+  expect(pushed.h.flakes()).toBeUndefined();
+  expect(await rerunsFile(pushed.h).exists()).toBe(false);
+
+  const outside = await rerunStillGoing();
+  outside.world.ci = "pass";
+  outside.h.calls.merged.push(PR);
+  await outside.h.newStage().run(await outside.h.load());
+  expect((await outside.h.load()).status).toBe("done");
+  expect(outside.h.flakes()).toBeUndefined();
+});
+
+test("a check that fails its rerun and passes later isn't a flake, nor is one GitHub wouldn't rerun", async () => {
+  let state: Ci = "fail";
+  const h = await setup({ view: () => checksAre({ ci: state }) });
+  await h.stage.run(h.task);
+  state = "pass";
+  await h.newStage().run(await h.load());
+  expect(h.flakes()).toBeUndefined();
+
+  const refused = await setup({ ci: () => "fail" });
+  refused.forge.rerun = async () => "not a GitHub Actions run";
+  await refused.stage.run(refused.task);
+  expect(await rerunsFile(refused).exists()).toBe(false);
+});
+
+const twoChecksLog = [logLine("ci", "(fail) from ci"), logLine("lint", "(fail) from lint")].join("\n");
+
+test("when one of two rerun checks passes, only its own tests are recorded", async () => {
+  const h = await setup({ view: () => checksAre({ ci: h.calls.reruns ? "pass" : "fail", lint: "fail" }) });
+  h.forge.failures = async () => twoChecksLog;
+  await h.stage.run(h.task);
+  expect(h.flakes()?.things.map((t) => t.name)).toEqual(["from ci"]);
+  expect(h.flakes()?.things[0]?.latestFlakes[0]?.output).not.toContain("from lint");
+});
+
+test("two PR checks that name the same test count once for a rerun, even when they pass at different times", async () => {
+  let states: Record<string, Ci> = { ci: "fail", lint: "fail" };
+  const h = await setup({ view: () => checksAre(states) });
+  h.forge.failures = async () => [logLine("ci", "(fail) same"), logLine("lint", "(fail) same")].join("\n");
+  h.forge.rerun = async () => {
+    states = { ci: "pass", lint: "pending" };
+    return undefined;
+  };
+  await h.stage.run(h.task);
+  expect(h.flakes()?.things).toMatchObject([{ name: "same", timesFlaked: 1 }]);
+  states = { ci: "pass", lint: "pass" };
+  await h.newStage().run(await h.load());
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.flakes()?.things).toMatchObject([{ name: "same", timesFlaked: 1 }]);
+});
+
+test("a flake record that can't be written doesn't stop the merge", async () => {
+  const h = await setup({ ci: (n) => (n < 1 ? "fail" : "pass") });
+  // A folder where the file goes.
+  await Bun.write(join(h.repo, ".orbit/state/flakes.json/in-the-way"), "");
+  await h.stage.run(h.task);
+  expect(h.calls.merged).toEqual([PR]);
+  expect(h.thread).toContain("T1: Reran failed check ci (rerun 1 of 1).");
+});

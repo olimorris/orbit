@@ -187,6 +187,8 @@ Some `gh` logins expire after about 8 hours, and `gh` can't save a new one from 
 | The job a task's next turn is owed, and that it waited for a usage limit | `next-job.json` in the task's folder. A full restart keeps it as well |
 | The watch on the base branch after a merge: the merges since the last good commit, that commit, the reruns used and what was reported | `.orbit/state/main-watch.json`. A full restart keeps it as well |
 | How the checks on a task's PR are going | `pr-checks.json` in the task's folder. A full restart keeps it as well |
+| The **Flakes** so far | `.orbit/state/flakes.json`. A full restart and `orbit prune` keep it as well |
+| The PR checks Orbit reran that haven't passed or failed yet, with their output from before | `pr-reruns.json` in the task's folder, for one head. A full restart keeps it as well |
 
 The **Orchestrator conversation** (`Conversation` in `src/orchestrator/conversation.ts`) owns the orchestrator's session, its turn queue and waiting news, its memory and compaction, and the saved chat. It also holds whether Orbit is reloading or restarting. `startRuntime` creates one and says what happened, such as a message from you, news of a task or Orbit stopping. The conversation decides what the orchestrator is sent, and when. [How a conversation starts, changes and ends](#how-a-conversation-starts-changes-and-ends) covers the commands. What the conversation needs of the engine and the helpers is passed in, so `test/orchestrator-conversation.test.ts` runs it without them.
 
@@ -532,6 +534,8 @@ A task at `merge` has given up its worker and its paths. When two tasks changed 
 `MergeStage.gate` handles a failed check on a PR before it holds the PR. With `maxRisk: none` or a broken policy, the gate names no failed check, so none of this runs.
 
 1. `MergeStage.rerun` reruns the failed checks through `Forge.rerun`, up to `merge.checkRetries` times for one head, and runs the gate after each. The count is saved with the head in `task.checkReruns`. A check that isn't a GitHub Actions run can't be rerun, so the PR is held.
+   - Before each rerun it reads each check's output through `Forge.failures`, and `Flakes` (`src/tasks/flakes.ts`) saves it with the head in the task's `pr-reruns.json`. Afterwards GitHub shows the new attempt.
+   - After every gate attempt, and each time a waiting PR's state is read, `Flakes.prSeen` records each rerun check that has passed on that head. One that failed again, a new head or a PR merged outside Orbit clears the entry.
 2. When the reruns run out, `MergeStage.mainBroken` reads the same checks on the latest commit of the PR's base (`Forge.branchChecks`). If one failed there too, main is broken.
 3. Otherwise `Engine.sendBackForChecks` queues the task with the checks' names and the end of their output. It sets `task.checkSentBack`, so it happens once per task, and it doesn't count towards `MAX_ROUNDS`. With output that can't be read, or a task already sent back, the PR is held.
 
@@ -831,7 +835,7 @@ A turn that loops is cut short (`src/tasks/repeats.ts`). Orbit counts each stage
 
 ### A check that fails after a build
 
-`HandIns.checkBuild` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit, set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it.
+`HandIns.checkBuild` handles a `done.checks` command that fails after a worker's build. It reruns it up to `done.checkRetries` times, then runs it on a clean checkout of the task's base commit, set up with `worktreeSetup` and removed afterwards. One that fails there too goes to the open main-fix task, or a new one, and counts as passed for this task. A main-fix task's own checks fail on the base by definition, so they get the reruns and then a fix round. Each outcome is a line in the thread and news for the orchestrator that doesn't wake it. A pass on a rerun also goes to `Flakes.passedOnRerun`, which adds it to `flakes.json`. At a thing's second **Flake**, `Flakes` wakes the orchestrator once with the evidence. A record that can't be read or written is logged, and the check's result stands.
 
 ### Hooks
 
@@ -930,6 +934,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Who judges for a reviewer: its tries, fallback, usage limits and model pick | `src/tasks/reviewer-seat.ts` |
 | What a worker runs and whether it keeps its session: its model pick, `escalate` and a live model change | `src/tasks/worker-seat.ts` |
 | What happens to a hand-in: its checks, reruns, base runs, commit and proof | `src/tasks/hand-in.ts` |
+| What counts as a flake, how a failing test is named, and what the orchestrator hears of it | `src/tasks/flakes.ts` |
 | A stage tool or its schema | `src/tasks/stages.ts` |
 | An orchestrator tool | `src/mcp/server.ts` |
 | Helpers | `src/helpers/helpers.ts` |

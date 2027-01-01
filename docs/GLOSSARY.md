@@ -285,6 +285,10 @@ _Avoid_: sub-stage
 A command that must exit 0, or one of Orbit's built-in rules. Only checks can pass or fail a **Stage**. Orbit runs each command at low CPU priority, in a **Check slot**. A **Worker** runs the done checks with `run_checks`, and a passing run is reused at its **Hand-in** if no file has changed since.
 _Avoid_: gate, test (a test is one kind of check)
 
+**Flake**:
+A **Check** that fails and then passes when Orbit reruns it on the same code. It counts as passed. Orbit records it under each failing test the output names, or under the command or PR check when it names none. The **Orchestrator** hears once, at the second flake of the same thing.
+_Avoid_: intermittent failure, flaky pass
+
 **Check slot**:
 Room for one **Check** command to run. All **Tasks** share a fixed number, `checks.concurrency`, 1 by default. A check waits for a free one, and its time limit starts once it has one and isn't **Held**. With a **Shared limit**, every open Orbit shares the slots.
 _Avoid_: lock, worker (a **Worker** is an agent)
