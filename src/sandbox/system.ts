@@ -5,7 +5,7 @@ import type { Exactly } from "./owned-policy.ts";
 import type { Policy, SandboxCheck } from "./sandbox.ts";
 
 /**
- * What differs between the systems the sandbox runs on (ADR 0092). Each system is one file that fills in `SandboxSystem`, and
+ * What differs between the systems the sandbox runs on (ADR 0093). Each system is one file that fills in `SandboxSystem`, and
  * is in `SYSTEMS` below. Everything else in this folder is shared, and asks `sandboxSystem()`.
  */
 
