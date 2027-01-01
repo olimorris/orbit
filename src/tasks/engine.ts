@@ -52,8 +52,9 @@ import {
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
 import { cantOpen } from "../guard/owned-policy.ts";
+import { ownedPathFix, type OwnedPathFix } from "../guard/placeholders.ts";
 import { seenRefused, TAKE_OUT } from "../guard/refusals.ts";
-import { checkSandbox } from "../guard/sandbox.ts";
+import { checkSandbox, onLinux } from "../guard/sandbox.ts";
 import type { Stage } from "../tui/theme.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
@@ -394,12 +395,20 @@ class StageBlocked extends Error {
     super(message);
   }
 }
+type BlockedHandoff = Extract<Handoff, { kind: "blocked" }>;
 /** The error for a report_blocked hand-in. */
-const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: Extract<Handoff, { kind: "blocked" }>) =>
+const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: BlockedHandoff) =>
   new StageBlocked(
     `The ${who} can't go on: ${trim(blockedReason(reason, w.refused), 1000)}`,
     stoppedBySandbox ? { reason, seen: seenRefused(w.refused) } : undefined,
   );
+/** The error for a worker whose owned paths are why it can't go on. It leaves out what the sandbox refused, which isn't the cause. */
+function blockedByOwnedPaths(reason: string, fixes: OwnedPathFix[]) {
+  const lines = fixes.map(({ path, problem, advice }) => `- \`${path}\`: ${problem} ${advice}`);
+  return new StageBlocked(
+    `The worker can't go on: the task's owned paths need a change.\n${lines.join("\n")}\n\nThe worker's reason: ${trim(reason, 1000)}`,
+  );
+}
 /** What a yes to Orbit's question about the sandbox allows. It comes first there, as the dock folds what's long. */
 const YES_ALLOWS = "Yes runs this repo's workers and checks without the sandbox. Reviewers stay in it.";
 /** What the worker that takes over after a yes is told. */
@@ -1358,15 +1367,14 @@ export class Engine {
     if (!this.takeOutWorkers || this.limits.withoutWorkerSandbox) return undefined;
     if (claim) {
       const agent = this.workers.current(task.id)?.agent;
-      if (!agent || !spec(agent).guard.sandbox || !(await checkSandbox()).works) return undefined;
+      if (!agent || !(await this.sandboxesWorker(agent))) return undefined;
       // A failing check's refusals say more than the session's, which hold what the agent tries by itself.
       const checks = this.handIns.toldRefusals(task.id);
-      const fact = checks.length
-        ? `The sandbox refused the checks ${checks.join(", and ")}. `
-        : claim.seen
-          ? `The sandbox refused the worker ${claim.seen}. `
-          : "";
-      return `${YES_ALLOWS}\n${fact}The worker says the sandbox stopped it.\n\nThe worker's reason: ${trim(claim.reason, 600)}`;
+      const fromChecks = checks.length ? `the checks ${checks.join(", and ")}` : "";
+      const fromWorker = claim.seen ? `the worker ${claim.seen}` : "";
+      const refusedWhat = fromChecks || fromWorker;
+      const fact = refusedWhat ? `\n\nThe sandbox refused ${refusedWhat}. That may not be why the worker stopped.` : "";
+      return `${YES_ALLOWS}\nThe worker says the sandbox stopped it.\n\nThe worker's reason: ${trim(claim.reason, 600)}${fact}`;
     }
     if (!refused.length) return undefined;
     return `${YES_ALLOWS}\nThe checks still fail, and the sandbox refused them ${refused.join(", and ")}.`;
@@ -3343,7 +3351,7 @@ export class Engine {
       if (got === undefined) return undefined;
       if (got.kind === "blocked") {
         log("engine", "stage_agent_blocked", { who: "worker", reason: got.reason }, task.id);
-        throw stageBlocked("worker", w, got);
+        throw await this.workerBlocked(task, w, got);
       }
       reply = String(got.value.summary);
       const left = before && (await git.unmoved(task.worktree!, task.branch!, before, task.id));
@@ -3870,6 +3878,28 @@ export class Engine {
     );
   }
 
+  /** Whether a worker on this agent runs inside the sandbox. */
+  private async sandboxesWorker(agent: AgentKind): Promise<boolean> {
+    return !this.limits.withoutWorkerSandbox && !!spec(agent).guard.sandbox && (await checkSandbox()).works;
+  }
+
+  /**
+   * The error for a worker's report_blocked. Its owned paths are the cause only when that's true of every path it named.
+   * Otherwise what it said about the sandbox still counts.
+   */
+  private async workerBlocked(task: Task, w: Seat, got: BlockedHandoff): Promise<StageBlocked> {
+    const named = [...new Set(got.paths)];
+    const agent = this.workers.current(task.id)?.agent;
+    if (!named.length || !agent) return stageBlocked("worker", w, got);
+    const mounted = onLinux() && (await this.sandboxesWorker(agent));
+    const editable = await this.workerMayEdit(task);
+    const fixes = named
+      .map((path) => ownedPathFix(task.worktree!, path, editable, mounted))
+      .filter((fix) => fix !== undefined);
+    log("engine", "blocked_paths", { named, fixes }, task.id);
+    return fixes.length === named.length ? blockedByOwnedPaths(got.reason, fixes) : stageBlocked("worker", w, got);
+  }
+
   /** The owned paths each task's worker can't write, because its sandbox never opens them. */
   private shut = new Map<string, string[]>();
 
@@ -3877,13 +3907,7 @@ export class Engine {
   private async findShut(task: Task, agent: AgentKind) {
     this.shut.delete(task.id);
     const paths = cantOpen(this.ownedNow(task));
-    if (
-      !paths.length ||
-      this.limits.withoutWorkerSandbox ||
-      !spec(agent).guard.sandbox ||
-      !(await checkSandbox()).works
-    )
-      return;
+    if (!paths.length || !(await this.sandboxesWorker(agent))) return;
     this.shut.set(task.id, paths);
     if (!this.resumable.get(task.id)?.has("worker"))
       this.threadLine(
@@ -3955,13 +3979,22 @@ export class Engine {
   private async checkBuild(id: string): Promise<git.CheckBuild | undefined> {
     const task = this.store.current(id) ?? (await this.store.load(id));
     if (!task) return undefined;
-    const owned = [
+    return {
+      owned: await this.workerMayEdit(task),
+      tmp: git.taskTmp(this.repo, id),
+      off: !!this.limits.withoutWorkerSandbox,
+    };
+  }
+
+  /** Every path and pattern a task's worker may edit: what the task owns, and what its session has besides. */
+  private async workerMayEdit(task: Task): Promise<string[]> {
+    const paths = [
       ...this.ownedNow(task),
-      ...(this.workers.current(id)?.extra ?? []),
+      ...(this.workers.current(task.id)?.extra ?? []),
       ...(await this.rebases.resolvedOutside(task)),
       ...this.workflow.owned.alsoEditable,
     ];
-    return { owned: [...new Set(owned)], tmp: git.taskTmp(this.repo, id), off: !!this.limits.withoutWorkerSandbox };
+    return [...new Set(paths)];
   }
 
   /** The tasks whose check waits for the machine. Each ends the work a handover waits for, so the note is gone before the next Orbit reads the task. */
@@ -5785,7 +5818,7 @@ export class Engine {
     const got = await this.handoff(task, who, w, prompt, images, opts);
     if (got.kind === "blocked") {
       log("engine", "stage_agent_blocked", { who, reason: got.reason }, task.id);
-      throw stageBlocked(who, w, got);
+      throw w.grant.role === "implement" ? await this.workerBlocked(task, w, got) : stageBlocked(who, w, got);
     }
     return got.value;
   }

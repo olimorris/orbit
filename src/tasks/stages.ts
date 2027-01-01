@@ -54,7 +54,14 @@ export type StageEvent = Extract<NewThreadEvent, { kind: "result" | "progress" }
 /** What a session handed over: the validated arguments of its submit tool, or why it can't go on. */
 export type Handoff =
   | { kind: "submitted"; tool: SubmitTool; value: Record<string, any> }
-  | { kind: "blocked"; reason: string /** A worker says the sandbox is what stopped it. */; stoppedBySandbox?: true };
+  | {
+      kind: "blocked";
+      reason: string;
+      /** The paths a worker says it couldn't make, write or replace. */
+      paths?: string[];
+      /** A worker says the sandbox is what stopped it. */
+      stoppedBySandbox?: true;
+    };
 
 /** items: an array's item schema, strings unless given. An array of objects isn't checked here: its tool says what it takes. */
 type Prop = {
@@ -143,10 +150,15 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
       "Say you can't go on, such as when you need a file you don't own or the spec contradicts itself. The task stops and the user sees your reason. Don't use it to ask a question you can answer yourself.",
     properties: {
       reason: { type: "string", description: "What's stopping you and what would unblock it, in plain words" },
+      paths: {
+        type: "array",
+        description:
+          "For a worker. Each path you couldn't make, write or replace, from the repo's root, such as 'docs/api/index.md'. End a folder with a slash. Orbit works out what's wrong with each and what the task should own instead. Leave stoppedBySandbox out for these",
+      },
       stoppedBySandbox: {
         type: "boolean",
         description:
-          "For a worker. true only when the task can't be done inside Orbit's sandbox, such as one that needs Docker or a real browser. Orbit can then ask the user to turn it off for this repo's workers. Leave it out for anything else, even if the sandbox refused something along the way",
+          "For a worker. true only when the task can't be done inside Orbit's sandbox at all, such as one that needs Docker or a real browser. Orbit can then ask the user to turn it off for this repo's workers. Leave it out for anything else, even if the sandbox refused something along the way. A path you can't write goes in paths",
       },
     },
     required: ["reason"],
@@ -196,6 +208,7 @@ const schemas = {
     }),
   report_blocked: z.strictObject({
     reason: text("reason"),
+    paths: z.array(text("a path"), { error: "paths must be an array of strings" }).optional(),
     stoppedBySandbox: z.boolean({ error: "stoppedBySandbox must be true or false" }).optional(),
   }),
   report_progress: z.strictObject({ text: text("text").transform((t) => t.replace(/\s+/g, " ")) }),
@@ -365,11 +378,13 @@ export class Grant {
       return { ok: true, text: "Noted. Carry on." };
     }
     if (tool === BLOCKED_TOOL) {
-      const { reason, stoppedBySandbox } = checked.value;
+      const { reason, paths, stoppedBySandbox } = checked.value;
+      const isWorker = this.role === "implement";
       this.got = {
         kind: "blocked",
         reason,
-        ...(stoppedBySandbox && this.role === "implement" ? { stoppedBySandbox } : {}),
+        ...(isWorker && paths?.length ? { paths } : {}),
+        ...(isWorker && stoppedBySandbox ? { stoppedBySandbox } : {}),
       };
       log("mcp", "stage_blocked", { ...at, ...this.got }, this.task);
       this.stages.onHandoff?.(this, this.got);

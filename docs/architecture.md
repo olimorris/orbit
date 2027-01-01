@@ -297,8 +297,12 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 
 **Asking to turn it off** (ADR 0077). A stop at build goes through `sandboxQuestion` in the engine before its card is posted. It gives a question when the sandbox was on for the work and one of these is true:
 
-- The worker's `report_blocked` had `stoppedBySandbox`. The grant keeps that field for a worker only.
+- The worker's `report_blocked` had `stoppedBySandbox`, and its owned paths aren't the cause. The grant keeps that field, and `paths`, for a worker only.
 - The checks that failed were refused something that `seenRefused` can read back from their note. They come with the failed result from [`HandIns`](#a-tasks-workers-and-reviewers), or in the `ChecksStillFail` that stopped the task. Any other error carries none, so a worker that didn't start never asks. The spec stage's stop and a rebase at merge never ask either.
+
+**Owned paths come first** ([ADR 0086](adr/0086-check-a-workers-blocked-paths-before-asking-about-the.md)). `workerBlocked` in the engine gives each path in `paths` to `ownedPathFix` (`src/guard/placeholders.ts`), with everything the worker's session may edit (`workerMayEdit`). It does this before the session closes, because the placeholders go then. `ownedPathFix` says what's wrong and what to own, or nothing when no owned path would help. When it has an answer for every path, the task stops as an ordinary block that names them, whether or not `stoppedBySandbox` was set. Otherwise `stoppedBySandbox` counts as before. The log has `blocked_paths`.
+
+**What the question says.** After the line on what a yes allows, a worker's claim gives its reason as its own word, then what the sandbox refused the checks or the worker, which may not be the cause. With no claim, it says what the failing checks were refused.
 
 `Moves.askSandbox` then saves the question as `sandboxAsk` on the task, beside the status and note the stop would have had, and posts a `sandbox` card. It refuses when another task has the question open, or when `.orbit/state/sandbox-kept.json` says you answered no. The engine posts the usual card then. The orchestrator hears of it with no wake-up, and `ask_user` can't replace it. A restart posts it again from `sandboxAsk`. A task that moves on or ends clears it.
 
