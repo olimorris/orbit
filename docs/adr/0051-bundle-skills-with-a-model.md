@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["skills", "config"]
-paths: ["src/config/workflow.ts", "src/tasks/engine.ts", "src/acp/session.ts", "src/commands/doctor.ts", "src/commands/config.ts"]
+paths: ["src/config/load.ts", "src/tasks/engine.ts", "src/acp/session.ts", "src/commands/doctor.ts", "src/commands/config.ts"]
 amends: [33, 43]
 ---
 

@@ -16,7 +16,7 @@ import {
   YES,
   type Settled,
 } from "./change.ts";
-import { editableFolders } from "./workflow.ts";
+import { editableFolders } from "./load.ts";
 
 /**
  * Files outside the repo that the user said yes to (ADR 0041). The orchestrator proposes them, one plan question shows

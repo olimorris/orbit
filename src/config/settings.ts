@@ -6,7 +6,7 @@ import { ALLOWED_SITES, isFullFolder, isSite, SANDBOX_ALLOWS, type SandboxAllows
 
 /**
  * Every simple setting, in one table: the files that may set it, its check, its default and when a change counts. The
- * loaders and checkConfig (workflow.ts), readWorkflow (workflow-reading.ts), `orbit config` (commands/config.ts) and
+ * loaders and checkConfig (load.ts), readWorkflow (workflow.ts), `orbit config` (commands/config.ts) and
  * takesEffect (change.ts) all read it, so a new simple setting is one more entry here. Roles, lifecycles, the merge policy
  * and lists merged by name are code.
  */

@@ -19,7 +19,7 @@ import { isMap } from "./lifecycle.ts";
 import { oldNames } from "./renamed.ts";
 import { FILES, liveIn, orchestratorsIn, reachOrchestrator } from "./settings.ts";
 import { isFullFolder, isListed } from "./without-sandbox.ts";
-import { checkConfig } from "./workflow.ts";
+import { checkConfig } from "./load.ts";
 
 /**
  * A config change (ADR 0034): a config file the user said yes to. The orchestrator proposes the whole new

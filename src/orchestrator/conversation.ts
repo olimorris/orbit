@@ -1,6 +1,7 @@
 import { limitOf } from "../acp/limits.ts";
 import type { AgentSession, Image, SandboxState, SessionOptions } from "../acp/session.ts";
-import type { AgentRef, Settings } from "../config/workflow.ts";
+import type { Settings } from "../config/load.ts";
+import type { AgentRef } from "../config/workflow.ts";
 import { refusedForOrchestrator, refusedInChat, untold } from "../sandbox/refusals.ts";
 import { log, logError } from "../log.ts";
 import { memoryInstructions, memoryUpdate, readMemory } from "../memory.ts";

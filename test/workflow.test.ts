@@ -3,7 +3,6 @@ import { $ } from "bun";
 import { join } from "node:path";
 import {
   checkConfig,
-  defaultWorkflow,
   editorCommand,
   instructionSkills,
   loadModelRules,
@@ -19,7 +18,8 @@ import {
   tuiIcons,
   tuiKeys,
   neverClash,
-} from "../src/config/workflow.ts";
+} from "../src/config/load.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
 import { DEFAULT_ICONS } from "../src/tui/icons.ts";
 import { testGlobs } from "../src/config/autonomy.ts";
 import { lifecycleProblems, namedLifecycleProblems } from "../src/config/lifecycle.ts";

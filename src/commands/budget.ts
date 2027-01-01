@@ -1,4 +1,4 @@
-import { loadSettings } from "../config/workflow.ts";
+import { loadSettings } from "../config/load.ts";
 import { TaskStore } from "../tasks/store.ts";
 import { short } from "./summary.ts";
 

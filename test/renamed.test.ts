@@ -5,14 +5,8 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { proposeChange, takesEffect } from "../src/config/change.ts";
 import { RENAMED } from "../src/config/renamed.ts";
-import {
-  checkConfig,
-  loadSettings,
-  loadWorkflow,
-  pruneTasksAfterDays,
-  type Settings,
-  type Workflow,
-} from "../src/config/workflow.ts";
+import { checkConfig, loadSettings, loadWorkflow, pruneTasksAfterDays, type Settings } from "../src/config/load.ts";
+import { type Workflow } from "../src/config/workflow.ts";
 import { doctor } from "../src/commands/doctor.ts";
 import { mergeGate, type GateInput } from "../src/merge/gate.ts";
 import { startRuntime } from "../src/runtime.ts";

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["skills", "orchestrator"]
-paths: ["src/tasks/engine.ts", "src/tasks/store.ts", "src/config/workflow.ts", "src/mcp/server.ts", "src/acp/session.ts"]
+paths: ["src/tasks/engine.ts", "src/tasks/store.ts", "src/config/load.ts", "src/mcp/server.ts", "src/acp/session.ts"]
 amends: [33]
 amended_by: [51, 53]
 ---

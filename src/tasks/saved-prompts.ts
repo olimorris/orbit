@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { isYes as picksFirst, replaceFile, savePending } from "../config/change.ts";
-import { taskSkills } from "../config/workflow.ts";
+import { taskSkills } from "../config/load.ts";
 import { logError } from "../log.ts";
 import { removeMergeCount, removeTaskPrs, restartMergeCount } from "./saved-prompt-merges.ts";
 import { applyTimeChange, nextRunText, timeQuestionText, type TimeChange } from "./saved-prompt-times.ts";

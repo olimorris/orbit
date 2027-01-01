@@ -9,7 +9,7 @@ import { ignoreOrbitFiles } from "../tasks/git.ts";
 import { homedir } from "node:os";
 import { CONFIG_FILES, proposeChange, savePendingChange } from "../config/change.ts";
 import { proposeFiles, savePendingFiles, settlePending } from "../config/files.ts";
-import { defaultSettings, TASK_SKILL_ROLES } from "../config/workflow.ts";
+import { defaultSettings, TASK_SKILL_ROLES } from "../config/load.ts";
 import { HELPER_TOOLS, type Helpers } from "../helpers/helpers.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { movesText } from "../tasks/moves.ts";

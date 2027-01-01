@@ -1,5 +1,5 @@
 import { findCommand, keepsAgentMcp, type McpServer } from "../acp/session.ts";
-import { addMcpServer, serversFor, setAgentMcpServers, type Settings } from "../config/workflow.ts";
+import { addMcpServer, serversFor, setAgentMcpServers, type Settings } from "../config/load.ts";
 import { log, logError } from "../log.ts";
 import type { Model } from "../tui/model.ts";
 import type { Conversation, Refusal } from "./conversation.ts";

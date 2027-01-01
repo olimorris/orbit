@@ -1,7 +1,7 @@
 ---
 date: 2026-12-31
 topics: ["config"]
-paths: ["src/config/workflow-reading.ts", "src/config/problems.ts"]
+paths: ["src/config/workflow.ts", "src/config/problems.ts"]
 amends: [63]
 ---
 
@@ -27,7 +27,7 @@ The file was also read twice, once for its values and once for its problems. A w
 
 **A value that must be a list and isn't stops launch too:** `checks`, `reviewers`, `instructions.skills`, `instructions.rules.always` and `instructions.rules.never`, wherever the file holds them.
 
-**One function reads the file.** `readWorkflow` in `src/config/workflow-reading.ts` gives its values, its problems and where each value came from. Starting, `orbit doctor`, `orbit config` and `update_config` all use it, so `update_config` refuses what a start would.
+**One function reads the file.** `readWorkflow` in `src/config/workflow.ts` gives its values, its problems and where each value came from. Starting, `orbit doctor`, `orbit config` and `update_config` all use it, so `update_config` refuses what a start would.
 
 ## Alternatives rejected
 
@@ -39,4 +39,4 @@ The file was also read twice, once for its values and once for its problems. A w
 
 - Easier: a typo at the top of the file is found at once, and a yes to `update_config` can't write a `workflow.yaml` that stops the next start.
 - Harder: a file that loaded before can stop launch after an update. One with `done.checks` as text has to make it a list.
-- Must stay true: a new top-level key is added to the list in `workflow-reading.ts`, unless it comes from the `SETTINGS` table, which the list reads.
+- Must stay true: a new top-level key is added to the list in `workflow.ts`, unless it comes from the `SETTINGS` table, which the list reads.

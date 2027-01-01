@@ -1,7 +1,7 @@
 ---
 date: 2026-12-26
 topics: ["orchestrator", "config", "merging"]
-paths: ["src/tasks/engine.ts", "src/tasks/queue.ts", "src/config/workflow.ts", "src/tasks/rebase.ts"]
+paths: ["src/tasks/engine.ts", "src/tasks/queue.ts", "src/config/load.ts", "src/tasks/rebase.ts"]
 amends: [5]
 ---
 

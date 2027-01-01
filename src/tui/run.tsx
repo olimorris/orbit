@@ -32,7 +32,7 @@ import {
   tuiKeys,
   tuiNotify,
   tuiThreads,
-} from "../config/workflow.ts";
+} from "../config/load.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { setIcons } from "./icons.ts";
 import { setKeys } from "./keys.ts";

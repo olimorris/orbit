@@ -1,7 +1,8 @@
 // Which task starts next, and why each of the others waits. The queue decides, and the engine acts on it: every decision
 // goes to the engine as data, through carryOut.
 
-import { neverClash, type Settings, type Workflow } from "../config/workflow.ts";
+import { neverClash, type Settings } from "../config/load.ts";
+import { type Workflow } from "../config/workflow.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { log, logError } from "../log.ts";
 import { HOLD_MS, waitNote, type Machine, type Short } from "../machine.ts";

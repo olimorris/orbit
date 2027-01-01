@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { autoPrune, describe, prune, prunePlan } from "../src/commands/prune.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
-import { pruneTasksAfterDays } from "../src/config/workflow.ts";
+import { pruneTasksAfterDays } from "../src/config/load.ts";
 import { initRepo } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 

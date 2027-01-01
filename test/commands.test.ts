@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import { init } from "../src/commands/init.ts";
 import { configReport } from "../src/commands/config.ts";
 import { doctor, formatChecks, type Exec } from "../src/commands/doctor.ts";
-import { checkConfig, loadWorkflow } from "../src/config/workflow.ts";
+import { checkConfig, loadWorkflow } from "../src/config/load.ts";
 import { githubOrigin } from "./fixtures/origin.ts";
 import * as gitModule from "../src/tasks/git.ts";
 import { offline } from "./repo.ts";

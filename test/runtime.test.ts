@@ -1369,7 +1369,8 @@ const notices = (r: Runtime) => r.model.state.items.flatMap((i) => (i.kind === "
 
 test("the orchestrator's prompt shows the spec template for small tasks, and leaves them out when the spec stage turns them off", async () => {
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
-  const { defaultSettings, defaultWorkflow, defaultSpecTemplate } = await import("../src/config/workflow.ts");
+  const { defaultSettings, defaultSpecTemplate } = await import("../src/config/load.ts");
+  const { defaultWorkflow } = await import("../src/config/workflow.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
   const cwd = tempDir("orbit-rt-");
   const on = await fillOrchestratorPrompt(prompt, cwd, defaultWorkflow, defaultSettings);
@@ -1388,7 +1389,8 @@ test("the orchestrator's prompt shows the spec template for small tasks, and lea
 
 test("the orchestrator picks relevant skills only with pickSkillsForTasks on, and always passes on named ones", async () => {
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
-  const { defaultSettings, defaultWorkflow } = await import("../src/config/workflow.ts");
+  const { defaultSettings } = await import("../src/config/load.ts");
+  const { defaultWorkflow } = await import("../src/config/workflow.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
   const cwd = tempDir("orbit-rt-");
   const fill = (pickSkillsForTasks?: boolean) =>

@@ -670,7 +670,7 @@ test("no agent is named in doctor, session or the config outside the registry", 
     "src/commands/run.ts",
     "src/commands/doctor.ts",
     "src/runtime.ts",
-    "src/config/workflow.ts",
+    "src/config/load.ts",
   ]) {
     const text = await Bun.file(new URL(`../${f}`, import.meta.url)).text();
     expect(text.match(/["'](claude|codex|gemini|antigravity)["']/g) ?? []).toEqual([]);
