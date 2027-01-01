@@ -17,7 +17,14 @@ import {
 } from "../src/acp/session.ts";
 import { addMcpServer, loadSettings, serversFor } from "../src/config/load.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
-import { leadsInto, outsideEnv, outsideStopped, startOutside, type OutsideServer } from "../src/mcp/user-servers.ts";
+import {
+  killOutside,
+  leadsInto,
+  outsideEnv,
+  outsideStopped,
+  startOutside,
+  type OutsideServer,
+} from "../src/mcp/user-servers.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";
@@ -415,6 +422,25 @@ test.each(["closes", "crashes", "is killed as Orbit quits"])(
     expect(all.filter(alive)).toEqual([]);
     // It was stopped, so the chat has nothing to say.
     expect(r.notices()).toEqual([]);
+  },
+);
+
+const kills: { killedBy: string; reported: string[] }[] = [
+  { killedBy: "Orbit as it quits", reported: [] },
+  { killedBy: "something else", reported: ['The MCP server "notes" stopped: it ended with SIGKILL'] },
+];
+test.each(kills)(
+  "a server killed by $killedBy is reported only if Orbit didn't do it",
+  async ({ killedBy, reported }) => {
+    const server = await outside([plain()]);
+    const client = await connect(server.url);
+    const { pid } = JSON.parse(await call(client, "about"));
+    const unanswered = call(client, "wait", { ms: 60_000 });
+    if (killedBy === "Orbit as it quits") killOutside();
+    else process.kill(pid, "SIGKILL");
+    // A waiting call fails only after the server's end has been reported or not, so there's no need to wait for a message.
+    await expect(unanswered).rejects.toThrow("it ended with SIGKILL");
+    expect(server.problems).toEqual(reported);
   },
 );
 

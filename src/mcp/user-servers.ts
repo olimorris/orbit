@@ -119,8 +119,8 @@ const signal = (pid: number, name: NodeJS.Signals | 0) => {
   }
 };
 
-/** The process of every server that's running. Each leads a group of its own. */
-const running = new Set<number>();
+/** Every server that's running, by its process. Each leads a group of its own. */
+const running = new Map<number, { stoppedByOrbit: boolean }>();
 /** What the servers that are stopping had started. */
 const leaving = new Set<number>();
 const stopping = new Set<Promise<void>>();
@@ -133,8 +133,11 @@ export const outsideStopped = async () => {
 /** Ends every server and all it started, at once. For when Orbit exits. */
 export function killOutside() {
   if (!running.size && !leaving.size) return;
-  const all = [...startedBy(running), ...leaving];
-  for (const pid of running) signal(-pid, "SIGKILL");
+  const all = [...startedBy(running.keys()), ...leaving];
+  for (const [pid, server] of running) {
+    server.stoppedByOrbit = true;
+    signal(-pid, "SIGKILL");
+  }
   for (const pid of all) signal(pid, "SIGKILL");
   running.clear();
   leaving.clear();
@@ -255,7 +258,8 @@ function run(
     stderr: "pipe",
     detached: true,
   });
-  running.add(proc.pid);
+  const server = { stoppedByOrbit: false };
+  running.set(proc.pid, server);
   log("mcp", "outside_started", { name, pid: proc.pid });
 
   /** What each request waiting for the server goes back to, by Orbit's own ID for it: two connections can use the same one. */
@@ -268,8 +272,7 @@ function run(
   let hello: Promise<Message> | undefined;
   let greeted = false,
     ready = false,
-    told = false,
-    closing = false;
+    told = false;
   /** Why it's no longer running. */
   let ended: string | undefined;
   /** What it wrote to stderr before it was ready. After that it may say what a call held. */
@@ -281,6 +284,8 @@ function run(
   });
 
   const tell = (text: string) => {
+    // Nothing is wrong with a server that Orbit stopped itself.
+    if (server.stoppedByOrbit) return;
     told = true;
     log("mcp", "outside_failed", { name, why: text });
     problem(text);
@@ -384,7 +389,7 @@ function run(
       why = ready ? "" : reason(early, env);
     ended = `The MCP server "${name}" ${ready ? "stopped" : "didn't start"}: ${how}${why ? `. It said: ${why}` : ""}`;
     log("mcp", "outside_stopped", { name, pid: proc.pid, code: proc.exitCode, signal: proc.signalCode });
-    if (!closing && !told) tell(ended);
+    if (!told) tell(ended);
     for (const { id, to } of waiting.values()) to.end(failed(id, -32000, ended));
     waiting.clear();
     listener?.close();
@@ -424,7 +429,7 @@ function run(
     },
     /** Stops it and all it started. */
     async stop() {
-      closing = true;
+      server.stoppedByOrbit = true;
       if (!running.has(proc.pid)) return exited;
       const all = startedBy([proc.pid]);
       for (const pid of all) leaving.add(pid);
