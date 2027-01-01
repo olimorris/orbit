@@ -495,7 +495,7 @@ test("a task waiting on you shows ◆ in the rail, whatever it's doing, and the 
     height: 30,
   });
   await t.renderOnce();
-  const { neededLine } = await import("../src/tui/thread.tsx");
+  const { neededLine } = await import("../src/tui/thread/thread.tsx");
   const task = model.state.tasks.find((x) => x.id === "T7")!;
   expect(
     neededLine(

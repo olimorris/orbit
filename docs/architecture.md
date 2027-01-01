@@ -734,14 +734,14 @@ The worker fills in the repo's own pull request template, in the same hand-in (`
 
 ### What the TUI adds to a thread
 
-The TUI builds a thread from `thread.jsonl` and the task (`threadItems` in `src/tui/thread.tsx`). `docs/design-system.md` has the layout.
+The TUI builds a thread from `thread.jsonl` and the task (`threadItems` in `src/tui/thread/thread.tsx`). `docs/design-system.md` has the layout.
 
 - **What happened.** Each of Orbit's own lines is a `move` event. It carries what happened (`what`: a stage change, an ending, a send-back and so on) beside its sentence, with any words the view needs on their own. An `answer` that was a send-back says so the same way. The view reads that and never the sentence, so a sentence can be reworded. Events saved before `what` fall back to their wording, in one function (`fromWords`).
 - **A late reply.** A reply to your message goes above the divider of a stage that started before it arrived, so it stays with your message.
 - **A question.** It takes the place of the task's other message, and one is open per task. When it closes and the task is still stopped, `Moves` posts the other message again. The orchestrator is told to say in the chat only that the task needs an answer there.
 - **The model's name.** The live line and the header show the model the session reports. Before the session starts, or when the agent gives no usable name, they show the config's label.
 - **A finished task's path.** `pathOf` works it out from the saved events, so it covers tasks that ended before Orbit showed one. A return to build with no saved reason has no line.
-- **A comment on a diff line.** `lineNumber` in `src/tui/comment.ts` finds the line by matching the walkthrough's block against the file's diff. With no match, or more than one, the comment names only the file.
+- **A comment on a diff line.** `lineNumber` in `src/tui/thread/comment.ts` finds the line by matching the walkthrough's block against the file's diff. With no match, or more than one, the comment names only the file.
 - **The editor.** `src/tui/editor.ts` reads the changed files from the task's worktree and leaves out deleted ones. Neovim gets its quickfix list from a script that deletes itself. While a terminal editor has the screen, Orbit writes nothing to the terminal, and a reload or restart that comes due waits.
 
 ### Your messages to the orchestrator
@@ -951,7 +951,7 @@ A task's thread and the walkthrough scroll in [the thread view](#the-thread-view
 
 ## The thread view
 
-`src/tui/thread-view.tsx` draws the open task's thread and its walkthrough, and scrolls both. The header above them, the cost view and the dock are drawn by `App`. How each item looks is in `src/tui/thread.tsx`.
+`src/tui/thread/thread-view.tsx` draws the open task's thread and its walkthrough, and scrolls both. The header above them, the cost view and the dock are drawn by `App`. How each item looks is in `src/tui/thread/thread.tsx`.
 
 - **What it owns.** Both scrollboxes, where a landing put an item, and the rows you can comment on while you pick a line. Nothing outside the file scrolls or measures either box.
 - **What `App` gives it.** The model, the open task and its agent, the width, whether the thread ends with the live line, and whether the walkthrough or the cost view covers the thread. The mark, the open items and the line comment are in the model, so the view reads them there.
@@ -1038,7 +1038,7 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Merging a PR | `src/merge/` |
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
-| How a thread and its walkthrough scroll, and which line or item is in view | `src/tui/thread-view.tsx` |
+| How a thread and its walkthrough scroll, and which line or item is in view | `src/tui/thread/thread-view.tsx` |
 | Pastes, images, past prompts and the saved draft in the input | `createInputDraft` in `src/tui/draft.ts` |
 | Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows.ts` |
 | How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |

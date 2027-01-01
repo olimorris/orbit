@@ -18,7 +18,7 @@ import { SyntaxStyle, TextAttributes, type MouseEvent, type Renderable, type Tex
 import { useRenderer } from "@opentui/solid";
 import { openInBrowser } from "./browser.ts";
 import { codeInks, codeSyntax, type Ink } from "./diff.tsx";
-import { onStep } from "./dock.ts";
+import { onStep } from "./thread/dock.ts";
 import { icons, iconWidth, padIcon, widest } from "./icons.ts";
 import { keyOf } from "./keys.ts";
 import { noticeShape, type Answer, type ChatItem, type Model, type Task, type ToolSummary } from "./model.ts";

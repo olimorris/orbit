@@ -1,6 +1,6 @@
 // Folding the long items of a task's thread: what each is called, whether it's open, and how much of it shows.
 import type { Renderable, Selection } from "@opentui/core";
-import type { Model } from "./model.ts";
+import type { Model } from "../model.ts";
 import type { ThreadItem } from "./thread.tsx";
 
 /** The drawn lines of its body a folded item shows. */

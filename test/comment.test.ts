@@ -12,9 +12,9 @@ import {
   specRows,
   walkRows,
   type Row,
-} from "../src/tui/comment.ts";
-import { diffSpec, parseSpec } from "../src/tui/spec.ts";
-import type { SpecItem } from "../src/tui/thread.tsx";
+} from "../src/tui/thread/comment.ts";
+import { diffSpec, parseSpec } from "../src/tui/thread/spec.ts";
+import type { SpecItem } from "../src/tui/thread/thread.tsx";
 import { pickLines, type WalkthroughStep } from "../src/tasks/walkthrough.ts";
 
 const before = parseSpec("## Acceptance criteria\n1. Old one.\n\n## Owned paths\n- `src/old.ts`\n");

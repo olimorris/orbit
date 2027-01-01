@@ -6,7 +6,7 @@ import { startRuntime, type Runtime } from "../src/runtime.ts";
 import type { StageSessionOptions, StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import type { Message, ThreadEvent } from "../src/tasks/thread.ts";
-import { threadItems, type ThreadItem } from "../src/tui/thread.tsx";
+import { threadItems, type ThreadItem } from "../src/tui/thread/thread.tsx";
 import { agent } from "./fixtures/orchestrator.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import { callTool, ownedFrom, specMarkdown, verdictArgs } from "./fixtures/stage.ts";

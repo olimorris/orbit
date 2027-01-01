@@ -1,7 +1,7 @@
 ---
 date: 2026-12-05
 topics: ["orchestrator", "tui", "lifecycle"]
-paths: ["src/tasks/thread.ts", "src/tasks/engine.ts", "src/tui/thread.tsx", "src/tui/thread-view.tsx", "src/runtime.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
+paths: ["src/tasks/thread.ts", "src/tasks/engine.ts", "src/tui/thread/thread.tsx", "src/tui/thread/thread-view.tsx", "src/runtime.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 supersedes: [6]
 amends: [8]
 amended_by: [21, 24, 30]

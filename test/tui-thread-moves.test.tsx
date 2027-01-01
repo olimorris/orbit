@@ -73,7 +73,7 @@ for (const [width, quiet] of [
 }
 
 test("quiet keeps the merge heading and its reasons when the last round's work comes after it", async () => {
-  const { threadItems } = await import("../src/tui/thread.tsx");
+  const { threadItems } = await import("../src/tui/thread/thread.tsx");
   const task = {
     stage: "merge" as const,
     status: "needs-you" as const,
@@ -310,7 +310,7 @@ test("everything else that can follow your message has its own heading, label or
 });
 
 test("a merge outside Orbit is said once in the thread, as the outcome", async () => {
-  const { threadItems } = await import("../src/tui/thread.tsx");
+  const { threadItems } = await import("../src/tui/thread/thread.tsx");
   const words = "The PR was merged outside Orbit.";
   const msg = (id: string, at: number) => ({
     id,

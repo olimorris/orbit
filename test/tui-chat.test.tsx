@@ -426,7 +426,7 @@ test("the chat records your answers in plain words, naming the task", async () =
 });
 
 test("a speaker's run keeps one heading across the unread marker, and the lines after it keep their bar", async () => {
-  const { speakerGroups } = await import("../src/tui/thread.tsx");
+  const { speakerGroups } = await import("../src/tui/thread/thread.tsx");
   const kinds = ["move", "orchestrator", "new", "orchestrator", "you"];
   const groups = speakerGroups(
     [
@@ -583,7 +583,7 @@ test("a merged run of notices shows ↗ #N too, and its number opens the PR", as
 });
 
 test("a moved reply streams above the divider, without being last, and only new lines have the bar", async () => {
-  const { threadItems } = await import("../src/tui/thread.tsx");
+  const { threadItems } = await import("../src/tui/thread/thread.tsx");
   const model = createModel({ quiet: false });
   model.upsertTask({ id: "T3", title: "Add a", stage: "merge", status: "working", owned: [] });
   model.addThread("T3", { kind: "say", from: "you", text: "did it pass?", at: 1 });

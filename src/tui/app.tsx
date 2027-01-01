@@ -44,13 +44,13 @@ import { Rail, askOf, railSize, railWidth, RAIL_MIN_COLUMNS } from "./panel.tsx"
 import type { RailChoice, RailStore } from "./rail.ts";
 import { icons } from "./icons.ts";
 import { type ActionName, isLetterPress, joinKeys, jumpKey, keyOf, keyText, keys, types } from "./keys.ts";
-import { dockOf, foldLead, shortTokens, movedAt } from "./dock.ts";
+import { dockOf, foldLead, shortTokens, movedAt } from "./thread/dock.ts";
 import { PICKS, lifecycleView } from "./stages.ts";
 import { RunState, headerRun, headerWidth } from "./header.tsx";
 import type { Autonomy } from "../config/autonomy.ts";
-import { recipientOf, ruleLabel } from "./recipient.ts";
+import { recipientOf, ruleLabel } from "./thread/recipient.ts";
 import type { Place } from "./editor.ts";
-import { commentLabel, commentText, placeOf, quoted } from "./comment.ts";
+import { commentLabel, commentText, placeOf, quoted } from "./thread/comment.ts";
 import { isQuestion, RUN_CHECKS_AGAIN, type Choice } from "../tasks/thread.ts";
 import {
   blockRows,
@@ -72,7 +72,7 @@ import { ResumePicker } from "./resume.tsx";
 import { createWindows } from "./windows.ts";
 import type { Pick } from "./picker.ts";
 import { askedOf, ownLetter, startRow, type Asked, type PickView } from "./question.tsx";
-import { setOpen } from "./fold.ts";
+import { setOpen } from "./thread/fold.ts";
 import {
   AnswerKeys,
   Breakdown,
@@ -85,8 +85,8 @@ import {
   type Stop,
   LifecyclePicker,
   ThreadHeader,
-} from "./thread.tsx";
-import { ThreadView, type ThreadActions } from "./thread-view.tsx";
+} from "./thread/thread.tsx";
+import { ThreadView, type ThreadActions } from "./thread/thread-view.tsx";
 import { Keys, MarkdownStyles, OpenUrl, shellTail, spinnerFrames } from "./lines.tsx";
 export { blend } from "./chat-view.tsx";
 

@@ -114,14 +114,14 @@ test("there's no status line: the input is the last thing on screen", async () =
 
 test("a short rule drops the model first, and keeps tokens", async () => {
   const { ruleStatus } = await import("../src/tui/app.tsx");
-  const { shortTokens } = await import("../src/tui/dock.ts");
+  const { shortTokens } = await import("../src/tui/thread/dock.ts");
   expect(shortTokens(950)).toBe("950");
   expect(shortTokens(45_200)).toBe("45k");
   expect(shortTokens(1_234_567)).toBe("1.2M");
   expect(shortTokens(1_234_567_890)).toBe("1.2B");
   expect(shortTokens(1_500_000_000_000)).toBe("1.5T");
   expect(shortTokens(1_000_000_000_000)).toBe("1.0T");
-  const { shortTokens: fromDock } = await import("../src/tui/dock.ts");
+  const { shortTokens: fromDock } = await import("../src/tui/thread/dock.ts");
   expect(fromDock).toBe(shortTokens);
   const a = "claude (opus)";
   expect(ruleStatus(80, 1_234_567, a)).toBe("claude (opus) · 1.2M tokens");

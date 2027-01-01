@@ -14,7 +14,7 @@ import { Engine, type Card, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, type Task } from "../src/tasks/store.ts";
 import { App, type AppProps } from "../src/tui/app.tsx";
 import { createModel, type Model } from "../src/tui/model.ts";
-import { ladder } from "../src/tui/thread.tsx";
+import { ladder } from "../src/tui/thread/thread.tsx";
 import { colour } from "../src/tui/theme.ts";
 import { callTool, specMarkdown } from "./fixtures/stage.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";

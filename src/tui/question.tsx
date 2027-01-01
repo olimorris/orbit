@@ -1,6 +1,6 @@
 import { TextAttributes } from "@opentui/core";
 import { For } from "solid-js";
-import { wrapAll } from "./dock.ts";
+import { wrapAll } from "./thread/dock.ts";
 import { questionRows } from "./model.ts";
 import { colour } from "./theme.ts";
 

@@ -33,16 +33,16 @@ import {
   answerMark,
   clipRuns,
   groupItems,
-} from "./lines.tsx";
-import { TOOLS_SHOWN, clip, clock, codeRows, mdBlocks, prParts } from "./tools.ts";
-import { counted, spent } from "../tasks/store.ts";
-import { TaskName, mark, markColour, onPrClick } from "./panel.tsx";
-import { prNumber, taskName } from "../tasks/name.ts";
-import { icons, iconWidth } from "./icons.ts";
-import { keyOf, type ActionName } from "./keys.ts";
-import { overlayId } from "./overlays.ts";
-import { colour, stageColour, type Kind, type Stage } from "./theme.ts";
-import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "./stages.ts";
+} from "../lines.tsx";
+import { TOOLS_SHOWN, clip, clock, codeRows, mdBlocks, prParts } from "../tools.ts";
+import { counted, spent } from "../../tasks/store.ts";
+import { TaskName, mark, markColour, onPrClick } from "../panel.tsx";
+import { prNumber, taskName } from "../../tasks/name.ts";
+import { icons, iconWidth } from "../icons.ts";
+import { keyOf, type ActionName } from "../keys.ts";
+import { overlayId } from "../overlays.ts";
+import { colour, stageColour, type Kind, type Stage } from "../theme.ts";
+import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "../stages.ts";
 import {
   answerWords,
   questionRows,
@@ -55,10 +55,10 @@ import {
   type Model,
   type Task,
   type ThreadEvent,
-} from "./model.ts";
-import { timed } from "../log.ts";
-import { QuestionPicker, askedOf, startRow, type PickView } from "./question.tsx";
-import type { Autonomy } from "../config/autonomy.ts";
+} from "../model.ts";
+import { timed } from "../../log.ts";
+import { QuestionPicker, askedOf, startRow, type PickView } from "../question.tsx";
+import type { Autonomy } from "../../config/autonomy.ts";
 import { keyLabel, recipientOf } from "./recipient.ts";
 import {
   CRITERION_ID,
@@ -72,13 +72,13 @@ import {
   type Mark,
   type Row,
 } from "./comment.ts";
-import { DiffBlock, DiffLine } from "./diff.tsx";
-import { isQuestion, REVIEW_AGAIN, resultLabel, sentBack, skillsGiven, type Happened } from "../tasks/thread.ts";
-import type { FoundIssue } from "../tasks/found-issues.ts";
-import { shotLabel } from "../tasks/shots.ts";
-import type { WalkthroughStep } from "../tasks/walkthrough.ts";
-import { openInBrowser } from "./browser.ts";
-import { cardKind } from "../tasks/moves.ts";
+import { DiffBlock, DiffLine } from "../diff.tsx";
+import { isQuestion, REVIEW_AGAIN, resultLabel, sentBack, skillsGiven, type Happened } from "../../tasks/thread.ts";
+import type { FoundIssue } from "../../tasks/found-issues.ts";
+import { shotLabel } from "../../tasks/shots.ts";
+import type { WalkthroughStep } from "../../tasks/walkthrough.ts";
+import { openInBrowser } from "../browser.ts";
+import { cardKind } from "../../tasks/moves.ts";
 import { FOLD_LINES, foldKey, foldLine, foldName, isOpen, selectShown } from "./fold.ts";
 import { diffSpec, parseSpec, specLabel, type Criterion, type ParsedSpec, type SpecDiff } from "./spec.ts";
 import {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { clampSelection, foldKey, foldLine, foldName, isOpen, setOpen } from "../src/tui/fold.ts";
+import { clampSelection, foldKey, foldLine, foldName, isOpen, setOpen } from "../src/tui/thread/fold.ts";
 import { createModel } from "../src/tui/model.ts";
-import { threadItems, type ThreadItem } from "../src/tui/thread.tsx";
+import { threadItems, type ThreadItem } from "../src/tui/thread/thread.tsx";
 
 type Spec = Extract<ThreadItem, { kind: "spec" }>;
 const ofKind = <K extends ThreadItem["kind"]>(items: ThreadItem[], kind: K) =>
