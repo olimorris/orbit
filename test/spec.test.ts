@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { defaultSpecTemplate } from "../src/config/workflow.ts";
+import { isOwned } from "../src/guard/owned.ts";
 import {
   addAddedPaths,
   addWaiver,
@@ -12,7 +13,50 @@ import {
 test("owned paths come from the backticked bullets under the heading", () => {
   const spec =
     "# T\n\n## Owned paths\n- `src/a.ts` - the module\n- `./docs/`\n* `src/ui/**`\n1. `test/a.test.ts`\n- no backticks here\n\n## Out of scope\n- `src/other.ts`\n";
-  expect(parseOwnedPaths(spec)).toEqual(["src/a.ts", "docs", "src/ui", "test/a.test.ts"]);
+  expect(parseOwnedPaths(spec)).toEqual(["src/a.ts", "docs/", "src/ui/", "test/a.test.ts"]);
+});
+
+const specOwning = (...paths: string[]) => `## Owned paths\n${paths.map((p) => `- \`${p}\`\n`).join("")}`;
+
+test.each([
+  ["new", "new"],
+  ["new/", "new/"],
+  ["new/**", "new/"],
+  ["new/**/", "new/"],
+  ["./docs/assets//", "docs/assets/"],
+  // Read literally, as a folder. As a glob, `[id]` would be a set of characters.
+  ["src/[id]/**", "src/[id]/"],
+  // A path with a `*` is a glob, and a `/` at the end of one matches nothing.
+  ["src/*/", "src/*/**"],
+  ["src/*/**", "src/*/**"],
+  ["src/*.ts", "src/*.ts"],
+  ["**", "**"],
+  ["**/", "**"],
+])("a spec's owned `%s` is read as `%s`", (written, read) => {
+  expect(parseOwnedPaths(specOwning(written))).toEqual([read]);
+});
+
+test.each(["/", "./", "/**"])("a spec's owned `%s` is dropped", (written) => {
+  expect(parseOwnedPaths(specOwning(written))).toBeUndefined();
+  expect(parseOwnedPaths(specOwning(written, "a.ts"))).toEqual(["a.ts"]);
+});
+
+test.each([
+  ["new", "new/"],
+  ["new/**", "new"],
+  ["new/", "new/**"],
+])("a spec that lists a folder as `%s` and `%s` owns it once, as a folder", (one, other) => {
+  expect(parseOwnedPaths(specOwning(one, other))).toEqual(["new/"]);
+});
+
+test("however a spec writes a folder, it covers the same files in it", () => {
+  const covers = (written: string, file: string) => isOwned("/repo", file, parseOwnedPaths(specOwning(written))!);
+  for (const written of ["new", "new/", "new/**"]) {
+    for (const file of ["new/a.ts", "new/.env", "new/.x/y/.z"])
+      expect([written, file, covers(written, file)]).toEqual([written, file, true]);
+    expect(covers(written, "newer/a.ts")).toBe(false);
+  }
+  expect(covers("src/[id]/**", "src/[id]/page.tsx")).toBe(true);
 });
 
 test("a missing or empty section gives undefined", () => {

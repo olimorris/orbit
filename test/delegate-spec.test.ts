@@ -254,6 +254,14 @@ for (const [owned, ok] of [
   });
 }
 
+for (const owned of ["db/migrations", "db/migrations/", "db/migrations/**"])
+  test(`a spec that owns ${owned} is protected by **/migrations`, async () => {
+    const h = await held(await setup("delegate", [owned], ["**/migrations"]));
+    const r = await h.call("approve_spec", { id: "T1", reason: "r" });
+    expect(h.refused(r)).toBe(true);
+    expect(h.text(r)).toMatch(/protects/);
+  });
+
 test("a turn that ends with neither call approves the spec for the user", async () => {
   const h = await held(await setup());
   await h.engine.specTurnEnded([{ id: "T1", hold: h.holds[0]! }]);

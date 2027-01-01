@@ -298,21 +298,21 @@ test("add_owned_paths widens a blocked task's paths, and refuses anything else w
   const ok = await add({ paths: ["src/b.ts", "src/T1.ts", "./docs/", "src/b.ts"] });
   expect(ok.isError).toBeUndefined();
   expect(ok.content[0].text).toBe(
-    "T1 now owns: src/T1.ts, src/b.ts, docs. It keeps its status: send_back it next so its worker carries on.",
+    "T1 now owns: src/T1.ts, src/b.ts, docs/. It keeps its status: send_back it next so its worker carries on.",
   );
   expect(await store.load("T1")).toMatchObject({
-    owned: ["src/T1.ts", "src/b.ts", "docs"],
+    owned: ["src/T1.ts", "src/b.ts", "docs/"],
     status: "blocked",
     note: "Needs b",
   });
-  expect(answered).toEqual(["T1 added owned paths src/b.ts, docs: It needs b"]);
+  expect(answered).toEqual(["T1 added owned paths src/b.ts, docs/: It needs b"]);
   const events = await Bun.file(join(store.repo, ".orbit/state/tasks/T1/events.jsonl")).text();
   const choice = events
     .trim()
     .split("\n")
     .map((l) => JSON.parse(l))
     .find((e) => e.type === "choice");
-  expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs"] });
+  expect(choice).toMatchObject({ move: "add_owned_paths", text: "It needs b", paths: ["src/b.ts", "docs/"] });
 });
 
 test("add_owned_paths widens a task waiting on the user, which keeps its status and its message", async () => {

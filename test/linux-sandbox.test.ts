@@ -29,6 +29,7 @@ import { buildNote, seenRefused, watchRefusals } from "../src/guard/refusals.ts"
 import { sandboxed } from "../src/guard/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
+import { parseOwnedPaths } from "../src/tasks/spec.ts";
 import { onMachine, realSrt } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";
@@ -503,6 +504,71 @@ test("a new file owned by its full name can be written whatever it's called, and
   expect(writable(join(s.cwd, "docs/api/new.md"))).toBe(true);
   expect(statSync(join(s.cwd, "bare")).isFile()).toBe(true);
 });
+
+/** Opens what a spec with these owned paths gives its worker, and says what is at `path` and whether it's open. */
+async function openedFromSpec(written: string[], path: string) {
+  const dir = temp("orbit-spec-owned-");
+  await $`git init -q ${dir}`;
+  const owned = parseOwnedPaths(`## Owned paths\n${written.map((p) => `- \`${p}\`\n`).join("")}`)!;
+  const open = openOwned(dir, owned);
+  const kind = statSync(join(dir, path)).isDirectory() ? "folder" : "file";
+  return { kind, isOpen: open.paths.includes(join(dir, path)) };
+}
+
+for (const [written, path, kind] of [
+  [["new/"], "new", "folder"],
+  [["new/**"], "new", "folder"],
+  [["new", "new/"], "new", "folder"],
+  [["docs/assets/"], "docs/assets", "folder"],
+  [["docs/assets/**"], "docs/assets", "folder"],
+  [["new"], "new", "file"],
+] as const)
+  test(`a spec that owns ${written.join(" and ")} gives its worker a new ${kind}`, async () => {
+    expect(await openedFromSpec([...written], path)).toEqual({ kind, isOpen: true });
+  });
+
+/** A process ID that no process has. */
+const ENDED_PID = 4_000_000;
+
+for (const added of ["new/", "new/**"])
+  test(`a placeholder file left where ${added} goes makes way for the folder, unless it's in use or was written`, async () => {
+    const dir = temp("orbit-leftover-"),
+      path = join(dir, "new");
+    await $`git init -q ${dir}`;
+    const leave = (text: string, pid: number) => {
+      writeFileSync(path, text);
+      utimesSync(path, pid, pid);
+    };
+    const opensFolder = () => {
+      const open = openOwned(dir, ["new", added]);
+      const isFolder = statSync(path).isDirectory();
+      expect(open.paths.includes(path) || !isFolder).toBe(true);
+      open.close();
+      return isFolder;
+    };
+    leave("", ENDED_PID);
+    expect(opensFolder()).toBe(true);
+    // The system can give a new Orbit the ID of the one that left it.
+    leave("", process.pid);
+    expect(opensFolder()).toBe(true);
+
+    leave("", process.ppid);
+    expect(opensFolder()).toBe(false);
+    rmSync(path, { force: true });
+    leave("mine", ENDED_PID);
+    expect(opensFolder()).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("mine");
+    // An empty file the task means to have.
+    rmSync(path);
+    writeFileSync(path, "");
+    expect(opensFolder()).toBe(false);
+    rmSync(path);
+
+    const session = openOwned(dir, ["new"]);
+    expect(opensFolder()).toBe(false);
+    session.close();
+    expect(opensFolder()).toBe(true);
+  });
 
 test("only a file nothing wrote is a placeholder, and a session's outlives the check that found it", async () => {
   const dir = temp("orbit-placeholder-");

@@ -594,6 +594,22 @@ test.each([
   expect(bothOwn(owned, [shared])).toBe(true);
 });
 
+const folderForms = ["docs/guide", "docs/guide/", "docs/guide/**"];
+
+test.each(folderForms)("a folder owned as %s clashes with every form of itself and with what's in it", (owned) => {
+  for (const other of [...folderForms, "docs/guide/a.ts", "docs/guide/b/**"]) {
+    expect([other, overlaps([owned], [other])]).toEqual([other, true]);
+    expect([other, overlaps([other], [owned])]).toEqual([other, true]);
+  }
+  expect(overlaps([owned], ["docs/guides/a.ts"])).toBe(false);
+  expect(overlaps(["docs/guides/a.ts"], [owned])).toBe(false);
+});
+
+test.each(folderForms)("a shared folder covers one owned as %s, and a shared docs/guide/* doesn't", (owned) => {
+  for (const shared of folderForms) expect([shared, bothOwn(owned, [shared])]).toEqual([shared, false]);
+  expect(bothOwn(owned, ["docs/guide/*"])).toBe(true);
+});
+
 test("a shared pattern drops only the paths it covers", () => {
   const guide = "docs/guide/configuration.md";
   expect(overlaps(["src/a.ts", guide], ["src/b.ts", guide], ["docs/guide/*"])).toBe(false);

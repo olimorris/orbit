@@ -1,8 +1,11 @@
 // Owned paths: edits outside them, widening them, and files renamed on main.
 import { expect, spyOn, test } from "bun:test";
 import { $ } from "bun";
+import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { openOwned } from "../src/guard/placeholders.ts";
 import { type StartAgent } from "../src/tasks/engine.ts";
+import { parseAddedPaths } from "../src/tasks/spec.ts";
 import { type Task } from "../src/tasks/store.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import * as sync from "../src/merge/sync.ts";
@@ -194,6 +197,47 @@ test("widened owned paths reach a new worker session, the old one closes, and an
   expect(workers[1]!.prompts.length).toBe(1);
   const branch = h.tasks.get("T1")!.branch!;
   expect(await $`git show --name-only --format= ${branch}`.cwd(repo).text()).toContain("src/b.ts");
+});
+
+/** A blocked task that owns these paths, and what adding more to it saves and says. */
+async function blockedOwning(owned: string[]) {
+  const h = harness(await tempRepo(), fakeAgents({ write: [] }));
+  await h.store.save({ id: "T1", title: "a", stage: "build", status: "blocked", owned });
+  await h.store.write("T1", "spec.md", "## Owned paths\n- `new`\n");
+  const add = async (...paths: string[]) => {
+    await h.engine.addOwnedPaths("T1", paths, "It's a folder");
+    return (await h.store.load("T1"))!.owned;
+  };
+  const added = async () => parseAddedPaths((await h.store.read("T1", "spec.md"))!).map((a) => a.path);
+  return { add, added, answered: h.answered };
+}
+
+for (const written of ["new/", "new/**"])
+  test(`adding ${written} to a task that owns new makes it a folder in the sandbox`, async () => {
+    const task = await blockedOwning(["new"]);
+    const owned = await task.add(written);
+    expect(owned).toEqual(["new", "new/"]);
+    expect(await task.added()).toEqual(["new/"]);
+    const dir = realpathSync(tempDir("orbit-added-"));
+    const open = openOwned(dir, owned);
+    expect(statSync(join(dir, "new")).isDirectory()).toBe(true);
+    expect(open.paths).toEqual([join(dir, "new")]);
+    open.close();
+  });
+
+for (const owned of ["new/", "new/**"])
+  test(`adding any form of a folder a task owns as ${owned} adds nothing`, async () => {
+    const task = await blockedOwning([owned]);
+    for (const written of ["new", "new/", "new/**"]) {
+      expect(await task.add(written)).toEqual([owned]);
+      expect(task.answered.at(-1)).toContain("no new owned paths, it already had them");
+    }
+    expect(await task.added()).toEqual([]);
+  });
+
+test("adding two forms of one new folder adds it once, as a folder", async () => {
+  const task = await blockedOwning(["a.ts"]);
+  expect(await task.add("new", "new/**")).toEqual(["a.ts", "new/"]);
 });
 
 test("paths added after the spec reach the first review and the re-review, with their reasons", async () => {

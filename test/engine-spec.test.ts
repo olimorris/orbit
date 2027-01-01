@@ -71,7 +71,7 @@ for (const advance of ["approve", "auto"] as const) {
       kind: "result",
       stage: "spec",
       role: "spec",
-      owned: ["src/a.ts", "test"],
+      owned: ["src/a.ts", "test/"],
       checks: defaultWorkflow.done.checks,
     });
     expect((specs[0]!.event as { text: string }).text).toContain("## Owned paths");
@@ -104,9 +104,9 @@ test("the approved spec's owned paths replace the brief's, and show in the messa
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["src"] });
   await h.specCard("T1");
   await h.reach("T1", "needs-you");
-  expect(h.tasks.get("T1")?.owned).toEqual(["src/a.ts", "test"]);
-  expect((await h.store.load("T1"))?.owned).toEqual(["src/a.ts", "test"]);
-  expect(h.cards.at(-1)?.summary).toContain("src/a.ts, test");
+  expect(h.tasks.get("T1")?.owned).toEqual(["src/a.ts", "test/"]);
+  expect((await h.store.load("T1"))?.owned).toEqual(["src/a.ts", "test/"]);
+  expect(h.cards.at(-1)?.summary).toContain("src/a.ts, test/");
   expect(h.notices.some((n) => n.includes('no "Owned paths"'))).toBe(false);
 });
 

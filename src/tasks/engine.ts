@@ -66,10 +66,13 @@ import {
   addedPathList,
   addedPathsNote,
   addWaiver,
+  alreadyOwns,
   parseAddedPaths,
   parseOwnedPaths,
   parseWaivers,
+  savedOwnedPaths,
   waiverList,
+  withoutFolderMark,
   checkSpec,
 } from "./spec.ts";
 import {
@@ -85,7 +88,7 @@ import {
   type Approval,
   type CardKind,
 } from "./moves.ts";
-import { normPath, overlaps, overTaskBudget, TaskQueue, type Decision } from "./queue.ts";
+import { overlaps, overTaskBudget, TaskQueue, type Decision } from "./queue.ts";
 import { CheckRuns, RUN_CHECKS_WAIT_MS, type CheckResult, type HandedOn } from "./checks.ts";
 import {
   combine,
@@ -1048,8 +1051,7 @@ export class Engine {
   /** A task's owned paths plus the docs every task keeps in step, each listed once. */
   private withDocs(owned: string[]): string[] {
     const all = [...owned];
-    for (const doc of this.workflow.done.docsToKeepCurrent)
-      if (!all.some((p) => normPath(p) === normPath(doc))) all.push(doc);
+    for (const doc of this.workflow.done.docsToKeepCurrent) if (!alreadyOwns(all, doc)) all.push(doc);
     return all;
   }
 
@@ -1828,21 +1830,14 @@ export class Engine {
       throw new Error(
         `${id} is ${task.status}. Only a blocked task, or one waiting on the user past its spec, can have its owned paths widened.`,
       );
-    const asked = paths
-      .map((p) =>
-        p
-          .trim()
-          .replace(/^(\.\/)+/, "")
-          .replace(/\/+$/, ""),
-      )
-      .filter(Boolean);
+    const asked = savedOwnedPaths(paths);
     if (!asked.length) throw new Error("paths needs at least one path.");
     const outside = asked.filter((p) => p.startsWith("/") || p.split("/").includes(".."));
     if (outside.length)
       throw new Error(`paths must be relative to the repo root and stay inside it, not ${outside.join(", ")}.`);
     if (!reason.trim()) throw new Error("Widening owned paths needs a written reason.");
     const delegated = await this.delegates(task);
-    const added = [...new Set(asked)].filter((p) => !task.owned.includes(p));
+    const added = asked.filter((p) => !alreadyOwns(task.owned, p));
     const text = `${added.length ? `added owned paths ${added.join(", ")}` : "no new owned paths, it already had them"}: ${reason}`;
     const chat = `The orchestrator added ${added.length ? "" : "no new "}owned paths to ${id}.`;
     // Reviewers judge against spec.md, so the paths and the reason go there.
@@ -2576,9 +2571,10 @@ export class Engine {
       const at = g.search(/[*?[{]/);
       return at < 0 ? g : g.slice(0, at).replace(/[^/]*$/, "");
     };
+    // `**/migrations` matches `db/migrations` and not `db/migrations/`. `**/migrations/**` is the other way round.
+    const matchesGlob = (p: string) => isProtected(p, protect) || isProtected(withoutFolderMark(p), protect);
     return task.owned.filter(
-      (p) =>
-        isProtected(p, protect) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])),
+      (p) => matchesGlob(p) || protect.some((g) => base(g).replace(/\/+$/, "") !== "" && overlaps([p], [base(g)])),
     );
   }
 
@@ -5152,7 +5148,7 @@ export class Engine {
     );
   }
 
-  /** Switches an open task's owned path to a file's new name when main renamed it. Folders, globs and removed files are left. */
+  /** Switches an open task's owned path to a file's new name when main renamed it. Folders, globs and removed files are left. A path marked as a folder, like `new/`, never equals a file's name. */
   private async followRenames(renames: git.Rename[]) {
     if (!renames.length) return;
     for (const task of await this.store.list()) {
