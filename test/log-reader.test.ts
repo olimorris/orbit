@@ -86,6 +86,8 @@ for (const [how, end] of [
         "-e",
         `
     import { watchRefusals } from ${JSON.stringify(join(import.meta.dir, "../src/sandbox/refusals.ts"))};
+    import { machine } from ${JSON.stringify(join(import.meta.dir, "../src/sandbox/system.ts"))};
+    machine.platform = "darwin";
     const refusals = watchRefusals({ id: "a".repeat(24), log: ${JSON.stringify(log)} });
     for await (const _ of process.stdin) break;
     ${end}

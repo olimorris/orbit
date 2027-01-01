@@ -29,28 +29,19 @@ import {
   type GitHubPolicy,
 } from "./github.ts";
 import type { Lock, SandboxNeeds } from "../agents/guard.ts";
-import { ownedPolicy, type Exactly } from "./owned-policy.ts";
+import type { Exactly } from "./owned-policy.ts";
 import { inFull, linkedFrom, realPath } from "../paths.ts";
-import { openOwned, type OpenOwned } from "./linux/placeholders.ts";
 import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
+import { isSupported, machine, sandboxSystem, type OpenBuild } from "./system.ts";
 
 /**
  * Anthropic's sandbox runtime (`srt`) around every agent that only reads (ADRs 0069, 0070 and 0074), the orchestrator included
  * (ADR 0081), and around a worker and the checks Orbit runs on a task's code (ADR 0075). It ships with Orbit, and runs on macOS,
- * and on Linux once `orbit sandbox setup` has worked (ADR 0084). The operating system then
+ * and on Linux once `orbit sandbox setup` has worked (ADR 0084). What differs between the two is in system.ts. The operating system then
  * stops their writes and requests, whatever the agent's own lock does. One that can reach GitHub reads it and changes nothing
  * there (ADR 0076). What an agent needs inside it is data on its guard. One
  * with no lock of its own never starts without it (ADR 0072).
  */
-
-/** What the sandbox runs on. Tests change it, so none depends on the machine it runs on. */
-export const machine: {
-  platform: string /** Where node is looked for. Default: the session's own PATH. */;
-  path?: string /** Orbit's own folder, which srt is found from. Default: the running one. */;
-  root?: string /** What reads macOS's log. */;
-  log?: string;
-} = { platform: process.platform };
-export const onLinux = () => machine.platform === "linux";
 
 /**
  * The session roles that run inside the sandbox: every one. `report` is a report step in `orbit run`, and `implement` is a
@@ -72,11 +63,6 @@ export const isSandboxed = (role?: string) => role !== undefined && SANDBOXED_RO
 const ANY_SITE = join(import.meta.dir, "any-site.mjs");
 /** What tells a GraphQL query from a mutation, loaded the same way. The second file is the first one's own. */
 const GITHUB_WRITES = ["github-writes.mjs", "github-query.mjs"].map((f) => join(import.meta.dir, f));
-
-/** What srt on Linux needs beside it: ports of this machine, and a build's own files. Node loads it the same way. */
-const LINUX = join(import.meta.dir, "linux/linux.mjs");
-/** What takes a session's connections to those ports from inside. */
-const RELAY = join(import.meta.dir, "linux/linux-relay.mjs");
 
 const SRT = "@anthropic-ai/sandbox-runtime";
 
@@ -133,24 +119,6 @@ const buildEnv = (tmp: string) => ({
   // `git status` tries to write the repo's index each time. It works without.
   GIT_OPTIONAL_LOCKS: "0",
 });
-
-/** Lockfiles bun writes through a `.lock-*.tmp` beside them. */
-const BUN_LOCKS = ["bun.lock", "bun.lockb"];
-
-/** Everything a build may write. cwd is a real path. */
-function buildWrites(cwd: string, { owned }: Build, tmp: string): (string | Exactly)[] {
-  const exactly = (path: string): Exactly => ({ path, literal: true });
-  return [
-    exactly(tmp),
-    ...ownedPolicy(cwd, owned).write,
-    exactly(join(cwd, "node_modules")),
-    // macOS's bash puts a heredoc in the folder it's in.
-    `${cwd.replace(/[[*?]/g, "[$&]")}/**/sh-thd-*`,
-    ...(owned.includes("package.json") && BUN_LOCKS.some((l) => owned.includes(l))
-      ? [`${cwd.replace(/[[*?]/g, "[$&]")}/.lock-*.tmp`]
-      : []),
-  ];
-}
 
 /** A task's temp folder by its real path. One that a task swapped for a link would open what the link leads to, so it's refused. */
 function realTmp(tmp: string): string {
@@ -315,7 +283,6 @@ export function policyFor({
   port,
   serversPort,
   held = [],
-  linux,
 }: {
   needs: SandboxNeeds;
   cwd: string;
@@ -331,7 +298,7 @@ export function policyFor({
   /** The temp folder it may write: one made for the session, or the task's own for a build. */
   tmp: string;
   /** Set for a worker and for a check: what it may write in its folder. Any other session can write nothing there. */
-  build?: Build;
+  build?: Pick<OpenBuild, "allowWrite" | "denyWrite">;
   /** Set for the orchestrator: what the user opened for its tools. It reads all of `.orbit/`, and its session is always saved. */
   orchestrator?: SandboxAllows;
   /** Set for a task's reviewer: the folder of the screenshots its worker handed in, by its real path. It can read it and never write it. */
@@ -343,9 +310,8 @@ export function policyFor({
   serversPort?: number;
   /** What it may never write, even inside a path it's allowed: srt's own files and this policy's. */
   held?: string[];
-  /** Set on Linux, with what a build may write there. srt mounts real paths there, so the policy holds no patterns, and none of what only macOS reads. */
-  linux?: { owned?: Pick<OpenOwned, "paths" | "shut"> };
 }): Policy {
+  const system = sandboxSystem();
   const repo = repoOf(cwd),
     inTask = repo !== cwd;
   // Helpers and `orbit run` work in the repo itself and are never resumed, so theirs needn't be saved.
@@ -357,23 +323,29 @@ export function policyFor({
           cwd,
           resume,
           build: !!build,
-          ...(linux ? { exact: true } : {}),
+          ...(system.mountsPaths ? { exact: true } : {}),
           ...(more ? { orchestrator: true, opened: more.folders } : {}),
         });
   for (const dir of [own?.make ?? []].flat()) mkdirSync(dir, { recursive: true });
   const folders = needs.folders ?? [];
   const exactly = (path: string): Exactly => ({ path, literal: true });
-  /** On Linux a name with a `*` in it is that name. */
-  const asWritten = (paths: string[] = []) => (linux ? paths.map(exactly) : paths);
+  /** Where srt mounts paths, a name with a `*` in it is that name. */
+  const asWritten = (paths: string[] = []) => (system.mountsPaths ? paths.map(exactly) : paths);
   const shut = more?.folders.length ? more.shut : folders.length ? offLimits(repo, cwd) : [];
   const github = githubClosed ? CLOSED : reachesGitHub(reachOf(needs, sites)) ? READ_ONLY : { deniedDomains: [] };
+  const systemFields = system.policyFields({
+    localBinding: needs.localBinding || !!build,
+    unixSockets: build || more ? [tmp, ...(more?.sockets ?? [])] : undefined,
+    // `gh` can't check a certificate without this. It opens a way past the list of sites, so only where there's no list to pass.
+    weakerNetwork: needs.weakerNetwork || sites === "any",
+    pty: needs.pty,
+  });
   return {
     network: {
       allowedDomains: [...new Set([...reachOf(needs, sites === "any" ? [] : sites), ...(build ? REGISTRIES : [])])],
       ...github,
       allowLocalPorts: [...new Set([...[port, serversPort].filter((p) => p !== undefined), ...(more?.ports ?? [])])],
-      ...(!linux && (needs.localBinding || build) ? { allowLocalBinding: true } : {}),
-      ...(!linux && (build || more) ? { allowUnixSockets: [tmp, ...(more?.sockets ?? [])] } : {}),
+      ...systemFields.network,
     },
     filesystem: {
       denyRead: [join(repo, ".orbit"), ...(lock.hides ?? []), ...(hideKeys ? sshKeys() : [])],
@@ -384,7 +356,7 @@ export function policyFor({
         ...(lock.reads ?? []),
       ],
       allowWrite: [
-        ...(!build ? [tmp] : linux ? [tmp, ...(linux.owned?.paths ?? [])].map(exactly) : buildWrites(cwd, build, tmp)),
+        ...(build?.allowWrite ?? [tmp]),
         ...(lock.writes ?? []),
         ...asWritten(own?.allow),
         ...folders.map((f) => realPath(f)),
@@ -393,13 +365,11 @@ export function policyFor({
       denyWrite: [
         ...srtOwnWrites(),
         ...[...held, ...shut, ...(build ? [join(cwd, ".git")] : [])].map(exactly),
-        ...(linux?.owned?.shut ?? []).map(exactly),
+        ...(build?.denyWrite ?? []),
         ...asWritten(own?.deny),
       ],
     },
-    // `gh` can't check a certificate without this. It opens a way past the list of sites, so only where there's no list to pass.
-    ...(!linux && (needs.weakerNetwork || sites === "any") ? { enableWeakerNetworkIsolation: true } : {}),
-    ...(!linux && needs.pty ? { allowPty: true } : {}),
+    ...systemFields.top,
   };
 }
 
@@ -495,7 +465,7 @@ export function sandboxFix({ reason }: Extract<SandboxCheck, { works: false }>):
   const repair = repairInstall(machine.root);
   return reason === "missing"
     ? repair
-    : `${onLinux() ? "Run `orbit sandbox setup`." : repair} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.`;
+    : `${sandboxSystem().fixFailedCheck(repair)} If that doesn't help, see https://github.com/olimorris/orbit/blob/main/docs/guide/troubleshooting.md#the-sandbox-is-off.`;
 }
 
 /** Why an agent that only the sandbox holds can't start here, and what to do about it. */
@@ -596,12 +566,12 @@ function makeCacheFolder(tmp: string, cwd: string): string {
   return cache;
 }
 
-/** What adds the rule for new folders to srt's policy. */
-const NEW_FOLDERS = pathToFileURL(join(import.meta.dir, "new-folders.mjs")).href;
+/** Node's arguments to load these files before the program it runs. */
+const importing = (files: string[]) => files.flatMap((file) => ["--import", pathToFileURL(file).href]);
 
-const wrap = ({ command: [node, ...cli] }: Srt, policy: string, command: string[], folders = false) => [
+const wrap = ({ command: [node, ...cli] }: Srt, policy: string, command: string[], imports: string[] = []) => [
   node!,
-  ...(folders ? ["--import", NEW_FOLDERS] : []),
+  ...importing(imports),
   ...cli,
   "--settings",
   policy,
@@ -620,7 +590,7 @@ const errorLine = (said: string) => {
 
 /**
  * Whether a session's sandbox can be on. Each session and doctor runs it, so doctor never says the sandbox is on when a
- * session would start without it. On any system but macOS and Linux the answer is always no.
+ * session would start without it. On a system the sandbox hasn't been tested on, the answer is always no.
  * off: why the user's config turns it off here, when it does. sites: every one the session may reach (reachOf).
  */
 export async function checkSandbox(
@@ -628,8 +598,7 @@ export async function checkSandbox(
   off?: string,
   sites: string[] | "any" = [],
 ): Promise<SandboxCheck> {
-  if (machine.platform !== "darwin" && !onLinux())
-    return { works: false, reason: "platform", why: "it hasn't been tested on this system yet" };
+  if (!isSupported()) return { works: false, reason: "platform", why: "it hasn't been tested on this system yet" };
   if (off) return { works: false, reason: "off", why: off };
   return tryShippedSrt(env, sites);
 }
@@ -654,15 +623,15 @@ export async function tryShippedSrt(
     const found = await findNode(env, shipped.needsNode);
     if ("why" in found) return { works: false, reason: "node", why: found.why };
     const loads = [...(sites === "any" ? [ANY_SITE] : []), ...(github ? [GITHUB_WRITES[0]!] : [])];
-    // Linux's comes last, so it answers for a port before the others see the request.
-    const all = [...loads, ...(onLinux() ? [LINUX] : [])];
+    const system = sandboxSystem();
     const srt: Srt = {
-      command: [found.node, ...all.flatMap((file) => ["--import", pathToFileURL(file).href]), shipped.cli],
+      command: [found.node, ...importing([...loads, ...system.srtImports]), shipped.cli],
       folders: [
         ...shipped.folders,
         ...(sites === "any" ? [ANY_SITE] : []),
         ...(github ? GITHUB_WRITES : []),
-        ...(onLinux() ? [LINUX, RELAY] : []),
+        ...system.srtImports,
+        ...system.filesRunInside,
       ],
     };
     box = makeBox(() => {
@@ -681,7 +650,6 @@ export async function tryShippedSrt(
           tmp: box.tmp,
           port: 1,
           held: [...srt.folders, box.policy],
-          ...(onLinux() ? { linux: {} } : {}),
         }),
       ),
     );
@@ -734,8 +702,10 @@ export type Sandboxed = {
   tmp: string;
   /** What the sandbox refused it, when the user can open more. */
   refusals?: Refusals;
-  /** On Linux, for a build: whether a file it may write was replaced from outside, such as by a rebase. It can't write that one until it starts again. */
+  /** For a build: whether a file it may write was replaced from outside, such as by a rebase. It can't write that one until it starts again. */
   moved?(): boolean;
+  /** For a build: what a worker has to know about its files in here. */
+  workerNote?: string;
   /** Cleans up. Runs once the process has exited. */
   remove(): void;
 };
@@ -762,9 +732,9 @@ export function sandboxed(
     onRefused?: () => void;
   },
 ): Sandboxed {
-  let refusals: Refusals | undefined, owned: OpenOwned | undefined;
-  const box = makeBox(() => owned?.close());
-  const linux = onLinux();
+  let refusals: Refusals | undefined, openBuild: OpenBuild | undefined;
+  const box = makeBox(() => openBuild?.close());
+  const system = sandboxSystem();
   let ports: number[] = [];
   let orchestratorEnv: Record<string, string> = {};
   const remove = () => {
@@ -779,7 +749,7 @@ export function sandboxed(
     const { build, orchestrator } = session;
     if (build?.tmp) box.tmp = realTmp(build.tmp);
     if (orchestrator) orchestratorEnv = { XDG_CACHE_HOME: makeCacheFolder(box.tmp, cwd) };
-    if (build && linux) owned = openOwned(cwd, build.owned, !session.check);
+    if (build) openBuild = system.openBuild({ cwd, owned: build.owned, tmp: box.tmp, isCheck: !!session.check });
     const policy = policyFor({
       needs: session.needs,
       cwd,
@@ -789,7 +759,7 @@ export function sandboxed(
       githubClosed: !!session.githubClosed,
       hideKeys: session.hideKeys,
       tmp: box.tmp,
-      build,
+      build: openBuild,
       orchestrator,
       // srt goes by real paths, and Orbit makes this folder again on each hand-in.
       shots: session.shots && realPath(session.shots),
@@ -797,15 +767,11 @@ export function sandboxed(
       port,
       serversPort: session.serversPort,
       held: [...srt.folders, box.policy],
-      ...(linux ? { linux: { owned } } : {}),
     });
     ports = policy.network.allowLocalPorts;
     writeFileSync(box.policy, JSON.stringify(policy, null, 2));
-    // When it may write its whole folder, srt mounts that once and nothing goes over it.
-    if (owned?.paths.length && !owned.paths.includes(cwd))
-      writeFileSync(join(box.dir, "mounts.json"), JSON.stringify({ cwd, paths: owned.paths }));
-    if (build && !linux)
-      writeFileSync(join(box.dir, "folders.json"), JSON.stringify(ownedPolicy(cwd, build.owned).folders));
+    for (const [name, contents] of Object.entries(openBuild?.filesBesidePolicy ?? {}))
+      writeFileSync(join(box.dir, name), JSON.stringify(contents));
     const { widenIn } = session.needs;
     const github = {
       shutSite: (host: string, port: string) => isDenied(policy.network.deniedDomains, host, port),
@@ -814,7 +780,6 @@ export function sandboxed(
     if (build)
       refusals = watchRefusals({
         id,
-        linux,
         build: cwd,
         ...github,
         breaks: command.join(" ").split("\n").length - 1,
@@ -825,7 +790,6 @@ export function sandboxed(
     else if (orchestrator)
       refusals = watchRefusals({
         id,
-        linux,
         shut: [
           ...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)),
           ...opened(orchestrator, cwd).shut,
@@ -846,7 +810,6 @@ export function sandboxed(
     else if (widenIn)
       refusals = watchRefusals({
         id,
-        linux,
         shut: [
           ...policy.filesystem.denyWrite.map((p) => (typeof p === "string" ? p : p.path)),
           ...offLimits(repoOf(cwd), cwd),
@@ -860,8 +823,7 @@ export function sandboxed(
     remove();
     throw e;
   }
-  // Inside, nothing of this machine is on localhost but what the relay passes on.
-  if (linux && ports.length) command = [srt.command[0]!, RELAY, ports.join(","), ...command];
+  command = system.withPorts(command, srt.command[0]!, ports);
   // srt names the sites it refused only when it's asked to.
   const [marked, env] = refusals
     ? [[...`${MARK}${id}`.split(" "), ...command], { ...boxEnv(box), SRT_DEBUG: "1" }]
@@ -870,11 +832,12 @@ export function sandboxed(
     ? { ...buildEnv(box.tmp), ...Object.fromEntries(GITHUB_LOGINS.map((name) => [name, undefined])) }
     : {};
   return {
-    command: wrap(srt, box.policy, marked, !!session.build && !linux),
+    command: wrap(srt, box.policy, marked, openBuild?.srtImports),
     env: { ...env, ...orchestratorEnv, ...forBuild },
     tmp: box.tmp,
     remove,
-    ...(owned ? { moved: owned.moved } : {}),
+    ...(openBuild?.moved ? { moved: openBuild.moved } : {}),
+    ...(openBuild?.workerNote ? { workerNote: openBuild.workerNote } : {}),
     ...(refusals ? { refusals } : {}),
   };
 }

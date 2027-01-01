@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as refusals from "../../src/sandbox/refusals.ts";
 import * as sandbox from "../../src/sandbox/sandbox.ts";
+import { machine } from "../../src/sandbox/system.ts";
 
-const { machine } = sandbox;
 const SRT = "@anthropic-ai/sandbox-runtime",
   VERSION = "0.0.84";
 

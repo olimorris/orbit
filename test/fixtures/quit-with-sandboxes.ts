@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "no
 import { dirname, join } from "node:path";
 // Its handlers for "exit" and for SIGTERM are what's tested.
 import "../../src/acp/session.ts";
-import { machine, sandboxed, tryShippedSrt } from "../../src/sandbox/sandbox.ts";
+import { sandboxed, tryShippedSrt } from "../../src/sandbox/sandbox.ts";
+import { machine } from "../../src/sandbox/system.ts";
 
 const [how, folders] = process.argv.slice(2);
 Object.assign(machine, JSON.parse(process.env.TEST_MACHINE!));

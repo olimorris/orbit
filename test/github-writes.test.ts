@@ -14,6 +14,7 @@ import { addedGuard } from "../src/agents/added.ts";
 import { reachesGitHub } from "../src/sandbox/github.ts";
 import { isQuery, onlyReads } from "../src/sandbox/github-query.mjs";
 import { checkSandbox, policyFor, REGISTRIES } from "../src/sandbox/sandbox.ts";
+import { sandboxSystem } from "../src/sandbox/system.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -254,7 +255,7 @@ test("a session gets the block when it can reach GitHub, by any site or by name,
     denyWrite: open.denyWrite,
   });
   // A worker's too. With no such site, it has the registries and no rule.
-  const build = { owned: ["src/**"] };
+  const build = sandboxSystem().openBuild({ cwd: "/code/app", owned: ["src/**"], tmp: "/t/tmp", isCheck: false });
   expect(policyFor({ needs, build, cwd: "/code/app", tmp: "/t/tmp" }).network).toMatchObject({
     allowedDomains: ["api.github.com", ...REGISTRIES],
     denyWrite: open.denyWrite,

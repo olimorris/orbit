@@ -13,7 +13,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { sandboxFix } from "../acp/capability.ts";
-import { machine, srtHelper, tryShippedSrt, type SandboxCheck } from "../sandbox/sandbox.ts";
+import { srtHelper, tryShippedSrt, type SandboxCheck } from "../sandbox/sandbox.ts";
+import { machine } from "../sandbox/system.ts";
 import { attached } from "../sandbox/linux/apparmor.ts";
 
 /**

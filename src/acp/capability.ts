@@ -16,7 +16,8 @@ import {
 import type { OfferedOption, Probed } from "./session.ts";
 import { allowedSitesNow, offBy, SANDBOX_ALLOWS } from "../config/sandbox-settings.ts";
 import { reachesGitHub } from "../sandbox/github.ts";
-import { checkSandbox, machine, onLinux, sandboxFix, type SandboxCheck } from "../sandbox/sandbox.ts";
+import { checkSandbox, sandboxFix, type SandboxCheck } from "../sandbox/sandbox.ts";
+import { machine, sandboxSystem } from "../sandbox/system.ts";
 
 export { sandboxFix };
 export type { Exec };
@@ -261,15 +262,15 @@ const listed = (names: string[]) =>
  * run. roles and build.workers: who has which role. An agent that can't run in it isn't named, and one that only the sandbox
  * holds has heldLine instead, and is here only when GitHub has to be shut to it. Undefined when that leaves nothing to say. build is left out where only roles that read matter.
  * With it, the checks count too, whichever agent builds. off: the user listed this repo in reposWithoutSandbox, and build.off,
- * in reposWithoutWorkerSandbox. anySite: the roles that look things up may reach any site. linux: what the machine
- * is missing, asked only when the sandbox doesn't work there. sockets: those the user opened for the orchestrator, because
- * Linux opens none (ADR 0084).
+ * in reposWithoutWorkerSandbox. anySite: the roles that look things up may reach any site. findMissing: what
+ * the machine is missing, asked only where setup can say. sockets: those the user opened for the orchestrator, because Linux
+ * opens none (ADR 0084).
  */
 export async function sandboxLine(
   roles: SandboxedRole[],
   off = false,
   anySite = true,
-  linux?: () => Promise<{ ready: true } | { ready: false; why: string }>,
+  findMissing?: () => Promise<{ ready: true } | { ready: false; why: string }>,
   build?: { workers: AgentKind[]; off: boolean },
   sockets: string[] = [],
 ): Promise<Finding | undefined> {
@@ -319,9 +320,10 @@ export async function sandboxLine(
       : [...reaching.flatMap((r) => spec(r.agent).guard.sandbox!.sites), ...(onList === "any" ? [] : onList)];
   const check = await checkSandbox(process.env, undefined, sites);
   const also = byChoice ? `. ${start(byChoice)}` : "";
+  const system = sandboxSystem();
   const noSockets =
-    onLinux() && sockets.length && !off && reads.some((r) => r.role === "orchestrator")
-      ? `. \`${SANDBOX_ALLOWS}.unixSockets\` opens nothing on Linux`
+    !system.opensUnixSockets && sockets.length && !off && reads.some((r) => r.role === "orchestrator")
+      ? `. \`${SANDBOX_ALLOWS}.unixSockets\` opens nothing on ${system.name}`
       : "";
   // Only these roles miss the other sites or GitHub. A build never reaches them.
   if (check.works && check.githubClosed)
@@ -339,7 +341,7 @@ export async function sandboxLine(
           ok: "warn",
           label,
           detail: `${detail}${noSockets}`,
-          fix: `The orchestrator's tools can't reach ${listed(sockets)} here. Take ${sockets.length > 1 ? "them" : "it"} out of that setting if you only use Linux.`,
+          fix: `The orchestrator's tools can't reach ${listed(sockets)} here. Take ${sockets.length > 1 ? "them" : "it"} out of that setting if you only use ${system.name}.`,
         }
       : { ok: true, label, detail };
   }
@@ -352,20 +354,12 @@ export async function sandboxLine(
   const names = inside.flatMap((g) => g.who),
     agents = names.some((n) => n !== "checks");
   const held = agents ? `, ${names.includes("checks") ? "the agents " : ""}held only by their own locks` : "";
-  if (onLinux()) {
-    const found = check.reason === "failed" ? await linux?.() : undefined,
-      fix = sandboxFix(check)!;
-    return {
-      ok: "warn",
-      label,
-      detail: `off · ${found && !found.ready ? found.why : check.why}. ${start(who(inside))} still run${held}${also}`,
-      fix: check.reason === "failed" ? fix : `${fix} Then run \`orbit sandbox setup\`.`,
-    };
-  }
+  const missing = system.setupFindsMissing && check.reason === "failed" ? await findMissing?.() : undefined;
+  const why = missing && !missing.ready ? missing.why : check.why;
   return {
     ok: "warn",
     label,
-    detail: `off · ${check.why}. ${start(who(inside))} still run${held}, so macOS isn't stopping their writes${also}`,
-    fix: `${sandboxFix(check)} Run \`orbit sandbox setup\` to check again.`,
+    detail: `off · ${why}. ${start(who(inside))} still run${held}${system.effectWhenOff}${also}`,
+    fix: `${sandboxFix(check)}${system.stepAfterFix(check.reason)}`,
   };
 }

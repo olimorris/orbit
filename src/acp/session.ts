@@ -1052,14 +1052,6 @@ function agentOf(kind: AgentKind, added?: AddedAgent): AgentSpec {
 /** The usage limit's name for an agent. limitOf reads it back as one word that starts with a letter. */
 const limitName = (kind: AgentKind) => (/^[a-z]/i.test(kind) ? kind : `agent_${kind}`).replace(/\W/g, "_");
 
-/** What a worker is told on Linux, where the sandbox mounts each file it owns (src/sandbox/linux/placeholders.ts). */
-const MOUNTED_FILES = `In this sandbox:
-- A new file the task owns by its full name is there already, and empty. Read it, then write it. Orbit removes the ones you leave empty.
-- A new folder the task owns with no \`/\` or \`/**\` at its end is an empty file, because Orbit can't tell it's a folder. You can't make it.
-- A file the task owns by its full name can't be deleted, renamed or replaced, only written in place. "Device or resource busy" means you tried.
-- "Read-only file system" means the task doesn't own that path, or the sandbox can't open it.
-If the task needs one of these, call \`report_blocked\` with each path in \`paths\`, and leave \`stoppedBySandbox\` out. Orbit then says what the task should own instead. Add \`stoppedBySandbox: true\` only for a path that owning more can't fix: a file at the top of the repo that has to be replaced, or one you were told the sandbox never opens.`;
-
 async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSession> {
   // Fails closed, before anything is spawned.
   if (opts.agentMcp && !keepsAgentMcp(kind))
@@ -1210,7 +1202,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   }
   const inside = box ? IN_SANDBOX : "";
   const instructions =
-    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, skillText, box?.moved && MOUNTED_FILES]
+    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, skillText, box?.workerNote]
       .filter(Boolean)
       .join("\n\n") || undefined;
   running.add(proc);
