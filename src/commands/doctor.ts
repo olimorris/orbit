@@ -35,7 +35,7 @@ import {
   workflowReading,
 } from "../config/load.ts";
 import { type AgentRef, type Stage, type Workflow, type WorkflowStep } from "../config/workflow.ts";
-import { isListed, offBy } from "../config/without-sandbox.ts";
+import { isListed, offBy } from "../config/sandbox-settings.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */
 export type Check = {

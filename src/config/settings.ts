@@ -2,7 +2,7 @@ import { DEFAULT_ICONS, isIcon, type IconName, type Icons } from "../tui/icons.t
 import { readKeys, type Keys } from "../tui/keys.ts";
 import { autonomyTable, type Level } from "./autonomy.ts";
 import { isMap } from "./lifecycle.ts";
-import { ALLOWED_SITES, isFullFolder, isSite, SANDBOX_ALLOWS, type SandboxAllows } from "./without-sandbox.ts";
+import { ALLOWED_SITES, isFullFolder, isSite, SANDBOX_ALLOWS, type SandboxAllows } from "./sandbox-settings.ts";
 
 /**
  * Every simple setting, in one table: the files that may set it, its check, its default and when a change counts. The

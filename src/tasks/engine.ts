@@ -150,7 +150,7 @@ import {
 } from "./model-pick.ts";
 import { MergedPrTrigger } from "./saved-prompt-merges.ts";
 import { runNamed } from "./saved-prompts.ts";
-import { outsideError, type Outside } from "./outside.ts";
+import { outsideError, type Outside } from "./outside-errors.ts";
 import {
   buildStageAt,
   lifecycleOf,

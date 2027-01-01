@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["agents", "permissions", "config"]
-paths: ["src/agents/**", "src/guard/**", "src/sandbox/**", "src/acp/session.ts", "src/acp/capability.ts", "src/config/without-sandbox.ts", "src/config/settings.ts", "src/config/change.ts", "src/orchestrator/conversation.ts", "src/runtime.ts"]
+paths: ["src/agents/**", "src/guard/**", "src/sandbox/**", "src/acp/session.ts", "src/acp/capability.ts", "src/config/sandbox-settings.ts", "src/config/settings.ts", "src/config/change.ts", "src/orchestrator/conversation.ts", "src/runtime.ts"]
 amends: [70, 73, 74, 76]
 amended_by: [82]
 ---

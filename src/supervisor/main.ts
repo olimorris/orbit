@@ -7,7 +7,7 @@ import type { Socket } from "bun";
 import type { AgentSession, SessionOptions } from "../acp/session.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { flushLog, initLog, log, logError } from "../log.ts";
-import { outsideStopped } from "../mcp/outside.ts";
+import { outsideStopped } from "../mcp/user-servers.ts";
 import { claimRepo, RELOAD_EXIT, RESTART_EXIT, takeReloaded } from "../reload.ts";
 import { watchFiles } from "./files.ts";
 import { serveSupervisorMcp } from "./mcp.ts";

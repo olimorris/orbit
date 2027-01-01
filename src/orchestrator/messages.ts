@@ -1,7 +1,7 @@
 import { skillFolders, type Image } from "../acp/session.ts";
 import { markSetUp } from "../commands/init.ts";
 import type { Autonomy } from "../config/autonomy.ts";
-import { settlePending } from "../config/files.ts";
+import { settlePending } from "../config/outside-write.ts";
 import { log, logError } from "../log.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { ignoreOrbitFiles } from "../tasks/git.ts";

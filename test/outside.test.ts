@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { outsideError, type Outside } from "../src/tasks/outside.ts";
+import { outsideError, type Outside } from "../src/tasks/outside-errors.ts";
 
 const outside: [string, Outside][] = [
   ["Internal error: API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "Network"],

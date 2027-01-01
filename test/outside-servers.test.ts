@@ -17,7 +17,7 @@ import {
 } from "../src/acp/session.ts";
 import { addMcpServer, loadSettings, serversFor } from "../src/config/load.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
-import { leadsInto, outsideEnv, outsideStopped, startOutside, type OutsideServer } from "../src/mcp/outside.ts";
+import { leadsInto, outsideEnv, outsideStopped, startOutside, type OutsideServer } from "../src/mcp/user-servers.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo } from "./repo.ts";

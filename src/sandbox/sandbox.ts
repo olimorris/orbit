@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomBytes } from "node:crypto";
 import { AGENTS, isNewer, minimumOf, modulesDir, ORBIT_ROOT, repairInstall } from "../agents/registry.ts";
-import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "../config/without-sandbox.ts";
+import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "../config/sandbox-settings.ts";
 import {
   CLOSED,
   isDenied,

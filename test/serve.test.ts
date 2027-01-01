@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pickChoice, serve, serveFiles } from "../src/commands/serve.ts";
 import { remote } from "../src/commands/remote.ts";
 import { YES, savePendingChange, type ConfigFile } from "../src/config/change.ts";
-import { savePendingFiles } from "../src/config/files.ts";
+import { savePendingFiles } from "../src/config/outside-write.ts";
 import { flushLog } from "../src/log.ts";
 import * as runtime from "../src/runtime.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";

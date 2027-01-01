@@ -26,7 +26,7 @@ import { autonomyLevels, autonomyOf, autonomyTable, isAutonomy } from "./autonom
 import { collectProblems, type ConfigProblems, type KnownAgents } from "./problems.ts";
 import { agentOf, defaultAgentOf, effortOf, instructionsText, refOf, type AgentRef } from "./role.ts";
 import { defaultOf, FILES, resolve, settingNames, settingProblems, type SettingName } from "./settings.ts";
-import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "./without-sandbox.ts";
+import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "./sandbox-settings.ts";
 import { readWorkflow, type Workflow, type WorkflowReading } from "./workflow.ts";
 
 export { isAgent };

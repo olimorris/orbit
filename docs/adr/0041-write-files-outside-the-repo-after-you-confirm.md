@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["orchestrator", "permissions", "config"]
-paths: ["src/config/files.ts", "src/config/load.ts", "src/mcp/server.ts", "src/acp/session.ts", "src/runtime.ts", "src/orchestrator/**"]
+paths: ["src/config/outside-write.ts", "src/config/load.ts", "src/mcp/server.ts", "src/acp/session.ts", "src/runtime.ts", "src/orchestrator/**"]
 amends: [14, 22]
 amended_by: [42]
 ---

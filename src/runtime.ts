@@ -20,7 +20,7 @@ import {
 } from "./config/load.ts";
 import { taskLifecycle } from "./config/workflow.ts";
 import { takeOutWorkers } from "./config/change.ts";
-import { isListed, offBy } from "./config/without-sandbox.ts";
+import { isListed, offBy } from "./config/sandbox-settings.ts";
 import { checkSandbox, isSandboxed, reachOf } from "./sandbox/sandbox.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";

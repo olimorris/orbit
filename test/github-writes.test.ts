@@ -9,7 +9,7 @@ import { SandboxRuntimeConfigSchema } from "@anthropic-ai/sandbox-runtime/dist/s
 import { useAddedAgents } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, probeAgent, startAgent, type AgentEvent, type SessionOptions } from "../src/acp/session.ts";
-import * as config from "../src/config/without-sandbox.ts";
+import * as config from "../src/config/sandbox-settings.ts";
 import { addedGuard } from "../src/agents/added.ts";
 import { reachesGitHub } from "../src/sandbox/github.ts";
 import { isQuery, onlyReads } from "../src/sandbox/github-query.mjs";

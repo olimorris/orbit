@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["orchestrator", "config"]
-paths: ["src/config/change.ts", "src/config/files.ts", "src/mcp/server.ts"]
+paths: ["src/config/change.ts", "src/config/outside-write.ts", "src/mcp/server.ts"]
 amends: [34, 41]
 ---
 # Replace part of a file with write_files and update_config

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { AGENTS } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type SessionOptions } from "../src/acp/session.ts";
-import * as off from "../src/config/without-sandbox.ts";
+import * as off from "../src/config/sandbox-settings.ts";
 import { TAKE_OUT } from "../src/sandbox/refusals.ts";
 import { checkLeavesOut, REGISTRIES } from "../src/sandbox/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
