@@ -237,7 +237,7 @@ For agents:
 
 - **Unix sockets,** whatever `orchestrator.sandboxAllows.unixSockets` lists. `srt` can open every socket or none, and one of them may control Docker. The keyring is behind one too, so `gh` uses its login only when it's in a file or in `GH_TOKEN`.
 - **Renewing a Claude login that runs out.** Claude can read its login file in the sandbox and can't save a new one. Run `claude` in a terminal to renew it, or set `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
-- **Renewing a `gh` login that runs out.** The same happens on a Mac. [Renew it in a terminal](troubleshooting.md#a-gh-login-that-has-run-out).
+- **Renewing a `gh` login that runs out.** An agent can't do it, and the same goes for a Mac. Orbit renews the login itself, outside the sandbox, while it's open. If it can't, it says so in the chat, and you [renew it in a terminal](troubleshooting.md#a-gh-login-that-has-run-out).
 
 Three more things are different:
 

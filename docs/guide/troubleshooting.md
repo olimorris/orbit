@@ -150,13 +150,19 @@ You can still make the change by hand. If you trust the tool, add what the messa
 
 ### A `gh` login that has run out
 
+> Orbit couldn't renew gh's login. If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.
+
+**Why.** Some `gh` logins expire after about 8 hours. While Orbit is open, it has `gh` renew yours outside the sandbox just before it runs out, and says nothing when that works. You see this message when three tries in a row fail, such as when you're offline, or at once when GitHub rejects the renewal. Orbit keeps trying every 5 minutes, and doesn't repeat the message until a renewal has worked.
+
+If the login runs out before Orbit can renew it, a `gh` call in the sandbox says this:
+
 > Skipped refreshing the token of account you on github.com because gh's state directory (/home/you/.local/state/gh) is not writable. The token has expired or is about to expire. To fix this, grant gh write access to that directory. If gh is running in a sandbox, you may need to run `gh auth status` outside of it.
 
 Newer versions of `gh` can also say `because gh could not store credentials`. Each call then fails with `HTTP 401`. On a Mac, the chat may say this too:
 
 > The sandbox refused the orchestrator a write to `~/.local/state/gh`. If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.
 
-**Why.** Some `gh` logins expire, and `gh` renews them as it runs. To do that it writes to its own folders, which the sandbox keeps shut. `gh` can write there for other reasons, so if it still works, do nothing.
+To renew a login, `gh` writes to its own folders, which the sandbox keeps shut. `gh` can write there for other reasons, so if it still works, do nothing.
 
 **What to do.**
 

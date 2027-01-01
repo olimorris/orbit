@@ -52,6 +52,7 @@ import { createRouter, createServer, OrchestratorLink, serveMcp } from "./mcp/se
 import { coalesce } from "./tui/coalesce.ts";
 import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
+import { watchGhLogin } from "./gh-login.ts";
 import { watchAdapters, type AdapterSteps } from "./acp/adapters.ts";
 import { contributingRule } from "./contributing.ts";
 import { createAwake } from "./awake.ts";
@@ -228,6 +229,8 @@ export async function startRuntime(opts: {
   probe?: (agent: AgentKind) => Promise<Probed>;
   /** Replaces steps of the adapter updates: the npm lookup, the install and the ACP test. Tests pass fakes. */
   adapters?: Partial<AdapterSteps>;
+  /** Replaces the gh whose login is kept renewed, and its clock. Tests pass fakes. */
+  ghLogin?: Omit<Parameters<typeof watchGhLogin>[0], "notice">;
   supervisor?: Pick<SupervisorClient, "welcome" | "start" | "attach" | "setMeta"> &
     Partial<Pick<SupervisorClient, "openPath" | "closePath" | "onMcpCall" | "ready" | "reloading">>;
 }) {
@@ -631,6 +634,8 @@ export async function startRuntime(opts: {
   const behind = opts.demo ? undefined : watchBehind({ cwd: opts.cwd, notice: (text) => note(text) });
   // Installs newer agent adapters. In the background too, and it says nothing in the chat.
   const adapters = opts.demo ? undefined : watchAdapters({ home, cwd: opts.cwd, steps: opts.adapters });
+  // Has gh renew its login outside the sandbox. In the background too, and it speaks up only when that keeps failing.
+  const ghLogin = opts.demo ? undefined : watchGhLogin({ ...opts.ghLogin, notice: (text) => note(text, "bad") });
   const watcher = opts.demo
     ? undefined
     : setInterval(
@@ -973,6 +978,7 @@ export async function startRuntime(opts: {
       stopStalls();
       behind?.stop();
       adapters?.stop();
+      ghLogin?.stop();
       awake.stop();
       for (const [event, fn] of onCrash) process.off(event, fn);
       // A reload leaves every session to the supervisor. A quit has nothing to carry on.
