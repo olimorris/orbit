@@ -163,3 +163,57 @@ test("one hand-in's checks, rerun and base run are one check set", async () => {
   expect(ended).toBe(1);
   expect(h.reload.checking).toEqual([]);
 });
+
+/** Fails on its first run with this output, then passes. */
+const flaky = (output: string) => (runs: string) => [
+  `echo ran >> ${runs}; test $(wc -l < ${runs}) -ge 2 || { echo '${output}'; exit 1; }`,
+];
+
+test("a done check that passes on a rerun is recorded as a flake, with the failed run's output", async () => {
+  const h = await handedIn({ checks: flaky("(fail) cart > adds an item [12.34ms]") });
+  await h.handIns.checkBuild(h.task, []);
+  expect(h.flakes()?.things).toMatchObject([
+    {
+      kind: "test",
+      name: "cart > adds an item",
+      timesFlaked: 1,
+      orchestratorTold: false,
+      latestFlakes: [
+        {
+          task: "T1",
+          check: expect.stringContaining("wc -l"),
+          output: expect.stringContaining("(fail) cart > adds an item [12.34ms]"),
+        },
+      ],
+    },
+  ]);
+  expect(Date.parse(h.flakes()!.things[0]!.latestFlakes[0]!.at)).toBeGreaterThan(Date.now() - 60_000);
+  expect(h.flakeNews).toEqual([]);
+});
+
+test("a failure the passing run prints too isn't what flaked", async () => {
+  const h = await handedIn({
+    checks: (runs) => [
+      `echo ran >> ${runs}; echo '✗ known issue (5 ms)'; test $(wc -l < ${runs}) -ge 2 || { echo '✗ adds an item (5 ms)'; exit 1; }`,
+    ],
+  });
+  await h.handIns.checkBuild(h.task, []);
+  expect(h.flakes()?.things.map((t) => t.name)).toEqual(["adds an item"]);
+});
+
+test("a check that passes first time, or never passes, adds no flake", async () => {
+  for (const check of ["true", "echo '(fail) a'; test ! -f src/a.ts", "echo '(fail) a'; exit 1"]) {
+    const h = await handedIn({ checks: () => [check] });
+    await h.handIns.checkBuild(h.task, []);
+    expect(h.flakes()).toBeUndefined();
+  }
+});
+
+test("a flake record that can't be read changes nothing about the hand-in, and is left as it was", async () => {
+  const h = await handedIn({ checks: flaky("(fail) a") });
+  const file = `${h.repo}/.orbit/state/flakes.json`;
+  await Bun.write(file, "not json");
+  expect(await h.handIns.checkBuild(h.task, [])).toEqual({ kind: "passed" });
+  expect(h.thread.join("\n")).toContain("It passed on a rerun");
+  expect(await Bun.file(file).text()).toBe("not json");
+});

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
 import { CheckRuns } from "../../src/tasks/checks.ts";
+import { Flakes, type FlakeRecord } from "../../src/tasks/flakes.ts";
 import { HandIns } from "../../src/tasks/hand-in.ts";
 import type { TurnRecord } from "../../src/tasks/live.ts";
 import { Reload } from "../../src/tasks/reload.ts";
@@ -48,6 +49,8 @@ export async function handedIn({ checks, proof, stoodDown = false }: Setup = {})
   const news: string[] = [];
   /** The checks each main-fix task was asked for. */
   const fixes: string[] = [];
+  /** News that wakes the orchestrator about flakes. */
+  const flakeNews: string[] = [];
   const world = { sandboxed: false };
   const handIns = new HandIns({
     repo,
@@ -69,6 +72,7 @@ export async function handedIn({ checks, proof, stoodDown = false }: Setup = {})
     },
     say: (_task, text) => thread.push(text),
     update: (text) => news.push(text),
+    flakes: new Flakes({ repo, taskDir: (id) => store.dir(id), wake: (text) => flakeNews.push(text) }),
   });
   const write = (file: string, text: string) => Bun.write(join(repo, file), text);
   await write("src/a.ts", "export const a = 1;\n");
@@ -85,6 +89,12 @@ export async function handedIn({ checks, proof, stoodDown = false }: Setup = {})
     thread,
     news,
     fixes,
+    flakeNews,
+    /** What's in flakes.json, or undefined when there's no file. */
+    flakes: (): FlakeRecord | undefined => {
+      const file = join(repo, ".orbit/state/flakes.json");
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+    },
     world,
     head,
     write,

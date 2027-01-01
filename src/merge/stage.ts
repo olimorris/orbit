@@ -5,6 +5,7 @@ import { log, logError } from "../log.ts";
 import { combine, latestVerdicts, trim, verdictText, type Verdict } from "../tasks/review.ts";
 import { taskLifecycle, type Workflow } from "../config/workflow.ts";
 import type { Listener } from "../tasks/engine.ts";
+import type { FailedPrCheck, Flakes } from "../tasks/flakes.ts";
 import type { MergeFlow } from "../tasks/live.ts";
 import type { Moves } from "../tasks/moves.ts";
 import type { Rebase, RebaseRejoin } from "../tasks/rebase.ts";
@@ -24,7 +25,7 @@ import { readShots } from "../tasks/shots.ts";
 import { currentWalkthrough } from "../tasks/walkthrough.ts";
 import { join } from "node:path";
 import { BOT_FILE, botComments, botFailure, parseBotRecord, type ReviewBot } from "./bot.ts";
-import type { Forge, PrState, ThreadComment } from "./forge.ts";
+import type { Forge, PrState, PrView, ThreadComment } from "./forge.ts";
 import { reasonText, type Change } from "./gate.ts";
 import { failing, MainWatch, sinceWhen, type MainBreakage } from "./main-watch.ts";
 
@@ -91,6 +92,8 @@ export type MergeDeps = {
   rebase: Pick<Rebase, "commit" | "onto" | "checks" | "update" | "unchecked" | "originKept">;
   work: MergeWork;
   reload: MergeReload;
+  /** Where a check that passes on a rerun is recorded. */
+  flakes: Pick<Flakes, "prChecksRerun" | "prChecksNotRerun" | "prSeen">;
 };
 
 /** What found a check that fails on the base branch: a task's PR, its build's done.checks, or the watch after merges. */
@@ -285,7 +288,10 @@ export class MergeStage {
     for (const { id, pr } of waiting) {
       const now = store.current(id);
       // Orbit may have taken it on during the call. Then its merge reads the checks itself.
-      if (states?.has(pr!) && now && waitsAtMerge(now)) this.sawChecks(id, states.get(pr!)!);
+      const state = states?.get(pr!);
+      if (!state || !now || !waitsAtMerge(now)) continue;
+      this.sawChecks(id, state);
+      this.d.flakes.prSeen(id, state);
     }
     let first: Task | undefined;
     for (const { id, pr } of waiting) {
@@ -837,7 +843,8 @@ export class MergeStage {
       pushed ??= (task.branch && (await git.remoteHead(this.d.repo, task.branch).catch(() => undefined))) || undefined;
     const attempt = async (head?: string) => {
       left = undefined;
-      return attemptMerge({
+      let lastView: PrView | undefined;
+      const result = await attemptMerge({
         repo: this.d.repo,
         task: task.id,
         pr: task.pr!,
@@ -865,13 +872,19 @@ export class MergeStage {
               },
             }
           : {}),
-        onView: (view) => this.sawChecks(task.id, view),
+        onView: (view) => {
+          lastView = view;
+          this.sawChecks(task.id, view);
+        },
         serial: <T>(f: () => Promise<T>) => {
           const next = this.merging.then(f, f);
           this.merging = next.catch(() => {});
           return next;
         },
       });
+      // Only the last reading, when the checks have had their time, so one rerun's flakes are recorded together.
+      if (lastView) this.d.flakes.prSeen(task.id, lastView);
+      return result;
     };
     let result = await attempt(pushed);
     if ("error" in result && result.conflict && !rebased) {
@@ -951,8 +964,11 @@ export class MergeStage {
       const used = task.checkReruns?.head === failed.head ? task.checkReruns.count : 0;
       if (used >= retries) return { result, spent: true };
       if (!this.d.forge.rerun) return { result, spent: false };
+      // Read and kept first: a rerun replaces the output on GitHub, and can pass after Orbit restarts.
+      this.d.flakes.prChecksRerun(task.id, failed.head, await this.failedOutputs(task, failed.checks));
       const err = await this.d.forge.rerun(this.d.repo, task.pr!, failed.checks);
       if (err) {
+        this.d.flakes.prChecksNotRerun(task.id, failed.checks);
         log("engine", "check_rerun_failed", { pr: task.pr, checks: failed.checks, error: err }, task.id);
         return { result, spent: false };
       }
@@ -964,6 +980,21 @@ export class MergeStage {
       );
       result = await attempt(failed.head);
     }
+  }
+
+  /** Each failed check with its output. Read one check at a time, as a long output is cut and could lose another check's. */
+  private failedOutputs(task: Task, checks: string[]): Promise<FailedPrCheck[]> {
+    const { forge, repo } = this.d;
+    return Promise.all(
+      checks.map(async (name) => {
+        try {
+          return { name, output: await forge.failures?.(repo, task.pr!, [name]) };
+        } catch (e) {
+          logError("engine", "check_output_unread", e, task.id);
+          return { name };
+        }
+      }),
+    );
   }
 
   /** Finishes a task whose PR is merged, once. One that fails part way can be finished again, by a retry or the next state check. */

@@ -24,7 +24,7 @@ Workers run `done.checks` too, before they hand in. If the last run passed and n
 
 When one of `done.checks` fails after a build, Orbit first finds out whether the task broke it:
 
-1. It reruns the command, up to `done.checkRetries` times. A pass counts, and nothing more happens.
+1. It reruns the command, up to `done.checkRetries` times. A pass counts, and Orbit [records the flake](#checks-that-flake).
 2. If it still fails, Orbit runs it on a clean checkout of the commit the task started from.
    - **It fails there too.** The task didn't break it. Orbit creates one fix task, first in line, or uses the one already open. Your task goes on to review, but its PR doesn't merge before the fix, unless you approve it.
    - **It passes there.** The worker gets a fix round with the output. It gets one too if Orbit can't run the command there.
@@ -35,6 +35,16 @@ Two cases are simpler:
 
 - A stage's own `checks` go straight to a fix round.
 - A check that fails after a review fix brings the task to you.
+
+### Checks that flake
+
+A check that fails and then passes on a rerun of the same code is a flake. It counts as passed, and Orbit records it in `.orbit/state/flakes.json`. PR checks that Orbit [reruns on GitHub](merging.md#when-a-check-fails) go in the same file.
+
+Orbit counts each failing test the output names, so a test that flakes in `bun run test` and again in your CI is one thing that flaked twice. If the output names no test, Orbit counts the command or the PR check.
+
+The second time the same thing flakes, Orbit tells the orchestrator, with the failing lines from both runs. It suggests a task to find the cause, because a flaky test can hide a real fault in your app. What happens next follows [`orchestrator.foundIssues`](autonomy.md#issues-found-along-the-way). Later flakes of the same thing are recorded, but Orbit doesn't suggest it again.
+
+The file keeps the last 100 things that flaked, each with its count and its latest 3 flakes. Each flake has the task, the check, the time and the end of the failed output.
 
 ## Check limits
 

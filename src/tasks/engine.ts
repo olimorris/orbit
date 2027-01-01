@@ -56,6 +56,7 @@ import { ownedPathFix, type OwnedPathFix } from "../guard/placeholders.ts";
 import { seenRefused, TAKE_OUT } from "../guard/refusals.ts";
 import { checkSandbox, onLinux } from "../guard/sandbox.ts";
 import type { Stage } from "../tui/theme.ts";
+import { Flakes } from "./flakes.ts";
 import * as git from "./git.ts";
 import { Knowledge } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
@@ -758,6 +759,11 @@ export class Engine {
       feed: (id, item) => on.feed(id, item),
       say: (task, text) => this.threadLine(task, text),
     });
+    const flakes = new Flakes({
+      repo,
+      taskDir: (id) => store.dir(id),
+      wake: (text) => on.update?.(text, true),
+    });
     this.mergeStage = new MergeStage({
       repo,
       store,
@@ -769,6 +775,7 @@ export class Engine {
       rebase: this.rebases,
       work: this.mergeWork(),
       reload: this.reload,
+      flakes,
     });
     const allowed = () => !haltRefusal(repo);
     this.watchHeld = () => {
@@ -812,6 +819,7 @@ export class Engine {
       fixMain: (task, branch, base, cmd) => this.mergeStage.fixMain({ build: task }, branch, base, [cmd]),
       say: (task, text) => this.threadLine(task, text),
       update: (...news) => on.update?.(...news),
+      flakes,
     });
     this.stages.onChecks = (id) => this.runChecks(id);
     this.stages.onProgress = (id, event) => this.on.report?.(id, event);

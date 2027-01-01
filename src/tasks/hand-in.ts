@@ -9,6 +9,7 @@ import type { Short } from "../machine.ts";
 import type { CheckResult, CheckRuns } from "./checks.ts";
 import type { Listener } from "./engine.ts";
 import { errorLines, failureOf } from "./failure.ts";
+import type { Flakes } from "./flakes.ts";
 import * as git from "./git.ts";
 import type { TurnRecord } from "./live.ts";
 import { MAX_ROUNDS } from "./moves.ts";
@@ -86,6 +87,8 @@ type Deps = {
   say: (task: Task, text: string) => void;
   /** News for the orchestrator. */
   update: NonNullable<Listener["update"]>;
+  /** Where a check that passes on a rerun is recorded. */
+  flakes: Pick<Flakes, "passedOnRerun">;
 };
 
 /** How a worker reads a check's result, from run_checks or after a hand-in. */
@@ -328,6 +331,7 @@ export class HandIns {
       if (reload.closing) return { run: last };
       if (run.ok) {
         this.sayFailure(task, cmd, last, "It passed on a rerun, so it counts as passed. No fix round.");
+        this.deps.flakes.passedOnRerun({ task: task.id, check: cmd, output: last.output, passedOutput: run.output });
         return { run };
       }
       last = run;

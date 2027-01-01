@@ -293,7 +293,9 @@ test("a failed CI check is rerun and sent back once, without the bot's failed ch
   const r = await run({ bot: () => "fail", comments: [], ci: () => "fail" });
   expect(r.calls.reruns[0]).toEqual(["ci"]);
   expect(r.calls.reruns.flat()).not.toContain("Bot Review");
-  expect(r.calls.failures).toEqual([["ci"]]);
+  // Read before each head's rerun for the flake record, and once more for the one send-back.
+  expect(r.calls.reruns).toHaveLength(2);
+  expect(r.calls.failures).toEqual([["ci"], ["ci"], ["ci"]]);
   expect(r.prompts[1]).toContain("CI OUTPUT");
   expect(r.task).toMatchObject({ status: "needs-you", checkSentBack: true });
   expect(r.task.botSentBack).toBeUndefined();

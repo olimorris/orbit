@@ -1,10 +1,12 @@
 // The merge stage on its own: a task already at merge, a fake forge, a temp repo with an origin, and a fake engine and rebase.
 import { afterAll } from "bun:test";
 import { $ } from "bun";
+import { existsSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
 import type { Card, Listener } from "../../src/tasks/engine.ts";
+import { Flakes, type FlakeRecord } from "../../src/tasks/flakes.ts";
 import { Moves } from "../../src/tasks/moves.ts";
 import { TaskStore, type Task } from "../../src/tasks/store.ts";
 import type { Forge, PrView } from "../../src/merge/forge.ts";
@@ -207,18 +209,24 @@ export async function setup(o: Setup = {}) {
     registered.atMerge.push(id);
     atMerge(id);
   };
-  const stage = new MergeStage({
-    repo,
-    store,
-    moves,
-    forge,
-    on,
-    rebase,
-    work,
-    checkWait: o.checkWait ?? { total: 0, every: 1 },
-    workflow: workflowFor(o),
-    reload,
-  });
+  /** News that wakes the orchestrator about flakes. */
+  const flakeNews: string[] = [];
+  /** A merge stage as the next Orbit would make it, with only the files to go on. */
+  const newStage = () =>
+    new MergeStage({
+      repo,
+      store,
+      moves,
+      forge,
+      on,
+      rebase,
+      work,
+      checkWait: o.checkWait ?? { total: 0, every: 1 },
+      workflow: workflowFor(o),
+      reload,
+      flakes: new Flakes({ repo, taskDir: (id) => store.dir(id), wake: (text) => flakeNews.push(text) }),
+    });
+  const stage = newStage();
   const task: Task = {
     id: "T1",
     title: "Add a",
@@ -245,6 +253,13 @@ export async function setup(o: Setup = {}) {
     repo,
     store,
     stage,
+    newStage,
+    flakeNews,
+    /** What's in flakes.json, or undefined when there's no file. */
+    flakes: (): FlakeRecord | undefined => {
+      const file = join(repo, ".orbit/state/flakes.json");
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+    },
     task,
     load,
     forge,

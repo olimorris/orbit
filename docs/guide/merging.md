@@ -110,7 +110,7 @@ Reply in the thread to have the orchestrator send the task back. The worker gets
 
 This needs a `maxRisk` other than `none`. Each step shows in the task's thread.
 
-1. **Orbit reruns the check** on GitHub, up to `checkRetries` times. `0` skips this step.
+1. **Orbit reruns the check** on GitHub, up to `checkRetries` times. `0` skips this step. A check that passes on a rerun counts as passed, and Orbit [records the flake](checks-and-hooks.md#checks-that-flake).
 2. **If it still fails, Orbit looks at the same check on main**, or whichever branch the PR targets.
 3. **It passes on main, or can't be read there.** The task goes back to its worker with the check's name and output. This happens once per task, and doesn't count against the orchestrator's send-backs. If a check fails after that, or Orbit can't read its output, the PR waits for you.
 4. **It fails on main too.** Main is broken, not your task. Orbit creates one task to fix it, first in line.

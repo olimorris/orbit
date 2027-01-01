@@ -149,5 +149,6 @@ Orbit keeps `.orbit/config.json`, `.orbit/memory.md` and `.orbit/state/` out of 
 | `tasks/` | A folder for each task, with its spec, thread and reviews |
 | `worktrees/` | The git worktree each task is built in |
 | `knowledge/` | Notes about the repo that agents leave for each other |
+| `flakes.json` | The tests and checks that [failed, then passed on a rerun](checks-and-hooks.md#checks-that-flake) |
 | `helpers/` | What each [helper](chat.md#helpers) found |
 | `log.jsonl` | Every session, tool call, check and git command. Look here when something goes wrong |
