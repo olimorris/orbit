@@ -954,12 +954,15 @@ export async function originProblem(repo: string): Promise<{ problem: string; fi
   };
 }
 
-/** Every file the branch changes against its base, with lines added plus removed. Undefined when git can't say. */
+/**
+ * Every file the branch changes against its base, with lines added plus removed. A moved file is listed under both its
+ * paths, and only the lines edited in it count. Undefined when git can't say.
+ */
 export async function prChanges(repo: string, base: string, branch: string): Promise<Change[] | undefined> {
   const r = await logged(
     repo,
-    `git diff --numstat ${base}...${branch}`,
-    $`git diff -z --numstat --no-renames --no-ext-diff --no-textconv ${base}...${branch}`.cwd(repo).quiet().nothrow(),
+    `git diff --numstat --find-renames ${base}...${branch}`,
+    $`git diff -z --numstat --find-renames --no-ext-diff --no-textconv ${base}...${branch}`.cwd(repo).quiet().nothrow(),
   );
   return r.exitCode === 0 ? parseNumstat(r.stdout.toString()) : undefined;
 }

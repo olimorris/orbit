@@ -477,13 +477,28 @@ export function heldText(held: Held): string {
   return sections.map(([heading, body]) => `### ${heading}\n${body}`).join("\n\n");
 }
 
-/** Parses git's numstat -z output into changes. */
+/**
+ * Parses git's numstat -z output into changes. A moved file becomes two, one for each path, so merge.protect and
+ * merge.maxFiles see both. The lines edited in it count once, on the new path.
+ */
 export function parseNumstat(out: string): Change[] | undefined {
   const changes: Change[] = [];
-  for (const entry of out.split("\0").filter(Boolean)) {
-    const [, added, removed, file] = entry.replace(/^\n/, "").match(/^(\d+|-)\t(\d+|-)\t([^]+)$/) ?? [];
+  const fields = out.split("\0").filter(Boolean)[Symbol.iterator]();
+  for (const field of fields) {
+    const [, added, removed, file] = field.replace(/^\n/, "").match(/^(\d+|-)\t(\d+|-)\t([^]*)$/) ?? [];
     if (file === undefined) return undefined;
-    changes.push({ file, ...(added === "-" ? {} : { lines: Number(added) + Number(removed) }) });
+    const isBinary = added === "-";
+    const lines = Number(added) + Number(removed);
+    if (file) {
+      changes.push(isBinary ? { file } : { file, lines });
+      continue;
+    }
+    // git leaves the path empty for a moved file, and puts its old and new paths in the next two fields.
+    const oldPath = fields.next().value;
+    const newPath = fields.next().value;
+    if (!oldPath || !newPath) return undefined;
+    if (isBinary) changes.push({ file: oldPath }, { file: newPath });
+    else changes.push({ file: oldPath, lines: 0 }, { file: newPath, lines });
   }
   return changes;
 }
