@@ -5,19 +5,9 @@ import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as acp1 from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
-import { allowedSitesNow, listedNow, offBy, type SandboxAllows } from "../config/sandbox-settings.ts";
-import {
-  cantHold,
-  checkSandbox,
-  isSandboxed,
-  reachOf,
-  removeSandboxes,
-  repoFolders,
-  repoOf,
-  sandboxed,
-  type SandboxCheck,
-  type Sandboxed,
-} from "../sandbox/sandbox.ts";
+import type { SandboxAllows } from "../config/sandbox-settings.ts";
+import { decideSandbox, sandboxState, type SandboxState } from "../sandbox/decide.ts";
+import { cantHold, removeSandboxes, repoFolders, repoOf, sandboxed, type Sandboxed } from "../sandbox/sandbox.ts";
 import { killOutside, leadsInto, startOutside, type Outside } from "../mcp/user-servers.ts";
 import type { Refused } from "../sandbox/refusals.ts";
 import { pluginGuardSettings, refusesCall, withTmp } from "../guard/owned.ts";
@@ -262,12 +252,7 @@ async function orchestratorServers(
   return { mcp: [...rest, ...outside.links], outside };
 }
 
-/** Where a session runs. none: its agent or this machine has no sandbox, so there's nothing to say about one. */
-export type SandboxState = "inside" | "outside" | "none";
-
-/** What a check of the sandbox means for the session it was made for. One with no reason is for an agent with no sandbox settings. */
-export const sandboxState = (check: SandboxCheck | { works: false; why: string }): SandboxState =>
-  check.works ? "inside" : "reason" in check && check.reason !== "platform" ? "outside" : "none";
+export type { SandboxState };
 
 export type SessionOptions = {
   cwd: string;
@@ -1150,51 +1135,45 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       ({ mcp, outside } = await orchestratorServers(mcp, opts.cwd, env, opts.headless, (text) =>
         opts.onEvent({ kind: "notice", text }),
       ));
-    if (isSandboxed(opts.role)) {
-      const works = opts.role === "implement",
-        list = works ? "reposWithoutWorkerSandbox" : "reposWithoutSandbox";
-      // A reviewer reads code that may be hostile, and a worker runs what it wrote, so neither gets the sites the others can reach.
-      const sites = works || opts.role === "review" ? [] : (opts.allowedSites ?? allowedSitesNow());
-      const check = guard.sandbox
-        ? await checkSandbox(
-            env,
-            (opts.withoutSandbox ?? listedNow(repoOf(opts.cwd), list)) ? offBy(list) : undefined,
-            reachOf(guard.sandbox, sites),
-          )
-        : { works: false as const, why: `Orbit has no sandbox settings for ${agent.label}` };
-      // Nothing else would hold it, so it never starts.
-      if (!check.works && guard.onlySandbox)
-        throw new GuardError(
-          "reason" in check ? cantHold(agent.label, check) : `${agent.label} can't start: ${check.why}.`,
-        );
-      if (check.works)
-        box = sandboxed(check.srt, command, {
-          needs: guard.sandbox!,
-          cwd: opts.cwd,
-          resume: opts.resume,
-          saved: opts.role === "spec",
-          sites: check.githubClosed && sites === "any" ? [] : sites,
-          githubClosed: check.githubClosed,
-          hideKeys: !works && opts.role !== "review",
-          ...(works ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}),
-          ...(opts.role === "orchestrator" ? { orchestrator: opts.sandboxAllows ?? {} } : {}),
-          ...(opts.role === "review" ? { shots: opts.shotsFolder } : {}),
-          lock,
-          mcp,
-          serversPort: outside?.port,
-          onRefused: () => refusedNews(),
-        });
-      if (check.works && check.githubClosed) refusedNews();
-      runs = sandboxState(check);
-      sandbox = check.works
-        ? {
-            on: true,
-            ...(check.githubClosed
-              ? { [sites === "any" ? "onlyListedSites" : "githubClosed"]: check.githubClosed }
-              : {}),
-          }
-        : { on: false, why: check.why };
+    const decision = await decideSandbox(
+      {
+        kind: "session",
+        role: opts.role,
+        agent,
+        cwd: opts.cwd,
+        withoutSandbox: opts.withoutSandbox,
+        allowedSites: opts.allowedSites,
+      },
+      env,
+    );
+    // Nothing else would hold it, so it never starts.
+    if (!decision.works && guard.onlySandbox) throw new GuardError(cantHold(agent.label, decision));
+    if (decision.works) {
+      const isWorker = opts.role === "implement";
+      const { githubClosed } = decision;
+      box = sandboxed(decision.srt, command, {
+        needs: guard.sandbox!,
+        cwd: opts.cwd,
+        resume: opts.resume,
+        saved: opts.role === "spec",
+        sites: decision.sites,
+        githubClosed,
+        hideKeys: !isWorker && opts.role !== "review",
+        ...(isWorker ? { build: { owned: opts.owned ?? [], tmp: opts.env?.TMPDIR } } : {}),
+        ...(opts.role === "orchestrator" ? { orchestrator: opts.sandboxAllows ?? {} } : {}),
+        ...(opts.role === "review" ? { shots: opts.shotsFolder } : {}),
+        lock,
+        mcp,
+        serversPort: outside?.port,
+        onRefused: () => refusedNews(),
+      });
+      if (githubClosed) refusedNews();
+      const whatClosed = decision.onlyOwnSites ? "onlyListedSites" : "githubClosed";
+      sandbox = { on: true, ...(githubClosed ? { [whatClosed]: githubClosed } : {}) };
+    } else if (decision.reason !== "role") {
+      sandbox = { on: false, why: decision.why };
     }
+    if (sandbox) runs = sandboxState(decision);
     proc = spawn();
   } catch (e) {
     cleanUp();
@@ -1955,15 +1934,17 @@ export async function probeAgent(
     });
   let proc: ReturnType<typeof spawn>;
   try {
-    if (guard.onlySandbox) {
-      const check = await checkSandbox(
-        env,
-        listedNow(repoOf(cwd)) ? offBy("reposWithoutSandbox") : undefined,
-        guard.sandbox!.sites,
-      );
-      if (!check.works) throw new GuardError(cantHold(agent.label, check));
-      box = sandboxed(check.srt, full, { needs: guard.sandbox!, cwd, githubClosed: check.githubClosed, lock });
-    }
+    const decision = await decideSandbox({ kind: "probe", agent, cwd }, env);
+    // Nothing else would hold it, so it never starts.
+    if (!decision.works && guard.onlySandbox) throw new GuardError(cantHold(agent.label, decision));
+    if (decision.works)
+      box = sandboxed(decision.srt, full, {
+        needs: guard.sandbox!,
+        cwd,
+        sites: decision.sites,
+        githubClosed: decision.githubClosed,
+        lock,
+      });
     proc = spawn();
   } catch (e) {
     cleanUp();

@@ -29,6 +29,7 @@ import {
   type GitHubPolicy,
 } from "./github.ts";
 import type { Lock, SandboxNeeds } from "../agents/guard.ts";
+import type { OutsideReason } from "./decide.ts";
 import type { Exactly } from "./owned-policy.ts";
 import { inFull, linkedFrom, realPath } from "../paths.ts";
 import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
@@ -40,24 +41,8 @@ import { isSupported, machine, sandboxSystem, type OpenBuild } from "./system.ts
  * and on Linux once `orbit sandbox setup` has worked (ADR 0084). What differs between the two is in system.ts. The operating system then
  * stops their writes and requests, whatever the agent's own lock does. One that can reach GitHub reads it and changes nothing
  * there (ADR 0076). What an agent needs inside it is data on its guard. One
- * with no lock of its own never starts without it (ADR 0072).
+ * with no lock of its own never starts without it (ADR 0072). Which sessions go inside is decided in decide.ts (ADR 0094).
  */
-
-/**
- * The session roles that run inside the sandbox: every one. `report` is a report step in `orbit run`, and `implement` is a
- * worker.
- */
-const SANDBOXED_ROLES = new Set([
-  "orchestrator",
-  "spec",
-  "research",
-  "design",
-  "report",
-  "helper",
-  "review",
-  "implement",
-]);
-export const isSandboxed = (role?: string) => role !== undefined && SANDBOXED_ROLES.has(role);
 
 /** What makes srt let a session reach any site. Node loads it before srt's own program. */
 const ANY_SITE = join(import.meta.dir, "any-site.mjs");
@@ -457,8 +442,8 @@ async function findNode(
 }
 
 /** What to do about a sandbox that doesn't work, wherever Orbit says so. Undefined when nothing here would help. */
-export function sandboxFix({ reason }: Extract<SandboxCheck, { works: false }>): string | undefined {
-  if (reason === "platform") return undefined;
+export function sandboxFix({ reason }: { reason: OutsideReason }): string | undefined {
+  if (reason === "platform" || reason === "role" || reason === "agent") return undefined;
   if (reason === "off") return "Take the repo off that list, or use another agent here.";
   if (reason === "node")
     return "Install the latest Node.js from https://nodejs.org, and check that `node --version` prints it.";
@@ -469,10 +454,12 @@ export function sandboxFix({ reason }: Extract<SandboxCheck, { works: false }>):
 }
 
 /** Why an agent that only the sandbox holds can't start here, and what to do about it. */
-export const cantHold = (agent: string, check: Extract<SandboxCheck, { works: false }>) =>
-  [`${agent} can't start, because only the sandbox holds it and ${check.why}.`, sandboxFix(check)]
-    .filter(Boolean)
-    .join(" ");
+export function cantHold(agent: string, outside: { reason: OutsideReason; why: string }): string {
+  if (outside.reason === "role" || outside.reason === "agent") return `${agent} can't start: ${outside.why}.`;
+  const fix = sandboxFix(outside);
+  const problem = `${agent} can't start, because only the sandbox holds it and ${outside.why}.`;
+  return fix ? `${problem} ${fix}` : problem;
+}
 
 /** Every folder this process made and hasn't deleted yet, with what to do before it's deleted. Quitting Orbit deletes them all. */
 const boxes = new Map<string, () => void>();
@@ -589,8 +576,7 @@ const errorLine = (said: string) => {
 };
 
 /**
- * Whether a session's sandbox can be on. Each session and doctor runs it, so doctor never says the sandbox is on when a
- * session would start without it. On a system the sandbox hasn't been tested on, the answer is always no.
+ * Whether a session's sandbox can be on. Only decide.ts calls it, for sessions, checks and doctor alike. On a system the sandbox hasn't been tested on, the answer is always no.
  * off: why the user's config turns it off here, when it does. sites: every one the session may reach (reachOf).
  */
 export async function checkSandbox(
@@ -606,7 +592,7 @@ export async function checkSandbox(
 /**
  * Checks that srt really holds a command on this machine: a write to a worktree is refused, and one to the temp folder
  * lands. For a session that can reach GitHub, a write there has to be refused as well. It says nothing about whether a
- * session may use it, so a session asks checkSandbox. It runs srt just as the session will. When only opening every site or
+ * session may use it, which decide.ts does. It runs srt just as the session will. When only opening every site or
  * refusing GitHub's writes is broken, the session keeps the sandbox and goes without GitHub.
  */
 export async function tryShippedSrt(

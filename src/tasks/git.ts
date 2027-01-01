@@ -16,9 +16,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readdir, rm } from "node:fs/promises";
-import { offBy } from "../config/sandbox-settings.ts";
 import { buildNote } from "../sandbox/refusals.ts";
-import { checkSandbox, sandboxedCheck, type Build, type SandboxCheck, type Sandboxed } from "../sandbox/sandbox.ts";
+import { decideSandbox, type SandboxDecision } from "../sandbox/decide.ts";
+import { sandboxedCheck, type Build, type Sandboxed } from "../sandbox/sandbox.ts";
 import { sandboxSystem } from "../sandbox/system.ts";
 import { localIn, taskTmpOf } from "../guard/scratch.ts";
 import { log } from "../log.ts";
@@ -732,7 +732,7 @@ async function inSlot(
     if (machine) await machineRoom(machine, cwd, command, task, wait, onWait);
     const sandbox =
       quits === before && build
-        ? await checkSandbox(process.env, build.off ? offBy("reposWithoutWorkerSandbox") : undefined)
+        ? await decideSandbox({ kind: "check", withoutSandbox: build.off }, process.env)
         : undefined;
     if (quits !== before) {
       give();
@@ -753,7 +753,7 @@ async function spawnCheck(
   minutes: number,
   stop?: AbortSignal,
   build?: CheckBuild,
-  sandbox?: SandboxCheck,
+  sandbox?: SandboxDecision,
 ): Promise<CheckRun> {
   if (build?.tmp && sandbox?.works) mkdirSync(build.tmp, { recursive: true, mode: 0o700 });
   const box = build && sandbox?.works ? sandboxedCheck(sandbox.srt, command, cwd, build) : undefined;

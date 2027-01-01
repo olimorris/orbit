@@ -1,6 +1,6 @@
 import { createModel, recordDecision, recordReply } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
-import { killAgents, sandboxState, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
+import { headlessEnv, killAgents, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
 import { spec as agentSpec, withDefinition, type AgentKind } from "./agents/registry.ts";
 import { sandboxLine } from "./acp/capability.ts";
 import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
@@ -20,8 +20,8 @@ import {
 } from "./config/load.ts";
 import { taskLifecycle } from "./config/workflow.ts";
 import { takeOutWorkers } from "./config/change.ts";
-import { isListed, offBy } from "./config/sandbox-settings.ts";
-import { checkSandbox, isSandboxed, reachOf } from "./sandbox/sandbox.ts";
+import { isListed } from "./config/sandbox-settings.ts";
+import { decideSandbox, sandboxState, settingsForRole, type RepoSandboxSettings } from "./sandbox/decide.ts";
 import { homedir } from "node:os";
 import { autonomyOf, type Autonomy } from "./config/autonomy.ts";
 import { readFileSync } from "node:fs";
@@ -299,19 +299,21 @@ export async function startRuntime(opts: {
         sandboxAllows: settings.orchestrator.sandboxAllows,
       }),
     instructions: orchestratorInstructions,
-    // The same check, with the same inputs, that the session's own start makes. Only for a supervisor that can't pick the instructions.
+    // The session's own start decides the same way. This starts from the same environment, without what only that start adds: the agent's own variables and its lock's. Only for a supervisor that can't pick the instructions.
     async sandbox() {
       try {
-        const needs = agentSpec(settings.orchestrator.agent as AgentKind).guard.sandbox;
-        if (!needs) return "none";
-        const check = await timeSandbox(() =>
-          checkSandbox(
-            process.env,
-            withoutSandbox ? offBy("reposWithoutSandbox") : undefined,
-            reachOf(needs, allowedSites),
+        const decision = await timeSandbox(() =>
+          decideSandbox(
+            {
+              kind: "session",
+              role: "orchestrator",
+              agent: agentSpec(settings.orchestrator.agent as AgentKind),
+              ...settingsForRole("orchestrator", sandboxSettings),
+            },
+            headlessEnv(),
           ),
         );
-        return sandboxState(check);
+        return sandboxState(decision);
       } catch (e) {
         logError("engine", "check_orchestrator_sandbox", e);
         return "none";
@@ -436,12 +438,17 @@ export async function startRuntime(opts: {
   const withoutSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutSandbox, home);
   const withoutWorkerSandbox = !opts.demo && isListed(opts.cwd, settings.reposWithoutWorkerSandbox, home);
   const allowedSites = settings.allowedSitesForAllButWorkersAndReviewers ?? "any";
-  const sandboxOptions = (role?: string) =>
-    role === "implement"
-      ? { withoutSandbox: engine.workersOutside }
-      : isSandboxed(role)
-        ? { withoutSandbox, ...(role === "review" ? {} : { allowedSites }) }
-        : {};
+  const sandboxSettings: RepoSandboxSettings = {
+    isListed: {
+      reposWithoutSandbox: withoutSandbox,
+      // The engine turns it on after the user's yes, so it's read at each start.
+      get reposWithoutWorkerSandbox() {
+        return engine.workersOutside;
+      },
+    },
+    allowedSites,
+  };
+  const sandboxOptions = (role?: string) => settingsForRole(role, sandboxSettings);
   const startWithKnowledge: StartAgent = (o) =>
     launch({
       ...withDefinition(o),
@@ -608,7 +615,7 @@ export async function startRuntime(opts: {
       sandboxLine(
         sandboxedRoles(rolesOf(workflow, settings)),
         withoutSandbox,
-        allowedSites === "any",
+        allowedSites,
         linuxReady,
         { workers: workerAgents(rolesOf(workflow, settings)), off: withoutWorkerSandbox },
         settings.orchestrator.sandboxAllows?.unixSockets,

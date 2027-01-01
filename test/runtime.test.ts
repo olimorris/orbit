@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { SessionOptions } from "../src/acp/session.ts";
+import { headlessEnv, type SessionOptions } from "../src/acp/session.ts";
 import { fingerprint, startRuntime, type Runtime } from "../src/runtime.ts";
 import { createServer } from "../src/mcp/server.ts";
 import type { ClientEvent } from "../src/supervisor/client.ts";
@@ -18,6 +18,7 @@ import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
 import { fakeGh, loginStatus } from "./fixtures/gh.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
+import * as sandbox from "../src/sandbox/sandbox.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { tempDir } from "./temp.ts";
 
@@ -2402,6 +2403,18 @@ test("under a supervisor that can't pick, the orchestrator is told it's in the s
   };
   onMachine("darwin", "installed");
   expect(await told()).toBe("inside");
+  // Both the prompt and the chat's warning check with what a headless session starts from, and never the user's terminal.
+  const tmux = process.env.TMUX;
+  process.env.TMUX = "/tmp/tmux-1/default";
+  const checks = spyOn(sandbox, "checkSandbox");
+  onTestFinished(() => {
+    checks.mockRestore();
+    if (tmux === undefined) delete process.env.TMUX;
+    else process.env.TMUX = tmux;
+  });
+  expect(await told()).toBe("inside");
+  expect(checks).toHaveBeenCalled();
+  for (const [env] of checks.mock.calls) expect(env).toEqual(headlessEnv());
   expect(await told({ off: true })).toBe("outside");
   // It has no sandbox settings.
   expect(await told({ agentName: "codex" })).toBeUndefined();
