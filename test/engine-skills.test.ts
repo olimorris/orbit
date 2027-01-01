@@ -509,9 +509,16 @@ test("reviewers are told which of the worker's model skills it opened, and a re-
     "t280-three": "name: t280-alias\ndescription: Third",
   });
   const prompts: string[] = [];
+  // Noted during the first review: the second one approves, and a finished task loses its worktree.
+  let worktree = "";
+  const verdict = (n: number) => {
+    if (n > 1) return "approve";
+    worktree = h.tasks.get("T1")!.worktree!;
+    return "changes";
+  };
   const h = harness(
     repo,
-    skillAgents([["t280-one"], ["t280-alias"]], prompts, (n) => (n === 1 ? "changes" : "approve")),
+    skillAgents([["t280-one"], ["t280-alias"]], prompts, verdict),
     3,
     undefined,
     { advance: "auto" },
@@ -523,7 +530,7 @@ test("reviewers are told which of the worker's model skills it opened, and a re-
   h.engine.modelRules = () => [{ ...haiku, skills: ["t280-one", "t280-two", "t280-three", "t280-gone"] }];
   await h.engine.createTask({ title: "Add a", brief: "x", owned: ["a.txt"] });
   await until(() => prompts.length === 2);
-  const file = (name: string) => join(h.tasks.get("T1")!.worktree!, ".claude/skills", name, "SKILL.md");
+  const file = (name: string) => join(worktree, ".claude/skills", name, "SKILL.md");
   const list = (three: string) => `
 - \`t280-one\`: opened
   Description: Folds lines
