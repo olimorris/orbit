@@ -93,6 +93,16 @@ test("a small task whose brief passes: no spec session, spec.md is the brief, th
   expect(h.cards[0]!.summary).toContain("FROM BRIEF");
 });
 
+test("a small task's brief keeps the mark on a folder it owns", async () => {
+  const h = await setup();
+  const brief = specMarkdown(["docs/assets/", "new/**"]);
+  await h.engine.createTask({ title: "Tiny", brief, owned: ["docs"], small: true });
+  await until(() => h.cards.length === 1);
+  const { owned } = (await h.store.load("T1"))!;
+  expect(owned).toContain("docs/assets/");
+  expect(owned).toContain("new/");
+});
+
 test("with advance: auto the brief's spec queues the task as a drafted spec does", async () => {
   const h = await setup({ advance: "auto" });
   await h.engine.createTask({ title: "Tiny", brief: specMarkdown(["src/b.ts"]), owned: ["src"], small: true });

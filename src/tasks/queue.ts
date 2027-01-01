@@ -10,6 +10,7 @@ import { askedNote, type PendingPick } from "./model-pick.ts";
 import { limitedNote, runIsIdle, slotless } from "./moves.ts";
 import type { Places } from "./places.ts";
 import type { Reload } from "./reload.ts";
+import { withoutFolderMark } from "./spec.ts";
 import { spent, type IdleWake, type Task, type TaskStore } from "./store.ts";
 
 /** The longest the queue sleeps before it looks at the tasks waiting for a usage limit again. A timer stops while the machine sleeps, so a long one would come late. */
@@ -719,7 +720,7 @@ export function overTaskBudget(task: Task, tokensPerTask: number | undefined): s
 }
 
 /** A path without a leading ./ or a trailing slash. */
-export const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
+const normPath = (p: string) => p.replace(/^\.\//, "").replace(/\/+$/, "");
 
 /** Glob syntax other than `*`. One of these can match a literal `*`, so a glob's text no longer stands for its files. */
 const OTHER_GLOB_SYNTAX = /[?[\]{}!\\]/;
@@ -731,7 +732,8 @@ const OTHER_GLOB_SYNTAX = /[?[\]{}!\\]/;
 function sharedCovers(shared: string, owned: string): boolean {
   if (shared === owned) return true;
   const ownsWholeRepo = owned === "" || owned === ".";
-  if (!shared.includes("*") || ownsWholeRepo) return false;
+  if (ownsWholeRepo) return false;
+  if (!shared.includes("*")) return shared === withoutFolderMark(owned);
 
   const matchesShared = (path: string) => new Bun.Glob(shared).match(path);
   // `docs/guide/**` covers the folder `docs/guide` too, though the glob doesn't match that text.
@@ -749,13 +751,13 @@ function sharedCovers(shared: string, owned: string): boolean {
 
 /**
  * Whether two tasks' owned paths could touch the same file, such as "src" and "src/a.ts". Shared docs never clash,
- * whether named, like docs/GLOSSARY.md, or covered by a glob, like docs/guide/*.
+ * whether named, like docs/GLOSSARY.md, or covered by a glob, like docs/guide/*. A folder is the same one as `new`, `new/` or `new/**`.
  */
 export function overlaps(a: string[], b: string[], shared: string[] = []): boolean {
   const own = (l: string[]) => l.filter((p) => !shared.some((s) => sharedCovers(normPath(s), normPath(p))));
   return own(a).some((x) =>
     own(b).some((y) => {
-      const [p, q] = [normPath(x), normPath(y)];
+      const [p, q] = [withoutFolderMark(normPath(x)), withoutFolderMark(normPath(y))];
       return (
         p === q || p === "" || q === "" || p === "." || q === "." || q.startsWith(p + "/") || p.startsWith(q + "/")
       );

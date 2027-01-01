@@ -33,24 +33,54 @@ export function checkSpec(markdown: string, template: string): string[] {
   return problems;
 }
 
+/** What marks a path as a folder: a `/` or `/**` at its end, however often it's repeated. */
+const FOLDER_MARK = /(\/(\*\*)?)+$/;
+
+/** An owned path as the bare name, so `new`, `new/` and `new/**` read the same. */
+export const withoutFolderMark = (path: string) => path.replace(FOLDER_MARK, "");
+
+/**
+ * An owned path as it's saved, or "" when it names nothing. A folder is saved as `new/`, because on Linux a new path
+ * without the `/` is made as a file (ADR 0084). It isn't saved as `new/**`, because `isOwned` reads a path with a `*` as a
+ * glob, and `[id]` in one is a set of characters. A path that has a `*` anyway keeps `/**`, as a glob ending in `/` matches nothing.
+ */
+function savedOwnedPath(written: string): string {
+  const path = written.trim().replace(/^(\.\/)+/, "");
+  const name = withoutFolderMark(path);
+  const isMarked = name !== path;
+  if (!isMarked || name === "" || name === "**") return name;
+  return name.includes("*") ? `${name}/**` : `${name}/`;
+}
+
+/** Whether these owned paths hold this one already. A bare `new` doesn't hold `new/`, which says it's a folder. */
+export function alreadyOwns(owned: string[], path: string): boolean {
+  const asked = savedOwnedPath(path);
+  const saved = owned.map(savedOwnedPath);
+  return saved.includes(asked) || saved.includes(`${asked}/`);
+}
+
+/** Owned paths as they're saved, each once. A folder listed both as `new` and `new/` keeps its mark. */
+export function savedOwnedPaths(written: string[]): string[] {
+  const paths = [...new Set(written.map(savedOwnedPath).filter(Boolean))];
+  return paths.filter((path) => !paths.includes(`${path}/`));
+}
+
 /**
  * The paths a spec says the worker owns: the backticked path or glob on each bullet under its "Owned paths" heading.
- * Returns undefined when the section is missing or holds no backticked path.
+ * A folder keeps its mark, as `savedOwnedPath` says. Returns undefined when the section is missing or holds no backticked path.
  */
 export function parseOwnedPaths(spec: string): string[] | undefined {
   const lines = spec.split("\n");
   const start = lines.findIndex((l) => /^#{1,6}\s*owned paths\s*$/i.test(l.trim()));
   if (start < 0) return undefined;
-  const paths: string[] = [];
+  const written: string[] = [];
   for (const line of lines.slice(start + 1)) {
     if (/^#{1,6}\s/.test(line)) break;
     const m = /^\s*(?:[-*]|\d+\.)\s+`([^`]+)`/.exec(line);
-    const p = m?.[1]
-      ?.trim()
-      .replace(/^\.\//, "")
-      .replace(/(\/\*\*)?\/*$/, "");
-    if (p && !p.startsWith("<") && !paths.includes(p)) paths.push(p);
+    const path = m?.[1]?.trim();
+    if (path && !path.startsWith("<")) written.push(path);
   }
+  const paths = savedOwnedPaths(written);
   return paths.length ? paths : undefined;
 }
 

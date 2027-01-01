@@ -1806,6 +1806,16 @@ When a new test should fake the sandbox's waits:
 
 **Not checked:** Antigravity, Codex and added agents on Linux, any Linux but Ubuntu 24.04, a task that owns over 700 files, and a rebase in the middle of a real worker's session.
 
+### A new folder that became a file (T434, 1 Jan 2027)
+
+A task that owned `docs/assets/` before the folder was there got an empty file, and its worker couldn't make the folder. It was reproduced on a Mac by calling `openOwned`.
+
+- **The `/` was lost before the sandbox saw it.** Reading a spec took `/` and `/**` off the end of each owned path, and `add_owned_paths` took off the `/`. A bare name is made as a file (ADR 0084). Adding `new/` to a task that owned `new` did nothing, because the two looked the same.
+- **A folder is now saved as `new/`,** however it was written. It isn't saved as `new/**`, because `isOwned` reads a path with a `*` as a glob, and `src/[id]/**` then doesn't cover `src/[id]/page.tsx`.
+- **An empty file left at `new` by an Orbit that was killed would have kept the folder out.** It's removed when the task owns `new/`. One that's in use, or that has anything in it, stays.
+
+**Not checked:** the fix hasn't been run in the sandbox on a real Linux machine. `bun scripts/sandbox-live-test.ts` is the script to run there.
+
 ### A sandbox folder left behind (T422, 31 Dec 2026)
 
 Two faults could each leave an `orbit-sandbox-*` folder when Orbit quit. Both were reproduced on a Mac, in `test/sandbox-quit.test.ts`, and fixed. Which one left the folder on Linux isn't known.

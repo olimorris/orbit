@@ -121,6 +121,18 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
       (folder ? made.folders : made.files).add(path);
     } else if (users.has(path)) made.folders.add(path);
   };
+  /** What's at a path that's owned as a folder, once a file that only held its place is gone. One in use stays. */
+  const foundForFolder = (rel: string) => {
+    const path = full(rel),
+      found = at(path),
+      by = madeBy(found);
+    if (by === 0) return found;
+    // A new process can be given the ID of the one that left it, so its own ID alone doesn't say it's in use.
+    const isInUse = by === process.pid ? users.has(path) || made.files.has(path) : runs(by);
+    if (isInUse) return found;
+    quietly(() => unlinkSync(path));
+    return at(path);
+  };
   const folders = new Set<string>(),
     files = new Set<string>();
   let listed: string[] | undefined;
@@ -154,8 +166,9 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
       if (!isGlob(p)) {
         const rel = p.replace(/\/+$/, "");
         if (!rel.split("/").every(isName) || !open(rel)) continue;
-        const found = at(full(rel));
-        const folder = found ? found.isDirectory() : meansFolder(p, owned);
+        const isForFolder = meansFolder(p, owned);
+        const found = isForFolder ? foundForFolder(rel) : at(full(rel));
+        const folder = found ? found.isDirectory() : isForFolder;
         if (found && !folder && !found.isFile()) continue;
         try {
           ready(rel, folder);
@@ -175,7 +188,7 @@ export function openOwned(cwd: string, owned: string[], keeps = true): OpenOwned
       if (base && !/[[\]{}*?\\]/.test(base[1]!)) {
         const rel = base[1]!;
         if (!rel.split("/").every(isName) || !open(rel) || !whole(rel, p)) continue;
-        const found = at(full(rel));
+        const found = foundForFolder(rel);
         if (found && !found.isDirectory()) continue;
         try {
           ready(rel, true);
