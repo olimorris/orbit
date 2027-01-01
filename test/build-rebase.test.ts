@@ -372,7 +372,9 @@ test("with maxReviews used up, no reviewer runs after a send-back's rebase and t
   const card = await s.heldTwice();
   expect(s.reviewPrompts).toHaveLength(1);
   expect(await s.load()).toMatchObject({ stage: "merge", status: "needs-you", base: main });
-  expect(card.summary).toContain("review.maxReviews is 1");
+  expect(card.summary).toContain("the task has had 1 review, the most it can have");
+  expect(card.summary).toContain("stages.review.maxReviews");
+  expect(card.actions).toEqual(["merge", "leave it", "review again"]);
 });
 
 test("a task sent back from merge while stacked on an unmerged parent isn't rebased", async () => {
