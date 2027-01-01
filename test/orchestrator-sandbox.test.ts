@@ -21,7 +21,7 @@ import { killAgents, startAgent, type AgentEvent, type SandboxState, type Sessio
 import type { SandboxAllows } from "../src/config/without-sandbox.ts";
 import * as sandbox from "../src/guard/sandbox.ts";
 import { policyFor, type Policy } from "../src/guard/sandbox.ts";
-import { refusedInChat, type Refused } from "../src/guard/refusals.ts";
+import { refusedForOrchestrator, refusedInChat, type Refused } from "../src/guard/refusals.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -602,5 +602,77 @@ test("the chat's line groups what one setting opens, and names none for what not
   );
   expect(refusedInChat([{ what: "a write to `~/app/x`" }])).toBe(
     "The sandbox refused the orchestrator a write to `~/app/x`. No setting opens that.",
+  );
+});
+
+test("a refused write in one of gh's folders is told once for each, with no setting, and its parent's other folders keep theirs", async () => {
+  const gh = (path: string) => `Sandbox: gh(1) deny(1) file-write-create ${homedir()}/${path}`;
+  onMachine("darwin", "installed", {
+    reported: [
+      // The folder itself is refused when it isn't there yet.
+      gh(".local/state/gh"),
+      gh(".local/state/gh/refresh.lock"),
+      gh(".config/gh/hosts.yml"),
+      gh(".config/gh/config.yml"),
+      gh(".config/gh-orbit-no-such-folder/a/b"),
+    ],
+  });
+  const r = await orchestrator();
+  await pollUntil(() => r.news().length >= 3);
+  await Bun.sleep(150);
+  r.session.close();
+  expect(r.news()).toEqual([
+    { what: "a write to `~/.local/state/gh`", inGhFolder: true },
+    { what: "a write to `~/.config/gh`", inGhFolder: true },
+    { what: "a write to `~/.config/gh-orbit-no-such-folder/a/b`", setting: FOLDERS },
+  ]);
+});
+
+test("gh's folders are known by the real path macOS reports, when they're links and when they aren't there", async () => {
+  const home = temp("orbit-home-"),
+    dotfiles = temp("orbit-dotfiles-"),
+    log = join(home, "log");
+  symlinkSync(dotfiles, join(home, ".config"));
+  const reported = [`${dotfiles}/gh/hosts.yml`, `${home}/.local/state/gh`].map((path) =>
+    JSON.stringify({ eventMessage: `Sandbox: gh(1) deny(1) file-write-create ${path}` }),
+  );
+  writeFileSync(log, `#!/bin/sh\ncat <<'END'\n${reported.join("\n")}\nEND\n`, { mode: 0o755 });
+  // The home folder is read once for each process, so this needs one of its own.
+  const code = `
+    import { watchRefusals } from ${JSON.stringify(new URL("../src/guard/refusals.ts", import.meta.url).pathname)};
+    const news = [];
+    const refusals = watchRefusals({
+      id: "a".repeat(24),
+      log: ${JSON.stringify(log)},
+      opens: { folders: "folders", sockets: "", ports: "" },
+      onNew: () => {
+        news.push(...refusals.news());
+        if (news.length < 2) return;
+        console.log(JSON.stringify(news));
+        process.exit();
+      },
+    });
+    setTimeout(() => process.exit(1), 4000);
+  `;
+  const child = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, HOME: home }, stderr: "inherit" });
+  expect(JSON.parse(await new Response(child.stdout).text())).toEqual([
+    { what: "a write to `~/.config/gh`", inGhFolder: true },
+    { what: "a write to `~/.local/state/gh`", inGhFolder: true },
+  ]);
+});
+
+test("the chat and the orchestrator are told how to renew gh's login, and what's refused beside it reads as before", () => {
+  const renew =
+    "If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.";
+  const gh = (folder: string): Refused => ({ what: `a write to \`${folder}\``, inGhFolder: true });
+  const both = "The sandbox refused the orchestrator a write to `~/.local/state/gh` and a write to `~/.config/gh`.";
+  const ghOnly = [gh("~/.local/state/gh"), gh("~/.config/gh")];
+  expect(refusedInChat(ghOnly)).toBe(`${both} ${renew}`);
+  expect(refusedForOrchestrator(ghOnly)).toStartWith(`${both} ${renew} The refused names in backticks`);
+
+  const notes: Refused = { what: "a write to `~/notes`", setting: FOLDERS },
+    shut: Refused = { what: "a write to `~/app/x`" };
+  expect(refusedInChat([shut, ...ghOnly, notes])).toBe(
+    [refusedInChat([notes]), refusedInChat(ghOnly), refusedInChat([shut])].join(" "),
   );
 });

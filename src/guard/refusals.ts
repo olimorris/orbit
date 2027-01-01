@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { WorksWithout } from "./guard.ts";
+import { realPath } from "./paths.ts";
 
 /**
  * What the sandbox refused one session or check. It's watched for a build (a worker or a check), which the user can take
@@ -50,21 +51,40 @@ export type ObjectWrites = {
   by: string /** 50 at most, which is all that a line of the log keeps of a list. */;
   paths: string[];
 };
-/** One thing the orchestrator's tools were refused, as the chat says it. setting: what opens it, by its full name. None: nothing does. */
-export type Refused = { what: string; setting?: string /** Said beside the setting. */; only?: string };
+/** One thing the orchestrator's tools were refused, as the chat says it. */
+export type Refused = {
+  what: string;
+  /** What opens it, by its full name. None: nothing does, or it's in one of gh's folders. */
+  setting?: string;
+  /** Said beside the setting. */
+  only?: string;
+  /** It's in one of gh's own folders, so what's said is how to renew gh's login. */
+  inGhFolder?: true;
+};
 /** Which setting opens each kind, for the orchestrator. No sites: a list of them wouldn't open what was refused. */
 export type Opens = { folders: string; sockets: string; ports: string; sites?: string };
 
 const TOLD = "The sandbox refused the orchestrator";
+/**
+ * Said of gh's own folders in place of a setting. Opening one can log the user out, or let a script change their login
+ * (docs/findings.md, T436). gh writes there for other reasons too, hence the "if".
+ */
+const RENEW_GH_LOGIN =
+  "If gh's login has run out, run `gh auth status` in a terminal outside Orbit to renew it. If that doesn't work, run `gh auth login` there.";
 /** fix: what follows those that a setting opens. */
 function refusedText(all: Refused[], fix: string): string {
-  const kinds = Map.groupBy(all, (r) => r.setting),
+  const inGhFolders = all.filter((r) => r.inGhFolder),
+    kinds = Map.groupBy(
+      all.filter((r) => !r.inGhFolder),
+      (r) => r.setting,
+    ),
     never = kinds.get(undefined) ?? [];
   const opens = [...kinds].flatMap(([setting, some_]) =>
     setting ? [`${some(some_.map((r) => r.what))} (\`${setting}\`${some_[0]!.only ? `, ${some_[0]!.only}` : ""})`] : [],
   );
   return [
     ...(opens.length ? [`${TOLD} ${opens.join(", and ")}. ${fix}`] : []),
+    ...(inGhFolders.length ? [`${TOLD} ${some(inGhFolders.map((r) => r.what))}. ${RENEW_GH_LOGIN}`] : []),
     ...(never.length ? [`${TOLD} ${some(never.map((r) => r.what))}. No setting opens that.`] : []),
   ].join(" ");
 }
@@ -112,6 +132,22 @@ const isFolder = (path: string) => {
 function folderOf(path: string): string {
   const parent = dirname(path);
   return isFolder(path) || !isFolder(parent) || inside(homedir(), parent) ? path : parent;
+}
+
+/** gh's state folder, where it locks a renewal of its login, and its config folder. */
+const GH_FOLDERS = ["~/.local/state/gh", "~/.config/gh"];
+/** Finds which of gh's folders a refused path is in. macOS reports the real path, so links to them are followed. */
+function ghFolderFinder(): (path: string) => string | undefined {
+  const folders = GH_FOLDERS.map((name) => {
+    const path = homedir() + name.slice(1);
+    try {
+      return { name, paths: [path, realPath(path)] };
+    } catch {
+      // Its links loop, or can't be read.
+      return { name, paths: [path] };
+    }
+  });
+  return (path) => folders.find((f) => f.paths.some((p) => inside(path, p)))?.name;
 }
 
 const some = (all: string[]) =>
@@ -237,12 +273,15 @@ export function watchRefusals({
   const seen = new Set<string>();
   let fresh: Refused[] = [];
   let objectWrites: ObjectWrites[] = [];
-  const tell = (what: string, setting?: string, only?: string) => {
-    if (seen.has(what) || seen.size >= KEEP * 10) return;
-    seen.add(what);
-    fresh.push({ what, ...(setting ? { setting } : {}), ...(only ? { only } : {}) });
+  const ghFolderOf = ghFolderFinder();
+  const tellOnce = (refused: Refused) => {
+    if (seen.has(refused.what) || seen.size >= KEEP * 10) return;
+    seen.add(refused.what);
+    fresh.push(refused);
     onNew?.();
   };
+  const tell = (what: string, setting?: string, only?: string) =>
+    tellOnce({ what, ...(setting ? { setting } : {}), ...(only ? { only } : {}) });
   const port = (n: string) =>
     tell(`a connection to port \`${n}\``, opens!.ports, `if it's on this ${linux ? "machine" : "Mac"}`);
   const site = (host: string, at: string, setting?: string) =>
@@ -253,6 +292,8 @@ export function watchRefusals({
     if (NOT_MISSED.test(what) || NOT_MISSED_IN_CHAT.test(what)) return;
     if (operation.startsWith("file-write")) {
       if (!what.startsWith("/") || what.startsWith("/dev/") || without?.paths.some((p) => what.startsWith(p))) return;
+      const ghFolder = ghFolderOf(what);
+      if (ghFolder) return tellOnce({ what: `a write to \`${ghFolder}\``, inGhFolder: true });
       const [, objects] = GIT_OBJECTS.exec(what) ?? [];
       if (objects) {
         const by = `${program} ${operation}`,
@@ -398,7 +439,9 @@ export function watchRefusals({
       ];
       return [...shutNote, ...(what.length ? [refusedNote(what.join(", and "))] : hint ? [hint] : [])].join(" ");
     }
-    const all = [...new Set([...paths].map(folderOf))];
+    const ghFolders = new Set([...paths].flatMap((path) => ghFolderOf(path) ?? [])),
+      otherPaths = [...paths].filter((path) => !ghFolderOf(path));
+    const all = [...new Set(otherPaths.map(folderOf))];
     const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);
     const what = [
       ...(sites.size ? [`${some([...sites])} (\`allowedSites\`)`] : []),
@@ -412,6 +455,7 @@ export function watchRefusals({
             `The sandbox refused ${what.join(", and ")}. If ${agent} needs that, set the key in brackets in ${widenIn}, then /reload.`,
           ]
         : []),
+      ...(ghFolders.size ? [`The sandbox refused ${agent} a write to ${some([...ghFolders])}. ${RENEW_GH_LOGIN}`] : []),
     ].join(" ");
   };
   return {
