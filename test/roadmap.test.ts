@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { addTaskLine, replaceTaskItem, syncRoadmap, taskLine, type FinishedTask } from "../src/roadmap.ts";
+import {
+  addTaskLine,
+  changeRoadmapItems,
+  replaceTaskItem,
+  syncRoadmap,
+  taskLine,
+  type FinishedTask,
+} from "../src/roadmap.ts";
 
 const done = (id: string, extra: Partial<FinishedTask> = {}): FinishedTask => ({
   id,
@@ -149,4 +156,99 @@ test("a retitled copy gets its new title and keeps the old item's text", () => {
   expect(replaceTaskItem(md, "T1", copy)!.markdown).toBe("## A\n\n- **T3 - New.** Text.\n  more\n");
   expect(replaceTaskItem(md, "T1", { ...copy, summary: "Fresh" })!.markdown).toBe("## A\n\n- **T3 - New.** Fresh.\n");
   expect(replaceTaskItem("- T1 - Old\n", "T1", copy)!.markdown).toBe("- **T3 - New.**\n");
+});
+
+const plan =
+  "# R\n\nGoal.\n\n## Plan\n\n- **T1 - One.** Do it.\n  - nested one\n\n  After a blank.\n- two\n\n## Backlog\n\n- three\n- four\n\n## Done\n\n- **T9 - Nine.** PR #9.\n";
+const changed = (changes: unknown[], markdown: string | undefined = plan) =>
+  changeRoadmapItems(markdown, changes, ["T1"]).markdown;
+
+test("changes add, change and remove items in different sections, and leave every other line", () => {
+  const out = changeRoadmapItems(
+    plan,
+    [
+      { action: "add", section: "## backlog", item: "- five\n  - nested five\n" },
+      { action: "change", section: "PLAN", find: "two", item: "- 2 costs $& more" },
+      { action: "remove", section: "Backlog", find: "three" },
+    ],
+    ["T1"],
+  );
+  expect(out.markdown).toBe(
+    plan.replace("- two", () => "- 2 costs $& more").replace("- three\n- four\n", "- four\n- five\n  - nested five\n"),
+  );
+  expect(out.summaries).toEqual([
+    'Added "five" to "Backlog".',
+    'Changed "two" in "Plan".',
+    'Removed "three" from "Backlog".',
+  ]);
+});
+
+test("changing or removing an item covers its nested bullets and what follows a blank line", () => {
+  const whole = "- **T1 - One.** Do it.\n  - nested one\n\n  After a blank.\n";
+  const item = "- **T1 - One.** New.";
+  for (const find of ["nested one", "After a blank"])
+    expect(changed([{ action: "change", section: "Plan", find, item }])).toBe(plan.replace(whole, `${item}\n`));
+  const { markdown } = changeRoadmapItems(plan, [{ action: "remove", section: "Plan", find: "nested one" }], []);
+  expect(markdown).toBe(plan.replace(whole, ""));
+});
+
+test("removing a section's only item leaves one blank line", () => {
+  const remove = [{ action: "remove", section: "A", find: "a" }];
+  expect(changed(remove, "## A\n\n- a\n\n## B\n")).toBe("## A\n\n## B\n");
+  expect(changed(remove, "## A\n\n- a\n")).toBe("## A\n");
+});
+
+test("each change applies to the result of the one before, and add makes a missing section or file", () => {
+  const changes = [
+    { action: "add", section: "New", item: "- a" },
+    { action: "change", section: "New", find: "a", item: "- b" },
+  ];
+  expect(changed(changes)).toBe(plan.replace("## Done", "## New\n\n- b\n\n## Done"));
+  expect(changeRoadmapItems(undefined, changes, []).markdown).toBe("# Roadmap\n\n## New\n\n- b\n");
+});
+
+test("a refused change says which one and why", () => {
+  const good = { action: "add", section: "Plan", item: "- ok" };
+  const refusals: [unknown, string][] = [
+    [{ action: "remove", section: "Backlog", find: "two" }, 'in no item in "Backlog"'],
+    [{ action: "remove", section: "Plan", find: "Goal" }, 'in no item in "Plan"'],
+    [{ action: "remove", section: "Backlog", find: "r" }, 'in 2 items in "Backlog"'],
+    [{ action: "remove", section: "Nope", find: "x" }, 'no "## Nope" section'],
+    [{ action: "change", section: "Nope", find: "x", item: "- y" }, 'no "## Nope" section'],
+    [{ action: "move", section: "Plan" }, "action must be"],
+    [null, "action must be"],
+    [{ action: "add", item: "- x" }, "needs section"],
+    [{ action: "add", section: "##", item: "- x" }, "section has no name"],
+    [{ action: "add", section: "Plan" }, "needs item"],
+    [{ action: "change", section: "Plan", find: "two", item: " " }, "needs item"],
+    [{ action: "change", section: "Plan", item: "- x" }, "needs find"],
+    [{ action: "remove", section: "Plan", find: "" }, "needs find"],
+    [{ action: "remove", section: "Plan", find: 2 }, "needs find"],
+    ...["x", "  - x", "- x\n- y", "- x\ny", "- x\n\n## Y", "-"].map((item): [unknown, string] => [
+      { action: "add", section: "Plan", item },
+      "exactly one list item",
+    ]),
+  ];
+  for (const [bad, why] of refusals) {
+    expect(() => changed([good, bad])).toThrow("Change 2 of 2 was refused: ");
+    expect(() => changed([good, bad])).toThrow(why);
+  }
+});
+
+test("Done can't be changed, however its heading is written", () => {
+  for (const section of ["Done", "done", "## Done", "##DONE", "  ##  done  "])
+    for (const change of [
+      { action: "add", item: "- x" },
+      { action: "change", find: "Nine", item: "- x" },
+      { action: "remove", find: "Nine" },
+    ])
+      expect(() => changed([{ ...change, section }])).toThrow('Orbit keeps "## Done" itself');
+});
+
+test("an open task's item can change but keeps its ID, and can't be removed", () => {
+  const change = { action: "change", section: "Plan", find: "One" };
+  expect(() => changed([{ action: "remove", section: "Plan", find: "One" }])).toThrow("T1 is still open");
+  for (const item of ["- One", "- **T10 - One.**", "- **T2 - One.**"])
+    expect(() => changed([{ ...change, item }])).toThrow("T1 is still open");
+  expect(changed([{ ...change, item: "- T1 - Uno" }])).toContain("\n- T1 - Uno\n- two\n");
 });

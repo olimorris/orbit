@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncRoadmap } from "../roadmap.ts";
 import { loadSettings } from "../config/workflow.ts";
@@ -798,11 +799,11 @@ export class Moves {
   private async syncRoadmap(task: Task) {
     try {
       const path = join(this.d.repo, (await loadSettings(this.d.repo)).roadmap);
-      const file = Bun.file(path);
-      if (!(await file.exists())) return;
-      const before = await file.text();
+      // No await from here on: an edit the orchestrator makes at the same moment would be lost.
+      if (!existsSync(path)) return;
+      const before = readFileSync(path, "utf8");
       const after = syncRoadmap(before, [task]);
-      if (after !== before) await Bun.write(path, after);
+      if (after !== before) writeFileSync(path, after);
     } catch (e) {
       logError("engine", "roadmap_sync_failed", e, task.id);
     }
