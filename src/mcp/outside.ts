@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve, sep } from "node:path";
-import { realPath } from "../guard/paths.ts";
+import { realPath } from "../paths.ts";
 import { log } from "../log.ts";
 
 export type OutsideServer = {

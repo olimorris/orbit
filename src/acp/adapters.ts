@@ -1,7 +1,7 @@
 /**
  * Keeps the packaged adapters up to date (ADR 0064): looks on npm, installs a newer version into Orbit's own folder and
  * checks it answers over ACP. It runs in the reloadable part. The supervisor only picks which copy to start, with
- * `pickAdapter` in agents.ts, so nothing it runs may import this file.
+ * `pickAdapter` in registry.ts, so nothing it runs may import this file.
  */
 
 import { existsSync } from "node:fs";
@@ -18,7 +18,7 @@ import {
   pickAdapter,
   spec,
   type AgentKind,
-} from "./agents.ts";
+} from "../agents/registry.ts";
 import { probeAgent } from "./session.ts";
 
 export const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;

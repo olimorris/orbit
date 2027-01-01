@@ -1,7 +1,7 @@
 // A model the user named in the chat for one of a task's workers or reviewers, while it waits for their yes.
 import { rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentKinds, agentLabel, type AgentKind } from "../acp/agents.ts";
+import { agentKinds, agentLabel, type AgentKind } from "../agents/registry.ts";
 import { isYes as picksFirst, replaceFile } from "../config/change.ts";
 import type { AgentRef } from "../config/workflow.ts";
 

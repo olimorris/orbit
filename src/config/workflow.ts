@@ -9,7 +9,7 @@ import {
   isAgent,
   useAddedAgents,
   type AgentKind,
-} from "../acp/agents.ts";
+} from "../agents/registry.ts";
 import { ADDED_AGENTS, readAddedAgents } from "./added-agents.ts";
 import {
   checkPlugins,

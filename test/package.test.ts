@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { chmod, copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENTS, isVersion, type AgentSpec } from "../src/acp/agents.ts";
+import { AGENTS, isVersion, type AgentSpec } from "../src/agents/registry.ts";
 
 const root = join(import.meta.dir, "..");
 

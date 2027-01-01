@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import type { Guard } from "./guard.ts";
-import { inFull } from "./paths.ts";
+import { inFull } from "../paths.ts";
 
 /** One entry of `addedAgents` in the personal config: an ACP agent Orbit has no guard for (ADR 0072). */
 export type AddedAgent = {

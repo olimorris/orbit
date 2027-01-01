@@ -16,7 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomBytes } from "node:crypto";
-import { AGENTS, isNewer, minimumOf, modulesDir, ORBIT_ROOT, repairInstall } from "../acp/agents.ts";
+import { AGENTS, isNewer, minimumOf, modulesDir, ORBIT_ROOT, repairInstall } from "../agents/registry.ts";
 import { ALLOWED_SITES, SANDBOX_ALLOWS, type SandboxAllows } from "../config/without-sandbox.ts";
 import {
   CLOSED,
@@ -28,9 +28,9 @@ import {
   TRY_WRITES,
   type GitHubPolicy,
 } from "./github.ts";
-import type { Lock, SandboxNeeds } from "./guard.ts";
+import type { Lock, SandboxNeeds } from "../agents/guard.ts";
 import { ownedPolicy, type Exactly } from "./owned-policy.ts";
-import { inFull, linkedFrom, realPath } from "./paths.ts";
+import { inFull, linkedFrom, realPath } from "../paths.ts";
 import { openOwned, type OpenOwned } from "./placeholders.ts";
 import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
 

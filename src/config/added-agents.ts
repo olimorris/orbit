@@ -1,4 +1,4 @@
-import { AGENTS, agentNames, type AddedAgent } from "../acp/agents.ts";
+import { AGENTS, agentNames, type AddedAgent } from "../agents/registry.ts";
 import { isMap } from "./lifecycle.ts";
 import { isSite } from "./without-sandbox.ts";
 

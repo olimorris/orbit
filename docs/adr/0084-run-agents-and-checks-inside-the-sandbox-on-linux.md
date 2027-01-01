@@ -1,7 +1,7 @@
 ---
 date: 2026-12-31
 topics: ["agents", "permissions"]
-paths: ["src/guard/sandbox.ts", "src/guard/linux.mjs", "src/guard/linux-relay.mjs", "src/guard/placeholders.ts", "src/guard/claude.ts", "src/guard/refusals.ts", "src/acp/capability.ts", "src/acp/session.ts", "src/tasks/git.ts"]
+paths: ["src/guard/sandbox.ts", "src/guard/linux.mjs", "src/guard/linux-relay.mjs", "src/guard/placeholders.ts", "src/agents/claude.ts", "src/guard/refusals.ts", "src/acp/capability.ts", "src/acp/session.ts", "src/tasks/git.ts"]
 amends: [71]
 ---
 

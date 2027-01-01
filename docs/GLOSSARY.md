@@ -52,7 +52,7 @@ _Avoid_: custom agent, third-party agent, unknown agent
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
 
 **Guard**:
-What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/guard/`, and all have the same shape (ADR 0067). An **Added agent**'s is made from its config entry. It isn't the **Sandbox**, which goes around it.
+What keeps one **Agent** in bounds: how it starts locked down, how that's proven, and which roles it covers. Each agent has one, in `src/agents/`, and all have the same shape (ADR 0067). An **Added agent**'s is made from its config entry. It isn't the **Sandbox**, which goes around it.
 _Avoid_: guard kind, sandbox, permissions
 
 **Sandbox**:

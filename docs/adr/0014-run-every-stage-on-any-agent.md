@@ -1,7 +1,7 @@
 ---
 date: 2026-12-06
 topics: ["agents", "permissions"]
-paths: ["src/acp/agents.ts", "src/acp/session.ts", "src/tasks/engine.ts", "src/commands/doctor.ts"]
+paths: ["src/agents/registry.ts", "src/acp/session.ts", "src/tasks/engine.ts", "src/commands/doctor.ts"]
 amends: [5, 11]
 amended_by: [34, 38, 40, 41, 67]
 ---

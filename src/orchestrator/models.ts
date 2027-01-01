@@ -1,4 +1,4 @@
-import { agentKinds, agentLabel, effortOption, isAgent, spec, type AgentKind } from "../acp/agents.ts";
+import { agentKinds, agentLabel, effortOption, isAgent, spec, type AgentKind } from "../agents/registry.ts";
 import { keepsAgentMcp, probeAgent, type OfferedOption, type Probed } from "../acp/session.ts";
 import type { Settings } from "../config/workflow.ts";
 import { log, logError } from "../log.ts";

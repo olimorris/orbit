@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { isOwned } from "./owned.ts";
 import { ALWAYS_SHUT, cantOpen } from "./owned-policy.ts";
-import { inFull, realPath } from "./paths.ts";
+import { inFull, realPath } from "../paths.ts";
 
 /**
  * Opens a build's owned paths on Linux (ADR 0084). The sandbox there mounts each path a build may write, so a path has to

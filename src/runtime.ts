@@ -1,7 +1,7 @@
 import { createModel, recordDecision, recordReply } from "./tui/model.ts";
 import { loadDemo, loadHeavyDemo, setDemoState, type DemoState } from "./tui/demo.ts";
 import { killAgents, sandboxState, startAgent, liveModelName, type Image, type Probed } from "./acp/session.ts";
-import { spec as agentSpec, withDefinition, type AgentKind } from "./acp/agents.ts";
+import { spec as agentSpec, withDefinition, type AgentKind } from "./agents/registry.ts";
 import { sandboxLine } from "./acp/capability.ts";
 import { rolesOf, sandboxedRoles, workerAgents } from "./commands/doctor.ts";
 import { isSetUp } from "./commands/init.ts";

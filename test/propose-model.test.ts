@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { roleRefusal, useAddedAgents } from "../src/acp/agents.ts";
+import { roleRefusal, useAddedAgents } from "../src/agents/registry.ts";
 import { agentOffers } from "../src/orchestrator/models.ts";
 import type { Stage } from "../src/config/lifecycle.ts";
 import { defaultWorkflow, type Workflow } from "../src/config/workflow.ts";

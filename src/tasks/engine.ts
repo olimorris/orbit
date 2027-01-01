@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentKinds, agentLabel, effortOption, isAgent, roleRefusal, spec } from "../acp/agents.ts";
+import { agentKinds, agentLabel, effortOption, isAgent, roleRefusal, spec } from "../agents/registry.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
 import {
   filtersSkills,

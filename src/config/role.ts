@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT, type AgentKind } from "../acp/agents.ts";
+import { DEFAULT_AGENT, type AgentKind } from "../agents/registry.ts";
 import { isMap } from "./lifecycle.ts";
 
 /** What a role's entry holds in any of the config files: its agent, and its instructions. */

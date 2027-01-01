@@ -1,4 +1,4 @@
-import { agentList } from "../acp/agents.ts";
+import { agentList } from "../agents/registry.ts";
 import { oldNames, renamedLine, type Block } from "./renamed.ts";
 import { unknownRules } from "./role.ts";
 import { FILES } from "./settings.ts";

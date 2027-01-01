@@ -14,10 +14,10 @@ import {
 import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { AGENTS, agentNames, spec, type AgentKind } from "../src/acp/agents.ts";
+import { AGENTS, agentNames, spec, type AgentKind } from "../src/agents/registry.ts";
 import { GuardError, killAgents, startAgent, type SessionOptions } from "../src/acp/session.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
-import type { SandboxNeeds } from "../src/guard/guard.ts";
+import type { SandboxNeeds } from "../src/agents/guard.ts";
 import * as off from "../src/config/without-sandbox.ts";
 import { checkSandbox, policyFor, removeSandboxes, sandboxed, sandboxedCheck } from "../src/guard/sandbox.ts";
 import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";

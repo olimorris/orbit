@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { agentNames } from "../src/acp/agents.ts";
+import { agentNames } from "../src/agents/registry.ts";
 import { autonomyTable, type Autonomy } from "../src/config/autonomy.ts";
 import { pendingChange, proposeChange } from "../src/config/change.ts";
 import { defaultWorkflow, loadWorkflow } from "../src/config/workflow.ts";
