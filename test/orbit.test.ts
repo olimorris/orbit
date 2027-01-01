@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { stageKinds, type StageKind } from "../src/config/lifecycle";
-import { angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit.ts";
+import { angleFor, fits, placeLabels, plotRing, ringsFor, toBraille } from "../src/tui/orbit-geometry.ts";
 
 const stages = stageKinds.map((k) => ({ name: k, kind: k }));
 const named = (...list: [string, StageKind][]) => list.map(([name, kind]) => ({ name, kind }));

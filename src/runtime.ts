@@ -52,7 +52,7 @@ import { markReloaded, takeReloaded } from "./reload.ts";
 import type { StartAgent } from "./tasks/engine.ts";
 import { logStep, onceRestored, timeFirst, timeStep, waitFor } from "./starting.ts";
 import { createRouter, createServer, OrchestratorLink, serveMcp } from "./mcp/server.ts";
-import { coalesce } from "./tui/coalesce.ts";
+import { coalesce } from "./orchestrator/coalesce.ts";
 import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
 import { watchGhLogin } from "./gh-login.ts";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { coalesce } from "../src/tui/coalesce";
+import { coalesce } from "../src/orchestrator/coalesce";
 
 const busy = (ms: number) => {
   const t = performance.now();

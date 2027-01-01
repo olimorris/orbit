@@ -1,7 +1,7 @@
 // The chat keeps its place through resizes, updates and visits to other tabs.
 import { ScrollBoxRenderable } from "@opentui/core";
 import { expect, onTestFinished, setSystemTime, spyOn, test } from "bun:test";
-import type { RailChoice } from "../src/tui/rail.ts";
+import type { RailChoice } from "../src/tui/rail-choice.ts";
 import { closeRenders, darkTerminal, setup, toTasks, still, settle, withPlan, railApp } from "./fixtures/tui.tsx";
 
 closeRenders();

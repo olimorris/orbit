@@ -2,11 +2,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TextareaRenderable } from "@opentui/core";
 import { createSignal } from "solid-js";
-import type { Image } from "../acp/session.ts";
-import { log } from "../log.ts";
-import { RELOAD_QUIET_MS } from "../tasks/reload.ts";
+import type { Image } from "../../acp/session.ts";
+import { log } from "../../log.ts";
+import { RELOAD_QUIET_MS } from "../../tasks/reload.ts";
 import { mayBeImage, pastedImage } from "./clipboard.ts";
-import type { Prompts } from "./prompts.ts";
+import type { Prompts } from "./past-prompts.ts";
 
 export { RELOAD_QUIET_MS };
 

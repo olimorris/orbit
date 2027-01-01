@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topics: ["tui"]
-paths: ["src/tui/app.tsx", "src/tui/model.ts", "src/tui/chat-view.tsx", "src/tui/draft.ts"]
+paths: ["src/tui/app.tsx", "src/tui/model.ts", "src/tui/chat-view.tsx", "src/tui/input/draft.ts"]
 amends: [8]
 ---
 # Leave the chat input to scroll

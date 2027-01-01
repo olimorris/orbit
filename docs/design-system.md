@@ -447,7 +447,7 @@ Set `wrapMode="none"` on every one-line element.
 
 No window runs past the bottom of the terminal, from 80x24 up. A window that can't fit scrolls inside itself, with the cursor (the highlighted row) in view. Its footer always shows. A window with no cursor, like the `?` key list, scrolls with ↑/↓ (and j/k) and shows dim `↑ N more lines` and `↓ N more lines` lines for what's above and below. Its heading and footer stay put.
 
-Every new overlay goes in the registry, `src/tui/overlays.ts`, and gets an opener in `test/overlays.test.tsx`. That test opens each one at 80x24 and 130x50 with enough content to overflow. It fails when a window ends past the last row, when its footer is missing, or when a registry entry has no opener. Give the window's outer box the id `overlay-<id>`.
+Every new overlay goes in the registry, `src/tui/windows/overlays.ts`, and gets an opener in `test/overlays.test.tsx`. That test opens each one at 80x24 and 130x50 with enough content to overflow. It fails when a window ends past the last row, when its footer is missing, or when a registry entry has no opener. Give the window's outer box the id `overlay-<id>`.
 
 ## Quiet view
 

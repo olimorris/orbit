@@ -4,8 +4,8 @@ import { afterEach, expect, test } from "bun:test";
 import { TextareaRenderable } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
 import type { Image } from "../src/acp/session.ts";
-import { createInputDraft, saveDraft, takeDraft } from "../src/tui/draft.ts";
-import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/prompts.ts";
+import { createInputDraft, saveDraft, takeDraft } from "../src/tui/input/draft.ts";
+import { filePrompts, memoryPrompts, type Prompts } from "../src/tui/input/past-prompts.ts";
 import { tempDir } from "./temp.ts";
 
 const renderers: { destroy(): void }[] = [];

@@ -84,7 +84,7 @@ test("line 1 never wraps: it cuts the title with …, then drops the position, t
 test("line 2 is the ladder: every stage with its glyph, the task's own in its status, later ones dim", async () => {
   const { ladder } = await import("../src/tui/thread/thread.tsx");
   const { colour, stageColour } = await import("../src/tui/theme.ts");
-  const { mark } = await import("../src/tui/panel.tsx");
+  const { mark } = await import("../src/tui/rail.tsx");
   const text = (task: Task, agent: string | undefined, width: number) =>
     ladder(task, agent, width)
       .map((r) => r.text)
@@ -488,7 +488,7 @@ const eight: Task = {
 };
 
 test("the track and ladder draw the task's own stages, up to 8, with no plan cell", async () => {
-  const { track } = await import("../src/tui/panel.tsx");
+  const { track } = await import("../src/tui/rail.tsx");
   const { ladder } = await import("../src/tui/thread/thread.tsx");
   const { stageColour } = await import("../src/tui/theme.ts");
   const text = (task: Task, width: number) =>
@@ -514,7 +514,7 @@ test("the track and ladder draw the task's own stages, up to 8, with no plan cel
 });
 
 test("a task saved with no stage list draws the default one, or the repo's once it's read", async () => {
-  const { track } = await import("../src/tui/panel.tsx");
+  const { track } = await import("../src/tui/rail.tsx");
   const old: Task = { id: "T1", title: "a", stage: "review", status: "working", owned: [] };
   expect(track(old, "▸")).toBe("━━▸○");
   try {

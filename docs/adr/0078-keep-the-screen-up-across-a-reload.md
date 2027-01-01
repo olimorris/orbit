@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["supervisor", "tui"]
-paths: ["src/supervisor/screen.ts", "src/supervisor/main.ts", "src/tui/handover.ts", "src/tui/run.tsx", "src/cli.ts", "src/tui/draft.ts", "src/tui/thread/thread-view.tsx"]
+paths: ["src/supervisor/screen.ts", "src/supervisor/main.ts", "src/tui/handover.ts", "src/tui/run.tsx", "src/cli.ts", "src/tui/input/draft.ts", "src/tui/thread/thread-view.tsx"]
 amends: [19]
 ---
 

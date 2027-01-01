@@ -36,11 +36,11 @@ import {
 } from "../lines.tsx";
 import { TOOLS_SHOWN, clip, clock, codeRows, mdBlocks, prParts } from "../tools.ts";
 import { counted, spent } from "../../tasks/store.ts";
-import { TaskName, mark, markColour, onPrClick } from "../panel.tsx";
+import { TaskName, mark, markColour, onPrClick } from "../rail.tsx";
 import { prNumber, taskName } from "../../tasks/name.ts";
 import { icons, iconWidth } from "../icons.ts";
 import { keyOf, type ActionName } from "../keys.ts";
-import { overlayId } from "../overlays.ts";
+import { overlayId } from "../windows/overlays.ts";
 import { colour, stageColour, type Kind, type Stage } from "../theme.ts";
 import { PICKS, kindOf, lifecycleView, stageAt, stagesOf, type LifecycleView } from "../stages.ts";
 import {

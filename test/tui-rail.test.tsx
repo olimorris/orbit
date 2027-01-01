@@ -10,10 +10,10 @@ import { loadHeavyDemo } from "../src/tui/demo.ts";
 import type { Task } from "../src/tui/model.ts";
 import { colour } from "../src/tui/theme.ts";
 import { foldSpans, toolLine } from "../src/tui/tools.ts";
-import { stageLine } from "../src/tui/panel.tsx";
+import { stageLine } from "../src/tui/rail.tsx";
 import { markLinks } from "../src/tui/tools.ts";
 import { setIcons } from "../src/tui/icons.ts";
-import { Rail, RAIL_MIN_COLUMNS } from "../src/tui/panel.tsx";
+import { Rail, RAIL_MIN_COLUMNS } from "../src/tui/rail.tsx";
 import { setKeys } from "../src/tui/keys.ts";
 import { stageColour } from "../src/tui/theme.ts";
 import {

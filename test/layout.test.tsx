@@ -1,7 +1,7 @@
 // Parts of a heavy run at the sizes that press them: the rule, the whole rail, the narrow list, a walkthrough and picking a line.
 import { expect, onTestFinished, test } from "bun:test";
 import { App } from "../src/tui/app.tsx";
-import { fitIds } from "../src/tui/panel.tsx";
+import { fitIds } from "../src/tui/rail.tsx";
 import { colour, setColour } from "../src/tui/theme.ts";
 import { BRIEF, closeRenders, testRender } from "./fixtures/tui.tsx";
 import { heavy, wrapped, type Node } from "./fixtures/layout.tsx";

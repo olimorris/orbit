@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { overlayId } from "./overlays.ts";
 import { PICKER_WIDTH, pickerTop } from "./picker.tsx";
-import { windowStart } from "./picker.ts";
+import { windowStart } from "./picker-state.ts";
 import {
   RESUME_EMPTY,
   RESUME_EMPTY_FOOTER,
@@ -11,9 +11,9 @@ import {
   RESUME_SUBTITLE,
   resumeLine,
   type ResumeState,
-} from "./resume.ts";
-import { colour, stageColour } from "./theme.ts";
-import { clip } from "./tools.ts";
+} from "./resume-state.ts";
+import { colour, stageColour } from "../theme.ts";
+import { clip } from "../tools.ts";
 
 /** The rows the window needs besides its list: borders 2, heading, subtitle, a gap, a gap and the footer. */
 const CHROME = 7;

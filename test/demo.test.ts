@@ -3,7 +3,7 @@ import { startRuntime } from "../src/runtime.ts";
 import { stopState } from "../src/tui/header.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { demoStates, loadDemo } from "../src/tui/demo.ts";
-import { ringStages } from "../src/tui/orbit.ts";
+import { ringStages } from "../src/tui/orbit-geometry.ts";
 import { defaultLifecycleName, repoLifecycle, setFallbackLifecycle } from "../src/tui/stages.ts";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { tempDir } from "./temp.ts";

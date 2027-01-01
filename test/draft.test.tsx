@@ -5,7 +5,14 @@ import { testRender as render } from "@opentui/solid";
 import { App } from "../src/tui/app.tsx";
 import { restarter } from "../src/tui/run.tsx";
 import { RESTART_EXIT } from "../src/reload.ts";
-import { RELOAD_QUIET_MS, RELOAD_WAITING, reloadGate, saveDraft, takeDraft, type Draft } from "../src/tui/draft.ts";
+import {
+  RELOAD_QUIET_MS,
+  RELOAD_WAITING,
+  reloadGate,
+  saveDraft,
+  takeDraft,
+  type Draft,
+} from "../src/tui/input/draft.ts";
 import { createModel } from "../src/tui/model.ts";
 import { ConfigReload, Reload } from "../src/tasks/reload.ts";
 import { tempDir } from "./temp.ts";

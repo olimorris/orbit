@@ -14,7 +14,7 @@ import type { SessionInfo } from "../src/supervisor/wire.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";
 import { Reload } from "../src/tasks/reload.ts";
 import { TaskStore, type IdleWake } from "../src/tasks/store.ts";
-import { coalesce } from "../src/tui/coalesce.ts";
+import { coalesce } from "../src/orchestrator/coalesce.ts";
 import { createModel } from "../src/tui/model.ts";
 import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
 import { tempDir } from "./temp.ts";

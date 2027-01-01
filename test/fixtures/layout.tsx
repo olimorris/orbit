@@ -6,7 +6,7 @@ import { defaultWorkflow } from "../../src/config/workflow.ts";
 import { App } from "../../src/tui/app.tsx";
 import { createModel } from "../../src/tui/model.ts";
 import { heavyTasks, loadHeavyDemo } from "../../src/tui/demo.ts";
-import type { RailChoice } from "../../src/tui/rail.ts";
+import type { RailChoice } from "../../src/tui/rail-choice.ts";
 import { colour, setColour } from "../../src/tui/theme.ts";
 import { testRender } from "./tui.tsx";
 

@@ -1557,7 +1557,7 @@ T125. The same medium task and checks, five runs. Plain Claude Code got the shel
 The TUI's input sometimes stalled while agents streamed. Every run now logs each event-loop stall over 50ms as `tui stall { ms, during? }` in `.orbit/state/log.jsonl` (`watchStalls` in `src/log.ts`, started by `startRuntime`). `during` names the slowest `timed(label, fn)` step since the last check, such as `watcher`, `ThreadScroll read`. It's best effort: a stall in untagged code has no `during`.
 
 - **Cause:** every streamed chunk was applied to the model at once. Each `threadStream`/`feed` call re-ran what reads the thread (all the items rebuilt, the list diffed) inside the call. It showed as `during: feed` and `threadStream`, and it grows with thread length.
-- **Fix:** `src/tui/coalesce.ts`. `runtime.ts` applies a text chunk at once, but if that took over 8ms, the chunks after it wait up to 50ms and are applied together. Replayed chunks are never held. Anything that isn't a text chunk (a tool call, a notice, a thread event, the end of a turn, a chat save, a stop) flushes first, so order holds. The stalls left are mostly frames.
+- **Fix:** `src/orchestrator/coalesce.ts`. `runtime.ts` applies a text chunk at once, but if that took over 8ms, the chunks after it wait up to 50ms and are applied together. Replayed chunks are never held. Anything that isn't a text chunk (a tool call, a notice, a thread event, the end of a turn, a chat save, a stop) flushes first, so order holds. The stalls left are mostly frames.
 - **Measured and not a cause:** the 2s watcher (usage, baseline, halt file), `ThreadScroll`'s 100ms read, the spinners and the sync store calls, whose writes are small files.
 - **Not checked:** a live agent run. The stalls were reproduced in `testRender` with seeded and saved chats.
 - **A list the rail reads per row must be a memo.** `m.taskGroups()` was a plain function, and each rail row read it through `idWidth` and `asked`. With 111 tasks a thread switch took about 175ms, and up to 900ms. The memo in `App` brought it to about 8ms.
@@ -1611,7 +1611,7 @@ Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `du
 - OpenTUI already speaks OSC 7501: renderer.setProgramStatus({ state, app, kind, message }) encodes it (base64 message) and writes it in order with the frame, so Orbit writes no raw escapes.
 - Not verified in a live Rex tab: whether it shows the msg text, or reads the process name for the icon.
 - Bun ignores `process.title` on macOS: `ps` still shows `bun`. A symlink to bun shows `bun` too. Only a hard link or copy named `orbit` changes the name, so `bin/orbit` execs one (6 Dec 2026).
-- OpenTUI has no public way to write raw bytes: its native session writes frames straight to stdout. Orbit's notifications (OSC 9, OSC 777, BEL in src/notify.ts) go out with one `process.stdout.write` of a few dozen bytes, which lands between frame writes in practice. If one ever splits a frame's escape, move it behind a renderer API.
+- OpenTUI has no public way to write raw bytes: its native session writes frames straight to stdout. Orbit's notifications (OSC 9, OSC 777, BEL in src/tui/notify.ts) go out with one `process.stdout.write` of a few dozen bytes, which lands between frame writes in practice. If one ever splits a frame's escape, move it behind a renderer API.
 
 - **What a reload does to the terminal (T400, OpenTUI 0.9.13, recorded in a pseudo-terminal).**
   - `destroy()` leaves the alternate screen even with `clearOnShutdown: false`, and so does OpenTUI's `exit` listener. A process has to be killed for its screen to stay up.
@@ -1625,7 +1625,7 @@ Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `du
 
 ## Pasted images
 
-- A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Orbit reads the clipboard itself (`src/tui/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.
+- A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Orbit reads the clipboard itself (`src/tui/input/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.
 - `onPaste` on the `<textarea>` runs before the default insert. Calling `event.preventDefault()` stops the text going in, but the clipboard read is async, so Orbit only prevents the default when the paste is empty or names an image file. Other text pastes as usual, so copying cells from a spreadsheet (which also puts a PNG on the clipboard) pastes the text.
 - In ACP v2 `capabilities.session.prompt.image` is an object, and `{}` means supported. A bare `true` fails the SDK's schema and is dropped, so a fake agent must send `image: {}`.
 - Checked with `probeAgent` on 2026-12-07: claude-agent-acp and codex-acp both advertise `session.prompt.image`. Not checked: that either model reads the image it's sent.

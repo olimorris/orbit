@@ -6,7 +6,7 @@ import type { AgentOffers } from "../tasks/model-pick.ts";
 import { guardRefusal, type Engine } from "../tasks/engine.ts";
 import { demoPickGroups, demoRunning } from "../tui/demo.ts";
 import type { Model } from "../tui/model.ts";
-import type { Pick as ModelPick, PickChoice, PickGroup, PickSeat } from "../tui/picker.ts";
+import type { Pick as ModelPick, PickChoice, PickGroup, PickSeat } from "../tui/windows/picker-state.ts";
 import type { Conversation } from "./conversation.ts";
 
 type Options = {

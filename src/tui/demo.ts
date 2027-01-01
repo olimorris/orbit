@@ -1,6 +1,6 @@
 import { REVIEW_AGAIN } from "../tasks/thread.ts";
 import type { Model, Task } from "./model.ts";
-import type { PickGroup } from "./picker.ts";
+import type { PickGroup } from "./windows/picker-state.ts";
 import { setFallbackLifecycle } from "./stages.ts";
 import { defaultWorkflow } from "../config/workflow.ts";
 import type { Stage as LifecycleStage, StageKind } from "../config/lifecycle.ts";

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { startRuntime } from "../src/runtime.ts";
 import type { AgentSession, OfferedOption, Probed, SessionOptions } from "../src/acp/session.ts";
 import { roleRefusal, type AgentKind } from "../src/agents/registry.ts";
-import { modelRows } from "../src/tui/picker.ts";
+import { modelRows } from "../src/tui/windows/picker-state.ts";
 import { TaskStore, reviewerKey, workerKey, type Task } from "../src/tasks/store.ts";
 import type { SupervisorClient } from "../src/supervisor/client.ts";
 import type { SessionInfo } from "../src/supervisor/wire.ts";

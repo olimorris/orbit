@@ -1,7 +1,7 @@
 ---
 date: 2026-12-13
 topics: ["tui"]
-paths: ["src/tui/orbit.ts", "src/tui/orbit.tsx"]
+paths: ["src/tui/orbit-geometry.ts", "src/tui/orbit.tsx"]
 amended_by: [27, 54]
 ---
 # Bring the lifecycle back as the orbit

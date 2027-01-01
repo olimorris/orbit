@@ -37,7 +37,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
   - The front end registers with `Runtime.onConfigReload`. `orbit serve` only gives a way to reload. The TUI also gives `reloadGate`'s `wait()`, which says how long the input or an editor holds the reload up. It adds no line of its own.
   - It's in memory only, since any new start reads the config. `Runtime.reload()`, however it began, ends it, so no second reload follows.
   - A restart takes over from it and applies the change. Cancelling the restart owes it again.
-- **The reload after a merge changed Orbit's own source.** When a merge changes it, the engine asks for the same reload. `reloadGate` (`src/tui/draft.ts`) holds it until the input has been empty and unchanged for 10 seconds, and says so in the chat once. It stops running checks. `/reload` skips the gate.
+- **The reload after a merge changed Orbit's own source.** When a merge changes it, the engine asks for the same reload. `reloadGate` (`src/tui/input/draft.ts`) holds it until the input has been empty and unchanged for 10 seconds, and says so in the chat once. It stops running checks. `/reload` skips the gate.
 - **The unsent message.** The TUI saves it to `.orbit/state/draft.json` before a reload or a restart, with its images and long pastes. The next Orbit reads the file once and removes it.
 - **The screen.** On a reload the old child leaves the screen up and sends `screen.left`. The supervisor kills it and starts the next one, which draws over the same screen (`src/tui/handover.ts`). When no child is there to put the terminal back, the supervisor does (`src/supervisor/screen.ts`). `ORBIT_SCREEN` tells the child what its supervisor can do, as an older one can do none of it ([ADR 0078](adr/0078-keep-the-screen-up-across-a-reload.md)).
 - **Keys typed during a reload** stay in the terminal, `ctrl+c` included. The new child reads them once its own screen shows. If it can't start, they're dropped, so the shell never gets them.
@@ -47,7 +47,7 @@ Orbit's code starts every agent and gives it work as prompt text. An agent answe
 
 ## /model and /agents
 
-`/model` and `/agents` open one picker (`src/tui/picker.tsx`, state in `picker.ts`) for the orchestrator's agent, model and effort, for this run of Orbit. It has two views: the agents, and one agent's models (the first five, the running model, and a "More models" row that unfolds the rest). `/model` opens on the running agent's models, `/agents` on the agent list. `→`/`enter` opens an agent, `←` goes back, `tab` cycles the effort and `esc` closes. The panel's height is capped to the terminal's: the list scrolls inside it and the heading, effort line and footer stay. In `--demo` it opens with sample agents and refuses to apply. The demo also refuses `/new`, `/clear`, `/resume`, `/setup`, `/reload`, `/restart` and changes with `/mcp`. `modelCommands` (`src/orchestrator/models.ts`) fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (its guard doesn't cover the orchestrator, or it has no MCP of its own while `orchestrator.useAgentsOwnMcpServers` is on) or whose probe fails shows its reason and can't be opened. Enter on a model (`Runtime.pickModel`):
+`/model` and `/agents` open one picker (`src/tui/windows/picker.tsx`, state in `picker-state.ts`) for the orchestrator's agent, model and effort, for this run of Orbit. It has two views: the agents, and one agent's models (the first five, the running model, and a "More models" row that unfolds the rest). `/model` opens on the running agent's models, `/agents` on the agent list. `→`/`enter` opens an agent, `←` goes back, `tab` cycles the effort and `esc` closes. The panel's height is capped to the terminal's: the list scrolls inside it and the heading, effort line and footer stay. In `--demo` it opens with sample agents and refuses to apply. The demo also refuses `/new`, `/clear`, `/resume`, `/setup`, `/reload`, `/restart` and changes with `/mcp`. `modelCommands` (`src/orchestrator/models.ts`) fills its groups: the running agent's from its live session's `options`, every other registered agent's from `probeAgent`, started when the picker opens and answered in a group at a time. An agent that can't run (its guard doesn't cover the orchestrator, or it has no MCP of its own while `orchestrator.useAgentsOwnMcpServers` is on) or whose probe fails shows its reason and can't be opened. Enter on a model (`Runtime.pickModel`):
 
 - Same agent, model or effort changed, and the session has `setOption`: it sets them on the live session. The chat and the session stay.
 - Same agent but no `setOption`, or setting it fails: a fresh orchestrator session, as `/new` starts one, with the pick.
@@ -971,7 +971,7 @@ A task's thread and the walkthrough scroll in [the thread view](#the-thread-view
 
 ## The unsent message
 
-`src/tui/draft.ts` holds the message you haven't sent. `createInputDraft` works on the textarea itself, so `App` never handles a paste's text, an image or the cursor's place among them.
+`src/tui/input/draft.ts` holds the message you haven't sent. `createInputDraft` works on the textarea itself, so `App` never handles a paste's text, an image or the cursor's place among them.
 
 - **What it owns.** The long pastes, which image each `[Image N]` stands for, the past prompt that up or down put in the input, the draft a line comment's note set aside, and the count that drops a clipboard read which finishes too late. Also the shape of `.orbit/state/draft.json`, and `reloadGate`.
 - **What `App` gives it.** The textarea, once. The past prompts, the model's image count (`nextImage`, `reachImage`), and the textarea's pastes and edits as they come.
@@ -981,7 +981,7 @@ A task's thread and the walkthrough scroll in [the thread view](#the-thread-view
 
 ## Windows that take over the input
 
-Four windows take over the input while they're open: the code view (`ctrl+o`), the `/model` picker (also `/agents` and a task's own), the `/resume` picker and the `?` key list. `src/tui/windows.ts` is the one owner of what they share. A new window that takes over the input gets an entry in `App`'s `createWindows` call.
+Four windows take over the input while they're open: the code view (`ctrl+o`), the `/model` picker (also `/agents` and a task's own), the `/resume` picker and the `?` key list. `src/tui/windows/windows.ts` is the one owner of what they share. A new window that takes over the input gets an entry in `App`'s `createWindows` call.
 
 - **What it owns.** Which window is open, who gets keys and pastes, what `ctrl+c` does to the draft, and how far a tall window is scrolled.
 - **Keys.** `App` has one key intercept for all four. The open window takes every key but `ctrl+c`. With two open, the first in the list above gets them.
@@ -1051,6 +1051,6 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | `orbit run` | `src/commands/run.ts` |
 | How the chat draws, scrolls and keeps your place | `src/tui/chat-view.tsx` |
 | How a thread and its walkthrough scroll, and which line or item is in view | `src/tui/thread/thread-view.tsx` |
-| Pastes, images, past prompts and the saved draft in the input | `createInputDraft` in `src/tui/draft.ts` |
-| Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows.ts` |
+| Pastes, images, past prompts and the saved draft in the input | `createInputDraft` in `src/tui/input/draft.ts` |
+| Who gets keys, pastes and `ctrl+c` while a window such as `/model` is open | `src/tui/windows/windows.ts` |
 | How messages, code blocks, tool lines and the spinner are drawn | `src/tui/lines.tsx` |
