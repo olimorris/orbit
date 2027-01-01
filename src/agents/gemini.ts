@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Guard } from "./guard.ts";
+import type { AgentSpec } from "./registry.ts";
 
 /**
  * Nothing holds Gemini yet, so every role fails closed. That stays until a logged-in live session shows a mode, sandbox or
@@ -22,3 +23,15 @@ export const geminiGuard: Guard = {
     };
   },
 };
+
+export const gemini = {
+  label: "Gemini",
+  command: ["gemini", "--acp"],
+  // Gemini CLI 0.72 speaks ACP v1.
+  protocol: 1,
+  guard: geminiGuard,
+  effortId: "effort",
+  echoesPrompt: false,
+  keepsMcp: false,
+  toolCallWaitMs: 50_000,
+} as const satisfies AgentSpec;

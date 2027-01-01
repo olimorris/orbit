@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Guard } from "./guard.ts";
+import type { AgentSpec } from "./registry.ts";
 
 /** Codex has its own sandbox, which its `mode` option sets. */
 export const codexGuard: Guard = {
@@ -19,3 +20,16 @@ export const codexGuard: Guard = {
     };
   },
 };
+
+export const codex = {
+  label: "Codex",
+  command: ["codex-acp"],
+  package: "@agentclientprotocol/codex-acp",
+  protocol: 2,
+  guard: codexGuard,
+  effortId: "reasoning_effort",
+  echoesPrompt: false,
+  keepsMcp: true,
+  // Codex stops a call at 60 seconds.
+  toolCallWaitMs: 50_000,
+} as const satisfies AgentSpec;

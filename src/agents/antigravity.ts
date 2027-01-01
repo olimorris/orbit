@@ -13,13 +13,15 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Guard } from "./guard.ts";
+import type { AgentSpec } from "./registry.ts";
 
 /**
  * The guard for an agent that only a PreToolUse hook can hold (Antigravity, ADR 0040). It denies every tool but reading a
  * file and calling Orbit's own MCP server. The agent lets a tool through when its hook breaks, so Orbit also makes it
  * prove the hook runs, by having it try a write the hook must refuse.
  *
- * Run as a script, this file is the hook, on every tool call, so it imports little. Imported, it's Antigravity's guard.
+ * Run as a script, this file is the hook, on every tool call, so it imports nothing from Orbit but types. Imported,
+ * it's Antigravity's guard and registry entry.
  */
 
 /** The arguments the read tool is known to take (agy 1.6.3). A call with any other is denied. */
@@ -224,6 +226,18 @@ export const antigravityGuard: Guard = {
     };
   },
 };
+
+export const antigravity = {
+  label: "Antigravity",
+  command: ["agy", "acp"],
+  protocol: 1,
+  guard: antigravityGuard,
+  effortId: "thought_level",
+  echoesPrompt: false,
+  keepsMcp: false,
+  limitInReply: true,
+  toolCallWaitMs: 50_000,
+} as const satisfies AgentSpec;
 
 if (import.meta.main) {
   // No input in 20 seconds is a failure, which the shell around this turns into a deny.
