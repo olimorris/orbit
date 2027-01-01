@@ -287,7 +287,7 @@ test("a hand-in after the reminder counts", async () => {
   expect(o.orchestrator.prompts[0]).toContain("Two modules overlap.");
 });
 
-test("skills follow create_task's rules, and an agent that can't limit them is only told the names", async () => {
+test("skills follow create_task's rules, and a helper on any agent is given them", async () => {
   const dir = await repo();
   mkdirSync(join(dir, ".claude/skills/audit"), { recursive: true });
   writeFileSync(join(dir, ".claude/skills/audit/SKILL.md"), "---\nname: audit\n---\n");
@@ -307,10 +307,14 @@ test("skills follow create_task's rules, and an agent that can't limit them is o
   expect(claude.options.skills).toEqual(["audit"]);
   expect(claude.options.instructions).toContain("Use these skills: audit.");
 
-  const codex = await orbit(await repo({ helper: { agent: "codex" } }));
+  const onCodex = await repo({ helper: { agent: "codex" } });
+  const codex = await orbit(onCodex);
+  expect((await codex.ask({ skills: ["audit"] })).text).toContain("it isn't in");
+  mkdirSync(join(onCodex, ".claude/skills/audit"), { recursive: true });
+  writeFileSync(join(onCodex, ".claude/skills/audit/SKILL.md"), "---\nname: audit\n---\n");
   await codex.ask({ skills: ["audit"] });
   const told = await codex.helper();
-  expect(told.options.skills).toEqual([]);
+  expect(told.options.skills).toEqual(["audit"]);
   expect(told.options.instructions).toContain("Use these skills: audit.");
 });
 

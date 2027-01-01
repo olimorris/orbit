@@ -153,6 +153,7 @@ export const claude = {
   echoesPrompt: true,
   keepsMcp: true,
   meta: true,
+  skillDelivery: "loadedByAgent",
   plugins: true,
   leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
   limitInReply: true,

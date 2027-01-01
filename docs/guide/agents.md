@@ -49,7 +49,7 @@ stages:
 
 - `agy` must be on your PATH.
 - It can read files and hand in its verdict. It can't edit, run commands or use your [MCP servers](skills-and-tools.md#mcp-servers).
-- It can't be limited to a list of skills. A [`skills`](skills-and-tools.md#skills) entry that reaches reviewers stops it starting.
+- It gets [skills as text](skills-and-tools.md#skills-on-other-agents) in its prompt.
 - Each time its session starts, Orbit asks it to try a write, which its guard must block. This takes one short prompt. If the guard doesn't block it, the session doesn't start. The review goes to the `fallback`, or the task blocks when there's none.
 
 ## Sandbox
@@ -290,7 +290,7 @@ This adds [OpenCode](https://opencode.ai), using a Claude model from Anthropic:
 
 You can also pick it for a task's reviewer with [`/model`](tasks-and-threads.md#changing-the-model-for-a-task), when it offers a choice of models.
 
-It can't be limited to a list of skills. As with Antigravity, a [`skills`](skills-and-tools.md#skills) entry that reaches reviewers stops it starting.
+Like Antigravity, it gets [skills as text](skills-and-tools.md#skills-on-other-agents) in its prompt.
 
 **Everyone who shares a `workflow.yaml` that names the agent must add it too.** Without it, Orbit won't launch for them. The same key in the repo's own config does nothing, so that a repo you clone can't run a command of its own.
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { agentKinds, agentLabel, effortOption, isAgent, roleRefusal, spec } from "../agents/registry.ts";
 import { isPluginSkill, type PluginExec } from "../acp/plugins.ts";
 import {
-  filtersSkills,
+  getsSkillText,
   isChecksCall,
   liveModelName,
   loadsPlugins,
@@ -1135,7 +1135,7 @@ export class Engine {
       .map((r) => r.agent);
   }
 
-  /** The skills create_task gave, ready to save. Throws on one an agent it's for can't load. */
+  /** The skills create_task gave, ready to save. Throws on one that can't be found, or that an agent it's for can't load. */
   private async skillsGiven(raw: unknown, stages: LifecycleStage[]): Promise<TaskSkill[]> {
     const skills = taskSkills(raw);
     for (const { name, roles } of skills) {
@@ -1153,11 +1153,7 @@ export class Engine {
         continue;
       }
       const folders = skillFolders(this.repo);
-      const why = skillProblem(
-        name,
-        roles.flatMap((r) => this.agentsFor(r, stages)),
-        folders,
-      );
+      const why = skillProblem(name, folders);
       if (why)
         throw new Error(
           `The skill "${name}" can't be given to the ${roles.join(" or ")}: ${why}. No task was created. Check the name, ask the user to put the skill in ${folders.join(" or ")}, or create the task without it.`,
@@ -3125,8 +3121,8 @@ export class Engine {
   }
 
   /**
-   * Why each agent that can't take the seat can't: its guard, a list of skills it can't be kept to, or a plugin it can't load. With a model, the
-   * skills that come with it count too.
+   * Why each agent that can't take the seat can't: its guard, or a plugin it can't load. With a model, a plugin's
+   * skill that comes with it counts too.
    */
   private refusals(seat: TaskSeat, model?: string): Partial<Record<AgentKind, string>> {
     const skills = skillsFor(
@@ -3139,15 +3135,13 @@ export class Engine {
     const out: Partial<Record<AgentKind, string>> = {};
     for (const kind of agentKinds()) {
       let why = guardRefusal(kind, seat.role);
-      if (!why && !filtersSkills(kind)) {
-        const bundled = modelSkills(models, { agent: kind, model });
-        if (skills.length)
-          why = `${agentLabel(kind)} can't be kept to the skills this role is given: ${skills.join(", ")}.`;
-        else if (bundled.length)
-          why = `${agentLabel(kind)} can't be kept to the skills \`modelSkills\` in config.json gives ${model}: ${bundled.join(", ")}.`;
+      if (!why && !loadsPlugins(kind)) {
+        const fromPlugins = [...skills, ...modelSkills(models, { agent: kind, model })].filter(isPluginSkill);
+        if (plugins.length)
+          why = `${agentLabel(kind)} can't load the Claude Code plugins this role has on: ${plugins.join(", ")}.`;
+        else if (fromPlugins.length)
+          why = `${agentLabel(kind)} can't load Claude Code plugins, which these skills come from: ${fromPlugins.join(", ")}.`;
       }
-      if (!why && plugins.length && !loadsPlugins(kind))
-        why = `${agentLabel(kind)} can't load the Claude Code plugins this role has on: ${plugins.join(", ")}.`;
       if (why) out[kind] = why;
     }
     return out;
@@ -3219,7 +3213,7 @@ export class Engine {
       ask,
       await this.offers(ask.agent, live && this.runs(task.id, seat).agent === ask.agent ? live.options : undefined),
     );
-    // A model can bring skills of its own that the agent can't be kept to.
+    // A model can bring a plugin's skill that the agent can't load.
     const refused = this.refusals(seat, pick.model)[ask.agent];
     if (refused) throw new Error(refused);
     return { seat, pick };
@@ -5576,13 +5570,13 @@ export class Engine {
       let skills =
         opts.skills ??
         (skillsFor(this.skillRules(), SKILL_ROLE[role], instructionSkills(opts.instructions)) as string[]);
-      // The task's own go on top (ADR 0043). An agent that can't limit skills won't start with a list, so it's only told their names.
+      // The task's own go on top (ADR 0043).
       const given = (task.skills ?? []).filter((s) => s.roles.includes(SKILL_ROLE[role])).map((s) => s.name);
       if (given.length) {
-        if (Array.isArray(skills) && filtersSkills(opts.agent)) skills = [...new Set([...skills, ...given])];
+        if (Array.isArray(skills)) skills = [...new Set([...skills, ...given])];
         opts = { ...opts, instructions: [opts.instructions, skillsLine(given)].filter(Boolean).join("\n\n") };
       }
-      // Then the ones that come with this session's model (ADR 0051). They're listed for any agent, so one that can't limit skills fails closed.
+      // Then the ones that come with this session's model (ADR 0051).
       const bundled = modelSkills(this.modelRules(), opts);
       if (bundled.length) {
         if (Array.isArray(skills)) skills = [...new Set([...skills, ...bundled])];
@@ -5652,7 +5646,8 @@ export class Engine {
         this.threadLine(task, `Couldn't resume the ${label}'s session: ${why}. Started a fresh one.`);
       }
       // For the reviewers. A worker with none clears the last one's.
-      if (role === "implement") saveWorkerSkills(this.store.dir(task.id), () => ({ given: bundled }));
+      if (role === "implement")
+        saveWorkerSkills(this.store.dir(task.id), () => ({ given: bundled, givenAsText: getsSkillText(opts.agent) }));
       // What it runs, with the real model name when the agent gives one. Saved on the task so the thread's header follows it.
       const name = liveModelName(opts.agent, session.options);
       const runs: Running = {

@@ -1446,7 +1446,7 @@ Start-up tokens, first model call, Sonnet in every role. The trimmed figures are
 
 - Claude: the adapter spreads `_meta.claudeCode.options` into the SDK's query options, so `skills?: string[] | 'all'` passes through. A list enables only those skills. Unlisted ones are hidden from the model and rejected by `Skill`. Left out, the CLI keeps every skill. Orbit sends `[]` for none and drops `Skill` from the tool list then.
 - Plugin skills (`plugin:skill`) don't load in a stage session by default, because lean sessions turn the user's plugins off. They do load when the config's `plugins` list turns the plugin on for the role (see "Plugins in a stage session (T278, 26 Dec 2026)").
-- Codex: codex-acp only turns off skills it can't support (`disableUnsupportedSkills`). It has no option to limit the rest, so Orbit treats it as all or none. A skill list on a Codex role fails the start, and with none it keeps all of them.
+- Codex: codex-acp only turns off skills it can't support (`disableUnsupportedSkills`). It has no option to limit the rest, so it keeps all of them. Orbit puts the text of the ones a role is given in its prompt (T461, ADR 0092).
 - Measured on Claude, a read-only lean session, first model call: `skills: []` 8,595 tokens, `skills: ["grilling"]` 9,343, `skills: "all"` 18,455. So all of this user's skills cost about 9.9k, and one named skill about 0.7k. T131's 11.4k also counts the `Skill` tool's own entry.
 - `orbit serve` can't start Claude from a worktree with no `node_modules`: it fails with `ENOENT ... node_modules/.bin/claude-agent-acp`, logged as `start_orchestrator`. Run it from a checkout that has them.
 
@@ -1902,3 +1902,14 @@ Checked live through `orbit serve`, in a repo from `bun run scaffold --new`. The
 - **The worker's summary mentioned the fault too.** The prompt doesn't ask it to keep the two apart, so reviewers can still read of an issue in the summary.
 
 **Not tested live:** a merge or a held PR, which need GitHub, a restart between the hand-in and the update, a second worker session told what's recorded, and a worker on another agent.
+
+## Named skills as text for Antigravity, through Orbit (T461, 1 Jan 2027)
+
+Checked live through `orbit serve`, in a repo from `bun run scaffold --new`. The orchestrator, spec agent and worker were Claude (`sonnet`), and the only reviewer was Antigravity at `low` effort. Versions: macOS 27.3, `agy` 1.6.7. `skills` in the repo's `config.json` gave `badge-review` to the reviewer. Its `SKILL.md`, in the repo's `.claude/skills`, asked for a one-line comment on each new function, and for a made-up word at the end of the verdict's summary.
+
+- **The session started** in the sandbox, and proved its guard. It sent its instructions as a preface, so the skill's text went in front of the first review prompt.
+- **The text reached it.** Its first verdict was `changes`, for the missing comment alone, and the summary ended with the word. Only the skill's file had either.
+- **A later round kept it.** The worker added the comment. The second verdict, in the same session, was `approve` with the word again. That prompt didn't repeat the skill.
+- **A direct call to an Orbit tool goes all the way through.** Antigravity called `mcp_orbit_submit_verdict` by its own name, and the hook and the permission answer both let it. T208 hadn't seen that.
+
+**Not tested live:** Codex, in any role. Also an added agent, a skill with other files, a worker or helper given skills as text, and a resumed session.

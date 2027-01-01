@@ -62,7 +62,7 @@ Start from it. Suggest only what should change, say why, and keep the rest, comm
 
 - Keep the list short, and give a reason for each skill. Each one costs tokens in every session that gets it. None is a good answer.
 - Suggest only skills you found in the two folders above, or in an installed plugin that can be used in this repo.
-- Give none to a role that can run on Codex, because its session then won't start. Check every agent the role can use, its `escalate` or `fallback` agent included. An entry in `skills` with no `roles` reaches every stage role, so check them all.
+- Skills work on every agent. Claude loads them itself. Any other agent gets the text of each `SKILL.md` in its prompt and may not be able to open the skill's other files, so for a role that can run on one, suggest skills that work from their `SKILL.md` alone. Check the role's `escalate` or `fallback` agent too.
 - Put skills a team should share in the stage's `instructions.skills` in `.orbit/workflow.yaml`. Put personal ones in `skills` in `.orbit/config.json`.
 - When a shared skill is only in the user's own folder, say so: teammates won't have it. Suggest they commit it to the repo's folder.
 

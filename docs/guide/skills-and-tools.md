@@ -20,9 +20,18 @@ The lists on this page go in either `config.json`. The two files' lists merge by
 - **The orchestrator** has all your skills until an entry names `orchestrator`. Then it gets only the entries that do.
 - **[Helpers](chat.md#helpers)** get only the skills named for them in the chat.
 - **One stage:** a skill in a stage's [`instructions.skills`](lifecycles.md#instructions) is on for that stage, with no entry here.
-- **Codex** keeps all its skills, and can't be limited to a list. An entry for a role on Codex stops that role's sessions starting. `orbit doctor` has a Skills line for each agent.
+- **A skill that's in neither folder** stops the session starting, on every agent. The error names the skill. `orbit doctor` checks for this in its Skills line for each agent.
 
 A change reaches stage agents from their next session. For the orchestrator, run `/reload` and then `/new`.
+
+### Skills on other agents
+
+Claude loads the skills you name itself, and its stage agents see no others. Every other agent, such as Codex, Antigravity or [one you added](agents.md#add-another-agent), gets the full text of each skill's `SKILL.md` in its prompt. The same config works for all of them.
+
+Two limits apply on those agents:
+
+- The agent may still see skills of its own. Orbit can't hide them.
+- It may not be able to open a skill's other files, such as scripts or reference pages. A skill that's all in its `SKILL.md` works best.
 
 ## Skills for one task
 
@@ -32,7 +41,7 @@ Ask in the chat, such as "use the pdf skill for this". The orchestrator gives th
 Skills: pdf (worker), code-review (reviewer)
 ```
 
-These add to what `skills` gives the role. If an agent for the role can't load the skill, no task is created and the orchestrator is told why. On Codex, Orbit can only tell the agent to use the skill. It can't check the name.
+These add to what `skills` gives the role. If the skill can't be found, or an agent for the role can't load it, no task is created and the orchestrator is told why.
 
 By default the orchestrator passes on only the skills you name. Set `orchestrator.pickSkillsForTasks` to `true` and it also picks ones that clearly fit the task. The default is `false`. After a change, run `/reload` and then `/new`.
 
@@ -51,8 +60,7 @@ The agent gets these on top of its other skills, and is told to use each one whe
 - **`model` must match exactly** what you wrote in the config or picked with `/model`. `haiku` doesn't match `claude-haiku-5-5`. A role with no `model` matches nothing, so set one.
 - **The skills follow the model.** After an escalation, a fallback or a new pick, the next session gets the new model's skills. A session that switches model while it's open keeps the ones it started with.
 - **Entries merge by agent and model.** To turn off a team entry, give the same agent and model `"skills": []` in your personal file.
-- **Reviewers hear which of these skills the worker opened.** Skipping one is a finding only when it left a real problem in the change.
-- **On Codex**, an entry with skills stops sessions on that model starting, as in [Skills](#skills).
+- **Reviewers hear which of these skills the worker opened.** Skipping one is a finding only when it left a real problem in the change. If the worker got them [as text](#skills-on-other-agents), reviewers hear that they were in its prompt.
 
 ## Plugins
 

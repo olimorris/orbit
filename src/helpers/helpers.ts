@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { filtersSkills, skillFolders, skillProblem, type AgentKind, type AgentSession } from "../acp/session.ts";
+import { skillFolders, skillProblem, type AgentKind, type AgentSession } from "../acp/session.ts";
 import { serversFor, skillsLine, taskSkills, type RoleServer } from "../config/load.ts";
 import { type AgentRef } from "../config/workflow.ts";
 import { haltRefusal } from "../halt/state.ts";
@@ -213,11 +213,10 @@ export class Helpers {
 
   /** The skills' names, checked by create_task's rules (ADR 0043). Throws on one a helper can't load. refused: what didn't happen then, as a sentence. */
   loadableSkills(raw: string[], refused: string): string[] {
-    const { agent } = this.deps.agent;
     const names = taskSkills(raw.map((name) => ({ name }))).map((s) => s.name);
     const folders = skillFolders(this.deps.repo);
     for (const name of names) {
-      const why = skillProblem(name, [agent], folders);
+      const why = skillProblem(name, folders);
       if (why)
         throw new Error(
           `The skill "${name}" can't be given to a helper: ${why}. ${refused} Check the name, ask the user to put the skill in ${folders.join(" or ")}, or leave it out.`,
@@ -299,8 +298,7 @@ export class Helpers {
         owned: [],
         guardRole: "orchestrator",
         headless: true,
-        // An agent that can't limit skills won't start with a list, so it's only told the names.
-        skills: filtersSkills(agent) ? skills : [],
+        skills,
         mcp: [{ name: "orbit", url: base + pathFor(token) }, ...serversFor(this.deps.servers, "helper")],
         onEvent: (e) => this.onEvent(helper, e),
         meta,

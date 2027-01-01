@@ -3,13 +3,14 @@ date: 2026-12-26
 topics: ["skills", "config"]
 paths: ["src/config/load.ts", "src/tasks/engine.ts", "src/acp/session.ts", "src/commands/doctor.ts", "src/commands/config.ts"]
 amends: [33, 43]
+amended_by: [92]
 ---
 
 # Bundle skills with a model
 
 ## Status
 
-Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md) and [ADR 0043](0043-give-a-task-its-own-skills.md). Neither is superseded.
+Adds to [ADR 0033](0033-give-each-role-only-the-skills-it-is-chosen.md) and [ADR 0043](0043-give-a-task-its-own-skills.md). Neither is superseded. [ADR 0092](0092-give-named-skills-as-text-to-agents-that-cant-load-a-list.md) gives a model's skills as text to an agent that can't limit skills, where they used to stop it.
 
 ## Context
 

@@ -30,6 +30,8 @@ export const codex = {
   effortId: "reasoning_effort",
   echoesPrompt: false,
   keepsMcp: true,
+  // codex-acp turns off only skills it doesn't support, and keeps every other one (docs/findings.md, T137).
+  skillDelivery: "textInPrompt",
   // Codex stops a call at 60 seconds.
   toolCallWaitMs: 50_000,
 } as const satisfies AgentSpec;

@@ -121,7 +121,7 @@ async function setup(
   });
   live.push(rt);
   await Promise.all([rt.ready, rt.restored]);
-  // Not the skills installed on this machine, which Codex can't be kept to.
+  // Not the skills this machine's config names.
   rt.engine.skillRules = () => [];
   rt.engine.modelRules = () => [];
   const notices = () => rt.model.state.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));

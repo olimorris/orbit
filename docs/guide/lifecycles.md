@@ -267,7 +267,7 @@ instructions:
   prompt: Check every new input.
 ```
 
-`skills` turns each skill on for that stage and tells the agent to use it. The stage must run on Claude, because [Codex can't limit its skills](skills-and-tools.md#skills).
+`skills` turns each skill on for that stage and tells the agent to use it. It works on [every agent](skills-and-tools.md#skills-on-other-agents).
 
 `orchestrator.instructions` in [`config.json`](configuration.md#settings) takes the same shape.
 
