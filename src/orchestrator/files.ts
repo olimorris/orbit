@@ -13,6 +13,7 @@ import type { SavedChat } from "../tui/model.ts";
  * what else its prompt holds, kept apart so a message that joins it is put in the right place.
  * closed: no message joins it. It's a plan answer or /setup, or one of those or a command was sent from the chat after it.
  * yours: a command you sent that's in the chat already, so it has no typed. Orbit's own /compact has neither.
+ * savedPromptRuns: the IDs of the saved prompts' runs it carries on.
  */
 export type Queued = {
   text?: string;
@@ -24,9 +25,21 @@ export type Queued = {
   plan?: string;
   closed?: boolean;
   yours?: boolean;
+  savedPromptRuns?: string[];
 };
-/** helper: the record of the helper it tells the outcome of. quiet: it goes with the next turn that has something else to say, and never starts one. */
-export type News = { text: string; task?: string; hold?: string; stopped?: string; helper?: string; quiet?: boolean };
+/**
+ * helper: the record of the helper it tells the outcome of. savedPromptRun: the ID of the saved prompt's run that helper
+ * read for. quiet: it goes with the next turn that has something else to say, and never starts one.
+ */
+export type News = {
+  text: string;
+  task?: string;
+  hold?: string;
+  stopped?: string;
+  helper?: string;
+  savedPromptRun?: string;
+  quiet?: boolean;
+};
 /** What a runtime leaves for the next one across a reload. running: a turn was in hand, answering in thread if it has one. */
 export type Saved = {
   turns: Queued[];
@@ -34,6 +47,7 @@ export type Saved = {
   running?: {
     thread?: string /** The turn is a compact: its text and tools stay out of the chat. */;
     compact?: boolean;
+    savedPromptRuns?: string[];
   };
 };
 /** A chat as /resume finds it. acp: the agent's own ID for its session. first: your first message, cut to one line. */

@@ -210,11 +210,15 @@ Everything else of Orbit, such as the engine and the TUI or `orbit serve`. A **R
 _Avoid_: client (only in the wire code), child
 
 **Slash command**:
-A command typed after `/`. In the chat's input it acts on Orbit, such as `/reload`. In a **Thread** it acts on that **Task**, such as `/spec`. It goes to Orbit, never to the **Orchestrator**. For `/setup`, Orbit sends the orchestrator its own guidance instead.
+A command typed after `/`. In the chat's input it acts on Orbit, such as `/reload`. In a **Thread** it acts on that **Task**, such as `/spec`. It goes to Orbit, never to the **Orchestrator**. For `/setup` and `/run`, Orbit sends the orchestrator a prompt of its own instead.
 
 **Setup**:
 Planning a repo's config with the **Orchestrator**, started by `/setup`. It ends in **Config changes** the **User** says yes to. A repo is **set up** once `/setup` has run in it, or it has a config file that isn't what `orbit init` writes.
 _Avoid_: onboarding, wizard, init (that's the command that writes the starting files)
+
+**Saved prompt**:
+A prompt the **User** keeps to use again, with its name and skills, started with `/run <name>`. The **Orchestrator** proposes each one, and only the user's yes saves, changes, pauses or deletes it. That yes also covers the **Tasks** its runs create. Say "a saved prompt's run" for one use of it: from `/run` until the orchestrator, its **Helper** and its tasks have finished. A saved prompt has one at a time.
+_Avoid_: job, routine, run (on its own, that's the **Run**), template
 
 **Model pick**:
 An **Agent**, model and effort you choose in the picker. It's never written to config. `/model` and `/agents` set the **Orchestrator**'s, for this run of Orbit: it survives `/reload` and `/new`, and a fresh start uses the config again. `/model` in a **Thread** sets one of that **Task**'s workers or reviewers: it's kept with the task, so it survives a restart too. A pick **waits** when the running session can't switch, until that worker or reviewer's next session. When you name a task's model in the chat, the **Orchestrator** proposes the pick and Orbit asks you in a **Plan question**. Only your yes makes it. Until you answer, that worker or reviewer starts no new session.

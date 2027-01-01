@@ -2,6 +2,7 @@
 // says so once it's slow. Every step's time goes in the log.
 import { log } from "./log.ts";
 import type { userMessages } from "./orchestrator/messages.ts";
+import { nameToRun } from "./orchestrator/saved-prompt-runs.ts";
 import { isQuestion } from "./tasks/thread.ts";
 import { namesOption, type Message, type Model } from "./tui/model.ts";
 
@@ -90,8 +91,9 @@ export function waitFor(restored: Promise<void>, isStopped: () => boolean): () =
 }
 
 /**
- * What the user writes, held while tasks are restored when it's about one of them or answers the plan question. Any other
- * message goes on at once. A question stays open until then, so its answer can be given twice: only the first counts.
+ * What the user writes, held while tasks are restored when it's about one of them or answers the plan question. /run is
+ * held too, since it looks at the last run's tasks and helpers. Any other message goes on at once. A question stays open
+ * until then, so its answer can be given twice: only the first counts.
  */
 export function onceRestored(o: {
   model: Model;
@@ -115,7 +117,7 @@ export function onceRestored(o: {
       await wait;
       // Another of the picker's rows settled it first.
       if (picked && model.state.plan?.id !== id) return "";
-    }
+    } else if (wait && !picked && nameToRun(text) !== undefined) await wait;
     return messages.say(text, images, picked, onHeld);
   };
 

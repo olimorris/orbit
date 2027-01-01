@@ -358,6 +358,8 @@ export async function run(opts: {
     if (name === "agents") return rt.agentsCommand();
     if (name === "resume") return rt.resumeCommand();
     if (name === "setup") return void rt.say("/setup");
+    // With no name, the chat says which saved prompts there are.
+    if (name === "run") return void rt.say("/run");
     if (name === "reload") return reload();
     if (name === "restart") return restart(args === "cancel");
     if (name === "quit") return quit();

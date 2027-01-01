@@ -8,6 +8,7 @@ import type { SessionMeta } from "../supervisor/wire.ts";
 import { guardRefusal, type StartAgent } from "../tasks/engine.ts";
 import type { LiveEvent, LiveSession, StageSessionOptions } from "../tasks/live.ts";
 import type { Reload } from "../tasks/reload.ts";
+import { isStillSaved, runNamed, type SavedPromptRun } from "../tasks/saved-prompts.ts";
 import type { Stages, StageToolDef } from "../tasks/stages.ts";
 import type { TaskStore } from "../tasks/store.ts";
 
@@ -55,6 +56,8 @@ type HelperRecord = {
   agent: AgentKind;
   /** When it started, in ms. */
   at: number;
+  /** The saved prompt's run it reads for. */
+  savedPromptRun?: SavedPromptRun;
   /** 0 for the brief, 1 for the reminder to hand in. */
   attempt: number;
   /** The prompt it's owed: set until it's sent. */
@@ -86,8 +89,8 @@ type Helper = {
 
 /** A helper that's running, for the TUI. */
 export type RunningHelper = { id: string; title: string; at: number };
-/** What the orchestrator is told. wake: it's told now, not in its next updates. */
-export type HelperNews = { text: string; helper: string; wake: boolean };
+/** What the orchestrator is told. wake: it's told now, not in its next updates. savedPromptRun: the ID of the run this result carries on. */
+export type HelperNews = { text: string; helper: string; wake: boolean; savedPromptRun?: string };
 
 export type HelperDeps = {
   repo: string;
@@ -127,11 +130,16 @@ export class Helpers {
     return [...this.live.values()].map(({ record: { id, title, at } }) => ({ id, title, at }));
   }
 
+  /** The titles of the helpers still reading for a saved prompt's run. */
+  readingForRun(runId: string): string[] {
+    return [...this.live.values()].filter((h) => h.record.savedPromptRun?.id === runId).map((h) => h.record.title);
+  }
+
   /**
    * The orchestrator's start_helper tool. It returns once the helper is on record, before its session has started.
    * Throws with why when none may start.
    */
-  async start(input: { title: string; brief: string; skills?: string[] }): Promise<string> {
+  async start(input: { title: string; brief: string; skills?: string[]; savedPrompt?: string }): Promise<string> {
     const title = oneLine(input.title),
       brief = input.brief.trim();
     if (!title || !brief) throw new Error("title and brief can't be empty. No helper started.");
@@ -142,7 +150,8 @@ export class Helpers {
       throw new Error(
         `${guard} No helper started. The user can pick another agent under helper in .orbit/config.json.`,
       );
-    const skills = this.skills(input.skills ?? [], agent);
+    const savedPromptRun = input.savedPrompt === undefined ? undefined : runNamed(this.deps.repo, input.savedPrompt);
+    const skills = this.loadableSkills(input.skills ?? [], "No helper started.");
     const { tokens, budget } = await this.deps.usage();
     if (budget !== undefined && tokens >= budget)
       throw new Error(
@@ -152,7 +161,15 @@ export class Helpers {
     this.mayStart();
     const at = Date.now();
     const helper: Helper = {
-      record: { id: this.newId(title, at), title, agent, at, attempt: 0, prompt: `# ${title}\n\n${brief}` },
+      record: {
+        id: this.newId(title, at),
+        title,
+        agent,
+        at,
+        ...(savedPromptRun ? { savedPromptRun } : {}),
+        attempt: 0,
+        prompt: `# ${title}\n\n${brief}`,
+      },
       token: Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join(""),
       waiting: false,
       metered: false,
@@ -193,15 +210,16 @@ export class Helpers {
       throw new Error("Orbit is reloading or restarting, so no helper started. Start it again once Orbit is back.");
   }
 
-  /** The names, checked by create_task's rules (ADR 0043). */
-  private skills(raw: string[], agent: AgentKind): string[] {
+  /** The skills' names, checked by create_task's rules (ADR 0043). Throws on one a helper can't load. refused: what didn't happen then, as a sentence. */
+  loadableSkills(raw: string[], refused: string): string[] {
+    const { agent } = this.deps.agent;
     const names = taskSkills(raw.map((name) => ({ name }))).map((s) => s.name);
     const folders = skillFolders(this.deps.repo);
     for (const name of names) {
       const why = skillProblem(name, [agent], folders);
       if (why)
         throw new Error(
-          `The skill "${name}" can't be given to a helper: ${why}. No helper started. Check the name, ask the user to put the skill in ${folders.join(" or ")}, or start the helper without it.`,
+          `The skill "${name}" can't be given to a helper: ${why}. ${refused} Check the name, ask the user to put the skill in ${folders.join(" or ")}, or leave it out.`,
         );
     }
     return names;
@@ -412,7 +430,7 @@ export class Helpers {
     if (!record.told) this.tell(record);
   }
 
-  private tell({ id, title, outcome }: HelperRecord) {
+  private tell({ id, title, outcome, savedPromptRun }: HelperRecord) {
     if (!outcome) return;
     const text =
       outcome.how === "finished"
@@ -420,7 +438,24 @@ export class Helpers {
         : outcome.how === "stopped"
           ? `The helper "${title}" stopped before it finished: ${outcome.reason}.`
           : `The helper "${title}" didn't finish: ${outcome.reason.replace(/\.$/, "")}. The user hasn't been told, so tell them and say what you suggest.`;
-    this.deps.news({ text, helper: id, wake: outcome.how !== "stopped" });
+    const wake = outcome.how !== "stopped";
+    if (!savedPromptRun) return this.deps.news({ text, helper: id, wake });
+    const aboutRun = this.savedPromptNews(savedPromptRun);
+    // A stopped helper leaves nothing to carry on with, so its news doesn't hold up another run.
+    this.deps.news({
+      text: `${text}\n  ${aboutRun}`,
+      helper: id,
+      wake,
+      ...(wake ? { savedPromptRun: savedPromptRun.id } : {}),
+    });
+  }
+
+  /** What a helper's news says about the saved prompt it read for. */
+  private savedPromptNews(run: SavedPromptRun): string {
+    const { name } = run;
+    if (!isStillSaved(this.deps.repo, run))
+      return `It read for the saved prompt "${name}", which has been deleted since. Ask the user before you create any task for it.`;
+    return `It read for a run of the saved prompt "${name}". If something needs changing, create the tasks straight away with \`create_task\` and \`savedPrompt: "${name}"\`, without asking: the user's yes to the saved prompt covers them. When there's nothing to do, say so in one line.`;
   }
 
   /** The orchestrator has been given this helper's outcome, so no later start tells it again. */

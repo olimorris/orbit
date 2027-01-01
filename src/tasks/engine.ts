@@ -150,6 +150,7 @@ import {
   type AgentOffers,
   type PendingPick,
 } from "./model-pick.ts";
+import { runNamed } from "./saved-prompts.ts";
 import { outsideError, type Outside } from "./outside.ts";
 import {
   buildStageAt,
@@ -1153,7 +1154,7 @@ export class Engine {
     return skills;
   }
 
-  /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. modelPick: a model the user named for it, which they're asked about as the task is created. */
+  /** The orchestrator's create_task tool. The spec agent drafts the spec in the background from the brief. modelPick: a model the user named for it, which they're asked about as the task is created. savedPrompt: the saved prompt whose last run it belongs to. */
   async createTask(
     input: {
       title: string;
@@ -1167,6 +1168,7 @@ export class Engine {
       skills?: { name: string; roles?: string[] }[];
       reviewSpec?: boolean;
       modelPick?: unknown;
+      savedPrompt?: string;
     },
     mark: Partial<Task> = {},
   ): Promise<Task> {
@@ -1183,6 +1185,7 @@ export class Engine {
     const runs = this.lifecycleFor(input.lifecycle);
     const wrong = git.commitPartProblem(this.workflow.commits, input);
     if (wrong) throw new Error(`The ${wrong} Create the task again with one of them, or leave it out.`);
+    const savedPromptRun = input.savedPrompt === undefined ? undefined : runNamed(this.repo, input.savedPrompt);
     const skills = await this.skillsGiven(input.skills, runs.lifecycle ?? []);
     const after = [...new Set(input.after ?? [])];
     for (const id of after) {
@@ -1211,6 +1214,7 @@ export class Engine {
       ...(after.length ? { after } : {}),
       ...(skills.length ? { skills } : {}),
       ...(input.reviewSpec ? { reviewSpec: true } : {}),
+      ...(savedPromptRun ? { savedPromptRun } : {}),
       ...mark,
     };
     // Before the ID is taken and the task exists, so a refusal uses up neither, and before a worker could start.
@@ -2242,7 +2246,7 @@ export class Engine {
   }
 
   /**
-   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths, skills, spec review request and `after`.
+   * The orchestrator's move: drop a task and create a copy with the same title, brief, owned paths, skills, spec review request, saved prompt's run and `after`.
    * `changes` gives the copy another title, `after` or lifecycle. Unchanged, it keeps its lifecycle's name, with the stages the config has now.
    * The copy starts fresh, and its brief points at the old branch. Tasks waiting on the old one wait on the copy.
    */
@@ -2271,7 +2275,8 @@ export class Engine {
         : "");
     // A repo that has dropped lifecycles: has no names left to keep.
     const lifecycle = changes.lifecycle ?? (this.workflow.lifecycles ? old.lifecycleName : undefined);
-    const copy = await this.createTask({
+    const mark = old.savedPromptRun ? { savedPromptRun: old.savedPromptRun } : {};
+    const input = {
       title: changes.title ?? old.title,
       brief: brief.replace(/\s+$/, "") + "\n\n" + line + "\n",
       owned: old.owned,
@@ -2281,7 +2286,8 @@ export class Engine {
       scope: changes.scope ?? old.scope,
       skills: old.skills,
       reviewSpec: old.reviewSpec,
-    });
+    };
+    const copy = await this.createTask(input, mark);
     // Dependents move to the copy first, or dropping the old task would block them.
     const waiting: string[] = [];
     for (const t of await this.store.list()) {

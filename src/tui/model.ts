@@ -55,6 +55,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "agents", desc: "pick the orchestrator's agent" },
   { name: "resume", desc: "pick a past orchestrator conversation to resume" },
   { name: "setup", desc: "plan this repo's config with the orchestrator" },
+  { name: "run", desc: "run a saved prompt: /run <name>" },
   { name: "halt", desc: "stop every agent and merging, or lift a halt" },
   { name: "summary", desc: "PRs to review, what's blocked, tokens spent" },
   { name: "keys", desc: "the key list" },

@@ -5,10 +5,12 @@ import { settlePending } from "../config/files.ts";
 import { log, logError } from "../log.ts";
 import type { Engine } from "../tasks/engine.ts";
 import { ignoreOrbitFiles } from "../tasks/git.ts";
+import { settleSavedPrompt } from "../tasks/saved-prompts.ts";
 import { isQuestion } from "../tasks/thread.ts";
 import type { coalesce } from "../tui/coalesce.ts";
 import { agentCommand, namesOption, type Message, type Model } from "../tui/model.ts";
 import type { Conversation, OnHeld } from "./conversation.ts";
+import { nameToRun, type savedPromptRuns } from "./saved-prompt-runs.ts";
 
 /** Where a reply to a task's thread went. text is the orchestrator's answer, empty for the spec agent and the worker (its answer lands in the thread later). */
 export type Routed = { to: "spec agent" | "orchestrator" | "worker"; sent: boolean; text: string };
@@ -24,6 +26,8 @@ type Options = {
     Engine,
     "planAnswered" | "settlePick" | "questionAnswered" | "replySpec" | "canMessageWorker" | "messageWorker"
   >;
+  /** Starts a saved prompt's run. */
+  savedPrompts: ReturnType<typeof savedPromptRuns>;
   /** prompts/setup.md, before its folders are filled in. */
   setupPrompt: string;
   /** The autonomy level, read from the config each time. */
@@ -54,7 +58,9 @@ export function userMessages(o: Options) {
     // So is a model you named for a task (ADR 0080). A yes is waited for, as a live session can take a while to switch.
     const picked = demo ? undefined : engine.settlePick(about.id, text);
     const settled = wrote && [wrote.text, ...(wrote.reload ? [o.configReload(wrote.reload)] : [])].join(" ");
-    const changed = settled ?? (typeof picked === "object" ? await picked : picked);
+    // And so is a change to a saved prompt (ADR 0087).
+    const savedPrompt = demo ? undefined : settleSavedPrompt(repo, about.id, text);
+    const changed = settled ?? savedPrompt ?? (typeof picked === "object" ? await picked : picked);
     if (changed) note(changed);
     return conversation.answer(
       `[The user answered your plan question]\n${text}\n\nThe question it answers:\n${about.text}${changed ? `\n\n[Orbit] ${changed}` : ""}\n\nAnswer in a few lines. Your answer goes in the chat.`,
@@ -74,6 +80,7 @@ export function userMessages(o: Options) {
       // An empty answer is never a yes, so this only clears what was waiting.
       settlePending(repo, open.id, "", home);
       void engine.settlePick(open.id, "");
+      settleSavedPrompt(repo, open.id, "");
     }
     conversation.dismissed(open.text);
     note("You dismissed the plan question.");
@@ -100,6 +107,7 @@ export function userMessages(o: Options) {
   /**
    * A message in the chat: the orchestrator answers it there. picked: it came from the plan question's picker.
    * /setup is Orbit's own: the chat shows it, and the orchestrator gets the setup guidance in its place.
+   * /run is Orbit's own too: it starts a saved prompt's run.
    * Sent while the orchestrator isn't idle, it's a queued message (Conversation.say). /setup and plan answers go in the
    * chat at once. While a restart waits, all of them are queued messages.
    * Resolves to what the orchestrator said, when its turn ends. onHeld: called if a waiting restart holds that turn.
@@ -110,6 +118,12 @@ export function userMessages(o: Options) {
       note("The demo can't plan a config.", "bad");
       return Promise.resolve("");
     }
+    const savedPrompt = picked ? undefined : nameToRun(text);
+    if (savedPrompt !== undefined && demo) {
+      note("The demo can't run a saved prompt.", "bad");
+      return Promise.resolve("");
+    }
+    if (savedPrompt !== undefined) return o.savedPrompts.start(savedPrompt, onHeld);
     const command = !!agentCommand(text, model.state.commands);
     const open = model.state.plan;
     // The picker's words answer the open plan question whatever they say. A typed message answers it only when it names an option.

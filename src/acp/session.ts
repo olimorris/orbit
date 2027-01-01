@@ -490,7 +490,7 @@ type PermissionParams = {
 // Every tool on /mcp must be listed here, or a Codex orchestrator can't call it. test/session.test.ts checks the list against the server's.
 const orbitTool = (title: unknown) =>
   typeof title === "string" &&
-  /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|start_helper|stop_helper|send_back|overrule|ask_user|write_files|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise|update_config|propose_model|update_memory|add_owned_paths|waive|approve_spec|revise_spec|review_spec|docs_search|docs_read)\s*$/i.test(
+  /^\s*(tool:\s*)?(mcp__orbit__|orbit\s*[:/]\s*)(submit_\w+|report_blocked|report_progress|knowledge_\w+|create_task|start_helper|stop_helper|send_back|overrule|ask_user|write_files|close_question|drop_task|recreate_task|list_tasks|update_roadmap|prioritise|update_config|propose_model|list_saved_prompts|propose_saved_prompt|update_memory|add_owned_paths|waive|approve_spec|revise_spec|review_spec|docs_search|docs_read)\s*$/i.test(
     title,
   );
 

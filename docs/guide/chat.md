@@ -24,7 +24,7 @@ While it's open, the question stays at the bottom of the chat, above the input. 
 
 **To answer**, leave the input empty and use `↑`/`↓` and `enter`. Or type the option's letter and press `enter`. `Write your own…` takes any words you like.
 
-**To dismiss it**, move to the last row, `Dismiss question`, and press `enter`. The question closes with no answer, and any config change or files waiting on it aren't written. A [model](tasks-and-threads.md#ask-in-the-chat) waiting on it stays as it was. The orchestrator doesn't reply. It hears at the start of its next turn that you said neither yes nor no, and is told not to ask again unless you bring it up.
+**To dismiss it**, move to the last row, `Dismiss question`, and press `enter`. The question closes with no answer, and any config change, files or [saved prompt](#saved-prompts) waiting on it aren't written. A [model](tasks-and-threads.md#ask-in-the-chat) waiting on it stays as it was. The orchestrator doesn't reply. It hears at the start of its next turn that you said neither yes nor no, and is told not to ask again unless you bring it up.
 
 **To talk first**, send a message. A typed message, or `orbit say`, answers the question only when it names an option, in any letter case:
 
@@ -55,6 +55,7 @@ Type `/` for Orbit's commands, then the orchestrator's own, such as Claude Code'
 | `/model` | Pick the orchestrator's [model and effort](#orchestrator-model) |
 | `/agents` | Pick the orchestrator's [agent](#orchestrator-model) |
 | `/setup` | [Plan this repo's config](getting-started.md#plan-the-config) with the orchestrator, in the conversation you're in. It takes no arguments |
+| `/run <name>` | Run a [saved prompt](#saved-prompts). `/run` alone says which ones you have |
 | `/halt` | Stop every task's agents, every helper and all merging. The orchestrator stays, so you can keep talking. Run it again to lift the halt |
 | `/summary` | Show the PRs to review, what's blocked and the tokens spent |
 | `/mcp` | List the [MCP servers](skills-and-tools.md#mcp-servers-for-the-orchestrator) you've added to the orchestrator, and say whether the agent's own are on or off |
@@ -65,7 +66,7 @@ Type `/` for Orbit's commands, then the orchestrator's own, such as Claude Code'
 
 `/new`, `/clear`, `/resume`, `/model`, `/agents` and changes with `/mcp` are refused while the orchestrator is busy. Try again when it's idle.
 
-Orbit's commands win a name clash. They run only when the whole line is the command. The orchestrator's own also complete in the middle of a line, as in `please use /wor`, and the line is sent as a message.
+Orbit's commands win a name clash. Except for `/run`, `/mcp` and `/restart cancel`, they run only when the whole line is the command. The orchestrator's own also complete in the middle of a line, as in `please use /wor`, and the line is sent as a message.
 
 ## Shell commands
 
@@ -86,6 +87,26 @@ While it works, the task list has it under Helpers, with how long it has run and
 - It isn't a task, so it has no thread and you can't open it. What it did is in `.orbit/state/log.jsonl`.
 
 Helpers run on your `defaultAgent`. Set [`helper`](configuration.md#settings) in `config.json` to pick another agent, model or effort.
+
+## Saved prompts
+
+Save a prompt you use again and again, with the skills it needs. Then run it with `/run` and its name.
+
+**To save one**, ask in the chat:
+
+> Save a prompt called weak-tests: run worthwhile-tests over the test suite and fix what's weak.
+
+Orbit shows the name, the full prompt and its skills in a [plan question](#plan-questions). It saves them only if you pick yes, whatever your autonomy level. A name is lowercase letters, digits and dashes. A plugin's skill can't be saved with one, since a helper can't use it.
+
+**To run it**, type `/run weak-tests`. The orchestrator gives the reading to a [helper](#helpers) with the saved skills, then tells you what came of it. If something needs changing, it creates the tasks without asking first, because your yes to the saved prompt covers them. Each task still gets the spec approval, review and merge rules of any other.
+
+A saved prompt has one run at a time. `/run` doesn't start it again while the orchestrator or a helper is working on the last run, or while a task from it is open. The chat says what it's waiting for. Finish or drop those tasks, and `/run` works again.
+
+**To manage them**, ask in the chat to list, change, pause, unpause or delete one. Every change asks for your yes. Once one is deleted, a run of it that's still going has to ask before it creates tasks.
+
+Pausing has no effect on `/run`. It's for runs that start by themselves, which Orbit doesn't have yet.
+
+Each one is a markdown file in `.orbit/state/saved-prompts/`, on this machine only. Git doesn't see them, and `orbit reset` keeps them.
 
 ## Code in a message
 
