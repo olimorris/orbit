@@ -230,6 +230,10 @@ A screenshot of the TUI a **Worker** hands in with `submit_build`'s `screenshots
 The numbered steps a **Worker** hands in with `submit_build`'s `walkthrough`, each a title, why and key diff lines. The user reads it with `w` while the task's PR is held for them.
 _Avoid_: tour, summary
 
+**Found issue**:
+A real problem a **Worker** came across outside its **Task** and didn't fix, handed in with `submit_build`'s `foundIssues` as a file and what goes wrong. The **Thread** lists it under the build summary, and the **Orchestrator** is told of it once, with the task's next news. `orchestrator.foundIssues` sets what it then does.
+_Avoid_: finding (that's a **Reviewer**'s), bug report
+
 **Line comment**:
 A **Thread** reply about one line of a spec or **Walkthrough**, picked with `n`. Its text says where the line is from and quotes it, then gives your note. It goes where any reply goes.
 _Avoid_: annotation, inline review

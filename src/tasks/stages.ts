@@ -125,6 +125,19 @@ export const STAGE_TOOLS: Record<StageTool, StageToolDef> = {
         description:
           "The repo's pull request template, filled in for your change: the whole text, with its headings kept in order. Send it only when your prompt names a template. Tick a checkbox only when it's true and you did that thing. Leave anything only a person can confirm unticked. Send it again on a later call if your changes made it out of date.",
       },
+      foundIssues: {
+        type: "array",
+        description:
+          "Real problems you came across outside your task and didn't fix. Orbit passes them to the orchestrator. Don't list your own unfinished work, which goes in the summary, or ideas for improvements. Most tasks have none, so an empty list is normal. Don't repeat an issue on a later call.",
+        items: {
+          type: "object",
+          properties: {
+            file: { type: "string", description: "The file the problem is in, from the repo's root" },
+            problem: { type: "string", description: "What goes wrong, and when" },
+          },
+          required: ["file", "problem"],
+        },
+      },
     },
     required: ["summary"],
   },
@@ -182,6 +195,7 @@ const text = (name: string) =>
     .string({ error: `${name} must be a string` })
     .trim()
     .min(1, `${name} can't be empty`);
+const oneLine = (name: string) => text(name).transform((t) => t.replace(/\s+/g, " "));
 const schemas = {
   submit_spec: z.strictObject({ markdown: text("markdown") }),
   submit_report: z.strictObject({ report: text("report") }),
@@ -194,6 +208,16 @@ const schemas = {
       .optional(),
     /* A bad one never refuses the hand-in: takeWalkthrough ignores it. */ walkthrough: z.unknown().optional(),
     /* Nor does this one: takePrDescription ignores it. */ prDescription: z.unknown().optional(),
+    // A bad entry refuses the hand-in, so the worker sends it again and no issue is lost.
+    foundIssues: z
+      .array(
+        z.strictObject(
+          { file: oneLine("file"), problem: oneLine("problem") },
+          { error: (issue) => (issue.code === "invalid_type" ? "each issue must be { file, problem }" : undefined) },
+        ),
+        { error: "foundIssues must be an array of { file, problem }" },
+      )
+      .optional(),
   }),
   submit_verdict: z
     .strictObject({
@@ -211,7 +235,7 @@ const schemas = {
     paths: z.array(text("a path"), { error: "paths must be an array of strings" }).optional(),
     stoppedBySandbox: z.boolean({ error: "stoppedBySandbox must be true or false" }).optional(),
   }),
-  report_progress: z.strictObject({ text: text("text").transform((t) => t.replace(/\s+/g, " ")) }),
+  report_progress: z.strictObject({ text: oneLine("text") }),
   run_checks: z.strictObject({}),
 };
 
@@ -310,6 +334,7 @@ export class Grant {
         ...at,
         text: String(value.report ?? value.summary),
         ...(value.shots?.length ? { shots: value.shots } : {}),
+        ...(value.foundIssues?.length ? { foundIssues: value.foundIssues } : {}),
       };
     const findings = (value.findings as string[]).map((f) => "- " + f.replace(/\s+/g, " ")).join("\n");
     return {

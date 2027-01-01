@@ -74,6 +74,7 @@ import {
 } from "./comment.ts";
 import { DiffBlock, DiffLine } from "./diff.tsx";
 import { isQuestion, REVIEW_AGAIN, resultLabel, sentBack, skillsGiven, type Happened } from "../tasks/thread.ts";
+import type { FoundIssue } from "../tasks/found-issues.ts";
 import { shotLabel } from "../tasks/shots.ts";
 import type { WalkthroughStep } from "../tasks/walkthrough.ts";
 import { openInBrowser } from "./browser.ts";
@@ -136,6 +137,8 @@ type ThreadEntry =
   | { kind: "result"; label: string; text: string; at: number; review?: ReviewShown }
   /** One screenshot a build handed in. A click opens its PNG. */
   | { kind: "shot"; label: string; path: string }
+  /** What a build's worker found outside the task, under its summary. */
+  | { kind: "found-issues"; issues: FoundIssue[] }
   | SpecItem
   | { kind: "progress"; text: string; at: number }
   | { kind: "message"; id: string }
@@ -532,6 +535,7 @@ function buildItems(
             : {}),
         },
         ...(e.shots ?? []).map((x): ThreadItem => ({ kind: "shot", label: shotLabel(x), path: x.path })),
+        ...(e.foundIssues?.length ? [{ kind: "found-issues" as const, issues: e.foundIssues }] : []),
       );
     else if (e.kind === "progress") add(e.at, { kind: "progress", text: e.text, at: e.at });
     else if (e.kind === "move" && (h?.what === "lifecycle" || h?.what === "model"))
@@ -616,7 +620,13 @@ function buildItems(
   return shown.filter(
     (i, n) =>
       holds(i) ||
-      (n >= start && (i.kind === "stage" || i.kind === "result" || i.kind === "shot" || i.kind === "spec" || kept(i))),
+      (n >= start &&
+        (i.kind === "stage" ||
+          i.kind === "result" ||
+          i.kind === "shot" ||
+          i.kind === "found-issues" ||
+          i.kind === "spec" ||
+          kept(i))),
   );
 }
 
@@ -1822,6 +1832,28 @@ function Entry(props: {
             </text>
           );
         }}
+      </Match>
+      <Match when={props.item.kind === "found-issues" && props.item}>
+        {(it) => (
+          <box flexDirection="column" flexShrink={0} marginTop={1}>
+            <text fg={colour.dim} wrapMode="word">
+              Found outside this task, not fixed
+            </text>
+            <For each={(it() as Extract<ThreadItem, { kind: "found-issues" }>).issues}>
+              {(issue) => (
+                <box flexDirection="row" flexShrink={0}>
+                  <text fg={colour.dim} flexShrink={0}>
+                    {"- "}
+                  </text>
+                  <text fg={colour.text} wrapMode="word" width={Math.max(1, props.width - 2)}>
+                    <span style={{ fg: stageColour.build }}>{issue.file}</span>
+                    {" " + issue.problem}
+                  </text>
+                </box>
+              )}
+            </For>
+          </box>
+        )}
       </Match>
       <Match when={props.item.kind === "spec" && props.item}>
         {(it) => {

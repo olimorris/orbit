@@ -84,7 +84,11 @@ That spec, and any revision of it, waits for you whatever `advance` says. Other 
 
 ## Issues found along the way
 
-Agents sometimes report an issue outside their task. `orchestrator.foundIssues` sets what the orchestrator does with it:
+A worker can come across a real problem outside its task, in a file it doesn't own. It lists the file and what goes wrong when it hands in its build, and doesn't fix it. You see the list under the build summary [in the task's thread](tasks-and-threads.md#reading-a-thread).
+
+The orchestrator hears of each issue once, with the task's next news: when it stops, its PR is held, or it merges, finishes or is dropped. An issue never wakes it by itself.
+
+`orchestrator.foundIssues` sets what the orchestrator does with it:
 
 - `ask`: asks you in the chat whether to put it on the roadmap or make it a task
 - `roadmap`: adds it to the roadmap and tells you

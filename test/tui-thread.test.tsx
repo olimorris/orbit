@@ -810,3 +810,37 @@ test("a build's screenshots are lines under its summary, a click opens the PNG, 
   expect(opened).toEqual(["/state/T1/shots/a.png", "/state/T1/shots/b.png"]);
   t.renderer.destroy();
 });
+
+test("a build's found issues are listed in full under its summary, and replay from thread.jsonl", async () => {
+  const saved: ThreadEvent[] = [];
+  const first = createModel();
+  first.onThread((_, e) => saved.push(JSON.parse(JSON.stringify(e))));
+  const long = `Midnight shows as 24:00 ${"in every time zone ".repeat(8)}until the page reloads.`;
+  const foundIssues = [
+    { file: "src/parse.ts", problem: "It drops the last line." },
+    { file: "src/clock.ts", problem: long },
+  ];
+  first.addThread("T1", { kind: "move", stage: "build", text: "Moved to build" });
+  first.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Built it.", foundIssues });
+  first.addThread("T1", { kind: "result", stage: "build", role: "implement", text: "Fixed it." });
+  const model = createModel();
+  model.setTasks([{ id: "T1", title: "Title T1", stage: "build", status: "working", owned: ["src/a.ts"] }]);
+  model.loadThreads({ T1: saved });
+  model.openThread("T1");
+  const t = await testRender(() => <App model={model} onSubmit={() => {}} onQuit={() => {}} />, {
+    width: 130,
+    height: 40,
+  });
+  await settle(t);
+  const frame = t.captureCharFrame();
+  const heading = "Found outside this task, not fixed";
+  expect(frame.split(heading)).toHaveLength(2);
+  const places = ["Built it.", heading, "- src/parse.ts It drops the last line.", "- src/clock.ts", "Fixed it."];
+  const at = places.map((text) => frame.indexOf(text));
+  expect(at).not.toContain(-1);
+  expect(at).toEqual(at.toSorted((a, b) => a - b));
+  expect(frame).toContain("until the page reloads.");
+  // The orchestrator is given recent thread text with your reply, and it hears of issues in an update.
+  expect(model.history("T1")).not.toContain("src/parse.ts");
+  t.renderer.destroy();
+});

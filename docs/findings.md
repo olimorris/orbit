@@ -1891,3 +1891,14 @@ So the orchestrator's session gets an `XDG_CACHE_HOME` in its own temp folder. T
 | Stopping Orbit | The temp folder went. The real cache was still there |
 
 **Not checked:** Linux, and a write to GitHub from the orchestrator's own shell. Orbit's check before each start tried three, and the sandbox refused them all. That check has a policy of its own, with the same rules for GitHub.
+
+## Workers listing issues outside their task, through Orbit (T438, 1 Jan 2027)
+
+Checked live through `orbit serve`, in a repo from `bun run scaffold --new`. The orchestrator, spec agent, worker and one reviewer were Claude (`sonnet`), and the other reviewer was Antigravity. T1 changed `src/badge.ts`, which calls a helper in `src/name.ts` that throws on a one-word name. T2 added a function to a file with no fault. Each ran once.
+
+- **The worker listed the planted fault.** T1's brief had it run `badge()` with one-word names, so it was sure to meet the fault. It handed in two `foundIssues`: the throw, and a second real fault in the same helper. It didn't edit `src/name.ts`.
+- **A clean task listed none.** T2's worker left the field out.
+- **The orchestrator was told once.** Both issues were in one `[Orbit updates]`, with the news that T1 was blocked because there was no GitHub to open a PR on. It put them on the roadmap and made no task, as `orchestrator.foundIssues: roadmap` says. It later dropped T1, and they weren't sent again.
+- **The worker's summary mentioned the fault too.** The prompt doesn't ask it to keep the two apart, so reviewers can still read of an issue in the summary.
+
+**Not tested live:** a merge or a held PR, which need GitHub, a restart between the hand-in and the update, a second worker session told what's recorded, and a worker on another agent.
