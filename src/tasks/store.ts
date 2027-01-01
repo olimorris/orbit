@@ -11,7 +11,8 @@ import type { ReviewsRanOut } from "./review.ts";
 import { recordTaskPr } from "./saved-prompt-merges.ts";
 import type { SavedPromptRun } from "./saved-prompts.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
-import type { AgentRef, TaskSkill } from "../config/workflow.ts";
+import type { TaskSkill } from "../config/load.ts";
+import type { AgentRef } from "../config/workflow.ts";
 
 export type TaskStatus = "queued" | "working" | "needs-you" | "blocked" | "done" | "dropped";
 /** Tokens a stage used. Cache reads are kept apart and don't count against budgets. */

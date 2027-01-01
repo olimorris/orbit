@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { agentNames } from "../src/agents/registry.ts";
 import { autonomyTable, type Autonomy } from "../src/config/autonomy.ts";
 import { pendingChange, proposeChange } from "../src/config/change.ts";
-import { defaultWorkflow, loadWorkflow } from "../src/config/workflow.ts";
-import { readWorkflow } from "../src/config/workflow-reading.ts";
+import { loadWorkflow } from "../src/config/load.ts";
+import { defaultWorkflow, readWorkflow } from "../src/config/workflow.ts";
 import { tempDir } from "./temp.ts";
 
 const FILE = ".orbit/workflow.yaml";

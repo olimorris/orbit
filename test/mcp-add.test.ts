@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { checkConfig, loadSettings, serversFor } from "../src/config/workflow.ts";
+import { checkConfig, loadSettings, serversFor } from "../src/config/load.ts";
 import { startRuntime } from "../src/runtime.ts";
 import type { SessionOptions } from "../src/acp/session.ts";
 import type { StartAgent } from "../src/tasks/engine.ts";

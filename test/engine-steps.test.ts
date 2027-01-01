@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Engine, type StartAgent } from "../src/tasks/engine.ts";
 import { TaskStore, lifecycleOf, type Task } from "../src/tasks/store.ts";
-import { defaultSpecTemplate, loadSpecTemplate, loadWorkflow } from "../src/config/workflow.ts";
+import { defaultSpecTemplate, loadSpecTemplate, loadWorkflow } from "../src/config/load.ts";
 import { verdictArgs } from "./fixtures/stage.ts";
 import {
   setUpEngine,

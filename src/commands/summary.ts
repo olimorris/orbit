@@ -1,7 +1,8 @@
 import { $ } from "bun";
 import { combine, type Verdict } from "../tasks/review.ts";
 import { allMerges, type MergeRecord } from "../merge/record.ts";
-import { defaultWorkflow, loadWorkflow, type Workflow } from "../config/workflow.ts";
+import { loadWorkflow } from "../config/load.ts";
+import { defaultWorkflow, type Workflow } from "../config/workflow.ts";
 import { counted, lifecycleOf, spent, TaskStore, type Task, type Tokens } from "../tasks/store.ts";
 
 /** One PR (or finished branch) waiting for you to review. */

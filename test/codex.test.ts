@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { join } from "node:path";
 import { decidePermission } from "../src/acp/session.ts";
 import { doctor } from "../src/commands/doctor.ts";
-import { loadWorkflow } from "../src/config/workflow.ts";
+import { loadWorkflow } from "../src/config/load.ts";
 import { offline } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 

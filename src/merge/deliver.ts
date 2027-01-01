@@ -15,7 +15,7 @@ import {
   type Reason,
   type Risk,
 } from "./gate.ts";
-import { loadWorkflow } from "../config/workflow.ts";
+import { loadWorkflow } from "../config/load.ts";
 import type { ReviewsRanOut } from "../tasks/review.ts";
 import { parseProof, PROOF_FILE } from "../tasks/proof.ts";
 import { recordMerge, runMerges } from "./record.ts";

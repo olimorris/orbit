@@ -16,9 +16,9 @@ import {
   loadWorkflow,
   pruneTasksAfterDays,
   sharedLimits,
-  taskLifecycle,
   UnknownAgentError,
-} from "./config/workflow.ts";
+} from "./config/load.ts";
+import { taskLifecycle } from "./config/workflow.ts";
 import { takeOutWorkers } from "./config/change.ts";
 import { isListed, offBy } from "./config/without-sandbox.ts";
 import { checkSandbox, isSandboxed, reachOf } from "./sandbox/sandbox.ts";
@@ -40,7 +40,8 @@ import { userMessages, type Routed } from "./orchestrator/messages.ts";
 import { savedPromptRuns } from "./orchestrator/saved-prompt-runs.ts";
 import { agentOffers, modelCommands } from "./orchestrator/models.ts";
 import { haltRefusal } from "./halt/state.ts";
-import type { AgentRef, FoundIssues, ReviewNits, Settings, Workflow } from "./config/workflow.ts";
+import type { FoundIssues, ReviewNits, Settings } from "./config/load.ts";
+import type { AgentRef, Workflow } from "./config/workflow.ts";
 import type { Message, Task } from "./tui/model.ts";
 import { TaskStore, buildStageAt, reviewerKey, reviewerSeats, workerKey } from "./tasks/store.ts";
 import type { Choice } from "./tasks/thread.ts";

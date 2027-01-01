@@ -22,8 +22,8 @@ import {
   mergeServers,
   mergeSkills,
   workflowReading,
-  type ProofConfig,
-} from "../config/workflow.ts";
+} from "../config/load.ts";
+import { type ProofConfig } from "../config/workflow.ts";
 import type { MergeConfig } from "../merge/gate.ts";
 import { taskMessage } from "../tasks/git.ts";
 import { rolesOf, withoutReviewBlocks, type Role } from "./doctor.ts";

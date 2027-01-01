@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import type { Image, SandboxState, SessionOptions } from "../src/acp/session.ts";
-import { defaultSettings, type Settings } from "../src/config/workflow.ts";
+import { defaultSettings, type Settings } from "../src/config/load.ts";
 import { watchRefusals } from "../src/sandbox/refusals.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { Conversation } from "../src/orchestrator/conversation.ts";

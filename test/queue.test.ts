@@ -2,7 +2,8 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultWorkflow, type Settings } from "../src/config/workflow.ts";
+import { type Settings } from "../src/config/load.ts";
+import { defaultWorkflow } from "../src/config/workflow.ts";
 import { halt, lift } from "../src/halt/state.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import { holdText } from "../src/tasks/hold-notice.ts";

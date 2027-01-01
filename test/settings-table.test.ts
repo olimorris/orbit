@@ -13,7 +13,7 @@ import {
   tuiDownloadParsers,
   tuiNotify,
   tuiThreads,
-} from "../src/config/workflow.ts";
+} from "../src/config/load.ts";
 
 type Written = Partial<Record<Layer, object>>;
 

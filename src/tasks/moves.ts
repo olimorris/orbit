@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncRoadmap } from "../roadmap.ts";
-import { loadSettings } from "../config/workflow.ts";
+import { loadSettings } from "../config/load.ts";
 import { log, logError } from "../log.ts";
 import type { Stage } from "../tui/theme.ts";
 import type { Forge } from "../merge/forge.ts";

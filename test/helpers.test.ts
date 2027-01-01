@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import type { AgentEvent, SessionOptions } from "../src/acp/session.ts";
 import { status } from "../src/commands/serve.ts";
-import { defaultSettings } from "../src/config/workflow.ts";
+import { defaultSettings } from "../src/config/load.ts";
 import { halt, haltFile } from "../src/halt/state.ts";
 import { startRuntime, type Runtime } from "../src/runtime.ts";
 import { TaskStore } from "../src/tasks/store.ts";

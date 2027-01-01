@@ -348,7 +348,7 @@ test("with approve nothing is held and the orchestrator isn't woken", async () =
 test("the orchestrator's prompt names the spec tools only when the spec stage is delegate", async () => {
   const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
   const { readFileSync } = await import("node:fs");
-  const { defaultSettings } = await import("../src/config/workflow.ts");
+  const { defaultSettings } = await import("../src/config/load.ts");
   const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
   const on = await fillOrchestratorPrompt(prompt, process.cwd(), flow("delegate"), defaultSettings);
   expect(on).toContain("approve_spec");

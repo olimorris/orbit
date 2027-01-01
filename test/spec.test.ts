@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { defaultSpecTemplate } from "../src/config/workflow.ts";
+import { defaultSpecTemplate } from "../src/config/load.ts";
 import { isOwned } from "../src/guard/owned.ts";
 import {
   addAddedPaths,

@@ -69,7 +69,7 @@ test("init says when it finds no checks", async () => {
 
 test("init writes no advance on the spec stage, and both files still load", async () => {
   const { workflowYaml, lifecycleYaml } = await import("../src/commands/init.ts");
-  const { loadWorkflow } = await import("../src/config/workflow.ts");
+  const { loadWorkflow } = await import("../src/config/load.ts");
   for (const make of [workflowYaml, lifecycleYaml]) {
     const text = make(["bun test"]);
     expect(text).not.toMatch(/^\s*advance:/m);

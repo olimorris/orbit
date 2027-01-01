@@ -11,7 +11,8 @@ import {
 } from "../../src/tasks/engine.ts";
 import { TaskStore, reviewerKey, workerKey, type Task } from "../../src/tasks/store.ts";
 import type { PlanQuestion } from "../../src/tasks/thread.ts";
-import { defaultSettings, defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
+import { defaultSettings } from "../../src/config/load.ts";
+import { defaultWorkflow, type Workflow } from "../../src/config/workflow.ts";
 import type { OfferedOption } from "../../src/acp/session.ts";
 import { taskAgent } from "../../src/runtime.ts";
 import { createServer, serveMcp } from "../../src/mcp/server.ts";

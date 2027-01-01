@@ -2,7 +2,7 @@ import type { Stage } from "../tui/theme.ts";
 import type { FoundIssue } from "./found-issues.ts";
 import type { StageRole } from "./stages.ts";
 import type { Task } from "./store.ts";
-import type { TaskSkill } from "../config/workflow.ts";
+import type { TaskSkill } from "../config/load.ts";
 
 /** What a, r and e answer with. */
 export type Choice = "approve" | "reject" | "again";

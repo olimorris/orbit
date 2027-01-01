@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { filtersSkills, skillFolders, skillProblem, type AgentKind, type AgentSession } from "../acp/session.ts";
-import { serversFor, skillsLine, taskSkills, type AgentRef, type RoleServer } from "../config/workflow.ts";
+import { serversFor, skillsLine, taskSkills, type RoleServer } from "../config/load.ts";
+import { type AgentRef } from "../config/workflow.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { log, logError } from "../log.ts";
 import type { SessionMeta } from "../supervisor/wire.ts";

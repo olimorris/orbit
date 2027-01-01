@@ -30,14 +30,11 @@ import {
   pluginSkillRefusal,
   pluginsFor,
   skillsFor,
-  type AgentRef,
   type SkillRole,
   type Settings,
-  type Stage,
-  type Workflow,
-  type WorkflowStep,
   workflowReading,
-} from "../config/workflow.ts";
+} from "../config/load.ts";
+import { type AgentRef, type Stage, type Workflow, type WorkflowStep } from "../config/workflow.ts";
 import { isListed, offBy } from "../config/without-sandbox.ts";
 
 /** One line of the report: what was checked, what Orbit found, and how to fix it when it's wrong. */

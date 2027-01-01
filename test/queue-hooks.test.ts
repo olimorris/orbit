@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { $ } from "bun";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { loadWorkflow } from "../src/config/workflow.ts";
+import { loadWorkflow } from "../src/config/load.ts";
 import { defaultMerge } from "../src/merge/gate.ts";
 import type { Forge } from "../src/merge/forge.ts";
 import { initLog, stopLog } from "../src/log.ts";

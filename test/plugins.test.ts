@@ -17,7 +17,7 @@ import {
   pluginsFor,
   pluginSkillRefusal,
   type PluginRule,
-} from "../src/config/workflow.ts";
+} from "../src/config/load.ts";
 import { pluginShelf, skillMd } from "./fixtures/plugins.ts";
 import { tempDir } from "./temp.ts";
 

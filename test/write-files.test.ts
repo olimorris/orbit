@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkConfig, editableFolders, loadSettings } from "../src/config/workflow.ts";
+import { checkConfig, editableFolders, loadSettings } from "../src/config/load.ts";
 import { YES } from "../src/config/change.ts";
 import { pendingFiles, proposeFiles, savePendingFiles, settleFiles } from "../src/config/files.ts";
 import { createServer } from "../src/mcp/server.ts";

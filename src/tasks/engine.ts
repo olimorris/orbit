@@ -34,9 +34,7 @@ import {
   serversFor,
   skillsFor,
   skillsLine,
-  taskLifecycle,
   taskSkills,
-  type AgentRef,
   type ModelRule,
   type PluginRule,
   type SkillRole,
@@ -46,9 +44,9 @@ import {
   type McpRole,
   type RoleServer,
   type Settings,
-  type Workflow,
   neverClash,
-} from "../config/workflow.ts";
+} from "../config/load.ts";
+import { taskLifecycle, type AgentRef, type Workflow } from "../config/workflow.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
 import { cantOpen } from "../sandbox/owned-policy.ts";

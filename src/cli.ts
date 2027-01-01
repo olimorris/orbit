@@ -182,7 +182,7 @@ if (cmd === "reset") {
 if (cmd === "prune") {
   const { describe, isEmpty, prune, prunePlan } = await import("./commands/prune.ts");
   const { runningOrbit } = await import("./commands/reset.ts");
-  const { pruneTasksAfterDays } = await import("./config/workflow.ts");
+  const { pruneTasksAfterDays } = await import("./config/load.ts");
   const repo = process.cwd();
   const raw = flag("--days");
   // 0 turns auto-prune off, so by hand it falls back to 30 rather than meaning "everything".
@@ -290,7 +290,7 @@ if ((cmd === undefined || cmd === "serve") && !socket) {
     }
   }
   // Refused here, since the supervisor would offer to try a child that didn't start again.
-  const { checkConfig } = await import("./config/workflow.ts");
+  const { checkConfig } = await import("./config/load.ts");
   const { homedir } = await import("node:os");
   const { unknownAgents, lifecycle } = await checkConfig(process.cwd(), homedir());
   const stops = [...unknownAgents, ...lifecycle];

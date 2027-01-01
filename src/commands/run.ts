@@ -4,16 +4,8 @@ import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAgent, type AgentSession } from "../acp/session.ts";
-import {
-  checkConfig,
-  loadSettings,
-  loadWorkflow,
-  type AgentRef,
-  type NamedWorkflow,
-  type Settings,
-  type Workflow,
-  type WorkflowStep,
-} from "../config/workflow.ts";
+import { checkConfig, loadSettings, loadWorkflow, type Settings } from "../config/load.ts";
+import { type AgentRef, type NamedWorkflow, type Workflow, type WorkflowStep } from "../config/workflow.ts";
 import { haltRefusal } from "../halt/state.ts";
 import { initLog, log, logError } from "../log.ts";
 import { serveStages } from "../mcp/server.ts";

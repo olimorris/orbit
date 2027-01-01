@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["agents", "permissions", "config", "supervisor"]
-paths: ["src/mcp/outside.ts", "src/acp/session.ts", "src/config/workflow.ts", "src/sandbox/sandbox.ts", "src/supervisor/main.ts"]
+paths: ["src/mcp/outside.ts", "src/acp/session.ts", "src/config/load.ts", "src/sandbox/sandbox.ts", "src/supervisor/main.ts"]
 amends: [81]
 ---
 
