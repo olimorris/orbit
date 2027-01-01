@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions", "config"]
-paths: ["src/config/added-agents.ts", "src/agents/**", "src/guard/**", "src/agents/registry.ts", "src/acp/session.ts", "src/commands/doctor.ts"]
+paths: ["src/config/added-agents.ts", "src/agents/**", "src/guard/**", "src/sandbox/**", "src/agents/registry.ts", "src/acp/session.ts", "src/commands/doctor.ts"]
 amends: [67, 39, 69, 70]
 ---
 

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-31
 topics: ["agents", "permissions"]
-paths: ["src/guard/sandbox.ts", "src/guard/linux.mjs", "src/guard/linux-relay.mjs", "src/guard/placeholders.ts", "src/agents/claude.ts", "src/guard/refusals.ts", "src/acp/capability.ts", "src/acp/session.ts", "src/tasks/git.ts"]
+paths: ["src/sandbox/sandbox.ts", "src/sandbox/linux/linux.mjs", "src/sandbox/linux/linux-relay.mjs", "src/sandbox/linux/placeholders.ts", "src/agents/claude.ts", "src/sandbox/refusals.ts", "src/acp/capability.ts", "src/acp/session.ts", "src/tasks/git.ts"]
 amends: [71]
 ---
 
@@ -26,7 +26,7 @@ Two of these stop Orbit's work as they come:
 
 **Where the sandbox check passes on Linux, everything that's inside on a Mac is inside there too.** The same two settings turn it off. Where the check fails, sessions and checks run as before, and doctor and the chat name `orbit sandbox setup`.
 
-**Orbit loads one file into `srt` on Linux,** `src/guard/linux.mjs`. It mounts a build's own files again after the worktree, and it answers for Orbit's ports. `srt`'s version is pinned. If `srt` moves what the file needs, the writes and ports stay shut.
+**Orbit loads one file into `srt` on Linux,** `src/sandbox/linux/linux.mjs`. It mounts a build's own files again after the worktree, and it answers for Orbit's ports. `srt`'s version is pinned. If `srt` moves what the file needs, the writes and ports stay shut.
 
 **A session reaches only the ports in its policy.** A relay inside listens on each one and asks `srt`'s proxy for it, and `linux.mjs` joins it to the port outside. No other port opens, for a worker either.
 

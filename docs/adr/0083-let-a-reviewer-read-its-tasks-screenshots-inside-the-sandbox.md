@@ -1,7 +1,7 @@
 ---
 date: 2026-12-30
 topics: ["agents", "permissions"]
-paths: ["src/guard/sandbox.ts", "src/acp/session.ts", "src/tasks/engine.ts"]
+paths: ["src/sandbox/sandbox.ts", "src/acp/session.ts", "src/tasks/engine.ts"]
 amends: [69]
 ---
 

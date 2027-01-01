@@ -13,8 +13,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { sandboxFix } from "../acp/capability.ts";
-import { machine, srtHelper, tryShippedSrt, type SandboxCheck } from "../guard/sandbox.ts";
-import { attached } from "./apparmor.ts";
+import { machine, srtHelper, tryShippedSrt, type SandboxCheck } from "../sandbox/sandbox.ts";
+import { attached } from "../sandbox/linux/apparmor.ts";
 
 /**
  * orbit sandbox setup and undo (ADR 0071): gets an Ubuntu machine ready for srt, and takes that back. Only a person at a

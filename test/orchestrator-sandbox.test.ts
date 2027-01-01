@@ -19,9 +19,9 @@ import { AGENTS } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type AgentEvent, type SandboxState, type SessionOptions } from "../src/acp/session.ts";
 import type { SandboxAllows } from "../src/config/without-sandbox.ts";
-import * as sandbox from "../src/guard/sandbox.ts";
-import { policyFor, type Policy } from "../src/guard/sandbox.ts";
-import { refusedForOrchestrator, refusedInChat, type Refused } from "../src/guard/refusals.ts";
+import * as sandbox from "../src/sandbox/sandbox.ts";
+import { policyFor, type Policy } from "../src/sandbox/sandbox.ts";
+import { refusedForOrchestrator, refusedInChat, type Refused } from "../src/sandbox/refusals.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -639,7 +639,7 @@ test("gh's folders are known by the real path macOS reports, when they're links 
   writeFileSync(log, `#!/bin/sh\ncat <<'END'\n${reported.join("\n")}\nEND\n`, { mode: 0o755 });
   // The home folder is read once for each process, so this needs one of its own.
   const code = `
-    import { watchRefusals } from ${JSON.stringify(new URL("../src/guard/refusals.ts", import.meta.url).pathname)};
+    import { watchRefusals } from ${JSON.stringify(new URL("../src/sandbox/refusals.ts", import.meta.url).pathname)};
     const news = [];
     const refusals = watchRefusals({
       id: "a".repeat(24),

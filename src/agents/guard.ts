@@ -22,7 +22,7 @@ export type Guard = {
   callsOrbit?(tool: unknown, input: unknown): boolean;
   /** What one process starts with. Called for each session, and with nothing for a probe, which gets no work. */
   lock?(session?: { owned: string[]; role: Role }): Lock;
-  /** What it needs to work inside the sandbox (src/guard/sandbox.ts). An agent without this is never sandboxed. */
+  /** What it needs to work inside the sandbox (src/sandbox/sandbox.ts). An agent without this is never sandboxed. */
   sandbox?: SandboxNeeds;
   /**
    * The sandbox is all that holds it. It never starts outside one, for a session or a probe. Inside it, Orbit allows what it

@@ -804,7 +804,7 @@ Claude's WebFetch of a GitHub issue failed with `aborted` in 6 of 8 tries inside
 
 - `srt`'s `http-proxy.js` destroys the client's connection when the site closes its own, along with what it hasn't passed on yet.
 - `curl` with `Connection: close` shows it: 5 of 5 pages were cut, at 243,182 to 266,360 bytes of about 271,100. Outside `srt`, 5 of 5 were whole. With the connection kept open, none was cut.
-- `src/guard/any-site.mjs` makes the proxy send the rest first. Then 10 of 10 `curl` pages were whole. WebFetch had no `aborted` in 12 tries, over all four roles.
+- `src/sandbox/any-site.mjs` makes the proxy send the rest first. Then 10 of 10 `curl` pages were whole. WebFetch had no `aborted` in 12 tries, over all four roles.
 - **It isn't fixed where the file isn't loaded:** in a reviewer, or once the user limits the sites.
 
 ### All four roles, live through `orbit serve`
@@ -877,7 +877,7 @@ Versions: macOS 27.3 (26C62), `srt` 0.0.84 on Node 26.13.1, claude-agent-acp 0.1
 }
 ```
 
-Any site opens through `src/guard/any-site.mjs`, as in T380. A resumed session may write only its own transcript.
+Any site opens through `src/sandbox/any-site.mjs`, as in T380. A resumed session may write only its own transcript.
 
 ### The orchestrator's own work: pass
 
@@ -1076,7 +1076,7 @@ What the system reports, and what it doesn't:
 
 ### Bun can't resolve the path of a live socket
 
-`realpathSync` and `realpathSync.native` throw `EOPNOTSUPP` for a unix socket that exists (Bun 1.4.5). So a listed socket was dropped without a word. The unit test missed it, because its socket didn't exist. `realSocket` in `src/guard/sandbox.ts` resolves the folder and follows links by itself. Test a socket path with something listening on it.
+`realpathSync` and `realpathSync.native` throw `EOPNOTSUPP` for a unix socket that exists (Bun 1.4.5). So a listed socket was dropped without a word. The unit test missed it, because its socket didn't exist. `realSocket` in `src/sandbox/sandbox.ts` resolves the folder and follows links by itself. Test a socket path with something listening on it.
 
 ### Not tested
 

@@ -21,7 +21,7 @@ What describes an agent was split over two folders. The registry was in `src/acp
 
 This changes where [0067](0067-describe-every-agents-guard-in-one-shape.md) puts the guards. Its one shape for every guard stands, and shared code still reads only that shape.
 
-**What applies to every agent stays out of it.** Sessions, adapters and plugins are in `src/acp/`. The sandbox, the owned paths and the command rules are in `src/guard/`. The path helpers are in `src/paths.ts`, because the config and the MCP code use them too.
+**What applies to every agent stays out of it.** Sessions, adapters and plugins are in `src/acp/`. The sandbox is in `src/sandbox/`, and the owned-path and command rules are in `src/guard/`. The path helpers are in `src/paths.ts`, because the config and the MCP code use them too.
 
 **[0019](0019-keep-agents-in-a-supervisor-across-a-reload.md) stands.** The supervisor loads `src/agents/` once, as it did these files in their old folders.
 

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions"]
-paths: ["src/agents/**", "src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
+paths: ["src/agents/**", "src/guard/**", "src/sandbox/**", "src/acp/session.ts", "src/acp/capability.ts", "src/commands/doctor.ts"]
 amends: [67]
 amended_by: [70, 72, 74, 75, 83]
 ---
@@ -65,6 +65,6 @@ Anthropic's sandbox runtime (`srt`) holds a whole process tree to one policy in 
 - Harder: a login that uses other sites, or one of the user's own MCP servers, may not work inside it.
 - Harder: `srt` is a research preview. If a new version stops taking the policy, the check fails and reviews run without it.
 - It doesn't stop a reviewer reading the rest of the disk and sending it to a site it's allowed. Antigravity can also reach every port on localhost.
-- A change to the policy or to an agent's data needs a full restart, because the supervisor loads `src/guard/` once.
+- A change to the policy or to an agent's data needs a full restart, because the supervisor loads `src/guard/` and `src/sandbox/` once.
 - The user means the sandbox to replace the agents' own locks in time, for every role. That needs evidence for workers and Linux first, and its own decision.
 - Must stay true: doctor never says the sandbox is on when a session would start without it.

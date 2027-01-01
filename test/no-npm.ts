@@ -1,5 +1,5 @@
 import { realGh } from "../src/gh-login.ts";
-import { machine } from "../src/guard/sandbox.ts";
+import { machine } from "../src/sandbox/sandbox.ts";
 
 /** What no test may reach by accident. A test that starts Orbit as a separate process preloads this file into it too. */
 

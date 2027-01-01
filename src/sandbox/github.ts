@@ -31,7 +31,7 @@ export const READ_ONLY: GitHubPolicy = {
     {
       path: HOSTS.map((h) => (h === "*.githubcopilot.com" ? `${h}/mcp` : h)),
       reason: REFUSED,
-      // A fetch and a query are POSTs. src/guard/github-writes.mjs answers the `when`, and without it srt refuses the request.
+      // A fetch and a query are POSTs. src/sandbox/github-writes.mjs answers the `when`, and without it srt refuses the request.
       unless: ["github.com/*/*/git-upload-pack", { path: "api.github.com/graphql", when: "it only reads" }],
     },
   ],

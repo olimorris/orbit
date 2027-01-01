@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 topics: ["agents", "permissions", "config"]
-paths: ["src/agents/**", "src/guard/**", "src/acp/session.ts", "src/acp/capability.ts", "src/config/without-sandbox.ts", "src/runtime.ts", "src/commands/doctor.ts"]
+paths: ["src/agents/**", "src/guard/**", "src/sandbox/**", "src/acp/session.ts", "src/acp/capability.ts", "src/config/without-sandbox.ts", "src/runtime.ts", "src/commands/doctor.ts"]
 amends: [69, 70, 73]
 amended_by: [75, 76, 81]
 ---
@@ -42,7 +42,7 @@ These roles look things up. Under the policy reviewers have, [a live run](../fin
 
 **"Any site" never means this machine.** `localhost`, and each address this machine has, is refused however it's written.
 
-**"Any site" is a callback, loaded with `node --import` before `srt`'s own `cli.js`.** `srt`'s policy file refuses a bare `*`, and its command line has no option for the callback in its API. The file is `src/guard/any-site.mjs`. Everything else about how a session starts stays `srt`'s own code.
+**"Any site" is a callback, loaded with `node --import` before `srt`'s own `cli.js`.** `srt`'s policy file refuses a bare `*`, and its command line has no option for the callback in its API. The file is `src/sandbox/any-site.mjs`. Everything else about how a session starts stays `srt`'s own code.
 
 - The check runs `srt` with the callback when the session will.
 - The callback only ever adds sites, so losing it opens nothing. If it can't load, the session starts in the sandbox with its agent's own sites, and doctor and the chat warn.

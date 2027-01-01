@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RENEW_GH_LOGIN } from "./guard/refusals.ts";
+import { RENEW_GH_LOGIN } from "./sandbox/refusals.ts";
 import { log, logError } from "./log.ts";
 
 /**

@@ -20,7 +20,7 @@ The architecture, design system, findings and glossary docs are long. Never read
 
 - **Any change:** run `python3 docs/adr/adr.py find <paths>` and follow the ADRs that apply. Record expensive-to-reverse or superseding decisions in the same PR with `python3 docs/adr/adr.py new` and run `python3 docs/adr/adr.py check`. Use canonical terms from `docs/GLOSSARY.md`, and add one when it settles.
 - **Changing `src/tui/`:** follow `docs/design-system.md` (principles, layout, `Overflow` overlay registration in `src/tui/overlays.ts` and `test/overlays.test.tsx`, and `Verifying a UI change`) and search `docs/findings.md` first.
-- **Changing `src/acp/`, `src/agents/`, `src/guard/`, prompts, skills or MCP tools:** search `docs/findings.md` first, check `docs/adding-an-agent.md` for guard and agent rules, and run a live test over ACP as `docs/development.md` ("Make a test repo") describes. Add to `docs/findings.md` whenever a tool behaves unexpectedly.
+- **Changing `src/acp/`, `src/agents/`, `src/guard/`, `src/sandbox/`, prompts, skills or MCP tools:** search `docs/findings.md` first, check `docs/adding-an-agent.md` for guard and agent rules, and run a live test over ACP as `docs/development.md` ("Make a test repo") describes. Add to `docs/findings.md` whenever a tool behaves unexpectedly.
 - **Changing how the engine, MCP tools or supervisor talk:** read and update the relevant sections of `docs/architecture.md` in the same piece of work.
 - **Adding or renaming a config key:** follow `docs/architecture.md` ("Naming a setting").
 - **Changing user-visible behaviour:** update the matching page in `docs/guide/` in the same piece of work. Change `README.md` only when something it says changes (ADR 0059).

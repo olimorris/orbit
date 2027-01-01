@@ -32,7 +32,7 @@ import * as off from "../src/config/without-sandbox.ts";
 import { checkConfig, loadAddedAgents, loadWorkflow } from "../src/config/workflow.ts";
 import { addedGuard } from "../src/agents/added.ts";
 import { linkedFrom } from "../src/paths.ts";
-import { policyFor } from "../src/guard/sandbox.ts";
+import { policyFor } from "../src/sandbox/sandbox.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -748,8 +748,8 @@ test("doctor fails a role an added agent can't have", async () => {
 
 test("shared code never asks which agent it has, or who added it", () => {
   for (const file of [
-    "guard/sandbox.ts",
-    "guard/refusals.ts",
+    "sandbox/sandbox.ts",
+    "sandbox/refusals.ts",
     "acp/capability.ts",
     "commands/doctor.ts",
     "tasks/engine.ts",

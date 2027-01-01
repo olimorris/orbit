@@ -31,7 +31,7 @@ import {
 import type { Lock, SandboxNeeds } from "../agents/guard.ts";
 import { ownedPolicy, type Exactly } from "./owned-policy.ts";
 import { inFull, linkedFrom, realPath } from "../paths.ts";
-import { openOwned, type OpenOwned } from "./placeholders.ts";
+import { openOwned, type OpenOwned } from "./linux/placeholders.ts";
 import { MARK, ORBIT_SOCKET, stopRefusals, watchRefusals, type Refusals } from "./refusals.ts";
 
 /**
@@ -74,9 +74,9 @@ const ANY_SITE = join(import.meta.dir, "any-site.mjs");
 const GITHUB_WRITES = ["github-writes.mjs", "github-query.mjs"].map((f) => join(import.meta.dir, f));
 
 /** What srt on Linux needs beside it: ports of this machine, and a build's own files. Node loads it the same way. */
-const LINUX = join(import.meta.dir, "linux.mjs");
+const LINUX = join(import.meta.dir, "linux/linux.mjs");
 /** What takes a session's connections to those ports from inside. */
-const RELAY = join(import.meta.dir, "linux-relay.mjs");
+const RELAY = join(import.meta.dir, "linux/linux-relay.mjs");
 
 const SRT = "@anthropic-ai/sandbox-runtime";
 

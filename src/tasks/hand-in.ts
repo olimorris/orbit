@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import type { Workflow } from "../config/workflow.ts";
 import { isOwned } from "../guard/owned.ts";
-import { seenRefused } from "../guard/refusals.ts";
+import { seenRefused } from "../sandbox/refusals.ts";
 import { runHooks } from "../hooks.ts";
 import { log, logError } from "../log.ts";
 import type { Short } from "../machine.ts";

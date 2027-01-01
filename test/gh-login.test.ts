@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GH_LOGIN_NOTICE, realGh, watchGhLogin } from "../src/gh-login.ts";
-import { RENEW_GH_LOGIN } from "../src/guard/refusals.ts";
+import { RENEW_GH_LOGIN } from "../src/sandbox/refusals.ts";
 import { initLog, stopLog } from "../src/log.ts";
 import { fakeGh, loginStatus } from "./fixtures/gh.ts";
 import { until } from "./fixtures/orchestrator.ts";
