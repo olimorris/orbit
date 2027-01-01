@@ -77,14 +77,14 @@ const delegatedSpecRule = `The user talks to the spec agent about a spec still w
 const foundIssuesRule: Record<FoundIssues, string> = {
   ask: "Use `ask_user` with no `id` to ask whether to add it to the roadmap or make it a task. Name the issue in the question, and explain it in your reply. Do neither until they answer.",
   roadmap:
-    "Add the issue to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task for it.",
+    "Add the issue to the roadmap with `update_roadmap`, using `changes`, and tell the user in a line. Don't create a task for it.",
   task: "Create a fix task for it with `create_task` and tell the user in a line.",
 };
 
 const reviewNitsRule: Record<ReviewNits, string> = {
   ignore: "Leave them alone. Don't add them to the roadmap, a task or a send-back.",
   roadmap:
-    "Add them to the roadmap with `update_roadmap` and tell the user in a line. Don't create a task or add them to a send-back for them.",
+    "Add them to the roadmap with `update_roadmap`, using `changes`, and tell the user in a line. Don't create a task or add them to a send-back for them.",
   task: "Create a follow-up task for them with `create_task` and tell the user in a line. Don't add them to a send-back.",
 };
 

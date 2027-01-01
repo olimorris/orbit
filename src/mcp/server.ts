@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { addTaskLine, replaceTaskItem, syncRoadmap, taskLine } from "../roadmap.ts";
+import { addTaskLine, changeRoadmapItems, replaceTaskItem, syncRoadmap, taskLine } from "../roadmap.ts";
 import { listDocs, readDoc, searchDocs } from "../docs.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
@@ -74,6 +74,30 @@ const REPLACEMENT = {
   },
 };
 
+const ROADMAP_CHANGE = {
+  type: "object",
+  required: ["action", "section"],
+  properties: {
+    action: {
+      type: "string",
+      enum: ["add", "change", "remove"],
+      description:
+        "add puts item after the last one in the section, and makes a missing section. change replaces the whole item that contains find. remove removes it.",
+    },
+    section: { type: "string", description: "The '##' heading the item is under, like 'Chat input'. Never 'Done'" },
+    find: {
+      type: "string",
+      description:
+        "For change and remove: plain text from anywhere in the item, nested bullets included. It must be in only one item in the section",
+    },
+    item: {
+      type: "string",
+      description:
+        "For add and change: the whole item in markdown, starting with '- '. Indent its later lines. A change drops any line you leave out",
+    },
+  },
+};
+
 /** A model for one worker or reviewer, on create_task and propose_model. */
 const PICK: Record<string, Prop> = {
   role: { type: "string", enum: ["worker", "reviewer"], description: "Whose model it is" },
@@ -98,21 +122,45 @@ const PICK_ASKED =
 type Say = (line: string) => void;
 
 function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, say: Say, helpers?: Helpers): Tool[] {
+  const writeRoadmap = (markdown: string) => {
+    const path = join(store.repo, roadmap);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, markdown);
+  };
+
+  /** Rewrites the roadmap from what it holds now. It reads and writes synchronously, so edits made at once all land. */
+  const rewriteRoadmap = <T extends { markdown: string }>(edit: (markdown: string | undefined) => T): T => {
+    const path = join(store.repo, roadmap);
+    const edited = edit(existsSync(path) ? readFileSync(path, "utf8") : undefined);
+    writeRoadmap(edited.markdown);
+    return edited;
+  };
+
   /**
-   * Rewrites the roadmap for a task that now exists. It reads and writes synchronously, so two calls in one turn
-   * can't lose each other's line. A failure says the task was created, so the orchestrator doesn't create it again.
+   * Rewrites the roadmap for a task that now exists. A failure says the task was created, so the orchestrator doesn't
+   * create it again.
    */
   const editRoadmap = (id: string, edit: (markdown: string | undefined) => { markdown: string; section?: string }) => {
-    const path = join(store.repo, roadmap);
     try {
-      const { markdown, section } = edit(existsSync(path) ? readFileSync(path, "utf8") : undefined);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, markdown);
-      return added(id, roadmap, section);
+      return added(id, roadmap, rewriteRoadmap(edit).section);
     } catch (e) {
       throw new Error(
         `Created ${id}, but couldn't add its line to ${roadmap}: ${e instanceof Error ? e.message : String(e)}`,
       );
+    }
+  };
+
+  /** update_roadmap's changes. The tasks are read first, so nothing waits between reading and writing the roadmap. */
+  const changeItems = async (changes: unknown) => {
+    if (!Array.isArray(changes) || !changes.length)
+      throw new Error("changes must be a list of at least one { action, section, find, item }. Nothing was written.");
+    const openTasks = (await store.list()).filter((t) => t.status !== "done" && t.status !== "dropped");
+    const openTaskIds = openTasks.map((t) => t.id);
+    try {
+      const { summaries } = rewriteRoadmap((markdown) => changeRoadmapItems(markdown, changes, openTaskIds));
+      return `Updated ${roadmap}. ${summaries.join(" ")}`;
+    } catch (e) {
+      throw new Error(`${e instanceof Error ? e.message : String(e)} ${roadmap} wasn't written.`);
     }
   };
 
@@ -605,14 +653,25 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
     },
     {
       name: "update_roadmap",
-      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. It replaces the whole file, so send the whole roadmap. Orbit keeps task status: it moves done and dropped tasks to "## Done" with their PR, so don't move tasks to Done. create_task and recreate_task add each new task's line themselves, so call this only to change the plan, after the user agrees. Send "## Done" as Orbit left it, and keep the ID at the start of each task's item. It's the only way you change the roadmap.`,
-      properties: { markdown: { type: "string", description: "The whole roadmap, in markdown" } },
-      required: ["markdown"],
+      description: `Write the roadmap to ${roadmap} in the repo: the features, split into tasks with their dependencies and the paths each owns. Send changes for small edits, such as a review's leftovers or an issue you found: a list of items to add, change or remove, where every other line stays as it is. Send markdown, the whole roadmap, only for a new plan or to restructure it: it replaces the whole file. Send one of the two, not both. Changes apply in order, each to the result of the one before, and one refused change refuses them all. Orbit keeps task status: it moves done and dropped tasks to "## Done" with their PR, so don't move tasks to Done. create_task and recreate_task add each new task's line themselves, so call this only to change the plan, after the user agrees. In markdown, send "## Done" as Orbit left it. Changes can't touch it. Keep the ID at the start of each task's item, and never remove an open task's item. It's the only way you change the roadmap.`,
+      properties: {
+        markdown: {
+          type: "string",
+          description: "The whole roadmap, in markdown, for a new plan or to restructure it",
+        },
+        changes: { type: "array", description: "Single items to add, change or remove", items: ROADMAP_CHANGE },
+      },
       async run(args) {
+        const hasMarkdown = args.markdown !== undefined;
+        const hasChanges = args.changes !== undefined && args.changes !== null;
+        if (hasMarkdown && hasChanges) throw new Error("Send markdown or changes, not both. Nothing was written.");
+        if (!hasMarkdown && !hasChanges) throw new Error("Send markdown or changes. Nothing was written.");
+        if (hasChanges) return changeItems(args.changes);
+
         const markdown = (args.markdown as string).trim();
         if (!markdown) throw new RpcError(-32602, "markdown can't be empty.");
         const finished = (await store.list()).filter((t) => t.status === "done" || t.status === "dropped");
-        await Bun.write(join(store.repo, roadmap), syncRoadmap(markdown, finished));
+        writeRoadmap(syncRoadmap(markdown, finished));
         return `Wrote ${roadmap} (${markdown.split("\n").length} lines).`;
       },
     },

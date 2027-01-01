@@ -104,6 +104,20 @@ export function taskLine(id: string, title: string, summary?: string): string {
   return summary?.trim() ? `${head} ${sentence(summary)}` : head;
 }
 
+/** A section's name as asked for, with or without its `##`. */
+const sectionName = (asked: string) => oneLine(asked).replace(/^#+\s*/, "");
+
+/** The line of the `## <name>` heading, in any case, or -1. */
+const findSection = (lines: string[], name: string) =>
+  lines.findIndex((l) => l.match(SECTION)?.[1]!.toLowerCase() === name.toLowerCase());
+
+/** The line after the last one of the section whose heading is at `start`. */
+function sectionEnd(lines: string[], start: number) {
+  let end = start + 1;
+  while (end < lines.length && !HEADING.test(lines[end]!)) end++;
+  return end;
+}
+
 /**
  * Adds a line after the last item of `## <section>`, and changes no other line. A missing section is made before
  * `## Done`, or at the end. No section, or Done, means `## Tasks`. No markdown means there's no file yet.
@@ -113,10 +127,10 @@ export function addTaskLine(
   line: string,
   section?: string,
 ): { markdown: string; section: string } {
-  const asked = oneLine(section ?? "").replace(/^#+\s*/, "");
+  const asked = sectionName(section ?? "");
   const name = asked && !DONE.test(`## ${asked}`) ? asked : "Tasks";
   const lines = (markdown?.trim() ? markdown : "# Roadmap\n").split("\n");
-  const start = lines.findIndex((l) => l.match(SECTION)?.[1]!.toLowerCase() === name.toLowerCase());
+  const start = findSection(lines, name);
 
   if (start < 0) {
     const done = lines.findIndex((l) => DONE.test(l));
@@ -130,8 +144,7 @@ export function addTaskLine(
     return { markdown: lines.join("\n"), section: name };
   }
 
-  let end = start + 1;
-  while (end < lines.length && !HEADING.test(lines[end]!)) end++;
+  const end = sectionEnd(lines, start);
   let last = end - 1;
   while (last > start && !isItem(lines[last]!)) last--;
   if (last > start) lines.splice(last + itemLength(lines, last), 0, line);
@@ -216,4 +229,123 @@ export function replaceTaskItem(
 
   const heading = old.slice(0, at).findLast((l) => HEADING.test(l));
   return { markdown: lines.join("\n"), section: heading?.match(SECTION)?.[1] };
+}
+
+const ACTIONS = ["add", "change", "remove"] as const;
+
+type ItemChange =
+  | { action: "add"; section: string; item: string }
+  | { action: "change"; section: string; find: string; item: string }
+  | { action: "remove"; section: string; find: string };
+
+/** Reads one change as the orchestrator sent it. Throws what's wrong with it. */
+function readItemChange(sent: unknown): ItemChange {
+  const fields = (typeof sent === "object" && sent !== null ? sent : {}) as Record<string, unknown>;
+  const action = ACTIONS.find((a) => a === fields.action);
+  if (!action) throw new Error("its action must be add, change or remove.");
+
+  const needed = (field: string) => {
+    const value = fields[field];
+    if (typeof value !== "string" || !value.trim())
+      throw new Error(`${action} needs ${field}, as text that isn't empty.`);
+    return value;
+  };
+  const section = sectionName(needed("section"));
+  if (!section) throw new Error("its section has no name.");
+  if (DONE.test(`## ${section}`)) throw new Error('Orbit keeps "## Done" itself, so it can\'t be changed.');
+
+  if (action === "remove") return { action, section, find: needed("find") };
+  const item = oneItem(needed("item"));
+  return action === "add" ? { action, section, item } : { action, section, find: needed("find"), item };
+}
+
+/** The item without its trailing blank lines. Throws unless it's exactly one top-level item. */
+function oneItem(markdown: string): string {
+  const lines = markdown.trimEnd().split(/\r?\n/);
+  if (!isItem(lines[0]!) || itemLength(lines, 0) !== lines.length)
+    throw new Error(
+      'its item must be exactly one list item: a first line starting with "- ", then only indented lines.',
+    );
+  return lines.join("\n");
+}
+
+/** Finds the one item in the section that contains `find`. Throws when none or several do. */
+function findItem(lines: string[], section: string, find: string) {
+  const heading = findSection(lines, section);
+  if (heading < 0) throw new Error(`the roadmap has no "## ${section}" section.`);
+
+  const end = sectionEnd(lines, heading);
+  const matches: { start: number; length: number }[] = [];
+  for (let start = heading + 1; start < end; start++) {
+    if (!isItem(lines[start]!)) continue;
+    const length = itemLength(lines, start);
+    const itemText = lines.slice(start, start + length).join("\n");
+    if (itemText.includes(find)) matches.push({ start, length });
+  }
+  if (!matches.length)
+    throw new Error(`its find is in no item in "${section}". Read the roadmap and copy the text exactly.`);
+  if (matches.length > 1)
+    throw new Error(`its find is in ${matches.length} items in "${section}". Send a longer find that's in only one.`);
+  return { ...matches[0]!, section: lines[heading]!.match(SECTION)![1]! };
+}
+
+/** An item's first line in quotes, cut short, to name it in a result. */
+function quoted(firstLine: string) {
+  const itemText = firstLine.slice(2).trim();
+  return `"${itemText.length > 80 ? `${itemText.slice(0, 77)}...` : itemText}"`;
+}
+
+function applyItemChange(markdown: string | undefined, change: ItemChange, openTaskIds: string[]) {
+  if (change.action === "add") {
+    const added = addTaskLine(markdown, change.item, change.section);
+    return {
+      markdown: added.markdown,
+      summary: `Added ${quoted(change.item.split("\n")[0]!)} to "${added.section}".`,
+    };
+  }
+
+  const lines = (markdown ?? "").split("\n");
+  const { start, length, section } = findItem(lines, change.section, change.find);
+  const firstLine = lines[start]!;
+  const openTask = openTaskIds.find((id) => isTaskItem(firstLine, id));
+
+  if (change.action === "change") {
+    if (openTask && !isTaskItem(change.item, openTask))
+      throw new Error(
+        `${openTask} is still open, so its item must start with "- **${openTask} - " or "- ${openTask} - ".`,
+      );
+    lines.splice(start, length, ...change.item.split("\n"));
+    return { markdown: lines.join("\n"), summary: `Changed ${quoted(firstLine)} in "${section}".` };
+  }
+
+  if (openTask) throw new Error(`${openTask} is still open, so its item can't be removed.`);
+  lines.splice(start, length);
+  // The blank lines on each side of the item would now be together.
+  const isBlankAfter = start >= lines.length || blank(lines[start]);
+  if (blank(lines[start - 1]) && isBlankAfter) lines.splice(start - 1, 1);
+  return { markdown: lines.join("\n"), summary: `Removed ${quoted(firstLine)} from "${section}".` };
+}
+
+/**
+ * Adds, changes and removes single items, in order, each in the result of the one before. Every other line stays as it
+ * is. Throws on the first change it refuses, saying which and why. No markdown means there's no file yet.
+ */
+export function changeRoadmapItems(
+  markdown: string | undefined,
+  changes: unknown[],
+  openTaskIds: string[],
+): { markdown: string; summaries: string[] } {
+  let current = markdown;
+  const summaries: string[] = [];
+  for (const [i, sent] of changes.entries()) {
+    try {
+      const applied = applyItemChange(current, readItemChange(sent), openTaskIds);
+      current = applied.markdown;
+      summaries.push(applied.summary);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      throw new Error(`Change ${i + 1} of ${changes.length} was refused: ${why}`);
+    }
+  }
+  return { markdown: current ?? "", summaries };
 }

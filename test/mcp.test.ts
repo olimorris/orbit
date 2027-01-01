@@ -758,3 +758,75 @@ test("review_spec on a task past spec, done, dropped or missing says so and chan
   }
   expect(await store.list()).toEqual(before);
 });
+
+const PLAN =
+  "# Roadmap\n\n## Plan\n\n- **T1 - One.** Do it.\n- **T2 - Two.** Do it.\n- three\n\n## Backlog\n\n- four\n";
+
+/** A repo with PLAN as its roadmap, T1 working and T2 done. */
+async function setupPlan() {
+  const { rpc, store } = await setup();
+  await store.save(task("T1"));
+  await store.save(task("T2", { status: "done" }));
+  await Bun.write(join(store.repo, "docs/ROADMAP.md"), PLAN);
+  const update = async (sent: object) => (await call(rpc, "update_roadmap", sent)).result;
+  return { rpc, store, update };
+}
+
+test("update_roadmap makes several changes in one call and says what they were", async () => {
+  const { store, update } = await setupPlan();
+  const r = await update({
+    changes: [
+      { action: "add", section: "Backlog", item: "- five" },
+      { action: "change", section: "Plan", find: "three", item: "- 3" },
+      { action: "remove", section: "Plan", find: "T2" },
+    ],
+  });
+  expect(r.isError).toBeUndefined();
+  expect(r.content[0].text).toBe(
+    'Updated docs/ROADMAP.md. Added "five" to "Backlog". Changed "three" in "Plan". Removed "**T2 - Two.** Do it." from "Plan".',
+  );
+  expect(await roadmapOf(store)).toBe(
+    "# Roadmap\n\n## Plan\n\n- **T1 - One.** Do it.\n- 3\n\n## Backlog\n\n- four\n- five\n",
+  );
+});
+
+test("update_roadmap writes nothing when one change is refused", async () => {
+  const { store, update } = await setupPlan();
+  const good = { action: "add", section: "Plan", item: "- x" };
+  for (const [bad, why] of [
+    [{ action: "remove", section: "Plan", find: "nowhere" }, "in no item"],
+    [{ action: "remove", section: "Plan", find: "One" }, "T1 is still open"],
+    [{ action: "add", section: "done", item: "- x" }, 'Orbit keeps "## Done" itself'],
+    ["add a line", "action must be"],
+  ] as const) {
+    const r = await update({ changes: [good, bad] });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toStartWith("Change 2 of 2 was refused: ");
+    expect(r.content[0].text).toContain(why);
+    expect(await roadmapOf(store)).toBe(PLAN);
+  }
+});
+
+test("update_roadmap takes markdown or changes, never both or neither", async () => {
+  const { store, update } = await setupPlan();
+  const changes = [{ action: "add", section: "Plan", item: "- x" }];
+  for (const [sent, why] of [
+    [{ markdown: "# New", changes }, "not both"],
+    [{}, "Send markdown or changes"],
+    [{ changes: [] }, "at least one"],
+    [{ changes: "add" }, "at least one"],
+  ] as const) {
+    const r = await update(sent);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(why);
+  }
+  expect(await roadmapOf(store)).toBe(PLAN);
+});
+
+test("roadmap changes made at once, and a task created meanwhile, all land", async () => {
+  const { rpc, store, update } = await setupPlan();
+  const add = (item: string) => update({ changes: [{ action: "add", section: "Backlog", item }] });
+  await Promise.all([add("- five"), call(rpc, "create_task", args), add("- six")]);
+  const text = await roadmapOf(store);
+  for (const line of ["- four", "- five", "- six", "- **T3 - Add a.** Adds a."]) expect(text).toContain(`${line}\n`);
+});
