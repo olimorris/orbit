@@ -264,9 +264,9 @@ A seat whose turn the restart cut off gets one prompt in the resumed session: "O
 
 Each agent is its own ACP session (ADR 0001, ADR 0015). The engine opens one for each agent a stage needs: the spec agent, each build stage's worker, each review stage's reviewers and each report stage's agent. It sends them prompts through the supervisor.
 
-The agent registry (`src/agents/registry.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and tool-call limit. Callers pass a session its owned paths and access.
+The agent registry (`src/agents/registry.ts`) lists every agent Orbit runs: its start command, adapter package, guard, effort option ID and tool-call limit. Each agent's entry is in its own file beside the registry, such as `src/agents/claude.ts`, with its guard and login check ([ADR 0091](adr/0091-keep-each-agents-entry-and-guard-in-one-file.md)). `registry.ts` imports the entries into `AGENTS`, and holds what the agents share. Callers pass a session its owned paths and access.
 
-An agent's **Guard** is one description in `src/agents/`, and all have the same shape (`Guard` in `guard.ts`, [ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). `session.ts`, doctor and the engine read the shape, and none of them tests which agent it has:
+An agent's **Guard** is one description, in the same file as its entry, and all have the same shape (`Guard` in `guard.ts`, [ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). `session.ts`, doctor and the engine read the shape, and none of them tests which agent it has:
 
 1. **Who it covers.** `roleRefusal` in `registry.ts` turns away a role the guard doesn't cover, before a process starts. An agent whose guard covers no role never starts.
 2. **The lock.** `session.ts` calls the guard's `lock()` for each session, and adds its arguments, environment and `_meta` settings. A probe is locked too, for an agent that needs it. The lock is cleaned up once the process has exited.
@@ -1019,7 +1019,8 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | Running a saved prompt after merged PRs | `src/tasks/saved-prompt-merges.ts` |
 | How a session talks ACP | `src/acp/session.ts` |
 | The user's MCP servers outside the orchestrator's sandbox | `src/mcp/outside.ts`, `orchestratorServers` in `src/acp/session.ts` |
-| What keeps an agent in bounds | `src/agents/guard.ts`, then the agent's file beside it |
+| One agent's registry entry, guard or login check | The agent's file in `src/agents/`, such as `claude.ts` |
+| What every entry or guard can hold, and which agents Orbit runs | `AgentSpec` and `AGENTS` in `src/agents/registry.ts`, `Guard` in `src/agents/guard.ts` |
 | The sandbox around an agent or a check | `src/sandbox/sandbox.ts` |
 | Owned paths in the sandbox's terms | `src/sandbox/owned-policy.ts`, `src/sandbox/linux/placeholders.ts` on Linux |
 | What Orbit adds to `srt` on Linux | `src/sandbox/linux/linux.mjs`, `src/sandbox/linux/linux-relay.mjs` |

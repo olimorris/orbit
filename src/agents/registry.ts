@@ -1,6 +1,8 @@
 /**
  * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
- * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its guard in src/agents/ and add an entry.
+ * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its entry and guard in one file in
+ * src/agents/, then import the entry and add it to AGENTS. That file may import only types from here, because this one
+ * imports it (ADR 0091).
  * An agent the user added in their personal config is here too, in the same shape, once the config is read (ADR 0072).
  */
 
@@ -9,10 +11,10 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addedGuard, type AddedAgent } from "./added.ts";
-import { antigravityGuard } from "./antigravity.ts";
-import { claudeGuard } from "./claude.ts";
-import { codexGuard } from "./codex.ts";
-import { geminiGuard } from "./gemini.ts";
+import { antigravity } from "./antigravity.ts";
+import { claude } from "./claude.ts";
+import { codex } from "./codex.ts";
+import { gemini } from "./gemini.ts";
 import type { Guard } from "./guard.ts";
 import { inFull } from "../paths.ts";
 
@@ -48,57 +50,10 @@ export type AgentSpec = {
 };
 
 export const AGENTS = {
-  // On Claude Code 2.1.355 a call was held for 31 minutes in a live run and still got its answer, on a server with its own
-  // timeout. Orbit's server has one: ORBIT_SERVER_TIMEOUT_MS in session.ts.
-  claude: {
-    label: "Claude",
-    command: ["claude-agent-acp"],
-    package: "@agentclientprotocol/claude-agent-acp",
-    protocol: 2,
-    guard: claudeGuard,
-    effortId: "effort",
-    echoesPrompt: true,
-    keepsMcp: true,
-    meta: true,
-    plugins: true,
-    leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-    limitInReply: true,
-    toolCallWaitMs: 31 * 60_000,
-  },
-  // Codex stops a call at 60 seconds.
-  codex: {
-    label: "Codex",
-    command: ["codex-acp"],
-    package: "@agentclientprotocol/codex-acp",
-    protocol: 2,
-    guard: codexGuard,
-    effortId: "reasoning_effort",
-    echoesPrompt: false,
-    keepsMcp: true,
-    toolCallWaitMs: 50_000,
-  },
-  // Gemini CLI 0.72 speaks ACP v1.
-  gemini: {
-    label: "Gemini",
-    command: ["gemini", "--acp"],
-    protocol: 1,
-    guard: geminiGuard,
-    effortId: "effort",
-    echoesPrompt: false,
-    keepsMcp: false,
-    toolCallWaitMs: 50_000,
-  },
-  antigravity: {
-    label: "Antigravity",
-    command: ["agy", "acp"],
-    protocol: 1,
-    guard: antigravityGuard,
-    effortId: "thought_level",
-    echoesPrompt: false,
-    keepsMcp: false,
-    limitInReply: true,
-    toolCallWaitMs: 50_000,
-  },
+  claude,
+  codex,
+  gemini,
+  antigravity,
 } as const satisfies Record<string, AgentSpec>;
 
 /** An agent's name in the config: one of Orbit's own, or one the user added. */

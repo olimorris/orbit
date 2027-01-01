@@ -9,19 +9,25 @@ An agent in the registry can't be added in config too. When you add one that peo
 
 To add one to the registry:
 
-1. Write its [guard](#the-guard) in `src/agents/<name>.ts`.
-2. Add its [entry](#the-registry-entry) to the registry, `AGENTS` in `src/agents/registry.ts`.
+1. Write one file, `src/agents/<name>.ts`, with its [guard](#the-guard) and its [registry entry](#the-registry-entry).
+2. In `src/agents/registry.ts`, import the entry and add it to the `AGENTS` list.
 3. Run a [live headless test](#live-headless-test), and prove the guard in it.
 
 Then add it to [Agents](guide/agents.md), which tells users what it can run and how to log in. An agent is an entry of data: its command, its sites, where it saves sessions, how its own sandbox is turned off and how to check its login. Shared code never tests which agent it has, and anything one agent needs beyond data has to be justified in an ADR. Today's guards still carry locks of their own, which [ADR 0073](adr/0073-move-to-one-sandbox-for-every-agent-in-place-of-each-agents.md) is to remove.
 
 ## The registry entry
 
+The entry is plain data, exported from the agent's own file under the name the config uses. The type is `AgentSpec` in `src/agents/registry.ts`. End the entry with `as const satisfies AgentSpec`, as `claude.ts` does.
+
+Import `AgentSpec` with `import type`. The registry imports each agent's file, so that file may import only types from it. A file that also runs as a hook, as `antigravity.ts` does, imports only types from all of Orbit's source.
+
+An entry has:
+
 - `label`: the name in messages.
 - `command`: starts the ACP server, such as `["gemini", "--acp"]`.
 - `package`: the npm adapter, when there is one. Leave it out for a command on PATH.
 - `protocol`: `1` or `2`, the ACP version Orbit runs it on. Without it, Orbit asks the agent.
-- `guard`: its guard description. See [The guard](#the-guard).
+- `guard`: its guard description, from the same file. See [The guard](#the-guard).
 - `effortId`: the config option that sets effort. Without it, Orbit looks for one in what the agent offers.
 - `echoesPrompt`: it sends each prompt's message back.
 - `keepsMcp`: it can keep its own MCP servers in a session Orbit starts.
@@ -35,7 +41,7 @@ Set the ones about behaviour from what you see live, not from the agent's docs.
 
 ## The guard
 
-One description says everything about how the agent is kept in bounds. The type is `Guard` in `src/agents/guard.ts` ([ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). Start from the one that's most like your agent: `claude.ts`, `codex.ts`, `antigravity.ts` or `gemini.ts`.
+One description says everything about how the agent is kept in bounds. The type is `Guard` in `src/agents/guard.ts` ([ADR 0067](adr/0067-describe-every-agents-guard-in-one-shape.md)). It goes in the same file as the entry ([ADR 0091](adr/0091-keep-each-agents-entry-and-guard-in-one-file.md)). Start from the file of the agent that's most like yours: `claude.ts`, `codex.ts`, `antigravity.ts` or `gemini.ts`.
 
 Every guard has:
 

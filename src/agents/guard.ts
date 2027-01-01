@@ -2,8 +2,8 @@ import type { Exec } from "./registry.ts";
 import type { Role } from "../guard/commands.ts";
 
 /**
- * What keeps one agent in bounds. Each agent has one of these in this folder, and its registry entry points to it. Shared
- * code reads only this shape, so it never needs to know which agent it has (docs/adding-an-agent.md).
+ * What keeps one agent in bounds. Each agent has one of these, in the same file as the registry entry that points to it.
+ * Shared code reads only this shape, so it never needs to know which agent it has (docs/adding-an-agent.md).
  *
  * It imports types only: src/agents/antigravity.ts also runs as a hook, on every tool call.
  */

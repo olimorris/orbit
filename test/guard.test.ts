@@ -569,6 +569,14 @@ test("Antigravity's hook denies input it doesn't recognise", () => {
   expect(callsOrbit(undefined, { ServerName: "orbit", ToolName: "submit_verdict" })).toBe(false);
 });
 
+test("Antigravity's file loads nothing from Orbit at run time, because it runs on every tool call", async () => {
+  const source = await Bun.file(new URL("../src/agents/antigravity.ts", import.meta.url)).text();
+  // The transpiler leaves out what's imported with `import type`.
+  const loaded = new Bun.Transpiler({ loader: "ts" }).scanImports(source).map(({ path }) => path);
+  expect(loaded).toContain("node:fs");
+  expect(loaded.filter((path) => !path.startsWith("node:"))).toEqual([]);
+});
+
 /** Runs the hook's command as the agent does. */
 const runHook = (command: string, input: string) => {
   const p = Bun.spawnSync(["sh", "-c", command], { stdin: Buffer.from(input), stdout: "pipe", stderr: "ignore" });

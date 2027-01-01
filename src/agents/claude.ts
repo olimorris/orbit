@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Guard } from "./guard.ts";
+import type { AgentSpec } from "./registry.ts";
 import { guardSettings } from "../guard/owned.ts";
 import { realPath } from "../paths.ts";
 
@@ -141,3 +142,21 @@ export const claudeGuard: Guard = {
     };
   },
 };
+
+export const claude = {
+  label: "Claude",
+  command: ["claude-agent-acp"],
+  package: "@agentclientprotocol/claude-agent-acp",
+  protocol: 2,
+  guard: claudeGuard,
+  effortId: "effort",
+  echoesPrompt: true,
+  keepsMcp: true,
+  meta: true,
+  plugins: true,
+  leanEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+  limitInReply: true,
+  // On Claude Code 2.1.355 a call was held for 31 minutes in a live run and still got its answer, on a server with its own
+  // timeout. Orbit's server has one: ORBIT_SERVER_TIMEOUT_MS in session.ts.
+  toolCallWaitMs: 31 * 60_000,
+} as const satisfies AgentSpec;
