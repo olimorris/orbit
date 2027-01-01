@@ -214,6 +214,7 @@ test("a session with a plugin on gets it and all its skills, asks about every gu
   shelf((s) => {
     tools(s);
     s.write(join(s.dir, "settings.json"), { enabledPlugins: { "tools@m": true, "other@m": true } });
+    s.write(join(s.dir, "skills/pdf/SKILL.md"), skillMd("pdf"));
   });
   const { request } = await start({
     access: "workspace-write",
