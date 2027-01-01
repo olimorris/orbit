@@ -32,6 +32,8 @@ These sit under `stages.merge`, or on the `merge` stage of [your own lifecycle](
 
 `hands-off` is an [autonomy](autonomy.md) level. A key you write wins over it.
 
+For `maxLines`, a moved file counts only the lines edited in it, so a move with no edits adds 0. If most of the file is rewritten, git doesn't see a move, and every line counts as deleted or added. `protect` checks both the old path and the new one, and `maxFiles` counts both.
+
 Some things hold a PR whatever you set:
 
 - Any check on it failed or is still pending, required or not.

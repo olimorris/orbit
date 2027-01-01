@@ -487,6 +487,7 @@ The user can ask to review one task's spec. The orchestrator passes that on with
 - The merge gate gets the highest risk across the review stages. A review stage past its `maxReviews` doesn't judge again, and the PR waits for you. `Engine.pastLastReview` saves what happened as the stage's `ranOut`, and `judged` gathers them into `task.reviewsRanOut`, which the gate reports as `reviews-ran-out`. It's kept apart from `task.overruled`, as only this hold offers `review again`.
 - `review again` (`Engine.allowReview`) adds one to `task.extraReviews`, which raises every review stage's cap for that task, and queues it at its first review stage. Only your answer to the held PR's message calls it: no MCP tool or orchestrator move does.
 - `Engine.sayLastReview` tells the thread and the orchestrator when a stage's last review starts. The stage's record keeps that it was said, so a reload or restart doesn't repeat it.
+- The merge gate reads a PR's changes with git's rename detection (`prChanges`). `parseNumstat` lists a moved file under both its paths, so `protect` and `maxFiles` see both, and puts its edited lines on the new one.
 - When the merge gate holds a PR for you, `MergeStage.held` marks it ready for review through `Forge.ready`. A failure is only logged. A PR that waits for a main-fix task isn't marked.
 - A task's fix rounds are capped across all its stages.
 

@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { $ } from "bun";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   heldText,
   tryText,
@@ -10,6 +13,8 @@ import {
   type GateInput,
   type Reason,
 } from "../src/merge/gate.ts";
+import { prChanges } from "../src/tasks/git.ts";
+import { initRepo } from "./repo.ts";
 import { tempDir } from "./temp.ts";
 
 const ok = (over: Partial<GateInput> = {}, merge: Partial<GateInput["merge"]> = {}): GateInput => ({
@@ -284,6 +289,77 @@ test("numstat output becomes changes, with binary files uncounted", () => {
   ]);
   expect(parseNumstat("")).toEqual([]);
   expect(parseNumstat("junk\0")).toBeUndefined();
+});
+
+test("numstat output for a moved file becomes a change for each path", () => {
+  expect(parseNumstat(["2\t1\t", "old.ts", "new.ts", "3\t0\tsrc/a.ts", ""].join("\0"))).toEqual([
+    { file: "old.ts", lines: 0 },
+    { file: "new.ts", lines: 3 },
+    { file: "src/a.ts", lines: 3 },
+  ]);
+  expect(parseNumstat("2\t1\t\0old.ts\0")).toBeUndefined();
+});
+
+const hundredLines = Array.from({ length: 100 }, (_, i) => `line ${i}\n`).join("");
+
+/** What the gate reads from a real repo where a branch moves one file. after: the file's content once moved. */
+async function changesFromMove(move: { from: string; to: string; before: string; after?: string }) {
+  const dir = tempDir("orbit-gate-move-");
+  await initRepo(dir);
+  for (const path of [move.from, move.to]) mkdirSync(dirname(join(dir, path)), { recursive: true });
+  await Bun.write(join(dir, move.from), move.before);
+  await $`git add . && git commit -qm before && git checkout -qb moved && git mv ${move.from} ${move.to}`
+    .cwd(dir)
+    .quiet();
+  if (move.after !== undefined) await Bun.write(join(dir, move.to), move.after);
+  await $`git add . && git commit -qm move`.cwd(dir).quiet();
+  return prChanges(dir, "main", "moved");
+}
+
+test("a file moved with no edits adds no lines, and both its paths count as files", async () => {
+  const changes = await changesFromMove({ from: "src/old.ts", to: "lib/new.ts", before: hundredLines });
+  expect(changes).toEqual([
+    { file: "src/old.ts", lines: 0 },
+    { file: "lib/new.ts", lines: 0 },
+  ]);
+  expect(why(ok({ changes }, { maxLines: 1, maxFiles: 2 }))).toEqual([]);
+  expect(why(ok({ changes }, { maxFiles: 1 }))).toEqual(["max-files"]);
+});
+
+test("a file moved and edited adds only the lines edited in it", async () => {
+  const changes = await changesFromMove({
+    from: "src/old.ts",
+    to: "lib/new.ts",
+    before: hundredLines,
+    after: hundredLines.replace("line 50\n", "edited\n"),
+  });
+  expect(changes).toEqual([
+    { file: "src/old.ts", lines: 0 },
+    { file: "lib/new.ts", lines: 2 },
+  ]);
+  expect(why(ok({ changes }, { maxLines: 2 }))).toEqual([]);
+  expect(why(ok({ changes }, { maxLines: 1 }))).toEqual(["max-lines"]);
+});
+
+test("a file moved into or out of a protected path holds the PR", async () => {
+  const moves = [
+    { from: "src/a.ts", to: "safe/a.ts" },
+    { from: "safe/a.ts", to: "src/a.ts" },
+  ];
+  for (const move of moves) {
+    const changes = await changesFromMove({ ...move, before: hundredLines });
+    expect(mergeGate(ok({ changes }, { protect: ["safe/**"] }))).toEqual({
+      verdict: "hold",
+      reasons: [{ why: "protect", files: ["safe/a.ts"] }],
+    });
+  }
+});
+
+test("a moved binary file is uncounted at both its paths", async () => {
+  const changes = await changesFromMove({ from: "old.png", to: "new.png", before: "a\0b" });
+  expect(changes).toEqual([{ file: "old.png" }, { file: "new.png" }]);
+  expect(why(ok({ changes }, { maxLines: 400 }))).toEqual(["lines-uncounted"]);
+  expect(why(ok({ changes }))).toEqual([]);
 });
 
 test("an unreadable ruleset is put down to permissions or the plan, with merge.requiredChecks as the fix", () => {
