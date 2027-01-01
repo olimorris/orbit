@@ -108,7 +108,9 @@ real(
   "a session that started before the folder existed reads it once it has files, and again after it's made anew",
   async () => {
     const r = await repo();
-    const waitFor = (name: string) => `until cat '${join(r.shots, name)}' 2>/dev/null; do sleep 0.05; done; echo`;
+    // A screenshot is there, but empty or part written, while it's being copied, so wait for all of it.
+    const waitFor = (name: string) =>
+      `until s=$(cat '${join(r.shots, name)}' 2>/dev/null); [ "$s" = 'pixels of ${name}' ]; do sleep 0.05; done; echo "$s"`;
     const p = inside(r, `echo started\n${waitFor("one.png")}\n${waitFor("two.png")}`);
     const reader = p.stdout.getReader();
     let said = "";
