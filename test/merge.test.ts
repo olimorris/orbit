@@ -369,6 +369,45 @@ test("approving a held PR waits for a required check that's still running, with 
   expect(slept).toBe(2);
 });
 
+test("approving a held PR waits for a required check GitHub lists only once the jobs it needs finish", async () => {
+  const views = [
+    viewAtH1({ name: "unit", state: "pending" }),
+    viewAtH1({ name: "unit", state: "pass" }, { name: "ci", state: "pending" }),
+    viewAtH1({ name: "unit", state: "pass" }, { name: "ci", state: "pass" }),
+  ];
+  const f = fakeForge({}, { views });
+  let slept = 0;
+  const r = await attemptMerge(
+    input(await tmp(), f.forge, {
+      byUser: true,
+      wait: { total: 60_000, every: 1000 },
+      sleep: async () => {
+        expect(f.calls.some((c) => c.startsWith("merge"))).toBe(false);
+        slept++;
+      },
+    }),
+  );
+  expect(r).toEqual({ merged: true, sha: "h1", base: "main" });
+  expect(slept).toBe(2);
+});
+
+test("an approved PR stops waiting for a missing required check once nothing else is running", async () => {
+  const views = [viewAtH1({ name: "unit", state: "pending" }), viewAtH1({ name: "unit", state: "pass" })];
+  const f = fakeForge({}, { views });
+  let slept = 0;
+  await attemptMerge(
+    input(await tmp(), f.forge, {
+      byUser: true,
+      wait: { total: 60_000, every: 1000 },
+      sleep: async () => {
+        slept++;
+      },
+    }),
+  );
+  expect(slept).toBe(1);
+  expect(f.calls).toContain("merge https://example.test/pr/1 h1");
+});
+
 const mergedAtOnce: [string, PrView["checks"]][] = [
   ["every required check has passed", [{ name: "ci", state: "pass" }]],
   ["a required check has failed", [{ name: "ci", state: "fail" }]],

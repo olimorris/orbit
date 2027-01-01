@@ -115,13 +115,15 @@ export async function attemptMerge(o: AttemptInput): Promise<Attempt> {
   if (conflicts(view)) return conflicted(o, view);
   if (o.byUser) {
     // GitHub refuses the merge until the required checks finish.
-    if (o.head || view.checks.some((c) => c.state === "pending")) {
+    if (o.head || anyPending(view)) {
       const required = o.merge?.required ?? (await o.forge.required(o.repo, await baseOf(o, view))) ?? [];
-      // A new head's checks can take a moment to start. With no new head, one that's missing may never run.
-      const stateIfMissing = o.head ? "pending" : undefined;
       for (let waited = 0; waited < wait.total; waited += wait.every) {
+        const { checks } = view;
+        // A new head's checks can take a moment to start, and GitHub doesn't list a job until the jobs it needs finish.
+        // With no new head and nothing running, a missing check may never run.
+        const stateIfMissing = o.head || anyPending(view) ? "pending" : undefined;
         const unsettled = required.filter(
-          (n) => (view!.checks.find((c) => c.name === n)?.state ?? stateIfMissing) === "pending",
+          (name) => (checks.find((c) => c.name === name)?.state ?? stateIfMissing) === "pending",
         );
         if (!unsettled.length) break;
         if (!waited) log("engine", "gate_wait", { pr: o.pr, checks: unsettled }, o.task);
@@ -256,6 +258,7 @@ async function proofOf(o: AttemptInput): Promise<GateInput["proof"]> {
 }
 
 const conflicts = (view: PrView) => view.mergeable === "CONFLICTING";
+const anyPending = (view: PrView) => view.checks.some((c) => c.state === "pending");
 
 /** The branch the PR targets: GitHub's answer, else the caller's, else the repo's default branch. */
 const baseOf = async (o: AttemptInput, view: PrView) => view.base ?? o.base ?? (await defaultBranch(o.repo));
