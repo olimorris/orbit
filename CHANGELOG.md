@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.5](https://github.com/olimorris/orbit/compare/v0.1.4...v0.1.5) (2027-01-01)
+
+
+### Features
+
+* keep count of checks that fail and then pass on a rerun ([#624](https://github.com/olimorris/orbit/issues/624)) ([156fa5a](https://github.com/olimorris/orbit/commit/156fa5a0dc92b69abb02cbc68f490859649d198b))
+* let the orchestrator change one line of the roadmap ([#621](https://github.com/olimorris/orbit/issues/621)) ([db1d4b3](https://github.com/olimorris/orbit/commit/db1d4b3413537b8acd2bd23bf327e58740e216a7))
+* renew gh's login outside the sandbox before it runs out ([#620](https://github.com/olimorris/orbit/issues/620)) ([20a95cb](https://github.com/olimorris/orbit/commit/20a95cb2b02d5716ebc0834ac05dd44d7c49fc4b))
+* report it when a merge breaks the checks on main ([#623](https://github.com/olimorris/orbit/issues/623)) ([ae75a3e](https://github.com/olimorris/orbit/commit/ae75a3edac88b914995ed4f255fd12e41b5be181))
+* tell the orchestrator about issues a worker found outside its task ([#625](https://github.com/olimorris/orbit/issues/625)) ([3184433](https://github.com/olimorris/orbit/commit/318443360cc7c94a527400ec8389d34fdcb2c8d9))
+* warn before a task's last review, and offer one more when they run out ([#626](https://github.com/olimorris/orbit/issues/626)) ([d60b570](https://github.com/olimorris/orbit/commit/d60b570b60406a33f40397fe356f254af59bf059))
+
+
+### Bug Fixes
+
+* allow more read-only git and gh commands for the orchestrator ([#622](https://github.com/olimorris/orbit/issues/622)) ([4ce452b](https://github.com/olimorris/orbit/commit/4ce452bb0b4ff68d4a25b644646172c2f40b06e8))
+* keep the slash on a new folder a task owns, so Linux doesn't make it a file ([#617](https://github.com/olimorris/orbit/issues/617)) ([58a84d6](https://github.com/olimorris/orbit/commit/58a84d616e56013ad8df302e766a3a95b3ae9c5e))
+* name the owned path when it's why the sandbox stopped a worker ([#619](https://github.com/olimorris/orbit/issues/619)) ([26ff86a](https://github.com/olimorris/orbit/commit/26ff86af2520c15ffb8b74859e57246bdd029b1d))
+* rebase a task that's sent back from merge ([#627](https://github.com/olimorris/orbit/issues/627)) ([4e33f78](https://github.com/olimorris/orbit/commit/4e33f7878fb41feec8c17adfc65690002b872003))
+* say how to renew gh's login when it runs out in the sandbox ([#616](https://github.com/olimorris/orbit/issues/616)) ([97a57b3](https://github.com/olimorris/orbit/commit/97a57b33156155ef32f551b97a01aaa799136ba0))
+
 ## [0.1.4](https://github.com/olimorris/orbit/compare/v0.1.3...v0.1.4) (2026-12-31)
 
 
