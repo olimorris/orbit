@@ -260,11 +260,13 @@ const END_MARKER_AFTER_FULL_NAME = /(?<=(?:::|\s[>›]\s).*)\s+FAIL(?:ED)?$/;
 const DURATION = String.raw`\d[\d.,]*\s*(?:ms|µs|us|ns|s|secs?|seconds?|m|mins?|minutes?)\b`;
 const BRACKETED_DURATION = new RegExp(String.raw`[([<]\s*(?:${DURATION}\s*)+[)\]>]`);
 const LEADING_DURATION = new RegExp(`^${BRACKETED_DURATION.source}\\s*`);
-const TRAILING_DURATION = new RegExp(`\\s*${BRACKETED_DURATION.source}$`);
+/** Needs the space: with none, as in pytest's `test_wait[5s]`, the brackets are part of the test's name. */
+const TRAILING_DURATION = new RegExp(`\\s+${BRACKETED_DURATION.source}$`);
 const TAB_DURATION = new RegExp(String.raw`\t\s*${DURATION}$`);
 /** Vitest's. Only after a symbol, as a test's own name can end in a time. */
 const BARE_DURATION = /\s+\d+ms$/;
-const PERCENT_DONE = /\s*\[\s*\d+%\]$/;
+/** Needs the space too, as in `test_load[50%]`. */
+const PERCENT_DONE = /\s+\[\s*\d+%\]$/;
 /** What TAP puts after a name. */
 const TAP_COMMENT = /\s+#\s*(?:time|duration|skip|todo)\b.*$/i;
 /** A test expected to fail. */
@@ -341,10 +343,13 @@ function withoutMarker(line: string): string | undefined {
   return undefined;
 }
 
+/** What Jest prints above a file's console output, with the same marker as a failed test. */
+const CONSOLE_HEADING = "Console";
+
 /** False for a count, a heading, or a message that a file didn't run. */
 function namesSomething(name: string): boolean {
   if (!/[\p{L}\p{N}]/u.test(name) || /^\d+$/.test(name)) return false;
-  if (name.endsWith(":") || /\bfailed to run$/i.test(name)) return false;
+  if (name === CONSOLE_HEADING || name.endsWith(":") || /\bfailed to run$/i.test(name)) return false;
   const withoutCounts = name.replace(COUNTS, "");
   return withoutCounts === name || withoutCounts.replace(BETWEEN_COUNTS, "") !== "";
 }
