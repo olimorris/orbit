@@ -1,6 +1,6 @@
 // The chat keeps its place through resizes, updates and visits to other tabs.
 import { ScrollBoxRenderable } from "@opentui/core";
-import { expect, onTestFinished, spyOn, test } from "bun:test";
+import { expect, onTestFinished, setSystemTime, spyOn, test } from "bun:test";
 import type { RailChoice } from "../src/tui/rail.ts";
 import { closeRenders, darkTerminal, setup, toTasks, still, settle, withPlan, railApp } from "./fixtures/tui.tsx";
 
@@ -220,6 +220,12 @@ async function longApp(width: number, choice: RailChoice = {}, turns = 60, words
   return { ...t, top, up, go };
 }
 
+/** Stops the clock until the test ends. The task panel shows how long a helper has run, so a slow run's frames differ by a second. */
+function stopClock() {
+  setSystemTime(new Date());
+  onTestFinished(() => void setSystemTime());
+}
+
 /** The chat's rows after each of the next frames, joined, so a view that moves by itself shows as more than one. */
 async function framesOf(t: { renderOnce(): Promise<void>; captureCharFrame(): string }, n = 4) {
   const seen = new Set<string>();
@@ -239,6 +245,7 @@ async function framesOf(t: { renderOnce(): Promise<void>; captureCharFrame(): st
 }
 
 test("after a resize, reading back over turns not drawn at the new width doesn't jump", async () => {
+  stopClock();
   for (const [from, to] of [
     [130, 80],
     [80, 130],
@@ -313,6 +320,7 @@ test("a chat left at the bottom is still there after Tasks, whatever width it co
 });
 
 test("a chat scrolled up doesn't move for a visit to Orbit with the task panel shown, and isn't anchored for it", async () => {
+  stopClock();
   const t = await longApp(130);
   expect(t.shown()).toBe(true);
   const anchor = spyOn(ScrollBoxRenderable.prototype, "anchor");

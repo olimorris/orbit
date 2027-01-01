@@ -119,9 +119,9 @@ test("an owned path the sandbox can't open is said in the thread and to the work
   const r = await run("true", { owned: ["src", ".vscode/", "pkg/.mcp.json"] });
   await until(() => r.tasks.get("T1")?.status === "done");
   expect(r.told[0]).toContain(
-    "The sandbox never opens .vscode, pkg/.mcp.json, so the worker can't write there, though the task owns it. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`",
+    "The sandbox never opens .vscode/, pkg/.mcp.json, so the worker can't write there, though the task owns it. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`",
   );
-  expect(r.prompts[0]).toContain("a sandbox that never opens .vscode, pkg/.mcp.json");
+  expect(r.prompts[0]).toContain("a sandbox that never opens .vscode/, pkg/.mcp.json");
   expect(r.prompts[0]).toContain("`reposWithoutWorkerSandbox`");
 });
 
