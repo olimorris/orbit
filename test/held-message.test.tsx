@@ -1,7 +1,7 @@
 // Your messages that wait above the input while the orchestrator replies.
 import { expect, test } from "bun:test";
-import { RGBA } from "@opentui/core";
-import { App, queuedView, railWidth } from "../src/tui/app.tsx";
+import { RGBA, TextAttributes } from "@opentui/core";
+import { App, queuedView, queuedWhen, railWidth } from "../src/tui/app.tsx";
 import { createModel } from "../src/tui/model.ts";
 import { colour } from "../src/tui/theme.ts";
 import { settle, testRender } from "./fixtures/tui.tsx";
@@ -73,7 +73,49 @@ test("a queued message is dim, sits between the chat and the rule, and leaves wh
   t.model.setQueued([]);
   await settle(t);
   expect(t.rows().filter((l) => l.includes("and add CSV"))).toHaveLength(1);
+  expect(t.at("QUEUED")).toBe(-1);
   expect(t.rows().findLastIndex((l) => l.includes("YOU"))).toBe(t.at("and add CSV") - 1);
+});
+
+const HEADING = "QUEUED · sends when the orchestrator is free";
+const QUEUES = [
+  ["one message", ["and add CSV"], ["  and add CSV"]],
+  ["several messages", ["and add CSV", "then JSON"], ["  and add CSV", "", "  then JSON"]],
+] as const;
+
+for (const width of [60, 120]) {
+  for (const [name, texts, drawn] of QUEUES) {
+    test(`${name} at ${width} columns sits under one QUEUED heading, after a blank row`, async () => {
+      const t = await replying(width, 30);
+      t.model.setQueued([...texts]);
+      await settle(t);
+      const area = t.rows().slice(t.rule() - drawn.length - 2, t.rule());
+      // The chat's own margin, which differs with the width.
+      const margin = area[1]!.indexOf("QUEUED");
+      expect(area.map((l) => l.slice(margin))).toEqual(["", HEADING, ...drawn]);
+      expect(t.rows().filter((l) => l.includes("QUEUED"))).toHaveLength(1);
+    });
+  }
+}
+
+test("the QUEUED heading matches YOU's colour and column, is bold, and the rest of it is dim", async () => {
+  const t = await replying(80, 24);
+  t.model.say("one more thing");
+  t.model.setQueued(["and add CSV"]);
+  await settle(t);
+  const spans = t.captureSpans().lines.flatMap((l) => l.spans);
+  const span = (text: string) => spans.find((x) => x.text.includes(text))!;
+  expect(span("QUEUED").fg.toInts()).toEqual(span("YOU").fg.toInts());
+  expect(span("QUEUED").attributes & TextAttributes.BOLD).toBeTruthy();
+  expect(span("sends when").fg.toInts()).toEqual(RGBA.fromHex(colour.dim).toInts());
+  const column = (text: string) => t.rows()[t.at(text)]!.indexOf(text);
+  expect(column("QUEUED")).toBe(column("YOU"));
+});
+
+test("the heading is cut to QUEUED alone where the whole of it doesn't fit", () => {
+  const when = HEADING.slice("QUEUED".length);
+  expect(queuedWhen(HEADING.length)).toBe(when);
+  expect(queuedWhen(HEADING.length - 1)).toBe("");
 });
 
 /** Seven lines in the input, which shows six. A paste, since a pasted line break sends nothing. */
@@ -86,12 +128,12 @@ for (const [width, height] of SIZES) {
     expect(
       t
         .rows()
-        .slice(below - 4, below)
+        .slice(below - 6, below)
         .map((l) => l.trim()),
-    ).toEqual(["↑ 27 more lines", "queued 28", "queued 29", "queued 30"]);
+    ).toEqual(["", expect.stringMatching(/^QUEUED/), "↑ 27 more lines", "queued 28", "queued 29", "queued 30"]);
     // The header, and some of the chat.
     expect(t.rows()[0]).toContain("Chat");
-    expect(below - 4 - 1).toBeGreaterThanOrEqual(4);
+    expect(below - 6 - 1).toBeGreaterThanOrEqual(3);
   };
 
   test(`a long queued message, the chat and the input fit at ${width}x${height}, with a full input and the / list`, async () => {
@@ -136,7 +178,7 @@ for (const [width, height] of SIZES) {
     whole(t);
     for (const row of question()) {
       expect(row).toBeGreaterThan(0);
-      expect(row).toBeLessThan(t.rule() - 4);
+      expect(row).toBeLessThan(t.rule() - 6);
     }
 
     // Scrolled away, it's the pin on the chat's top row.

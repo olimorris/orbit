@@ -235,6 +235,11 @@ export const MIN_ROWS = 16;
 
 /** The most lines of your queued messages that show above the input. Past them, one more line counts the rest. */
 const QUEUED_LINES = 3;
+/** What follows `QUEUED` in the heading over them: nothing when the whole heading is wider than the chat. */
+export function queuedWhen(width: number): string {
+  const when = " · sends when the orchestrator is free";
+  return Bun.stringWidth("QUEUED" + when) <= width ? when : "";
+}
 /** Your queued messages as they're drawn: the last lines at this width, and how many are hidden above them. */
 export function queuedView(texts: string[], width: number): { lines: string[]; hidden: number } {
   const lines = texts
@@ -1071,9 +1076,10 @@ export function App(props: AppProps) {
   const queued = createMemo(() =>
     s.screen === "chat" && s.queued.length ? queuedView(s.queued, linesWidth() - 2) : undefined,
   );
+  /** The queued area's height. Its 2 extra rows are the blank one and the heading. */
   const queuedRows = () => {
     const q = queued();
-    return q ? q.lines.length + (q.hidden ? 1 : 0) : 0;
+    return q ? 2 + q.lines.length + (q.hidden ? 1 : 0) : 0;
   };
   /** The rows of the / list that fit, always with the highlighted one, and how many are left out. */
   const slashShown = () => {
@@ -2380,20 +2386,26 @@ export function App(props: AppProps) {
                 </box>
                 <Show when={queued()}>
                   {(q) => (
-                    <box id="queued-message" flexDirection="column" flexShrink={0} paddingLeft={2}>
-                      <Show when={q().hidden}>
-                        <text
-                          fg={colour.dim}
-                          wrapMode="none"
-                        >{`↑ ${q().hidden} more line${q().hidden === 1 ? "" : "s"}`}</text>
-                      </Show>
-                      <Index each={q().lines}>
-                        {(l) => (
-                          <text fg={colour.dim} wrapMode="none">
-                            {l() || " "}
-                          </text>
-                        )}
-                      </Index>
+                    <box id="queued-message" flexDirection="column" flexShrink={0} marginTop={1}>
+                      <text fg={colour.dim} wrapMode="none">
+                        <span style={{ fg: stageColour.spec, bold: true }}>QUEUED</span>
+                        {queuedWhen(linesWidth())}
+                      </text>
+                      <box flexDirection="column" paddingLeft={2}>
+                        <Show when={q().hidden}>
+                          <text
+                            fg={colour.dim}
+                            wrapMode="none"
+                          >{`↑ ${q().hidden} more line${q().hidden === 1 ? "" : "s"}`}</text>
+                        </Show>
+                        <Index each={q().lines}>
+                          {(l) => (
+                            <text fg={colour.dim} wrapMode="none">
+                              {l() || " "}
+                            </text>
+                          )}
+                        </Index>
+                      </box>
                     </box>
                   )}
                 </Show>
