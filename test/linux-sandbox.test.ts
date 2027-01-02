@@ -727,7 +727,7 @@ test("a worker on Linux is told how its files differ, and one on a Mac isn't", a
     });
     await session.prompt("params");
     session.close();
-    const { append } = JSON.parse(said).session._meta.systemPrompt;
+    const append: string = JSON.parse(said).session.systemPrompt.content[0].text;
     expect(append).toStartWith("OWN");
     expect(append.includes("Read-only file system")).toBe(platform === "linux");
     expect(append.includes("with each path in `paths`, and leave `stoppedBySandbox` out")).toBe(platform === "linux");

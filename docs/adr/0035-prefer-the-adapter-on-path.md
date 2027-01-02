@@ -9,7 +9,7 @@ amended_by: [64]
 
 ## Status
 
-Partly supersedes [0015](0015-run-every-session-on-acp-v2.md): its "adapter versions are pinned" bullet.
+Partly supersedes [0015](superseded/0015-run-every-session-on-acp-v2.md): its "adapter versions are pinned" bullet.
 
 ## Context
 

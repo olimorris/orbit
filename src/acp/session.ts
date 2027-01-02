@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import * as acp1 from "@agentclientprotocol/sdk/unstable";
+// The unstable entry point, for `token_usage` alone. Budgets need those counts, and the stable import drops the updates
+// without an error. The user accepted it as the one draft feature Orbit uses.
+import * as acp from "@agentclientprotocol/sdk/unstable";
 import { forbiddenCommand, type Role } from "../guard/commands.ts";
 import { log, logError } from "../log.ts";
 import type { SandboxAllows } from "../config/sandbox-settings.ts";
@@ -212,14 +213,13 @@ const isUrl = (s: McpServer): s is Extract<McpServer, { url: string }> => s.url 
 const pairs = (o?: Record<string, string>) =>
   Object.entries(o ?? {}).map(([name, value]) => ({ name, value: String(value) }));
 
-/** An MCP server as session/new takes it. ACP v1 has no `type` on a stdio server. */
-function acpServer(s: McpServer, cwd: string, path?: string, v1 = false) {
+/** An MCP server as session/new takes it. A stdio server has no `type`. */
+function acpServer(s: McpServer, cwd: string, path?: string): acp.McpServer {
   if (isUrl(s)) return { type: "http" as const, name: s.name, url: s.url, headers: pairs(s.headers) };
   const { name, command = "", args, env } = s as Extract<McpServer, { command: string }>;
   const found = findCommand(command, cwd, path);
   if (!found) throw new Error(`MCP server "${name}": there's no command "${command}".`);
-  const server = { name, command: found, args: args ?? [], env: pairs(env) };
-  return v1 ? (server as typeof server & { type: "stdio" }) : { type: "stdio" as const, ...server };
+  return { name, command: found, args: args ?? [], env: pairs(env) };
 }
 
 /**
@@ -280,13 +280,13 @@ export type SessionOptions = {
   /** Which commands the guard allows: an "agent" (the default) or the "orchestrator", which only reads the repo. */
   guardRole?: Role;
   model?: string;
-  /** How hard the agent thinks, set through its effort config option (its ID is in the registry). A value the agent doesn't offer fails the start. */
+  /** How hard the agent thinks, set through its effort config option (see effortOption in the registry). A value the agent doesn't offer fails the start. */
   effort?: string;
   /** What the session is for, such as orchestrator, implement or review. The debug log uses it, and an agent that can only review starts for no other. */
   role?: string;
   /** The task it works on, for the debug log. */
   task?: string;
-  /** Added to the agent's own system prompt. Claude gets it appended through its adapter's _meta, other agents through ACP's systemPrompt, or in front of the first prompt when they refuse it. */
+  /** Added to the agent's own system prompt. It goes in ACP's systemPrompt, or in front of the first prompt when the agent doesn't advertise that or refuses it. */
   instructions?: string;
   /** The whole instructions for each place the session may turn out to run, in place of `instructions`. The start picks one once it has checked the sandbox. */
   instructionsBySandbox?: Record<SandboxState, string>;
@@ -318,7 +318,7 @@ export type SessionOptions = {
   /** Extra environment for the agent process. */
   env?: Record<string, string>;
   /**
-   * The ACP session ID of an earlier session to resume with session/resume, after a restart. The session gets these
+   * The ACP session ID of an earlier session to resume after a restart, with session/resume or else session/load. The session gets these
    * options (cwd, MCP servers, model, effort, mode) as a new one does. When the agent can't resume it, or resume fails,
    * a fresh session starts and AgentSession.resumeFailed says why.
    */
@@ -338,13 +338,13 @@ export type Image = { data: string; mimeType: string };
 export type AgentSession = {
   /** The agent's own ID for the session. Orbit saves it so a restart can resume the session. */
   sessionId?: string;
-  /** The session is an earlier one, resumed with session/resume: it still has its context. */
+  /** The session is an earlier one, resumed: it still has its context. */
   resumed?: boolean;
   /** SessionOptions.resume was set but a fresh session started instead. Why. */
   resumeFailed?: string;
   /** Where the session's start found it runs. Unset for a role that's never sandboxed. */
   sandbox?: SandboxState;
-  /** Whether the agent takes images in a prompt: its initialize reply has capabilities.session.prompt.image, or agentCapabilities.promptCapabilities.image on ACP v1. */
+  /** Whether the agent takes images in a prompt: its initialize reply has agentCapabilities.promptCapabilities.image. */
   images?: boolean;
   /** The session's select config options as they stand now: each one's current value, and every value with its name and description. */
   options?: OfferedOption[];
@@ -353,7 +353,7 @@ export type AgentSession = {
    * why, when the agent doesn't offer the option or the value. Missing: the session can't switch in place.
    */
   setOption?(what: "model" | "effort", value: string): Promise<void>;
-  /** Resolves when the agent's turn ends: the idle state update after this prompt was accepted. Rejects when the prompt or the turn ends in an error, such as a closed connection, and with UsageLimitError when the agent hit its usage limit or quota. One turn at a time: callers queue. */
+  /** Resolves when the agent's turn ends: its reply to session/prompt. Rejects when the prompt or the turn ends in an error, such as a closed connection, and with UsageLimitError when the agent hit its usage limit or quota. One turn at a time: callers queue. */
   /** command: the text is one of the agent's slash commands, so nothing goes in front of it. */
   prompt(text: string, images?: Image[], opts?: { command?: boolean }): Promise<void>;
   cancel(): Promise<void>;
@@ -478,23 +478,20 @@ function stopProblem(stopReason: string): string | undefined {
   return undefined;
 }
 
-/** Whether the agent echoes the prompt's user message back as an update, so a turn can be tied to its prompt. An agent that doesn't ends its turn at the first idle after its prompt is accepted. */
-
 /** Tool kinds a read-only session may use. Everything else (edit, delete, move, execute, ...) could change files, so it's denied. */
 const harmless = new Set(["read", "search", "fetch", "think"]);
 
-/** What decidePermission reads of a v2 permission request. The subject is the tool call, or the command the agent will run. */
+/** What decidePermission reads of a permission request. */
 type PermissionParams = {
-  title?: string;
-  subject?: {
-    type: string;
-    toolCall?: {
-      /** The agent's own name for the tool, such as Write. */ name?: string | null;
-      kind?: string | null;
-      rawInput?: unknown;
-    } | null;
-    command?: string;
-  } | null;
+  toolCall: {
+    title?: string | null;
+    /** The agent's own name for the tool, such as Write. */
+    name?: string | null;
+    kind?: string | null;
+    rawInput?: unknown;
+  };
+  /** The title the call had before this request. Codex asks for an MCP tool as "Run MCP tool?", and only this names it. */
+  earlierTitle?: string | null;
   options: { kind: string; optionId: string }[];
 };
 
@@ -515,10 +512,8 @@ export const isChecksCall = (title: string) =>
  * Every string in a request that could be the command it's about: the command itself, given as text or as a list of words, or
  * the title of a call that runs something. A list is read whole and word by word, since a word can be a shell's script.
  */
-function commandsIn({ title, subject }: PermissionParams): string[] {
-  if (subject?.type === "command") return subject.command ? [subject.command] : [];
-  const call = subject?.toolCall;
-  const raw = (isObject(call?.rawInput) ? call.rawInput : {}) as Record<string, unknown>;
+function commandsIn({ toolCall, earlierTitle }: PermissionParams): string[] {
+  const raw = isObject(toolCall.rawInput) ? toolCall.rawInput : {};
   const given = [raw.command, raw.cmd, raw.commands].flatMap((c) =>
     typeof c === "string"
       ? [c]
@@ -526,8 +521,8 @@ function commandsIn({ title, subject }: PermissionParams): string[] {
         ? [c.filter((w) => typeof w === "string").join(" "), ...c.filter((w): w is string => typeof w === "string")]
         : [],
   );
-  if (given.length || call?.kind !== "execute") return given;
-  return [title, (call as { title?: string }).title].flatMap((t) =>
+  if (given.length || toolCall.kind !== "execute") return given;
+  return [toolCall.title, earlierTitle].flatMap((t) =>
     t ? [t, ...[...t.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)] : [],
   );
 }
@@ -544,29 +539,16 @@ export function decidePermission(
     anyShape?: boolean;
   },
 ) {
-  const subject = params.subject;
-  // A command subject is a command being run. A tool call carries the command in its raw input, when it has one.
-  const command =
-    subject?.type === "command"
-      ? subject.command
-      : (subject?.toolCall?.rawInput as { command?: unknown } | null | undefined)?.command;
-  const kind = subject?.type === "command" ? "execute" : (subject?.toolCall?.kind ?? "");
+  const { toolCall } = params;
+  const command = (toolCall.rawInput as { command?: unknown } | null | undefined)?.command;
   // The command guard also holds here, for an agent that asks before it runs a command: no session merges, pushes or pulls.
   const commands = guard?.anyShape ? commandsIn(params) : typeof command === "string" ? [command] : [];
   const forbidden =
     guard && withTmp(guard.tmp, () => commands.map((c) => forbiddenCommand(c, guard.role, guard.cwd)).find(Boolean));
-  const call = subject?.type === "command" ? { name: "Bash", rawInput: { command } } : (subject?.toolCall ?? {});
-  const outside = guard?.owned && withTmp(guard.tmp, () => refusesCall(call, guard.owned!, guard.role, guard.cwd));
-  if (
-    forbidden ||
-    outside ||
-    (readOnly &&
-      !harmless.has(kind) &&
-      !(
-        subject?.type !== "command" &&
-        (orbitTool(params.title) || orbitTool((subject?.toolCall as { title?: string } | null | undefined)?.title))
-      ))
-  ) {
+  const outside = guard?.owned && withTmp(guard.tmp, () => refusesCall(toolCall, guard.owned!, guard.role, guard.cwd));
+  const isOrbitTool = orbitTool(toolCall.title) || orbitTool(params.earlierTitle);
+  const changesFiles = !harmless.has(toolCall.kind ?? "") && !isOrbitTool;
+  if (forbidden || outside || (readOnly && changesFiles)) {
     // Codex offers two rejections: "decline" carries on without the call, "cancel" ends the whole turn. Prefer one that carries on.
     const rejects = params.options.filter((o) => o.kind === "reject_once" || o.kind === "reject_always");
     const deny = rejects.find((o) => !/cancel|abort/i.test(o.optionId)) ?? rejects[0];
@@ -583,15 +565,15 @@ export function decidePermission(
 
 type Usage = {
   totalTokens?: number | null;
-  inputTokens?: number;
-  outputTokens?: number;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
   cachedReadTokens?: number | null;
   cachedWriteTokens?: number | null;
   thoughtTokens?: number | null;
 };
 
 /**
- * One turn's tokens from the usage on a v1 prompt's reply. Cache reads are kept apart. An agent can count thinking inside
+ * One turn's tokens from the usage on a prompt's reply. Cache reads are kept apart. An agent can count thinking inside
  * outputTokens and report it again as thoughtTokens, so thought tokens are added only when totalTokens shows they aren't in output.
  */
 export function tokensOf(u: Usage) {
@@ -605,7 +587,7 @@ export function tokensOf(u: Usage) {
   return { input, output: out + (apart ? thought : 0), cacheRead, cacheWrite };
 }
 
-/** One v2 `token_usage` update's tokens. Here inputTokens has the cached ones in it, and outputTokens the thinking. */
+/** One `token_usage` update's tokens. Here inputTokens has the cached ones in it, and outputTokens the thinking. */
 function reportedTokens(u: Usage) {
   const cacheRead = u.cachedReadTokens ?? 0,
     cacheWrite = u.cachedWriteTokens ?? 0;
@@ -617,13 +599,13 @@ function reportedTokens(u: Usage) {
   };
 }
 
-/** Where keepUsage puts a v1 reply's usage. */
+/** Where keepUsage puts a reply's usage. */
 const USAGE_META = "orbit/usage";
 
-/** The SDK drops `usage` from a v1 prompt's reply, and Antigravity counts its tokens nowhere else in the protocol. It keeps `_meta`, so the usage goes there. */
-function keepUsage(stream: acp1.Stream): acp1.Stream {
+/** The SDK drops `usage` from a prompt's reply, and Antigravity counts its tokens nowhere else in the protocol. It keeps `_meta`, so the usage goes there. */
+function keepUsage(stream: acp.Stream): acp.Stream {
   const readable = stream.readable.pipeThrough(
-    new TransformStream<acp1.AnyMessage, acp1.AnyMessage>({
+    new TransformStream<acp.AnyMessage, acp.AnyMessage>({
       transform(m, out) {
         const result = (m as { result?: { usage?: unknown; _meta?: object | null } | null }).result;
         if (result?.usage) result._meta = { ...result._meta, [USAGE_META]: result.usage };
@@ -664,14 +646,9 @@ function offeredChoices(option: object): Offered[] {
 }
 
 /** An option as OfferedOption: its values, and their names and descriptions. */
-function describeOption(o: {
-  id?: string;
-  configId?: string;
-  category?: string | null;
-  currentValue?: string;
-}): OfferedOption {
+function describeOption(o: SelectOption): OfferedOption {
   return {
-    id: (o.configId ?? o.id)!,
+    id: o.id,
     ...(o.category ? { category: o.category } : {}),
     current: o.currentValue,
     values: offered(o),
@@ -679,14 +656,19 @@ function describeOption(o: {
   };
 }
 
-/** What Orbit uses of a running ACP session. The SDK's v2 session is one, and v1Session makes a v1 session look like one. */
-type LiveSession = Pick<
-  acp.ActiveSession,
-  "sessionId" | "configOptions" | "newSessionResponse" | "prompt" | "nextUpdate" | "setConfigOption" | "dispose"
->;
+type SelectOption = Extract<acp.SessionConfigOption, { type: "select" }>;
+/** The options Orbit can read and set: those with a list of values. */
+const selectsOf = (options: acp.SessionConfigOption[]) =>
+  options.filter((o): o is SelectOption => o.type === "select" && !!o.id);
 
-/** What an agent's initialize reply says it can do, the same for both protocol versions. */
-type Caps = { images: boolean; mcp: { http: boolean; stdio: boolean }; systemPrompt: boolean; resume: boolean };
+/** What an agent's initialize reply says it can do. */
+type Caps = {
+  images: boolean;
+  mcp: { http: boolean; stdio: boolean };
+  systemPrompt: boolean;
+  /** How it takes an earlier session back. Undefined when it can't. */
+  resumeMethod?: "session/resume" | "session/load";
+};
 
 /** The error for an agent whose guard isn't proven. */
 const unproven = ({ label }: AgentSpec, that: string, why: string) =>
@@ -704,7 +686,6 @@ const startError = (e: unknown, tail: string, inside = "") =>
   new (e instanceof GuardError ? GuardError : Error)(withStderr(messageOf(e) + inside, tail));
 
 type ClientConnection = ReturnType<ReturnType<typeof acp.client>["connect"]>;
-type ClientConnection1 = ReturnType<ReturnType<typeof acp1.client>["connect"]>;
 
 /** Throws when the agent is older than its guard holds on, or gives no version. */
 function checkVersion(agent: AgentSpec, version: string | undefined) {
@@ -717,316 +698,91 @@ function checkVersion(agent: AgentSpec, version: string | undefined) {
     );
 }
 
-const ME = { name: "orbit", version: pkg.version };
-const INIT_V1 = { protocolVersion: acp1.PROTOCOL_VERSION, clientInfo: ME, clientCapabilities: {} };
-const INIT_V2 = { protocolVersion: acp.PROTOCOL_VERSION, info: ME, capabilities: {} };
+const INIT = {
+  protocolVersion: acp.PROTOCOL_VERSION,
+  clientInfo: { name: "orbit", version: pkg.version },
+  // Draft, and what makes an agent send `token_usage`. See the import.
+  clientCapabilities: { session: { tokenUsage: {} } },
+};
 
-/** What an agent's reply to `initialize` says it can do, and its version. */
-function capsOf(reply: unknown, v1: boolean): Caps & { version?: string } {
-  if (v1) {
-    const { agentCapabilities: caps, agentInfo } = reply as acp1.InitializeResponse;
-    // v1 has no stdio flag: every v1 agent must take stdio MCP servers.
-    return {
-      version: agentInfo?.version,
-      images: !!caps?.promptCapabilities?.image,
-      mcp: { http: !!caps?.mcpCapabilities?.http, stdio: true },
-      systemPrompt: !!caps?.sessionCapabilities?.systemPrompt,
-      resume: !!caps?.sessionCapabilities?.resume,
-    };
-  }
-  const init = reply as acp.InitializeResponse;
-  const session = init.capabilities?.session;
-  const mcp = (session as { mcp?: { http?: object | null; stdio?: object | null } | null } | undefined)?.mcp;
-  // Resume is a baseline session method in v2: an agent with session capabilities has it.
+function resumeMethodOf(caps: acp.AgentCapabilities | undefined): Caps["resumeMethod"] {
+  if (caps?.sessionCapabilities?.resume) return "session/resume";
+  return caps?.loadSession ? "session/load" : undefined;
+}
+
+/** What an agent's reply to `initialize` says it can do. */
+function capsOf({ agentCapabilities: caps }: acp.InitializeResponse): Caps {
   return {
-    version: init.info?.version,
-    images: !!session?.prompt?.image,
-    mcp: { http: mcp?.http != null, stdio: mcp?.stdio != null },
-    systemPrompt: !!session?.systemPrompt,
-    resume: !!session,
+    images: !!caps?.promptCapabilities?.image,
+    // ACP has no stdio flag: every agent must take stdio MCP servers.
+    mcp: { http: !!caps?.mcpCapabilities?.http, stdio: true },
+    systemPrompt: !!caps?.sessionCapabilities?.systemPrompt,
+    resumeMethod: resumeMethodOf(caps),
   };
 }
 
-/** An ID no request on the connection uses after: the SDK counts from 0. */
-const ASK_ID = 1_000_000;
-
-/**
- * Sends `initialize` before there's a connection, and reads which protocol version the agent answers in. The params hold both
- * versions' fields. An agent that refuses them is asked again in v1's own, because the SDK's v1 agents check them strictly.
- */
-async function askVersion(stream: acp1.Stream, agent: AgentSpec): Promise<{ v1: boolean; reply: unknown }> {
-  const reader = stream.readable.getReader(),
-    writer = stream.writable.getWriter();
-  const ask = async (id: number, params: object): Promise<{ result?: unknown; error?: { message?: string } }> => {
-    await writer.write({ jsonrpc: "2.0", id, method: "initialize", params } as never);
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) throw new Error("The agent's connection closed.");
-      // Anything else it says first is about no request of Orbit's.
-      const said = value as { id?: unknown; method?: unknown };
-      if (said?.id === id && said.method === undefined) return said as never;
-    }
-  };
-  try {
-    let said = await ask(ASK_ID, { ...INIT_V1, ...INIT_V2 });
-    if (said.error) said = await ask(ASK_ID + 1, INIT_V1);
-    if (said.error) throw new Error(said.error.message ?? "The agent refused `initialize`.");
-    const version = (said.result as { protocolVersion?: unknown } | null)?.protocolVersion;
-    if (version !== 1 && version !== 2)
-      throw new Error(
-        `${agent.label} answered with ACP version ${JSON.stringify(version) ?? "unknown"}. Orbit speaks versions 1 and 2.`,
-      );
-    return { v1: version === 1, reply: said.result };
-  } finally {
-    reader.releaseLock();
-    writer.releaseLock();
-  }
-}
-
-/** Answers the SDK's own `initialize` with the reply the agent has already given, so the agent isn't asked again. The SDK sends no request before it. */
-function answered(stream: acp1.Stream, reply: unknown): acp1.Stream {
-  let give!: (m: acp1.AnyMessage) => void;
-  const readable = stream.readable.pipeThrough(
-    new TransformStream<acp1.AnyMessage, acp1.AnyMessage>({
-      start(out) {
-        give = (m) => out.enqueue(m);
-      },
-    }),
-  );
-  const writer = stream.writable.getWriter();
-  const writable = new WritableStream<acp1.AnyMessage>({
-    async write(m) {
-      const { id, method } = m as { id?: unknown; method?: unknown };
-      if (method === "initialize") give({ jsonrpc: "2.0", id, result: reply } as never);
-      else await writer.write(m);
-    },
-    close: () => writer.close(),
-    abort: (why) => writer.abort(why),
-  });
-  return { readable, writable };
-}
-
-/** What a session does with an agent's requests. on1 answers a v1 permission request, on2 a v2 one. A probe answers none. */
-type Answers = {
-  on1(p: acp1.RequestPermissionRequest): Promise<acp1.RequestPermissionResponse>;
-  on2(p: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse>;
-};
-type Connected = {
-  conn: ClientConnection;
-  v1: boolean /** Sends `initialize`, checks the agent's version and says what it can do. */;
-  initialize(): Promise<Caps>;
-};
-
-/** Connects to an agent's process in the protocol version it speaks: the registry's, or the one the agent answers in. */
-async function connect(
-  agent: AgentSpec,
+/** Connects to an agent's process. onPermission answers its permission requests, and a probe has none. */
+function connect(
   output: WritableStream<Uint8Array>,
   input: ReadableStream<Uint8Array>,
-  answers?: Answers,
-): Promise<Connected> {
-  const raw = acp1.ndJsonStream(output, input);
-  const asked = agent.protocol === undefined ? await askVersion(raw, agent) : undefined;
-  const stream = asked ? answered(raw, asked.reply) : raw;
-  const v1 = asked?.v1 ?? agent.protocol === 1;
-  let conn: ClientConnection;
-  if (v1) {
-    const app = acp1.client({ name: "orbit" });
-    conn = (answers ? app.onRequest("session/request_permission", ({ params }) => answers.on1(params)) : app).connect(
-      keepUsage(stream),
-    ) as unknown as ClientConnection;
-  } else {
-    const app = acp.client({ name: "orbit" });
-    conn = (answers ? app.onRequest("session/request_permission", ({ params }) => answers.on2(params)) : app).connect(
-      stream as unknown as acp.Stream,
+  onPermission?: (p: acp.RequestPermissionRequest) => acp.RequestPermissionResponse,
+): ClientConnection {
+  const app = acp.client({ name: "orbit" });
+  if (onPermission) app.onRequest("session/request_permission", ({ params }) => onPermission(params));
+  return app.connect(keepUsage(acp.ndJsonStream(output, input)));
+}
+
+/** Sends `initialize`, checks the ACP version and the agent's own, and says what the agent can do. */
+async function initialize(conn: ClientConnection, agent: AgentSpec): Promise<Caps> {
+  const reply = await conn.agent.request<acp.InitializeResponse>("initialize", INIT).catch((e) => {
+    throw conn.signal.aborted ? new Error("The agent's connection closed.") : e;
+  });
+  const version: unknown = reply?.protocolVersion;
+  if (version !== acp.PROTOCOL_VERSION)
+    throw new Error(
+      `${agent.label} answered with ACP version ${JSON.stringify(version) ?? "unknown"}. Orbit speaks only version ${acp.PROTOCOL_VERSION}.`,
     );
-  }
-  return {
-    conn,
-    v1,
-    async initialize() {
-      const { version, ...caps } = capsOf(
-        v1
-          ? await (conn.agent as unknown as ClientConnection1["agent"]).request<acp1.InitializeResponse>(
-              "initialize",
-              INIT_V1,
-            )
-          : await conn.agent.request("initialize", INIT_V2),
-        v1,
-      );
-      checkVersion(agent, version);
-      return caps;
-    },
-  };
+  checkVersion(agent, reply.agentInfo?.version);
+  return capsOf(reply);
 }
 
-type V1Session = LiveSession & {
-  /** A v1 permission request in v2's shape. */ permission(
-    params: acp1.RequestPermissionRequest,
-  ): PermissionParams /** Reports a state v1 has no update for. Does nothing between turns. */;
-  state(state: "running" | "requires_action"): void;
-};
+/** A session's config options as they stand now, and how to set one. */
+type ConfigOptions = { now(): acp.SessionConfigOption[]; set(configId: string, value: string): Promise<void> };
 
-/**
- * An ACP v1 session in the shape of a v2 one, so the rest of launch() runs both. A v1 prompt's reply is the end of its
- * turn, so prompt() here returns once it's sent, and the reply becomes the idle update that ends a v2 turn.
- */
-function v1Session(session: acp1.ActiveSession, conn: ClientConnection1): V1Session {
-  type Message = { kind: string; update: { sessionUpdate: string; [k: string]: unknown } };
-  const asV2 = (list: unknown) => ((list ?? []) as { id: string }[]).map((o) => ({ ...o, configId: o.id }));
-  let configOptions = asV2(session.newSessionResponse.configOptions);
-  // What each unfinished tool call has said so far, by ID. A permission request may name only what changed, and
-  // decidePermission needs the kind and the command, so the rest comes from here.
-  const calls = new Map<string, { title?: string; kind?: string; rawInput?: unknown }>();
-  const merge = ({ toolCallId, title, kind, rawInput, status }: acp1.ToolCallUpdate) => {
-    const last = calls.get(toolCallId);
-    const now = { title: title ?? last?.title, kind: kind ?? last?.kind, rawInput: inputOf(rawInput, last?.rawInput) };
-    if (status === "completed" || status === "failed") calls.delete(toolCallId);
-    else calls.set(toolCallId, now);
-    return now;
-  };
-  const queue: Message[] = [];
-  let waiting: { resolve(m: Message): void; reject(e: unknown): void } | undefined;
-  let over: unknown;
-  let busy = false;
-  const push = (m: Message) => {
-    if (waiting) {
-      waiting.resolve(m);
-      waiting = undefined;
-    } else queue.push(m);
-  };
-  const state = (to: string) => {
-    if (busy) push({ kind: "update", update: { sessionUpdate: "state_update", state: to } });
-  };
-  const stop = (end: Record<string, unknown>) => {
-    busy = false;
-    push({ kind: "stop", update: { sessionUpdate: "state_update", state: "idle", ...end } });
-  };
-  // Reads every message as it arrives, so a config option update is never applied after a newer reply.
-  void (async () => {
-    for (;;) {
-      try {
-        const m = await session.nextUpdate();
-        if (m.kind === "stop") {
-          stop({ stopReason: m.response.stopReason, usage: m.response._meta?.[USAGE_META] });
-          continue;
-        }
-        const u = m.update;
-        if (u.sessionUpdate === "config_option_update") configOptions = asV2(u.configOptions);
-        if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") merge(u);
-        push({
-          kind: "update",
-          update: { ...u, sessionUpdate: u.sessionUpdate === "tool_call" ? "tool_call_update" : u.sessionUpdate },
-        });
-      } catch (e) {
-        // A rejected prompt is a turn that ended in an error. Anything else means the session or its connection is gone.
-        if (busy && !conn.signal.aborted) {
-          stop({ stopReason: "error", error: { message: e instanceof Error ? e.message : String(e) } });
-          continue;
-        }
-        over = e ?? new Error("The session is over.");
-        waiting?.reject(over);
-        return;
-      }
-    }
-  })();
-  return {
-    sessionId: session.sessionId,
-    get configOptions() {
-      return configOptions;
-    },
-    newSessionResponse: session.newSessionResponse,
-    async prompt(content: Parameters<acp1.ActiveSession["prompt"]>[0]) {
-      busy = true;
-      state("running");
-      // Its result, or its error, arrives through nextUpdate, after every update the agent sent before it.
-      session.prompt(content).catch(() => {});
-      return {};
-    },
-    nextUpdate: () => {
-      const next = queue.shift();
-      if (next) return Promise.resolve(next);
-      return over
-        ? Promise.reject(over)
-        : new Promise<Message>((resolve, reject) => {
-            waiting = { resolve, reject };
-          });
-    },
-    async setConfigOption({ configId, value }: { configId: string; value: string }) {
-      const reply = await conn.agent.request("session/set_config_option", {
-        sessionId: session.sessionId,
-        configId,
-        value,
-      });
-      configOptions = asV2(reply.configOptions);
-      return reply;
-    },
-    dispose() {
-      busy = false;
-      session.dispose();
-    },
-    permission: ({ toolCall, options }: acp1.RequestPermissionRequest) => {
-      const call = merge(toolCall);
-      return { title: call.title, subject: { type: "tool_call", toolCall: { ...toolCall, ...call } }, options };
-    },
-    state,
-  } as unknown as V1Session;
-}
-
-type Choice = { id: string; category?: string; noun: string; plural: string };
-const MODEL: Choice = { id: "model", category: "model", noun: "model", plural: "models" };
+/** One kind of option Orbit sets: how to find it among those offered, and what messages call it. */
+type Choice = { find(options: SelectOption[]): SelectOption | undefined; noun: string; plural: string };
+const byIdOrCategory = (name: string) => (options: SelectOption[]) =>
+  options.find((o) => o.id === name) ?? options.find((o) => o.category === name);
+const MODEL: Choice = { find: byIdOrCategory("model"), noun: "model", plural: "models" };
+const MODE: Choice = { find: byIdOrCategory("mode"), noun: "mode", plural: "modes" };
+const EFFORT: Choice = { find: effortOption, noun: "effort", plural: "efforts" };
 
 const noOption = (what: Choice, value: string) =>
   `The agent has no ${what.noun} option, so it can't run the ${what.noun} "${value}".`;
 
-/** Sets one of the session's select config options. Throws, naming the options, when the agent doesn't offer the option or the value. */
+/** Sets one of the session's select config options and gives its ID. Throws, naming the options, when the agent doesn't offer the option or the value. */
 async function choose(
-  session: LiveSession,
+  config: ConfigOptions,
   what: Choice,
   value: string,
   missing = noOption(what, value),
 ): Promise<string> {
-  const option =
-    session.configOptions?.find((o) => o.type === "select" && o.configId === what.id) ??
-    (what.category
-      ? session.configOptions?.find((o) => o.type === "select" && o.category === what.category)
-      : undefined);
-  const values = option ? offered(option) : [];
+  const option = what.find(selectsOf(config.now()));
   if (!option) throw new Error(missing);
+  const values = offered(option);
   if (!values.includes(value))
     throw new Error(`The agent doesn't offer the ${what.noun} "${value}". Its ${what.plural}: ${values.join(", ")}.`);
-  if ((option as { currentValue?: string }).currentValue === value) return option.configId;
-  await session.setConfigOption({ configId: option.configId, type: "id", value });
-  return option.configId;
+  if (option.currentValue !== value) await config.set(option.id, value);
+  return option.id;
 }
 
-/** Sets the session's model through its "model" config option, the same way for every agent. */
-const chooseModel = (session: LiveSession, model: string) => choose(session, MODEL, model);
-
-/** Sets the mode an agent's guard needs, through its "mode" config option. With no mode option, nothing else keeps it in bounds, so the start fails. */
-const chooseMode = (session: LiveSession, mode: string) =>
+/** Sets the mode an agent's guard needs. With no mode option, nothing else keeps it in bounds, so the start fails. */
+const chooseMode = (config: ConfigOptions, mode: string) =>
   choose(
-    session,
-    { id: "mode", category: "mode", noun: "mode", plural: "modes" },
+    config,
+    MODE,
     mode,
     `The agent has no mode option, so Orbit can't make it "${mode}" and won't start it without that.`,
-  );
-
-/** The effort option's ID differs by agent, so it comes from the registry, or from what the agent offers. */
-const chooseEffort = (session: LiveSession, agent: AgentSpec, effort: string) =>
-  choose(
-    session,
-    {
-      id:
-        effortOption(
-          agent,
-          session.configOptions?.filter((o) => o.type === "select"),
-        )?.configId ??
-        agent.effortId ??
-        "",
-      noun: "effort",
-      plural: "efforts",
-    },
-    effort,
   );
 
 /** The agent a session runs. One the user added is as the session's options say, since the supervisor reads no config. An agent of Orbit's own is never taken from there. */
@@ -1069,10 +825,9 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (proving && e.kind === "tool") triedTool = true;
     if (!proving || e.kind === "tokens" || e.kind === "commands") opts.onEvent(e);
   };
-  // Each tool call's title, by ID. Codex's permission request for an MCP tool names only the call's ID and a generic title ("Run MCP tool?"), so the title comes from the call itself.
-  const titles = new Map<string, string>();
-  // And its kind and input. How an agent with no lock of its own words a request isn't known, so it may name only the ID of a call that runs a command.
-  const described = new Map<string, { kind?: string | null; rawInput?: unknown }>();
+  // What each unfinished tool call has said so far, by ID. A permission request may name only what changed, or only the ID,
+  // and the decision needs the title, the kind and the command.
+  const calls = new Map<string, Pick<acp.ToolCallUpdate, "title" | "kind" | "rawInput">>();
   // Behind its own lock, an agent that must not edit is also denied every permission request that would.
   const readOnly =
     opts.readOnly || guard.covers === "reviewer" || (!!guard.setsModeToAccess && opts.access === "read-only");
@@ -1202,28 +957,21 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       proc.stdin.flush();
     },
   });
-  const answer = (p: PermissionParams) => {
-    const callId = (p.subject?.toolCall as { toolCallId?: string } | null | undefined)?.toolCallId;
-    const known = callId ? titles.get(callId) : undefined;
-    const before = callId ? described.get(callId) : undefined;
-    if (before && p.subject?.toolCall)
-      p = {
-        ...p,
-        subject: {
-          ...p.subject,
-          toolCall: {
-            ...p.subject.toolCall,
-            kind: p.subject.toolCall.kind ?? before.kind,
-            rawInput: inputOf(p.subject.toolCall.rawInput, before.rawInput),
-          },
-        },
-      };
-    const call = p.subject?.toolCall as { name?: string; rawInput?: unknown } | null | undefined;
-    const own = !!guard.callsOrbit?.(call?.name, call?.rawInput);
+  const answer = ({ toolCall, options }: acp.RequestPermissionRequest): acp.RequestPermissionResponse => {
+    const before = calls.get(toolCall.toolCallId);
+    const call = {
+      ...toolCall,
+      kind: toolCall.kind ?? before?.kind,
+      rawInput: inputOf(toolCall.rawInput, before?.rawInput),
+    };
+    calls.set(toolCall.toolCallId, {
+      title: before?.title ?? call.title,
+      kind: call.kind,
+      rawInput: call.rawInput,
+    });
+    const own = !!guard.callsOrbit?.(call.name, call.rawInput);
     const decision = decidePermission(
-      known && p.subject?.toolCall
-        ? { ...p, subject: { ...p.subject, toolCall: { ...p.subject.toolCall, title: known } as never } }
-        : p,
+      { toolCall: call, earlierTitle: before?.title, options },
       readOnly && !own && !guard.onlySandbox,
       {
         role: opts.guardRole ?? (opts.role === "orchestrator" ? "orchestrator" : "agent"),
@@ -1232,42 +980,21 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
         ...(guard.onlySandbox ? { anyShape: true } : {}),
       },
     );
-    const tc = p.subject;
+    const title = before?.title ?? call.title ?? call.kind ?? "a tool call";
     log(
       "acp",
       "permission",
-      {
-        role: opts.role,
-        tool: p.title,
-        kind: tc?.type === "command" ? "execute" : tc?.toolCall?.kind,
-        readOnly,
-        decision: decision.outcome,
-        subject: tc,
-      },
+      { role: opts.role, tool: title, kind: call.kind, readOnly, decision: decision.outcome, toolCall: call },
       opts.task,
     );
     const chosen = (decision.outcome as { optionId?: string }).optionId;
     const refused =
-      decision.outcome.outcome === "cancelled" ||
-      p.options.find((o) => o.optionId === chosen)?.kind.startsWith("reject");
-    if (refused)
-      emit({
-        kind: "denied",
-        title:
-          tc?.type === "command"
-            ? String(tc.command ?? "a command")
-            : (known ?? tc?.toolCall?.kind ?? p.title ?? "a tool call"),
-      });
+      decision.outcome.outcome === "cancelled" || options.find((o) => o.optionId === chosen)?.kind.startsWith("reject");
+    if (refused) emit({ kind: "denied", title });
     return decision;
   };
-  let live1: V1Session | undefined;
-  // Set as the session starts, once the agent's protocol version is known.
-  let v1 = false;
   let conn!: ClientConnection;
   let ctx!: ClientConnection["agent"];
-  /** The session as the rest of launch() uses it, whichever version the agent speaks. */
-  const live = (s: acp.ActiveSession): LiveSession =>
-    v1 ? (live1 = v1Session(s as unknown as acp1.ActiveSession, conn as unknown as ClientConnection1)) : s;
   const who = { role: opts.role, agent: kind, model: opts.model };
   let stopped = false;
   const stopProcess = () => {
@@ -1277,9 +1004,90 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     outside?.stop();
   };
 
-  let session!: LiveSession;
+  // Agent text arrives in small chunks. Log it as one line when something else happens.
+  let said = "";
+  const flushText = () => {
+    if (said) {
+      log("acp", "agent_text", { role: opts.role, text: said }, opts.task);
+      said = "";
+    }
+  };
+  const note = (name: string, data: Record<string, unknown> = {}) => {
+    flushText();
+    log("acp", name, { role: opts.role, ...data }, opts.task);
+  };
+
+  /** One prompt's turn. It ends with the prompt's reply, so one runs at a time. */
+  type Turn = {
+    /** The last message the agent has sent in this turn. */
+    last: string;
+    /** That message's ID, when the agent gives one. */
+    lastId?: string;
+    /** A tool call came since. */
+    cut?: boolean;
+    end(error?: string): void;
+    fail(e: unknown): void;
+  };
+  let turn: Turn | undefined;
+  let closed = false;
+  let state: "running" | "idle" | "requires_action" = "idle";
+  /** Reports what the agent is doing. ACP has no update for it, so Orbit works it out from the turn. */
+  const setState = (to: typeof state) => {
+    if (to === state) return;
+    state = to;
+    note("state_update", { state });
+    emit({ kind: "state", state });
+  };
+  const onPermission = (request: acp.RequestPermissionRequest) => {
+    if (turn) setState("requires_action");
+    try {
+      return answer(request);
+    } finally {
+      if (turn) setState("running");
+    }
+  };
+
+  let session!: acp.ActiveSession;
+  let configOptions: acp.SessionConfigOption[] = [];
+  const config: ConfigOptions = {
+    now: () => configOptions,
+    async set(configId, value) {
+      const { sessionId } = session;
+      const reply = await ctx.request("session/set_config_option", { sessionId, configId, value });
+      configOptions = reply.configOptions;
+    },
+  };
+  /** What the session says, in order. `failed` is a prompt the agent answered with an error. */
+  type Heard = acp.ActiveSessionMessage | { kind: "failed"; error: unknown };
+  // What arrives before the session has started waits for that.
+  const early: Heard[] = [];
+  let hearMessage = (m: Heard) => {
+    early.push(m);
+  };
+  const listen = async () => {
+    for (;;) {
+      try {
+        const m = await session.nextUpdate();
+        // Taken as it arrives, even while the session starts, so an old list never replaces a newer reply's.
+        if (m.kind !== "stop" && m.update.sessionUpdate === "config_option_update")
+          configOptions = m.update.configOptions;
+        hearMessage(m);
+      } catch (error) {
+        // A refused prompt fails this once, and the session carries on. Anything else means it's over.
+        if (!turn || closed || conn.signal.aborted) break;
+        hearMessage({ kind: "failed", error });
+      }
+    }
+    flushText();
+  };
+  const begin = (started: acp.ActiveSession) => {
+    session = started;
+    configOptions = started.newSessionResponse.configOptions ?? [];
+    listen().catch((e) => logError("acp", "session_updates", e, opts.task));
+  };
   // Instructions that didn't go in the system prompt go in front of the first prompt.
   let preface = "";
+  let inSystemPrompt = false;
   let images = false;
   let resumed = false;
   let resumeFailed: string | undefined;
@@ -1291,43 +1099,20 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   const notProved = (e: unknown) =>
     log("acp", "guard_unproven", { ...who, sessionId: session?.sessionId, why: messageOf(e) }, opts.task);
   const starting = async () => {
-    const connected = await connect(agent, output, proc.stdout as ReadableStream<Uint8Array>, {
-      async on1(params) {
-        live1?.state("requires_action");
-        try {
-          return answer(
-            live1?.permission(params) ?? {
-              subject: { type: "tool_call", toolCall: params.toolCall },
-              options: params.options,
-            },
-          );
-        } finally {
-          live1?.state("running");
-        }
-      },
-      on2: async (params) => answer(params as PermissionParams),
-    });
-    ({ conn, v1 } = connected);
+    conn = connect(output, proc.stdout as ReadableStream<Uint8Array>, onPermission);
     ctx = conn.agent;
-    // The start gave up while the agent was still being asked.
-    if (stopped) {
-      conn.close();
-      throw new Error("The session was closed.");
-    }
-    const caps = await connected.initialize();
+    const caps = await initialize(conn, agent);
     images = caps.images;
-    // An agent that can't take a kind of MCP server would never see its tools, so it doesn't start.
-    for (const transport of ["http", "stdio"] as const) {
-      const needing = mcp.filter((s) => (isUrl(s) ? "http" : "stdio") === transport).map((s) => `"${s.name}"`);
-      if (needing.length && !caps.mcp[transport])
-        throw new Error(
-          `${kind} doesn't support MCP servers over ${transport}, which ${needing.length === 1 ? "this server needs" : "these servers need"}: ${needing.join(", ")}.`,
-        );
+    // An agent that can't take a server would never see its tools, so it doesn't start. Every agent must take stdio ones.
+    const overHttp = mcp.filter(isUrl).map((server) => `"${server.name}"`);
+    if (overHttp.length && !caps.mcp.http) {
+      const which = overHttp.length === 1 ? "this server needs" : "these servers need";
+      throw new Error(`${kind} doesn't support MCP servers over http, which ${which}: ${overHttp.join(", ")}.`);
     }
-    const mcpServers = mcp.map((s) => acpServer(s, opts.cwd, env.PATH, v1));
+    const mcpServers = mcp.map((s) => acpServer(s, opts.cwd, env.PATH));
     const request: acp.NewSessionRequest = { cwd: opts.cwd, mcpServers };
     if (agent.meta) {
-      // The adapter reads its own system prompt and options from _meta, so the agent's prompt stays and the instructions are appended.
+      // The adapter reads Claude Code's own options from _meta.
       const options: Record<string, unknown> = {};
       const settings: Record<string, unknown> = { ...lock.settings };
       if (opts.lean ?? true) {
@@ -1375,66 +1160,53 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
           mcp.some((s) => s.name !== "orbit"),
           !skills || skills.length > 0 || plugins.length > 0,
         );
-      request._meta = {
-        ...(instructions ? { systemPrompt: { append: instructions } } : {}),
-        claudeCode: { options },
-      };
-    } else if (instructions) {
+      request._meta = { claudeCode: { options } };
+    }
+    if (instructions) {
       if (caps.systemPrompt) request.systemPrompt = { mode: "append", content: [{ type: "text", text: instructions }] };
       else preface = instructions + "\n\n";
     }
-    const start = async (r: acp.NewSessionRequest) => live(await ctx.buildSession(r).start());
-    // The reply has no session ID, so it's attached under the one asked for.
-    if (opts.resume) {
-      if (!caps.resume)
-        resumeFailed = `${kind} doesn't advertise ${v1 ? "session/resume" : "session support"}, so it can't resume a session.`;
-      else {
-        try {
-          const response = await ctx.request("session/resume", {
-            sessionId: opts.resume,
-            cwd: request.cwd,
-            mcpServers: request.mcpServers,
-            ...(request.systemPrompt ? { systemPrompt: request.systemPrompt } : {}),
-            ...(request._meta ? { _meta: request._meta } : {}),
-          });
-          // attachSession is private in the SDK's types but is how its own start() wraps a session/new reply.
-          session = live(
-            (ctx as unknown as { attachSession(r: acp.NewSessionResponse): acp.ActiveSession }).attachSession({
-              ...response,
-              sessionId: opts.resume,
-            }),
-          );
-          resumed = true;
-        } catch (e) {
-          resumeFailed = e instanceof Error ? e.message : String(e);
-          log("acp", "resume_failed", { ...who, sessionId: opts.resume, error: resumeFailed }, opts.task);
-        }
+    if (opts.resume && !caps.resumeMethod)
+      resumeFailed = `${kind} doesn't advertise session/resume or session/load, so it can't resume a session.`;
+    if (opts.resume && caps.resumeMethod) {
+      try {
+        const response = await ctx.request(caps.resumeMethod, { ...request, sessionId: opts.resume });
+        // session/load sends the whole history again before it replies. The SDK drops updates for a session that isn't
+        // attached, so attaching only now keeps the history out of the chat, the log and the token counts.
+        // The reply has no session ID. attachSession is private in the SDK's types, but is how its own start() wraps one.
+        const { attachSession } = ctx as unknown as { attachSession(r: acp.NewSessionResponse): acp.ActiveSession };
+        begin(attachSession.call(ctx, { ...response, sessionId: opts.resume }));
+        resumed = true;
+      } catch (e) {
+        resumeFailed = messageOf(e);
+        log("acp", "resume_failed", { ...who, sessionId: opts.resume, error: resumeFailed }, opts.task);
       }
     }
     // Its sandbox lets it write the resumed session's files alone, so a fresh one would never be saved.
     if (resumeFailed && startsAfresh) return;
     try {
-      if (!session) session = await start(request);
+      if (!session) begin(await ctx.buildSession(request).start());
     } catch (e) {
       // An agent that refuses the system prompt still gets the instructions, in front of the first prompt.
       if (!request.systemPrompt) throw e;
       log("acp", "system_prompt_refused", { ...who, error: String(e) }, opts.task);
       preface = instructions + "\n\n";
       delete request.systemPrompt;
-      session = await start(request);
+      begin(await ctx.buildSession(request).start());
     }
+    inSystemPrompt = !!request.systemPrompt;
     // The mode comes first: a session that can't be made safe never gets as far as its model. A resumed session gets the same, so a changed setting applies.
-    if (guard.setsModeToAccess && opts.access) await chooseMode(session, opts.access);
+    if (guard.setsModeToAccess && opts.access) await chooseMode(config, opts.access);
     if (lock.mode) {
       try {
-        await chooseMode(session, lock.mode);
+        await chooseMode(config, lock.mode);
       } catch (e) {
         throw unproven(agent, "guard mode is on", messageOf(e));
       }
       proved({ mode: lock.mode });
     }
-    if (opts.model) await chooseModel(session, opts.model);
-    if (opts.effort) await chooseEffort(session, agent, opts.effort);
+    if (opts.model) await choose(config, MODEL, opts.model);
+    if (opts.effort) await choose(config, EFFORT, opts.effort);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -1479,23 +1251,10 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       mcp: mcp.map((s) => s.name),
       ...(outside ? { outsideSandbox: outside.links.map((l) => l.name) } : {}),
       ...(plugins.length ? { plugins: plugins.map((p) => p.id) } : {}),
-      systemPrompt: agent.meta ? "meta" : preface ? "preface" : instructions ? "append" : "none",
+      systemPrompt: inSystemPrompt ? "append" : preface ? "preface" : "none",
     },
     opts.task,
   );
-  // Agent text arrives in small chunks. Log it as one line when something else happens.
-  let said = "";
-  const flushText = () => {
-    if (said) {
-      log("acp", "agent_text", { role: opts.role, text: said }, opts.task);
-      said = "";
-    }
-  };
-  const note = (name: string, data: Record<string, unknown> = {}) => {
-    flushText();
-    log("acp", name, { role: opts.role, ...data }, opts.task);
-  };
-
   const commands = (list: unknown) => {
     const found = (Array.isArray(list) ? list : []).map((c) => ({
       name: String(c.name),
@@ -1515,25 +1274,6 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     note("commands", { count: found.length, names });
     emit({ kind: "commands", commands: found });
   };
-  // ACP v2 lists them in the session/new reply, in later updates, or both.
-  if (session.newSessionResponse.availableCommands?.length) commands(session.newSessionResponse.availableCommands);
-
-  // A prompt returns as soon as the agent takes it. Its turn ends with the next idle state update, so one turn runs at a time.
-  // On ACP v1 the reply is the end of the turn, and v1Session turns it into that idle.
-  // It ends at the first idle after the prompt's own user message. The prompt's reply and its echo can come in either order.
-  type Turn = {
-    /** The last message the agent has sent in this turn. */ last: string /** That message's ID, when the agent gives one. */;
-    lastId?: string /** A tool call came since. */;
-    cut?: boolean;
-    accepted: boolean /** The reply's messageId, once it's known. */;
-    messageId?: string /** The prompt's user message has come back. */;
-    echoed: boolean;
-    echoId?: string;
-    early?: { error?: string };
-    end(error?: string): void;
-    fail(e: unknown): void;
-  };
-  let turn: Turn | undefined;
   /** Adds text to the turn's last message. A new ID starts a new message. With no IDs, a tool call in between does. */
   const hear = (t: Turn, text: string, id?: string) => {
     if (id ? id !== t.lastId : t.cut) t.last = "";
@@ -1541,43 +1281,39 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     t.lastId = id;
     t.cut = false;
   };
-  let closed = false;
-  // The agent's last reported state, and whether anything happened since the last idle that counted. An idle with
-  // nothing before it repeats a snapshot, and doesn't end a turn or report usage twice.
-  let state = "idle";
-  let active = false;
-  const seen = new Set<string>();
-
   const tokens = (t: ReturnType<typeof tokensOf>, raw: object) => {
     log("acp", "tokens", { role: opts.role, agent: kind, sessionId: session.sessionId, ...t, ...raw }, opts.task);
     emit({ kind: "tokens", ...t });
   };
-  // A v2 agent reports each model call on its own. A turn's calls are added up and reported once, at its idle.
-  let calls: (ReturnType<typeof tokensOf> & { calls: number }) | undefined;
-  const reportCalls = () => {
-    if (calls) {
-      const { calls: n, ...t } = calls;
-      calls = undefined;
-      tokens(t, { calls: n });
-    }
+  // An agent may report each model call on its own. A turn's calls are added up and reported once, as it ends.
+  let spent: (ReturnType<typeof tokensOf> & { calls: number }) | undefined;
+  const reportSpent = () => {
+    if (!spent) return;
+    const { calls: modelCalls, ...t } = spent;
+    spent = undefined;
+    tokens(t, { calls: modelCalls });
+  };
+  const spend = (t: ReturnType<typeof tokensOf>) => {
+    spent = {
+      input: (spent?.input ?? 0) + t.input,
+      output: (spent?.output ?? 0) + t.output,
+      cacheRead: (spent?.cacheRead ?? 0) + t.cacheRead,
+      cacheWrite: (spent?.cacheWrite ?? 0) + t.cacheWrite,
+      calls: (spent?.calls ?? 0) + 1,
+    };
+    // Between turns there's no reply to wait for.
+    if (!turn) reportSpent();
   };
 
-  const onIdle = (u: { stopReason?: string | null; usage?: Usage | null; error?: { message?: string } | null }) => {
-    const stopReason = u.stopReason ?? "end_turn";
+  /** Ends the turn, with the usage its reply carried or the error the agent answered with. */
+  const endTurn = (stopReason: string, { usage, error }: { usage?: Usage; error?: string }) => {
+    setState("idle");
     note("stop", { stopReason });
-    if (u.usage) tokens(tokensOf(u.usage), { raw: u.usage });
-    reportCalls();
+    // An agent can send both, and they count the same tokens.
+    if (spent) reportSpent();
+    else if (usage) tokens(tokensOf(usage), { raw: usage });
     emit({ kind: "done", stopReason });
-    const error =
-      stopReason === "error" ? (u.error?.message ?? "the agent stopped with an error") : stopProblem(stopReason);
-    if (!turn) return;
-    // An idle before the prompt's own message is an older turn's. An error ends the turn whatever came before it.
-    // An agent that doesn't echo messages ends its turn at the first idle after its prompt is accepted.
-    // A v1 idle is made from the prompt's own reply, so it needs no echo.
-    if (!v1 && stopReason !== "error" && agent.echoesPrompt && !turn.echoed) return;
-    // The idle can arrive before the reply to the prompt that started the turn. It counts once the prompt is accepted.
-    if (!turn.accepted) turn.early = { error };
-    else turn.end(error);
+    turn?.end(error ?? stopProblem(stopReason));
   };
 
   // A turn with no update from the agent for the stall limit is stopped.
@@ -1606,105 +1342,71 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     clock = setTimeout(check, stallMs);
   };
 
-  void (async () => {
-    for (;;) {
-      const m = await session.nextUpdate().catch(() => null);
-      if (!m) {
-        flushText();
-        return;
-      }
-      lastUpdate = Date.now();
-      const u = m.update as { sessionUpdate: string; [k: string]: any };
-      if (m.kind === "stop") {
-        // An idle that carries an error counts even with nothing before it: it's how a turn that failed to start ends.
-        if (state === "idle" && !active && (u as { stopReason?: string }).stopReason !== "error") {
-          note("state_update", { state: "idle", repeated: true });
-          continue;
-        }
-        state = "idle";
-        active = false;
-        emit({ kind: "state", state: "idle" });
-        onIdle(u as never);
-        continue;
-      }
-      if (u.sessionUpdate === "state_update") {
-        active = true;
-        if (u.state !== state) {
-          state = u.state;
-          note("state_update", { state: u.state });
-          if (u.state === "running" || u.state === "requires_action") emit({ kind: "state", state: u.state });
-        }
-      } else if (u.sessionUpdate === "user_message" || u.sessionUpdate === "user_message_chunk") {
-        active = true;
-        // The first one after the prompt went out is the prompt's own, unless the agent says it's another message's.
-        if (turn && !turn.echoed && !(turn.messageId && u.messageId && turn.messageId !== u.messageId)) {
-          turn.echoed = true;
-          turn.echoId = u.messageId ?? undefined;
-        }
-      } else if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") {
-        active = true;
+  const onToolCall = (u: Extract<acp.SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>) => {
+    if (turn) turn.cut = true;
+    const before = calls.get(u.toolCallId);
+    const title = u.title || before?.title;
+    if (u.status === "completed" || u.status === "failed") calls.delete(u.toolCallId);
+    else
+      calls.set(u.toolCallId, {
+        title,
+        kind: u.kind ?? before?.kind,
+        rawInput: inputOf(u.rawInput, before?.rawInput),
+      });
+    const failure = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "") : undefined;
+    if (failure !== undefined) box?.refusals?.failed(failure.replaceAll("\\n", "\n"));
+    const detail = failure?.slice(0, 600);
+    const skill = u.status === "completed" && !isGivenSkillText(agent) ? openedSkill(title ?? undefined) : undefined;
+    note(u.sessionUpdate === "tool_call" ? "tool_call" : "tool_update", {
+      id: u.toolCallId,
+      name: u.title,
+      status: u.status,
+      ...(detail ? { detail } : {}),
+    });
+    const locations = u.locations?.map((l) => ({ path: l.path, ...(l.line != null ? { line: l.line } : {}) }));
+    emit({
+      kind: "tool",
+      id: u.toolCallId,
+      title: u.title ?? "",
+      status: u.status ?? undefined,
+      detail,
+      ...(u.kind ? { toolKind: u.kind } : {}),
+      ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}),
+      ...(locations?.length ? { locations } : {}),
+      ...(skill ? { skill } : {}),
+    });
+  };
+
+  const onUpdate = (u: acp.SessionUpdate) => {
+    switch (u.sessionUpdate) {
+      case "agent_message_chunk":
+        if (u.content.type !== "text") return note("update", { sessionUpdate: u.sessionUpdate });
         said += u.content.text;
         if (turn) hear(turn, u.content.text, u.messageId ?? undefined);
-        emit({ kind: "text", text: u.content.text });
-      } else if (u.sessionUpdate === "tool_call_update") {
-        active = true;
-        if (turn) turn.cut = true;
-        // A tool call arrives as upserts: the first one for an ID is the call, the rest update it.
-        const first = !seen.has(u.toolCallId);
-        seen.add(u.toolCallId);
-        if (u.title) titles.set(u.toolCallId, u.title);
-        if (guard.onlySandbox) {
-          const last = described.get(u.toolCallId);
-          described.set(u.toolCallId, { kind: u.kind ?? last?.kind, rawInput: inputOf(u.rawInput, last?.rawInput) });
-        }
-        if (u.status === "failed" && box?.refusals)
-          box.refusals.failed(JSON.stringify(u.content ?? u.rawOutput ?? "").replaceAll("\\n", "\n"));
-        const detail = u.status === "failed" ? JSON.stringify(u.content ?? u.rawOutput ?? "").slice(0, 600) : undefined;
-        const skill =
-          u.status === "completed" && !isGivenSkillText(agent) ? openedSkill(titles.get(u.toolCallId)) : undefined;
-        note(first ? "tool_call" : "tool_update", {
-          id: u.toolCallId,
-          name: u.title,
-          status: u.status,
-          ...(detail ? { detail } : {}),
-        });
-        emit({
-          kind: "tool",
-          id: u.toolCallId,
-          title: u.title ?? "",
-          status: u.status ?? undefined,
-          detail,
-          ...(u.kind ? { toolKind: u.kind } : {}),
-          ...(u.rawInput !== undefined && u.rawInput !== null ? { input: u.rawInput } : {}),
-          ...(u.locations?.length
-            ? {
-                locations: u.locations.map((l: { path: string; line?: number | null }) => ({
-                  path: l.path,
-                  ...(l.line != null ? { line: l.line } : {}),
-                })),
-              }
-            : {}),
-          ...(skill ? { skill } : {}),
-        });
-      } else if (u.sessionUpdate === "usage_update") {
+        return emit({ kind: "text", text: u.content.text });
+      case "tool_call":
+      case "tool_call_update":
+        return onToolCall(u);
+      case "usage_update":
         note("usage", { used: u.used, size: u.size });
-        emit({ kind: "usage", used: u.used, size: u.size ?? 0 });
-      } else if (u.sessionUpdate === "token_usage") {
-        const t = reportedTokens(u.usage),
-          had = calls;
-        calls = {
-          input: (had?.input ?? 0) + t.input,
-          output: (had?.output ?? 0) + t.output,
-          cacheRead: (had?.cacheRead ?? 0) + t.cacheRead,
-          cacheWrite: (had?.cacheWrite ?? 0) + t.cacheWrite,
-          calls: (had?.calls ?? 0) + 1,
-        };
-        // Between turns there's no idle to wait for.
-        if (state === "idle") reportCalls();
-      } else if (u.sessionUpdate === "available_commands_update") commands(u.availableCommands);
-      else note("update", { sessionUpdate: u.sessionUpdate });
+        return emit({ kind: "usage", used: u.used, size: u.size ?? 0 });
+      case "token_usage":
+        return spend(reportedTokens(u.usage));
+      case "available_commands_update":
+        return commands(u.availableCommands);
+      default:
+        return note("update", { sessionUpdate: u.sessionUpdate });
     }
-  })().catch((e) => logError("acp", "session_updates", e, opts.task));
+  };
+
+  hearMessage = (m) => {
+    lastUpdate = Date.now();
+    if (m.kind === "failed") return endTurn("error", { error: messageOf(m.error) });
+    if (m.kind === "stop")
+      return endTurn(m.response.stopReason, { usage: m.response._meta?.[USAGE_META] as Usage | undefined });
+    onUpdate(m.update);
+  };
+  early.forEach(hearMessage);
 
   // The connection ended (the agent exited, or Orbit closed it): a turn still waiting will never end.
   void conn.closed.then(async () => {
@@ -1713,8 +1415,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     turn?.fail(new Error(withStderr(await withRefusals("The agent's connection closed." + inside), tail)));
   });
 
-  const readOptions = () =>
-    (session.configOptions ?? []).filter((o) => o.type === "select").map((o) => describeOption(o as never));
+  const readOptions = () => selectsOf(configOptions).map(describeOption);
   let liveOptions = readOptions();
   /** The same session in a new process, once this one's files were replaced under it. Everything goes to that from then on. */
   let next: AgentSession | undefined;
@@ -1746,7 +1447,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     async setOption(what, value) {
       if (next) return next.setOption!(what, value);
       if (closed) throw new Error("The session is closed.");
-      const id = what === "model" ? await chooseModel(session, value) : await chooseEffort(session, agent, value);
+      const id = await choose(config, what === "model" ? MODEL : EFFORT, value);
       // The adapter's own list may not follow a change, so the new value is put in by hand.
       liveOptions = readOptions().map((o) => (o.id === id ? { ...o, current: value } : o));
       picked[what] = value;
@@ -1774,8 +1475,6 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       const done = new Promise<void>((resolve, reject) => {
         const t: Turn = {
           last: "",
-          accepted: false,
-          echoed: false,
           end: (error) => {
             turn = undefined;
             stopClock();
@@ -1791,29 +1490,12 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       });
       done.catch(() => {});
       const mine = turn!;
-      // Settles only when the turn fails, so a stalled or closed turn doesn't wait on a reply that won't come.
-      const gone = done.then(() => new Promise<never>(() => {}));
-      gone.catch(() => {});
       startClock(mine);
+      setState("running");
+      const imageBlocks = pasted?.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })) ?? [];
+      // The reply, or the error, comes through listen(), after every update the agent sent before it.
+      session.prompt([{ type: "text", text: sent }, ...imageBlocks]).catch(() => {});
       try {
-        // The turn can end before the prompt's reply: a stall, or a closed connection. Don't wait on a reply that won't come.
-        const reply = await Promise.race([
-          gone,
-          session.prompt(
-            pasted?.length
-              ? [
-                  { type: "text", text: sent },
-                  ...pasted.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
-                ]
-              : sent,
-          ),
-        ]);
-        mine.accepted = true;
-        mine.messageId = reply.messageId ?? undefined;
-        // An echo of some other message isn't this prompt's.
-        if (mine.echoed && mine.echoId && mine.messageId && mine.echoId !== mine.messageId) mine.echoed = false;
-        note("prompt_accepted", { messageId: reply.messageId });
-        if (mine.early) mine.end(mine.early.error);
         // A turn that ends in an error throws, so a caller never takes the partial reply for a finished one.
         await done;
         flushText();
@@ -1981,26 +1663,12 @@ export async function probeAgent(
   try {
     return await Promise.race([
       (async () => {
-        const connected = await connect(agent, output, proc.stdout as ReadableStream<Uint8Array>);
-        conn = connected.conn;
-        const { images, mcp } = await connected.initialize();
-        if (connected.v1) {
-          const session = await (conn as unknown as ClientConnection1).agent
-            .buildSession({ cwd, mcpServers: [] })
-            .start();
-          const options = (session.newSessionResponse.configOptions ?? [])
-            .filter((o) => o.type === "select" && o.id)
-            .map((o) => describeOption(o as never));
-          session.dispose();
-          return { options, images, mcp, ...(await refusedNote()) };
-        }
+        conn = connect(output, proc.stdout as ReadableStream<Uint8Array>);
+        const { images, mcp } = await initialize(conn, agent);
         const session = await conn.agent.buildSession({ cwd, mcpServers: [] }).start();
-        const options = (session.configOptions ?? [])
-          .filter((o) => o.type === "select")
-          .map((o) => describeOption(o as never));
-        // Commands come in the session/new reply, or in an update just after it.
-        const names = (list: unknown) => (Array.isArray(list) ? list : []).map((c) => String(c.name));
-        let commands = names(session.newSessionResponse.availableCommands);
+        const options = selectsOf(session.newSessionResponse.configOptions ?? []).map(describeOption);
+        // Commands come only in an update, sent after the session/new reply.
+        let commands: string[] = [];
         const until = Date.now() + commandsMs;
         while (!commands.length && Date.now() < until) {
           const m = await Promise.race([
@@ -2008,8 +1676,8 @@ export async function probeAgent(
             Bun.sleep(Math.max(0, until - Date.now())).then(() => null),
           ]);
           if (!m) break;
-          const u = m.update as { sessionUpdate?: string; availableCommands?: unknown };
-          if (u?.sessionUpdate === "available_commands_update") commands = names(u.availableCommands);
+          if (m.kind !== "stop" && m.update.sessionUpdate === "available_commands_update")
+            commands = m.update.availableCommands.map((c) => c.name);
         }
         session.dispose();
         return { options, images, mcp, commands, ...(await refusedNote()) };

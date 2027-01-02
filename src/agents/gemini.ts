@@ -27,11 +27,7 @@ export const geminiGuard: Guard = {
 export const gemini = {
   label: "Gemini",
   command: ["gemini", "--acp"],
-  // Gemini CLI 0.72 speaks ACP v1.
-  protocol: 1,
   guard: geminiGuard,
-  effortId: "effort",
-  echoesPrompt: false,
   keepsMcp: false,
   skillDelivery: "textInPrompt",
   toolCallWaitMs: 50_000,

@@ -130,7 +130,7 @@ None is superseded.
 - [0002](0002-keep-all-state-in-plain-files.md): the buffer and session list live in the supervisor's memory. They're only worth anything while its agents are alive, so they aren't state a restart needs.
 - [0012](0012-wake-the-orchestrator-from-orbit.md): queued wake-ups are now saved, so a reload doesn't lose them.
 - [0013](0013-stage-agents-submit-through-tools.md): a hand-in can be held or time out, and open tokens are known on both sides.
-- [0015](0015-run-every-session-on-acp-v2.md): `src/acp/session.ts` runs in a different process from the engine.
+- [0015](superseded/0015-run-every-session-on-acp-v2.md): `src/acp/session.ts` runs in a different process from the engine.
 - [0018](0018-run-your-commands-on-orbits-events.md): the reload it triggers no longer waits for agent turns. It still waits for hooks.
 
 ## Consequences

@@ -238,11 +238,10 @@ test("a permission request to run a forbidden command is denied, whatever the se
     { kind: "reject_once", optionId: "no" },
   ];
   const ask = (command: string) =>
-    decidePermission(
-      { subject: { type: "tool_call", toolCall: { kind: "execute", rawInput: { command } } }, options },
-      false,
-      { role: "agent", cwd: "/repo/wt" },
-    );
+    decidePermission({ toolCall: { kind: "execute", rawInput: { command } }, options }, false, {
+      role: "agent",
+      cwd: "/repo/wt",
+    });
   expect(ask("git push")).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
   expect(ask("bun test")).toEqual({ outcome: { outcome: "selected", optionId: "yes" } });
 });

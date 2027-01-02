@@ -230,10 +230,7 @@ export const antigravityGuard: Guard = {
 export const antigravity = {
   label: "Antigravity",
   command: ["agy", "acp"],
-  protocol: 1,
   guard: antigravityGuard,
-  effortId: "thought_level",
-  echoesPrompt: false,
   keepsMcp: false,
   skillDelivery: "textInPrompt",
   limitInReply: true,

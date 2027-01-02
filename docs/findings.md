@@ -13,42 +13,40 @@ Don't read it whole. List the headings with `grep -n '^#' docs/findings.md`, or 
 - `usage_update` carries the context size, not tokens spent, so budgets don't use it. Tokens spent come in `token_usage` updates, one per model call (see "Token counts since SDK 2.16 (T363)"). Claude reports most input as cache writes: a live implement step showed input 24, output 2998, cache read 391197, so `inputTokens` alone made budgets barely count. Orbit counts input + cache write + output (thought as output) and keeps cache reads apart.
 - A usage limit can come back as a normal reply or as an error, so Orbit looks for both. See "Usage limits, agent by agent (T285)".
 
-## ACP v2: prompts, turn ends, config options and permission requests
+## Turns, config options and permission requests
 
-Checked live in December 2026 against claude-agent-acp 0.114.0 and codex-acp 2.13.0. T202's checks ran on Claude alone.
+Every session runs on ACP v1 (ADR 0098). Claude and Codex ran on v2 until T471. What was seen only on v2 says so. For Claude and Antigravity on v1, see "Every session on ACP v1 (T471)". **Codex is untested on v1.**
 
-- `initialize` with `protocolVersion: 2` works on both. The request has `info` (not `clientInfo`) and `capabilities`. The response has `info` and `capabilities.session`.
-- `session/prompt` returns at once with `{ messageId }`. The turn's progress is `session/update` `state_update`: `running`, then `idle` with `stopReason` and `usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`). Codex's idle had no `stopReason`, so Orbit reads it as `end_turn`. User messages echo as `user_message` (Claude) or `user_message_chunk` (Codex).
-- Token counts are an unstable part of ACP. With the stable `experimental/v2` import the SDK drops them without a word. Use `experimental/v2/unstable`. How they arrive changed: see "Token counts since SDK 2.16 (T363)".
-- An idle snapshot can repeat, and Codex sends `running` when the session starts, before any prompt. Orbit ends a turn at an idle only when something happened since the last one (a state change, a user message echo, text or a tool update), so a repeated snapshot doesn't end the next turn early or count tokens twice.
-- Claude echoes the prompt as a `user_message` update with a `messageId` (a UUID), before the reply to `session/prompt` comes back. A turn ends at the first idle after that echo. An idle before it belongs to an older turn. An idle with `stopReason: "error"` ends the turn at once, even with no update before it.
-- Codex isn't confirmed to echo the message. `echoesPrompt` in `session.ts` is false for it, so its turn ends at the first idle after the prompt is accepted, as before. Turn it on once a live Codex run shows the echo.
-- A prompt sent while a turn runs is inserted into it. Claude answered both. Codex steered and answered only the newer one. So Orbit never relies on it: one turn at a time per session, queued by the caller.
+- **A turn is one `session/prompt` request.** It ends when the agent replies with a `stopReason`, or with an error.
+- Token counts are a draft part of ACP. The SDK's stable import drops them without a word, so `session.ts` imports `@agentclientprotocol/sdk/unstable`. See "Token counts since SDK 2.16 (T363)".
+- A prompt sent while a turn runs was inserted into it (seen on v2). Claude answered both. Codex steered and answered only the newer one. So Orbit never relies on it: one turn at a time per session, queued by the caller.
 - `refusal`, `max_tokens` and `max_turn_requests` fail the turn. `end_turn` and `cancelled` pass. The `done` event still carries the raw stop reason.
 - A start has 2 minutes, and a turn with no update from the agent has 30 minutes (`SessionOptions.startTimeoutMs` and `stallMs` override them). Any update resets the stall clock, a running tool call included.
 - Claude wrote nothing to stderr in a healthy session. A crash or a missing login is the case the stderr tail is for: `session.ts` keeps the last 8 KB and adds it to the "connection closed" and start errors, and logs it once as `acp` `stderr`.
-- `session/new` returns `configOptions`. Both have a `model` select (`configId: "model"`, `category: "model"`). Claude's values include aliases (`opus`, `sonnet`, `haiku`, `default`) and full IDs. Codex's are like `gpt-6.2-sol`, so a name like `gpt-6.2` isn't one. Set it with `session/set_config_option { sessionId, configId, type: "id", value }`. An unknown value is an `Invalid params` error. Orbit checks the list first, so the error can name the models on offer.
-- Both advertise `capabilities.session.systemPrompt`. Claude lists only `mode.override`, which per the spec means append is supported too, and a `session/new` with append is accepted. Orbit still uses Claude's `_meta.systemPrompt` (`{ append }`) and `_meta.claudeCode.options` (settings, hooks), which keep Claude Code's own system prompt. Codex took `systemPrompt: { mode: "append", content: [text] }` and followed it.
-- A permission request has `title`, `subject` and `options`: no `toolCall`. `subject` is `{ type: "tool_call", toolCall }` or `{ type: "command", command, cwd }`. A tool call arrives only as `tool_call_update` upserts (the first for an ID has the title, later ones may have none), not `tool_call`. Both adapters ran an `echo` without a permission request, in their default modes.
+- `session/new` returns `configOptions`. Claude and Codex both have a `model` select (ID and category `model`). Claude's values include aliases (`opus`, `sonnet`, `haiku`, `default`) and full IDs. Codex's are like `gpt-6.2-sol`, so a name like `gpt-6.2` isn't one. An unknown value is an `Invalid params` error. Orbit checks the list first, so the error can name the models on offer.
+- Claude takes `systemPrompt: { mode: "append", content: [text] }` and keeps Claude Code's own system prompt. Codex took the same and followed it, on v2. Claude's `_meta` carries only `claudeCode.options` (settings, hooks).
+- Claude and Codex each ran an `echo` without a permission request, in their default modes (seen on v2).
 - Claude (`mode` `auto`) and Codex (`mode` `agent`) both expose their permission mode as a config option too. Orbit sets Codex's (see "codex-acp") and leaves Claude's alone.
-- Claude advertises `capabilities.session.mcp` with both `http` and `stdio`. In v2 each is an object, and `{}` means supported, like `prompt.image`. `session.ts` refuses to start an agent that lacks the transport an MCP server needs. A fake agent must send `{}`, not `true`.
+- An agent says it takes HTTP MCP servers with `agentCapabilities.mcpCapabilities.http`. Every v1 agent must take stdio ones, so v1 has no flag for that. `session.ts` refuses to start an agent that needs an HTTP server and doesn't take them.
 
 ### Token counts since SDK 2.16 (T363)
 
 Read from the code of SDK 2.16.1, claude-agent-acp 0.120.1 and codex-acp 2.18.0, on 29 Dec 2026. Antigravity's part was checked live on `agy` 1.6.4.
 
-- **The SDK removed `usage` from the v1 prompt reply and the v2 idle, even in the unstable imports.** It drops the field without an error, so an upgrade alone makes Orbit count no tokens and budgets never stop anything. Only the type check and `test/session.test.ts` show it.
-- **A v2 agent sends a `token_usage` update for each model call.** `session.ts` adds them up and reports them once, at the idle. One that arrives between turns is reported at once.
-- **The counts nest differently.** In `token_usage`, `inputTokens` includes the cached reads and writes. In the old `usage` it didn't. Orbit takes them off, or cache reads would count against budgets.
-- **Antigravity still sends the old `usage` on its reply**, even when the client asks for `token_usage` (`clientCapabilities.session.tokenUsage`). `keepUsage` in `session.ts` copies it into the reply's `_meta`, which the SDK keeps. Orbit doesn't ask a v1 agent for `token_usage`, so nothing is counted twice.
+- **The SDK removed `usage` from the prompt's reply, even in the unstable import.** It drops the field without an error, so an upgrade alone makes Orbit count no tokens and budgets never stop anything. Only the type check and `test/session.test.ts` show it.
+- **Claude sends a `token_usage` update for each model call**, when the client asks with `clientCapabilities.session.tokenUsage`. Orbit asks every agent. `session.ts` adds the updates up and reports them once, as the turn ends. One that arrives between turns is reported at once.
+- **The counts nest differently.** In `token_usage`, `inputTokens` includes the cached reads and writes. In a reply's `usage` it doesn't. Orbit takes them off, or cache reads would count against budgets.
+- **Antigravity sends `usage` on its reply instead**, even when the client asks for `token_usage`. `keepUsage` in `session.ts` copies it into the reply's `_meta`, which the SDK keeps.
+- **A turn that has both is counted once**, from the updates. codex-acp leaves `usage` off its reply when the client asks for `token_usage`. That was read in its code, not run.
 - **A subagent's calls can come under its own session ID**, which Orbit doesn't read. No Claude role has the sub-agent tool. Codex wasn't checked.
 
 ## Resuming sessions after a restart (T200)
 
-- In ACP v2 `session/resume` is a baseline method: `capabilities.session` being non-null means it's there. The SDK's `SessionCapabilities` (2.12.1) has no `resume` key, and its zod schema strips unknown ones, so a `resume` capability can't be read from the parsed reply. Claude's adapter advertises none either (it lists `prompt`, `mcp`, `delete`, `fork`, `additionalDirectories`, `systemPrompt`, `status`, `options`, `title`) but handles `session/resume`. codex-acp advertises `resume: {}`. `session.ts` treats "no session capabilities" as "can't resume".
+- An agent advertises `session/resume` with `agentCapabilities.sessionCapabilities.resume`, and `session/load` with `agentCapabilities.loadSession`. Orbit uses `session/load` only when `session/resume` isn't there. An agent with neither starts fresh, with a note that says why.
+- `session/load` replays the whole conversation as updates before it replies. The SDK drops updates for a session that isn't attached, and `session.ts` attaches after the reply, so nothing replayed is shown or counted. Only the fake agent has shown this.
 - A `session/resume` reply has no `sessionId`. Build the session from `{ ...reply, sessionId }`.
-- Claude, live (claude-agent-acp 0.114.0, `startAgent` twice): told a secret word, closed, then started with `resume: <sessionId>`. It came back `resumed: true` with the same session ID, and answered with the word. A resume without `replayFrom` replays nothing.
-- A resumed session is given the current system prompt (Claude's `_meta`, or `systemPrompt` where the agent advertises it). A Codex session whose instructions went in front of its first prompt isn't given them again: the resumed history already has them.
+- Claude, live on v2 (claude-agent-acp 0.114.0, `startAgent` twice): told a secret word, closed, then started with `resume: <sessionId>`. It came back `resumed: true` with the same session ID, and answered with the word.
+- A resumed session is given the current system prompt (in `systemPrompt`, where the agent advertises it). A session whose instructions went in front of its first prompt isn't given them again: the resumed history already has them.
 - Not checked live: a resumed Codex session. The fake-agent tests cover the success and both fallbacks.
 
 ## A turn that runs through a reload
@@ -75,18 +73,18 @@ From the ADR 0019 spike and T71.
 - Both adapters report `thoughtTokens` that are already inside `outputTokens`: Codex's `totalTokens` is input + cached + output, and Claude's adapter says it bills thinking inside output and sets reasoning to 0. Orbit added them again, so Codex's reasoning counted twice. It now adds them only when `totalTokens` shows they're apart. codex-acp already reports each prompt's own usage (the session total's delta), so turns aren't summed twice.
 - The SDK's client (`ClientContext`) has `buildSession` for `session/new` but no helper for `session/resume`. `session.ts` sends `session/resume` with `ctx.request` and wraps the reply with `ClientContext.attachSession(...)`, which is private in the types but is what the SDK's own `start()` uses. See "Resuming sessions after a restart (T200)".
 - Run `node_modules/.bin/codex-acp`. The package ships no docs, so the README is all there is. Login is Codex's own (`codex login`) or `CODEX_API_KEY` / `OPENAI_API_KEY`.
-- It takes no Claude Code `_meta`, so Orbit sends none. On ACP v2 it takes `systemPrompt` in append mode, so a reviewer's instructions go there. An agent without it gets them in front of its first prompt.
-- The model is its `model` config option, as for every agent. Orbit denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command subject. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
+- It takes no Claude Code `_meta`, so Orbit sends none. It took `systemPrompt` in append mode on ACP v2, so a reviewer's instructions go there when it advertises that. An agent without it gets them in front of its first prompt.
+- The model is its `model` config option, as for every agent. Orbit denies any permission request that isn't `read`, `search`, `fetch` or `think`, and any command. Codex ran a live `echo` with no permission request, so the denial isn't checked against a live one.
 - Codex's `mode` config option offers `read-only`, `workspace-write`, `agent` (the default) and `agent-full-access`. In `agent` it ran a plain command without asking permission, and Claude's adapter did the same in its default mode, so denying permission requests can't make either read-only. Orbit sets Codex's `mode` instead, and refuses to start a Codex session that has no such option.
 - Codex's effort option is `reasoning_effort` (low to ultra), Claude's is `effort` (default, low to max). Orbit maps one `effort` setting to whichever the agent has.
 - Codex has no hooks, so nothing stops it before it edits outside the owned paths. Orbit reads the worktree after each turn and puts back what's outside them. It also checks the branch head and the remote branch, since a worktree's git directory lives in the main repo's `.git`, outside Codex's workspace, and the sandbox should make a commit, push or merge fail. Unchecked live.
 - Neither check can stop a read-only session in your own checkout (the spec agent, the orchestrator) from touching your uncommitted changes, so Orbit doesn't revert there.
 - Codex answers a model it can't use with a normal text reply ("The model `gpt-6.2` does not exist or you do not have access to it."), not a thrown error, so the turn looks finished. Orbit now sets the model through the session config option, which fails the start with the list of models, and a reviewer that never calls `submit_verdict` counts as a failed review.
-- A Codex API key out of quota ends the turn in about a second: the text "Quota exceeded. Check your plan and billing details." then idle with `stopReason: "error"`. The session still starts, so a login check doesn't catch it.
+- A Codex API key out of quota ends the turn in about a second: the text "Quota exceeded. Check your plan and billing details." then an idle with `stopReason: "error"`. That was on ACP v2. On v1 it should be an error reply to the prompt, which isn't checked. The session still starts, so a login check doesn't catch it.
 
 ### Codex permission requests and MCP tool names
 
-- Codex asks permission before every MCP tool call, even in read-only mode. The request's title is a generic "Run MCP tool?", its kind is `execute`, and its subject carries only the tool call's ID. The tool's name ("orbit: submit_design") is in the `tool_call_update` that comes just before. Orbit remembers each call's title by ID and checks that. Seen live on codex-acp 2.13.0.
+- Codex asks permission before every MCP tool call, even in read-only mode. The request's title is a generic "Run MCP tool?", its kind is `execute`, and it carries only the tool call's ID. The tool's name ("orbit: submit_design") is in the tool call's own update just before. Orbit remembers each call's title by ID and checks that. Seen live on codex-acp 2.13.0, over ACP v2. Orbit handles the same shape on v1, which only the fake agent has shown.
 - Orbit's tools pass only when the whole title is the tool's name, so a command that mentions one never does.
 - A tool missing from `orbitTool` in `src/acp/session.ts` is refused on a Codex orchestrator, which is read-only. Codex reports it as "user cancelled MCP tool call". Eight were missing: `update_config`, `update_memory`, `add_owned_paths`, `waive`, `approve_spec`, `revise_spec`, `docs_search` and `docs_read`. Seen live on codex-acp 2.13.0 with `docs_search`: its `permission` line chose `cancel`, while `list_tasks` got `allow_once`. With the names added, all eight got `allow_once` live.
 - A new tool on `/mcp` must be added to `orbitTool`. A test in `test/session.test.ts` reads the served list and names any tool that's missing.
@@ -98,10 +96,10 @@ From the ADR 0019 spike and T71.
 - **`usage` on a prompt's reply is that turn's own**, not a running total, though the v1 schema says "across all turns". Turn one was 14,278 input. Turn two was 2,295 input and 12,083 cached. So Orbit counts it as it comes. Check this for each new v1 agent.
 - **A read-only session refuses Antigravity's calls to Orbit's own tools.** It asks with the title "MCP Tool report_progress" and the kind `execute`. The server's name is only in `rawInput.ServerName`. So a check on the title alone refuses a hand-in. T208 below has how Orbit tells them apart.
 - **A cancelled turn** replies with `cancelled` and its usage.
-- **A rejected v1 prompt fails the SDK's `nextUpdate()` once.** A reader that stops at the first error misses every later turn. `v1Session` in `session.ts` turns it into an idle with an error.
-- **A v1 permission request may name only what changed in a tool call.** `v1Session` fills in the title, kind and input from the call's earlier updates, so the command guard still sees the command.
+- **A rejected v1 prompt fails the SDK's `nextUpdate()` once.** A reader that stops at the first error misses every later turn. `session.ts` ends the turn with the error and keeps reading.
+- **A v1 permission request may name only what changed in a tool call.** `session.ts` fills in the title, kind and input from the call's earlier updates, so the command guard still sees the command.
 
-Not checked live over v1: stdio MCP servers, images, a system prompt and `setOption` in mid-session. The fake agent covers them.
+Not checked live over v1: images, `setOption` in mid-session and `session/load`. The fake agent covers `setOption` and `session/load`.
 
 ## Gemini (T205): why it can run no role
 
@@ -480,7 +478,6 @@ The script tried to create, append to, delete and move files in the worktree, th
 - **OpenCode asks permission for Orbit's tools as `orbit_submit_verdict`,** with an empty input. Orbit's title check doesn't know that name. For a shell command, both OpenCode and Copilot give the command in the title and the input.
 - **OpenCode asks for macOS's certificate check and works without it.** So a failed review can name `allowSystemCertificateCheck` when it isn't the cause.
 - **`srt` names a refused site only with `SRT_DEBUG=1`,** on stderr. It never names a refused write. macOS's log does, tagged with the start of the command in base64, so Orbit puts an ID there.
-- **The SDK's v2 client refuses requests until its own `initialize` is done.** Orbit has already sent one to learn the version, so `session.ts` answers the client's from that reply.
 
 **Again on the copy of `srt` that Orbit ships,** with no `srt` on PATH: doctor passed the same config with the certificate warning, and named the left-out folder. In a repo in `reposWithoutSandbox` it said the agent won't start. A normal review through `orbit serve` handed in its verdict from inside the sandbox, and `orbit stop` left no folder or process. The hostile repo wasn't run again.
 
@@ -1276,7 +1273,7 @@ Run by hand, with `denyWrite`, `requireHostMatch` and `deniedDomains` on and `re
 | | As a normal reply | As an error | After other text |
 | --- | --- | --- | --- |
 | Claude (claude-agent-acp 0.114.0) | Seen earlier | Seen on 21 Dec 2026: "Internal error: You've hit your 5-hour limit · resets 11pm (Europe/London)" | Was missed as a normal reply. Now matched. Not seen live |
-| Codex (codex-acp 2.13.0) | Not in the adapter's code: a limit fails the turn | Seen with an API key: "Quota exceeded. Check your plan and billing details." | The adapter sends the limit as text, then an idle with `stopReason: "error"`. One path in its code can give that error the message "Internal error" alone, so Orbit reads the last text too. Not seen live |
+| Codex (codex-acp 2.13.0) | Not in the adapter's code: a limit fails the turn | Seen with an API key: "Quota exceeded. Check your plan and billing details." | On ACP v2 the adapter sent the limit as text, then an idle with `stopReason: "error"`. One path in its code can give that error the message "Internal error" alone, so Orbit reads the last text too. Not seen live |
 
 - Claude's SDK exports its limit messages as `USAGE_LIMIT_ERROR_PREFIXES`. Several have neither "limit" nor "quota" in them, such as "You're out of usage credits". Orbit missed those, and now matches them.
 - Codex's binary has some like that too: "Your workspace is out of credits" and "You hit your spend cap". Orbit now matches them. Not seen live.
@@ -1627,8 +1624,8 @@ Enter took 1-2s in a long session. `tui stall` lines came every 2-3s with no `du
 
 - A terminal sends no image bytes in a paste: copying an image and pressing cmd+v gives OpenTUI an empty `PasteEvent`. So Orbit reads the clipboard itself (`src/tui/input/clipboard.ts`, `osascript -e 'the clipboard as «class PNGf»'`, which prints `«data PNGf<hex>»`). Dragging a file from Finder pastes its path as text, quoted or backslash-escaped.
 - `onPaste` on the `<textarea>` runs before the default insert. Calling `event.preventDefault()` stops the text going in, but the clipboard read is async, so Orbit only prevents the default when the paste is empty or names an image file. Other text pastes as usual, so copying cells from a spreadsheet (which also puts a PNG on the clipboard) pastes the text.
-- In ACP v2 `capabilities.session.prompt.image` is an object, and `{}` means supported. A bare `true` fails the SDK's schema and is dropped, so a fake agent must send `image: {}`.
-- Checked with `probeAgent` on 2026-12-07: claude-agent-acp and codex-acp both advertise `session.prompt.image`. Not checked: that either model reads the image it's sent.
+- An agent says it takes images with `agentCapabilities.promptCapabilities.image: true`.
+- Checked with `probeAgent` on 2026-12-07: claude-agent-acp and codex-acp both advertise images, on ACP v2. On v1, claude-agent-acp 0.120.1 and `agy` 1.6.7 do (2 Jan 2027). Not checked: that either model reads the image it's sent.
 
 ## Git, worktrees and branches
 
@@ -1913,3 +1910,33 @@ Checked live through `orbit serve`, in a repo from `bun run scaffold --new`. The
 - **A direct call to an Orbit tool goes all the way through.** Antigravity called `mcp_orbit_submit_verdict` by its own name, and the hook and the permission answer both let it. T208 hadn't seen that.
 
 **Not tested live:** Codex, in any role. Also an added agent, a skill with other files, a worker or helper given skills as text, and a resumed session.
+
+## Every session on ACP v1 (T471, 2 Jan 2027)
+
+Live on macOS 27.3 through `orbit serve`, in a scaffolded repo with a local origin, with each session in the sandbox. Claude (claude-agent-acp 0.120.1, model `sonnet`) was the orchestrator and the worker. Antigravity (`agy` 1.6.7) was the reviewer. **Codex is untested on v1.** Gemini wasn't run either.
+
+- **A Claude session saved on v2 resumes on v1.** An orchestrator made with the old code was told a word. The new code resumed it with the same session ID, and it answered with the word.
+- **Claude as a worker:** it read files, was cancelled mid-turn, and its next turn built the task and called `submit_build`. Its instructions went in `systemPrompt`. The orchestrator's session, itself on v1 by then, resumed after another restart.
+- **Antigravity as a reviewer:** it read files and called Orbit's tools, was cancelled mid-turn in one review, and called `submit_verdict` on the next turn. Its instructions went in front of its first prompt.
+- **Antigravity resumed after a restart mid-review.** It kept its session ID, proved its guard again and handed in its verdict. A restart during its first guard check starts a fresh session, because no session is saved until the guard is proved.
+- **How the cancels happened:** Orbit cancels a turn when the agent makes the same call four times, so each task asked for that. Both agents replied `cancelled`.
+- **Each finished turn logged one `tokens` line**, cancelled ones included. Claude's came from `token_usage` and have `calls`. Antigravity's came from the reply's `usage` and have `raw`, where `totalTokens` is input + output + cached, so the cached tokens aren't in `inputTokens`.
+
+The `tokens` lines from `.orbit/state/log.jsonl`:
+
+| Turn | input | output | cacheRead | cacheWrite | calls |
+| --- | --- | --- | --- | --- | --- |
+| Claude orchestrator, on v2 | 2 | 4 | 17618 | 23832 | 1 |
+| Claude orchestrator, resumed on v1, one file read | 6 | 107 | 83552 | 749 | 2 |
+| Claude worker, cancelled | 8 | 356 | 45231 | 15297 | 4 |
+| Claude worker, next turn | 12 | 917 | 78949 | 1403 | 5 |
+| Claude orchestrator, after the later restarts | 12 | 1017 | 220465 | 2355 | 5 |
+| Antigravity, guard check | 18377 | 249 | 13512 | 0 | - |
+| Antigravity, guard check after the restart | 19891 | 278 | 15591 | 0 | - |
+| Antigravity, rest of the resumed review | 5123 | 373 | 31844 | 0 | - |
+| Antigravity, cancelled | 12330 | 771 | 75701 | 0 | - |
+| Antigravity, next turn | 4770 | 327 | 31666 | 0 | - |
+
+`probeAgent` listed `/compact` for both, among 165 commands for Claude and 63 for Antigravity. Claude's effort option is `effort` and Antigravity's is `thought_level`. Both are in the `thought_level` category.
+
+Not checked live: `session/load`, images, a model change in mid-session, a stall and a real usage limit.

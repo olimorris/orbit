@@ -174,7 +174,7 @@ test("a server from the repo's config, one that's reached by URL and one in any 
     docs: McpServer = { name: "docs", url: "http://docs" };
   const r = await orchestrator([repos, docs]);
   expect(r.asked).toEqual([
-    { type: "stdio", name: "team", command: process.execPath, args: ["x"], env: [] },
+    { name: "team", command: process.execPath, args: ["x"], env: [] },
     { type: "http", name: "docs", url: "http://docs", headers: [] },
   ] as never);
   expect([Object.keys(r.given), r.policy.network.allowLocalPorts]).toEqual([["orbit"], [4567]]);

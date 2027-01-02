@@ -525,23 +525,15 @@ test("a refused command declines rather than cancelling the turn", () => {
     { kind: "reject_once", optionId: "decline" },
   ];
   const d = decidePermission(
-    { title: "Run command?", subject: { type: "command", command: "bun test" }, options },
+    { toolCall: { title: "Run command?", kind: "execute", rawInput: { command: "bun test" } }, options },
     true,
   );
   expect(d.outcome).toEqual({ outcome: "selected", optionId: "decline" });
   for (const tool of ["ask_user", "close_question"])
-    expect(
-      decidePermission(
-        { title: `mcp__orbit__${tool}`, subject: { type: "tool_call", toolCall: { kind: "other" } }, options },
-        true,
-      ),
-    ).toEqual(
-      decidePermission({ title: "Read", subject: { type: "tool_call", toolCall: { kind: "read" } }, options }, true),
+    expect(decidePermission({ toolCall: { title: `mcp__orbit__${tool}`, kind: "other" }, options }, true)).toEqual(
+      decidePermission({ toolCall: { title: "Read", kind: "read" }, options }, true),
     );
-  const only = decidePermission(
-    { title: "Edit", subject: { type: "tool_call", toolCall: { kind: "edit" } }, options: options.slice(0, 2) },
-    true,
-  );
+  const only = decidePermission({ toolCall: { title: "Edit", kind: "edit" }, options: options.slice(0, 2) }, true);
   expect(only.outcome).toEqual({ outcome: "selected", optionId: "cancel" });
 });
 
