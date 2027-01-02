@@ -3,6 +3,7 @@ date: 2026-12-24
 topics: ["memory", "skills"]
 paths: ["prompts/skills/**", "src/mcp/server.ts", "src/knowledge.ts", "src/memory.ts"]
 amends: [38]
+amended_by: [95]
 ---
 # Ship a skill that says where to save something
 

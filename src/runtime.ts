@@ -57,6 +57,7 @@ import { flushLog, initLog, log, logError, timed, watchStalls } from "./log.ts";
 import { watchBehind } from "./behind.ts";
 import { watchGhLogin } from "./gh-login.ts";
 import { watchAdapters, type AdapterSteps } from "./acp/adapters.ts";
+import { builtInSkill } from "./built-in-skills.ts";
 import { contributingRule } from "./contributing.ts";
 import { createAwake } from "./awake.ts";
 import pkg from "../package.json";
@@ -251,20 +252,23 @@ export async function startRuntime(opts: {
   // A supervisor that also has the MCP listener, as the real one does. Tests of the orchestrator alone leave it out.
   const host = supervisor?.onMcpCall ? (supervisor as SupervisorClient) : undefined;
 
-  const [workflow, settings, orchestratorPrompt, worker, reviewer, spec, helperPrompt, setupPrompt] = await Promise.all(
-    [
+  const [workflow, settings, orchestratorPrompt, designSkill, worker, reviewer, spec, helperPrompt, setupPrompt] =
+    await Promise.all([
       loadWorkflow(opts.cwd, home),
       loadSettings(opts.cwd, home),
       prompt("orchestrator"),
+      builtInSkill("orchestrator"),
       prompt("worker"),
       prompt("reviewer"),
       prompt("spec"),
       prompt("helper"),
       prompt("setup"),
-    ],
-  );
+    ]);
   const instructions = await fillOrchestratorPrompt(orchestratorPrompt, opts.cwd, workflow, settings);
-  const orchestratorInstructions = [instructions, settings.orchestrator.instructions].filter(Boolean).join("\n\n");
+  // The user's own instructions go last, so they win over Orbit's.
+  const orchestratorInstructions = [instructions, designSkill, settings.orchestrator.instructions]
+    .filter(Boolean)
+    .join("\n\n");
   // Streamed text is applied in groups, so many small chunks don't each re-run what the chat and threads show.
   const chunks = coalesce();
   const store = new TaskStore(opts.cwd);

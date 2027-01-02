@@ -15,7 +15,15 @@ import { savePendingChange } from "../src/config/change.ts";
 import { savePendingFiles } from "../src/config/outside-write.ts";
 import { Machine } from "../src/machine.ts";
 import { memoryUpdate, projectMemoryPath } from "../src/memory.ts";
-import { agent, everywhere, NO_MEMORY, orchestratorSession, supervisor, until } from "./fixtures/orchestrator.ts";
+import {
+  agent,
+  everywhere,
+  instructionsOf,
+  NO_MEMORY,
+  orchestratorSession,
+  supervisor,
+  until,
+} from "./fixtures/orchestrator.ts";
 import { fakeGh, loginStatus } from "./fixtures/gh.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import * as sandbox from "../src/sandbox/sandbox.ts";
@@ -1466,6 +1474,41 @@ test("a new task's skills land in its thread with the brief, and are there after
   r.stop();
   const next = await start(dir, undefined, async () => agent().session);
   expect(first(next)).toMatchObject(brief);
+});
+
+test("the orchestrator's instructions hold Orbit's design skill, after its prompt and before the user's own", async () => {
+  const { fillOrchestratorPrompt } = await import("../src/runtime.ts");
+  const { loadSettings, loadWorkflow } = await import("../src/config/load.ts");
+  const skillPath = "prompts/skills/orchestrator/SKILL.md";
+  const dir = await repo();
+  // The repo has a skill at the same path. Orbit must read its own.
+  await Bun.write(join(dir, skillPath), "---\nname: orchestrator\n---\n\nThe repo's own skill.\n");
+  await Bun.write(
+    join(dir, ".orbit/config.json"),
+    JSON.stringify({
+      orchestrator: { instructions: "Be brief." },
+      skills: [{ name: "grilling", roles: ["orchestrator"] }],
+    }),
+  );
+  const sup = supervisor();
+  const r = await start(dir, sup);
+
+  const skill = readFileSync(join(import.meta.dir, "..", skillPath), "utf8");
+  const body = skill.slice(skill.indexOf("# Orchestrator design"));
+  const prompt = readFileSync(join(import.meta.dir, "../prompts/orchestrator.md"), "utf8");
+  const settings = await loadSettings(dir, dir);
+  const filled = await fillOrchestratorPrompt(prompt, dir, await loadWorkflow(dir, dir), settings);
+  const expected = [filled, body, "Be brief."].join("\n\n");
+  const given = instructionsOf(sup.starts[0]!)!;
+  expect(given).toContain(expected);
+  expect(given).not.toContain("description: Architectural planning");
+  expect(given).not.toContain("The repo's own skill.");
+
+  // The skill is in the fingerprint too, so a kept session hears when it changes.
+  await until(() => existsSync(printFile(dir)));
+  const server = createServer(r.engine, new TaskStore(dir), "all", settings.roadmap);
+  const { result } = (await server.respond({ id: 1, method: "tools/list" })) as { result: { tools: unknown } };
+  expect(print(dir).fingerprint).toBe(fingerprint(expected, result.tools));
 });
 
 test("the orchestrator gets all skills unless a skills entry names it", async () => {
