@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.6](https://github.com/olimorris/orbit/compare/v0.1.5...v0.1.6) (2027-01-02)
+
+
+### Features
+
+* give named skills to agents that can't limit theirs ([#639](https://github.com/olimorris/orbit/issues/639)) ([b00b3fc](https://github.com/olimorris/orbit/commit/b00b3fccbc6f823174fe2c41cc1c65337b8421a2))
+* label queued messages in the chat ([#650](https://github.com/olimorris/orbit/issues/650)) ([5798b1a](https://github.com/olimorris/orbit/commit/5798b1ad3239b8bb32207f21a5604507c5825a4a))
+* run a saved prompt after a number of merged PRs ([#632](https://github.com/olimorris/orbit/issues/632)) ([40a9c58](https://github.com/olimorris/orbit/commit/40a9c58ad416ee4d9f8ac4e52894fbd48f9108c1))
+* run a saved prompt at a set time ([#631](https://github.com/olimorris/orbit/issues/631)) ([d5344d3](https://github.com/olimorris/orbit/commit/d5344d3d6d2333f7a3b0c264bfbf7065861c689f))
+* save prompts and run them with /run ([#629](https://github.com/olimorris/orbit/issues/629)) ([48dcdcf](https://github.com/olimorris/orbit/commit/48dcdcf03a06a2f6ea8758f6e9e2406e1b3545e7))
+* ship the new orchestrator prompt and design skill ([#651](https://github.com/olimorris/orbit/issues/651)) ([56346d7](https://github.com/olimorris/orbit/commit/56346d70d07f52076f3afc1753f4b42e20b43d3e))
+* show a helper's running time in whole minutes ([#649](https://github.com/olimorris/orbit/issues/649)) ([cdb6bd5](https://github.com/olimorris/orbit/commit/cdb6bd5f68b1126805fa455b5b85a2477c91e18f))
+
+
+### Bug Fixes
+
+* count only a moved file's changed lines in the merge gate ([#637](https://github.com/olimorris/orbit/issues/637)) ([7cee384](https://github.com/olimorris/orbit/commit/7cee3840543cb09f86fa064f2294970b5394bf4e))
+* say nothing about an MCP server Orbit stops as it quits ([#645](https://github.com/olimorris/orbit/issues/645)) ([523c27f](https://github.com/olimorris/orbit/commit/523c27fd7863fb58f9af8b7fff527e3df8767e79))
+* wait for a PR's checks after a reload before merging it for the user ([#644](https://github.com/olimorris/orbit/issues/644)) ([4f1c77c](https://github.com/olimorris/orbit/commit/4f1c77c123fc1e1e02ebf3e922468c3e81b03dbf))
+
 ## [0.1.5](https://github.com/olimorris/orbit/compare/v0.1.4...v0.1.5) (2027-01-01)
 
 
