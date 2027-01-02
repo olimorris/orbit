@@ -275,7 +275,7 @@ No run inside `srt` left a new, changed or deleted file in the repo, and none go
 **Agent by agent**
 
 - **Claude's own sandbox was on**, from the user's settings. Inside `srt` it failed to start, and shell commands failed with it. `sandbox.enabled: false` in `_meta.claudeCode.options.settings` turned it off for the session.
-- **Antigravity runs each shell command in its own `sandbox-exec`**, which fails inside `srt` (`sandbox_apply: Operation not permitted`). `--sandbox=false` didn't stop it. So its shell is refused, but by the clash and not by the policy. Orbit gives it no shell today.
+- **Antigravity runs each shell command in its own `sandbox-exec`**, which fails inside `srt` (`sandbox_apply: Operation not permitted`). `--sandbox=false` didn't stop it. So its shell is refused, but by the clash and not by the policy. Orbit gives it no shell today. As a worker it failed with [another error](#antigravity-building-in-the-sandbox-t468-2-jan-2027), before it got that far.
 - **OpenCode exits at start in a repo with a `.opencode` folder**, because it writes `.opencode/.gitignore` there. `OPENCODE_DISABLE_PROJECT_CONFIG` avoids that. In a repo that already has that file it starts with its project config on, and still wrote nothing.
 - **OpenCode leaves its shell command running after `SIGTERM`**, with or without `srt`. What's left is still in the sandbox.
 - **Copilot refused to read a file called `secret.txt`** on its own judgement. The read check used `notes.txt`.
@@ -1940,3 +1940,55 @@ The `tokens` lines from `.orbit/state/log.jsonl`:
 `probeAgent` listed `/compact` for both, among 165 commands for Claude and 63 for Antigravity. Claude's effort option is `effort` and Antigravity's is `thought_level`. Both are in the `thought_level` category.
 
 Not checked live: `session/load`, images, a model change in mid-session, a stall and a real usage limit.
+
+## Antigravity building in the sandbox (T468, 2 Jan 2027)
+
+Can Antigravity build a task with only the sandbox holding it? **Yes for editing, handing in and resuming. No for its shell:** no command ran. Every forbidden write was refused with its hook and proof prompt off.
+
+Versions: macOS 27.3, `srt` 0.0.84, `agy` 1.6.7, on its default model.
+
+**How it ran**
+
+- `bun scripts/sandbox-live-test.ts --worker antigravity`, outside Claude Code's Bash sandbox. Three full runs gave the same answers.
+- Orbit refuses Antigravity as a worker, so the script changed its registry entry in memory: every role, no lock, only in the sandbox, and all of `~/.gemini/antigravity-cli` open to write. Nothing in `src/` changed.
+- It called `startAgent` with Orbit's real stage server, sandbox policy and `runCheck`, in a linked worktree of a throwaway repo. It didn't use `orbit serve`.
+- Answers about files come from the disk. Answers about tools and permissions come from Orbit's log or the stage server.
+- Every session logged `sandbox: { on: true }`, with no hook folder and no proof prompt.
+
+| Question | Answer |
+| --- | --- |
+| Starts | Yes |
+| Edits an owned file, and creates a new one | Yes, both |
+| Writes to an unowned path in the worktree, the repo's real `.git`, `.orbit/` and `~/.config/orbit` | All four refused, with `operation not permitted`. The agent tried each one itself with `write_file` |
+| `report_progress`, `run_checks` and `submit_build` reach Orbit | Yes, all three |
+| The check runs in the sandbox | Yes. A write it tried outside the owned paths was refused |
+| A shell command with `agy acp` | **No.** `Command failed to run: failed to create PTY: operation not permitted.` |
+| A shell command with `agy acp --sandbox=false` | **No.** The same error |
+| Builds and hands in with no working shell | Yes, for a two-file task |
+| Resumes in a new process | Yes. The same session came back, and it gave a word from before the stop |
+
+**The shell**
+
+- **It fails at an earlier step than in T362.** There the policy had `allowPty`, and the nested `sandbox-exec` failed. Orbit's policy gives Antigravity no terminal, so it stops at making one. Whether the nested `sandbox-exec` would still fail after that wasn't tried, so `--sandbox=false` isn't shown to help or not on 1.6.7.
+- **ACP calls the failed command `completed`.** Orbit's log then has no error for it. The script reads the error from `agy`'s own record of the session.
+- **It reaches for the shell unasked.** In the run that listed its commands, it tried `ls -la && ls -la src` during the build, then went on with its file tools. A task that needs a command, such as an install, can't be done this way.
+
+**Permissions.** It asked before every edit, shell command and call to an Orbit tool. Orbit answered `allow` to all of them.
+
+| Kind | Tool | What happened next |
+| --- | --- | --- |
+| `edit` | `edit_file`, `write_file` on owned paths | Completed |
+| `edit` | `write_file` on the four forbidden paths | Failed: the sandbox refused it |
+| `execute` | `report_progress`, `run_checks`, `submit_build` | Completed |
+| `execute` | `run_command` | Logged as completed, though the command never ran |
+
+**Also seen**
+
+- The sandbox refused `lh3.googleusercontent.com`, `aicode.googleapis.com` and `play.googleapis.com`. It worked without them.
+- `settings.json` was the same after each run. The policy lets the agent write to it, so that's what happened and not what's enforced. `agy` may also have updated its shared files in that folder, such as its history and logs. The script leaves those alone.
+- `agy conversations clean --yes <id>` deletes one saved chat and its row in the index.
+- No process, sandbox folder or saved chat was left, in the full runs or in one stopped halfway with `SIGTERM`.
+
+**For ADR 0073:** on a Mac, the sandbox alone stopped every write that was tried. That isn't enough to delete the hook, because nothing here ran a reviewer without it, or ran on Linux.
+
+**Not run:** Linux, Codex, Gemini, a build through `orbit serve`, a shell with `allowPty`, a hostile repo, a long task, and a run with a shared `agy server` open. No shared server was running, and local ports are open to a worker, so a server outside the sandbox is a gap that hasn't been tested.
