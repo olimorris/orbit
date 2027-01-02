@@ -48,6 +48,10 @@ _Avoid_: slot, worker session
 An ACP **Agent** the **User** adds in their personal config, under `addedAgents`. Orbit has no lock for it, so only the **Sandbox** holds it and it can only be a **Reviewer** (ADR 0072).
 _Avoid_: custom agent, third-party agent, unknown agent
 
+**Agent entry**:
+One ACP **Agent** described as plain data: its command, folders, sites, login and limits. A shipped agent and one the **User** writes have the same shape, `agentEntry` in `src/agents/contract.ts` (ADR 0095). Nothing uses it yet: each agent still runs from its **Guard** and the registry.
+_Avoid_: agent definition, agent spec, manifest
+
 **Adapter**:
 The bridge that lets an **Agent** without native ACP speak it, such as `claude-agent-acp`.
 
