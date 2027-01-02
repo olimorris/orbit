@@ -14,7 +14,6 @@ import {
   type Exec,
 } from "../agents/registry.ts";
 import { headlessEnv, type OfferedOption, type Probed } from "./session.ts";
-import { SANDBOX_ALLOWS } from "../config/sandbox-settings.ts";
 import { reachesGitHub } from "../sandbox/github.ts";
 import {
   decideSandboxes,
@@ -23,10 +22,11 @@ import {
   type SandboxDecision,
   type SandboxQuestion,
 } from "../sandbox/decide.ts";
-import { sandboxFix, type SandboxCheck } from "../sandbox/sandbox.ts";
-import { machine, sandboxSystem } from "../sandbox/system.ts";
+import { readOnlyAccess } from "../sandbox/access.ts";
+import type { Health } from "../sandbox/interface.ts";
+import { machine } from "../sandbox/machine.ts";
+import { sandboxSystem } from "../sandbox/systems.ts";
 
-export { sandboxFix };
 export type { Exec };
 
 /** One line of doctor's report. */
@@ -211,7 +211,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
 export function heldLine(
   kind: AgentKind,
   used: boolean,
-  sandbox: SandboxCheck | SandboxDecision,
+  sandbox: Health | SandboxDecision,
   probed?: Probed | OfferedOption[] | (Error & { refused?: string }),
 ): Finding {
   const { label, guard } = spec(kind);
@@ -221,7 +221,7 @@ export function heldLine(
       ok: bad,
       label,
       detail: `it won't start, because only the sandbox holds it · ${sandbox.why}`,
-      fix: sandboxFix(sandbox) ?? "Use another agent on this machine.",
+      fix: sandbox.fix ?? "Use another agent on this machine.",
     };
   if (!probed) return { ok: true, label, detail: "the sandbox works · not started" };
   if (probed instanceof Error) {
@@ -270,14 +270,13 @@ const listed = (names: string[]) =>
  * sandbox holds has heldLine instead, and is here only when GitHub has to be shut to it. Undefined when that leaves nothing to
  * say. build is left out where only roles that read matter. With it, the checks count too, whichever agent builds. off: the
  * user listed this repo in reposWithoutSandbox, and build.off, in reposWithoutWorkerSandbox. allowedSites: the sites the roles
- * that look things up may reach, as the caller read them. findMissing: what the machine is missing, asked only where setup can
- * say. sockets: those the user opened for the orchestrator, because Linux opens none (ADR 0084).
+ * that look things up may reach, as the caller read them. sockets: those the user opened for the orchestrator, because not
+ * every system can open one.
  */
 export async function sandboxLine(
   roles: SandboxedRole[],
   off = false,
   allowedSites: string[] | "any" = "any",
-  findMissing?: () => Promise<{ ready: true } | { ready: false; why: string }>,
   build?: { workers: AgentKind[]; off: boolean },
   sockets: string[] = [],
 ): Promise<Finding | undefined> {
@@ -329,11 +328,10 @@ export async function sandboxLine(
     .map((g) => `${whyOffByChoice(g)}, so ${who([g])} ${g.alone}`)
     .join(". ");
   const also = byChoice ? `. ${start(byChoice)}` : "";
-  const system = sandboxSystem();
-  const noSockets =
-    !system.opensUnixSockets && sockets.length && !off && reads.some((r) => r.role === "orchestrator")
-      ? `. \`${SANDBOX_ALLOWS}.unixSockets\` opens nothing on ${system.name}`
-      : "";
+  const opensSockets = sockets.length > 0 && !off && reads.some((r) => r.role === "orchestrator");
+  const gaps = opensSockets ? sandboxSystem().gaps({ ...readOnlyAccess(process.cwd()), sockets }) : [];
+  // Doctor and the chat put a full stop after it.
+  const noSockets = gaps.map((gap) => `. ${gap.replace(/\.$/, "")}`).join("");
   // Only these roles miss the other sites or GitHub. A build never reaches them.
   const closed = decisions.filter((d) => d.works).filter((d) => d.githubClosed);
   if (closed.length) {
@@ -348,7 +346,7 @@ export async function sandboxLine(
   }
   const inside = groups.filter((g) => !whyOffByChoice(g));
   if (!inside.length) return groups.length ? { ok: true, label, detail: `off · ${byChoice}` } : undefined;
-  // One try of srt covers every group that isn't off by choice, so they all came out the same.
+  // One try of the sandbox covers every group that isn't off by choice, so they all came out the same.
   const { decision } = inside[0]!;
   if (decision.works) {
     const detail = `on · ${who(inside)} run inside it${also}`;
@@ -357,7 +355,7 @@ export async function sandboxLine(
           ok: "warn",
           label,
           detail: `${detail}${noSockets}`,
-          fix: `The orchestrator's tools can't reach ${listed(sockets)} here. Take ${sockets.length > 1 ? "them" : "it"} out of that setting if you only use ${system.name}.`,
+          fix: `Take ${sockets.length > 1 ? "them" : "it"} out of that setting if you only use Orbit on this system.`,
         }
       : { ok: true, label, detail };
   }
@@ -370,12 +368,10 @@ export async function sandboxLine(
   const names = inside.flatMap((g) => g.who),
     agents = names.some((n) => n !== "checks");
   const held = agents ? `, ${names.includes("checks") ? "the agents " : ""}held only by their own locks` : "";
-  const missing = system.setupFindsMissing && decision.reason === "failed" ? await findMissing?.() : undefined;
-  const why = missing && !missing.ready ? missing.why : decision.why;
   return {
     ok: "warn",
     label,
-    detail: `off · ${why}. ${start(who(inside))} still run${held}${system.effectWhenOff}${also}`,
-    fix: `${sandboxFix(decision)}${system.stepAfterFix(decision.reason)}`,
+    detail: `off · ${decision.why}. ${start(who(inside))} still run${held}, so the system isn't stopping their writes${also}`,
+    fix: [decision.fix, decision.recheck].filter(Boolean).join(" "),
   };
 }

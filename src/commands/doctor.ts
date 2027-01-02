@@ -15,7 +15,6 @@ import {
   type Exec,
   type SandboxedRole,
 } from "../acp/capability.ts";
-import { linuxReady } from "./sandbox.ts";
 import { checkPlugins, isPluginSkill } from "../acp/plugins.ts";
 import { decideSandboxes, settingsForRole, type SandboxDecision } from "../sandbox/decide.ts";
 import {
@@ -377,7 +376,6 @@ export async function doctor(
     sandboxedRoles(roles),
     withoutSandbox,
     allowedSites,
-    linuxReady,
     { workers: workerAgents(roles), off: withoutWorkerSandbox },
     sockets,
   );

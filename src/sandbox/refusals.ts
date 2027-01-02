@@ -3,31 +3,25 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { WorksWithout } from "../agents/guard.ts";
 import { realPath } from "../paths.ts";
-import { sandboxSystem, type Report } from "./system.ts";
+import { ORBIT_SOCKET } from "./access.ts";
+import type { Box, Refusal } from "./interface.ts";
+import { sandboxSystem } from "./systems.ts";
 
 /**
- * What the sandbox refused one session or check. It's watched for a build (a worker or a check), which the user can take
- * out of the sandbox, for the orchestrator, whose tools the user can open more for, and for an added agent, the same. srt says which sites on stderr, when it's
- * asked to. The system's own log says which writes, where it has one (RefusalLog in system.ts). Neither is asked for when the
- * needs are fixed.
+ * What the sandbox refused one session or check, in words for the user. It's watched for a build (a worker or a check), which
+ * the user can take out of the sandbox, for the orchestrator, whose tools the user can open more for, and for an added agent,
+ * the same. Nothing is asked for when the needs are fixed. Each system reports its refusals the same way (interface.ts).
  */
 
-/** The start of the command, a whole number of base64's 3-byte groups. So the ID after it reads the same in any tag. */
-export const MARK = "/usr/bin/env ORBIT_SANDBOX=";
 const MOST = 3,
   KEEP = 50;
 /** How long an agent takes to start, with all it looks for then. */
 const STARTING_MS = 60_000;
 
-const DEBUG = "[SandboxDebug] ";
-const BLOCKED = /^\[SandboxDebug\] (?:Connection|HTTP request) blocked to ([\w.:[\]-]+):(\d+)$/;
-/** A connection srt can't look inside, such as a database's. It's refused where GitHub is in reach, whatever the site (ADR 0076). */
-const OPAQUE = /^\[SandboxDebug\] SOCKS CONNECT to "([^"\s]+)":(\d+) refused/;
-
 export type Refusals = {
-  /** Reads one line of stderr. True when it's srt's own, not the agent's. */
+  /** Reads one line of stderr. True when it's the sandbox's own, not the agent's. */
   line(line: string): boolean;
-  /** Reads what a tool said as it failed. It counts only where the system has no log of refusals. */
+  /** Reads what a tool said as it failed. It counts only where the system reports no refusal of its own. */
   failed(output: string): void;
   /** The refusals so far in a sentence or two, or "" when nothing was reported. */
   note(agent: string): string;
@@ -37,11 +31,9 @@ export type Refusals = {
   news(): Refused[];
   /**
    * For the orchestrator's log: each refused write inside a repo's `.git/objects` since this was last asked. news() has
-   * one line for them all, or none. by: the program and what it tried, such as "git(123) file-write-times".
+   * one line for them all, or none. by: the program and what it tried, such as "git(123) times".
    */
   objectWrites(): ObjectWrites[];
-  /** Stops reading the system's log, once the last reports are in. */
-  stop(): void;
 };
 
 export type ObjectWrites = {
@@ -133,7 +125,7 @@ function folderOf(path: string): string {
 
 /** gh's state folder, where it locks a renewal of its login, and its config folder. */
 const GH_FOLDERS = ["~/.local/state/gh", "~/.config/gh"];
-/** Finds which of gh's folders a refused path is in. macOS reports the real path, so links to them are followed. */
+/** Finds which of gh's folders a refused path is in. A refusal has the real path, so links to them are followed. */
 function ghFolderFinder(): (path: string) => string | undefined {
   const folders = GH_FOLDERS.map((name) => {
     const path = homedir() + name.slice(1);
@@ -151,19 +143,6 @@ const some = (all: string[]) =>
   all.length > MOST
     ? `${all.slice(0, MOST).join(", ")} and ${all.length - MOST} more`
     : all.join(" and ").replace(/ and (?=.* and )/g, ", ");
-
-/** What closes each log that's still being read. */
-const openLogs = new Set<() => void>();
-export function stopRefusals() {
-  for (const close of openLogs) {
-    try {
-      close();
-    } catch {
-      /* its pipe is closed already, and the others still have to be */
-    }
-  }
-  openLogs.clear();
-}
 
 /** What every message about a build's refusals starts with. */
 export const MAY_BE_WHY = "The sandbox may be why this failed";
@@ -194,72 +173,119 @@ const NOT_MISSED_IN_CHAT =
   /\/\.git\/(?:.*\/)?(?:index\.lock|fsmonitor--daemon)|\/\.npm\/_logs(?:\/|$)|\/__pycache__(?:\/|$)|\/Library\/Caches\/com\.apple\.python\//;
 /** A repo's folder of objects, and what's in it. Git gives each object a file, so one command can be refused hundreds. */
 const GIT_OBJECTS = /^(.*?\/\.git\/objects)(?:\/|$)/;
-/**
- * Git setting the time on an object it already has. It carries on without, and keeps a copy of its own. Claude Code's git
- * does it in the background when many files have changed (docs/findings.md, T410).
- */
-const TOUCHES = "file-write-times";
-/** Looking up a site's address by itself, and the system's log. srt's proxy looks addresses up. */
-const SYSTEM_SOCKETS = /^\/private\/var\/run\/(?:mDNSResponder|syslog)$/;
-/** What `orbit serve` listens on, in any repo, and the supervisor. Either takes answers as if from the user, so no setting opens one. */
-export const ORBIT_SOCKET = /\/\.orbit\/state\/orbit\.sock$|^(?:\/private)?\/tmp\/orbit-[^/]+\/s$/i;
 const SHARED = ["/private/tmp", "/private/var/tmp"];
 const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){0,3}|\[?::1\]?)$/i;
 
 /** The message for a build that failed, or "" when nothing says the sandbox had a part in it. note: what was refused, when that's known. */
 export function buildNote(note: string, output = ""): string {
   if (note) return note;
-  const { printedRefusal, refusedBy } = sandboxSystem();
-  const wasRefused = output.split("\n").some((line) => printedRefusal.test(line) && !NOT_MISSED.test(line));
-  return wasRefused ? `${MAY_BE_WHY}: something it ran was refused${refusedBy}. ${TAKE_OUT}` : "";
+  const system = sandboxSystem();
+  const wasRefused = output.split("\n").some((line) => system.looksRefused(line) && !NOT_MISSED.test(line));
+  return wasRefused ? `${MAY_BE_WHY}: something it ran was refused. ${TAKE_OUT}` : "";
 }
 
-/**
- * id: the session's, 24 characters. shutSite: whether the policy never opens a site, so no setting helps. githubClosed: why
- * GitHub is shut to it, and the fix. onNew runs on each new refusal. log: the command that reads the system's log.
- * For an added agent, shut: paths the policy never opens, so no setting helps, and widenIn: where the user opens more.
- * build: the folder a build works in. Everything it was refused is named, since one setting takes it all out. breaks: how
- * many line breaks its command has, because srt says the command back. without: for a worker and the orchestrator, what its agent
- * works without. opens: for the orchestrator, the settings that open more. The rest it was refused is said too, with none.
- * Where the system has no log, only sites are known, and a build's own output is what hints at the rest.
- */
-export function watchRefusals({
-  id,
-  shut = [],
-  shutSite,
-  githubClosed,
-  widenIn,
-  build,
-  opens,
-  breaks = 0,
-  without,
-  onNew,
-  log: logCommand,
-}: {
-  opens?: Opens;
-  id: string;
-  shut?: string[];
-  shutSite?: (host: string, port: string) => boolean;
-  githubClosed?: string;
-  widenIn?: string;
+type WriteRefusal = Extract<Refusal, { kind: "write" }>;
+type SiteRefusal = Extract<Refusal, { kind: "site" }>;
+
+/** Who is watched. Exactly one of build, opens and widenIn is set. */
+type Watched = {
+  /** For a worker and a check: the folder it works in. Everything it was refused is named, since one setting takes it all out. */
   build?: string;
-  breaks?: number;
+  /** For the orchestrator: the settings that open more. The rest it was refused is said too, with none. */
+  opens?: Opens;
+  /** For an added agent: the file where the user opens more to it. */
+  widenIn?: string;
+  /** What its agent works without, so it isn't named. */
   without?: WorksWithout;
+  /** Why GitHub is shut to it, and the fix. */
+  githubClosed?: string;
+  /** Runs on each new refusal. */
   onNew?: () => void;
-  log?: string;
-}): Refusals {
-  const system = sandboxSystem(),
-    log = system.refusalLog;
-  /** What a build's failed tools hint at. */
-  let hint = "";
+};
+
+/** A port as a build's message names it. A system needn't say which one it was. */
+const portName = (port: number | undefined) => (port === undefined ? "a port" : `port ${port}`);
+
+/** Collects what a build or an added agent was refused, as its message says it. */
+function collect({ build, widenIn, onNew, without }: Watched, isMissed: (host: string) => boolean) {
   const sites = new Set<string>(),
     paths = new Set<string>(),
     other = new Set<string>();
-  /** What the orchestrator was refused, each once, and those not handed out yet. */
+  const add = (to: Set<string>, what: string) => {
+    if (to.size >= KEEP || to.has(what)) return;
+    to.add(what);
+    onNew?.();
+  };
+  const addWrite = ({ path, isShut }: WriteRefusal) => {
+    if (build ? NOT_MISSED.test(path) : isShut) return;
+    if (!without?.paths.some((start) => path.startsWith(start))) add(paths, path);
+  };
+  /** Everything else a build was refused, since one setting opens it all. */
+  const addForBuild = (refusal: Exclude<Refusal, WriteRefusal | SiteRefusal>) => {
+    if (refusal.kind === "socket")
+      return add(other, `${refusal.use === "listen" ? "a server on" : "a connection to"} ${refusal.path}`);
+    if (refusal.kind === "port")
+      return add(other, `${refusal.use === "listen" ? "a server on" : "a connection to"} ${portName(refusal.port)}`);
+    if (refusal.service === "start") return add(other, `starting the system service ${refusal.name}`);
+    if (refusal.service === "log") return add(other, "a connection to the system's log");
+    // An agent that says what it works without looks sites up by itself as it starts.
+    if (refusal.service === "address-lookup" && !without) add(other, "looking up a site's address");
+  };
+  /** Only what a setting of the agent's would open. */
+  const addForAddedAgent = (refusal: Exclude<Refusal, WriteRefusal | SiteRefusal>) => {
+    if (refusal.kind === "service") {
+      if (refusal.service === "certificate-check")
+        add(other, "the system's certificate check (`allowSystemCertificateCheck`)");
+    } else if (refusal.use === "listen") add(other, "a server of its own on localhost (`allowLocalPorts`)");
+  };
+  return {
+    onRefusal(refusal: Refusal) {
+      if (refusal.kind === "write") return addWrite(refusal);
+      if (refusal.kind === "site") {
+        if (!refusal.shutBecause && isMissed(refusal.host)) add(sites, refusal.host);
+        return;
+      }
+      return build ? addForBuild(refusal) : addForAddedAgent(refusal);
+    },
+    /** What was refused so far, for a build's message. "" when nothing was. */
+    forBuild(folder: string): string {
+      /** A path as the build's own output would show it. */
+      const short = (path: string) => (inside(path, folder) ? path.slice(folder.length + 1) || "." : home(path));
+      return [
+        ...(sites.size ? [`the ${sites.size > 1 ? "sites" : "site"} ${some([...sites])}`] : []),
+        ...(paths.size ? [`a write to ${some([...paths].map(short))}`] : []),
+        ...(other.size ? [some([...other])] : []),
+      ].join(", and ");
+    },
+    /** The same for an added agent, in whole sentences. */
+    forAddedAgent(agent: string, ghFolderOf: (path: string) => string | undefined): string[] {
+      const ghFolders = new Set([...paths].flatMap((path) => ghFolderOf(path) ?? [])),
+        otherPaths = [...paths].filter((path) => !ghFolderOf(path));
+      const all = [...new Set(otherPaths.map(folderOf))];
+      const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);
+      const what = [
+        ...(sites.size ? [`${some([...sites])} (\`allowedSites\`)`] : []),
+        ...(folders.length ? [`a write to ${some(folders)} (\`writableFolders\`)`] : []),
+        ...other,
+      ].join(", and ");
+      const opened = `The sandbox refused ${what}. If ${agent} needs that, set the key in brackets in ${widenIn}, then /reload.`;
+      const gh = `The sandbox refused ${agent} a write to ${some([...ghFolders])}. ${RENEW_GH_LOGIN}`;
+      return [...(what ? [opened] : []), ...(ghFolders.size ? [gh] : [])];
+    },
+  };
+}
+
+/** Collects what the orchestrator's tools were refused, as the chat says it. */
+function collectForChat(
+  opens: Opens,
+  { onNew, without }: Watched,
+  isMissed: (host: string) => boolean,
+  ghFolderOf: (path: string) => string | undefined,
+) {
+  /** What was refused, each once, and those not handed out yet. */
   const seen = new Set<string>();
   let fresh: Refused[] = [];
   let objectWrites: ObjectWrites[] = [];
-  const ghFolderOf = ghFolderFinder();
   const tellOnce = (refused: Refused) => {
     if (seen.has(refused.what) || seen.size >= KEEP * 10) return;
     seen.add(refused.what);
@@ -268,160 +294,53 @@ export function watchRefusals({
   };
   const tell = (what: string, setting?: string, only?: string) =>
     tellOnce({ what, ...(setting ? { setting } : {}), ...(only ? { only } : {}) });
-  const port = (n: string) => tell(`a connection to port \`${n}\``, opens!.ports, `if it's on this ${system.computer}`);
-  const site = (host: string, at: string, setting?: string) =>
-    tell(`the site \`${host}${at === "443" || at === "80" ? "" : `:${at}`}\``, setting);
-  const isShut = (path: string) => shut.some((s) => inside(path, s));
-  /** The same as `denied` below, for the orchestrator. */
-  const deniedInChat = (program: string, operation: string, what: string) => {
-    if (NOT_MISSED.test(what) || NOT_MISSED_IN_CHAT.test(what)) return;
-    if (operation.startsWith("file-write")) {
-      if (!what.startsWith("/") || what.startsWith("/dev/") || without?.paths.some((p) => what.startsWith(p))) return;
-      const ghFolder = ghFolderOf(what);
-      if (ghFolder) return tellOnce({ what: `a write to \`${ghFolder}\``, inGhFolder: true });
-      const [, objects] = GIT_OBJECTS.exec(what) ?? [];
-      if (objects) {
-        const by = `${program} ${operation}`,
-          last = objectWrites.at(-1);
-        if (last?.by === by && last.paths.length < KEEP) last.paths.push(what);
-        else objectWrites.push({ by, paths: [what] });
-        if (operation !== TOUCHES) tell(`a write to \`${home(objects)}\``, isShut(what) ? undefined : opens!.folders);
-        // One that's said already, or never, still goes in the log.
-        return onNew?.();
-      }
-      // The folder is what the user would open, so files in one are said once. Every program shares these, so there it's the file.
-      const never = isShut(what),
-        folder = SHARED.includes(dirname(what)) ? what : folderOf(what);
-      tell(`a write to \`${home(never ? what : folder)}\``, never ? undefined : opens!.folders);
-    } else if (operation === "network-outbound" || operation === "network-bind") {
-      // macOS leaves out which machine a connection is for.
-      const [, n] = /^remote:.*:(\d+)$/.exec(what) ?? [];
-      if (n) port(n);
-      else if (what.startsWith("/")) {
-        if (!SYSTEM_SOCKETS.test(what))
-          tell(`the socket \`${home(what)}\``, isShut(what) || ORBIT_SOCKET.test(what) ? undefined : opens!.sockets);
-      }
-      // Go's programs, gh included, try port 0 as they start, to see what the network can do.
-      else if (operation === "network-bind") {
-        const own = /:(\d+)$/.exec(what)?.[1];
-        if (own && own !== "0") tell(`a server on port \`${own}\``);
-      }
-    }
+  const tellPort = (port: number | string) =>
+    tell(`a connection to port \`${port}\``, opens.ports, "if it's on this computer");
+  const tellSite = ({ host, port, shutBecause }: SiteRefusal) => {
+    // What can't be read is said whatever the site, because nothing opens it.
+    const isSaid = shutBecause === "unreadable" || isMissed(host);
+    const at = port === "443" || port === "80" ? "" : `:${port}`;
+    if (isSaid) tell(`the site \`${host}${at}\``, shutBecause ? undefined : opens.sites);
   };
-  const add = (to: Set<string>, what: string) => {
-    if (to.size < KEEP && !to.has(what)) {
-      to.add(what);
-      onNew?.();
+  const tellWrite = ({ path, program, change, isShut }: WriteRefusal) => {
+    if (without?.paths.some((start) => path.startsWith(start))) return;
+    const ghFolder = ghFolderOf(path);
+    if (ghFolder) return tellOnce({ what: `a write to \`${ghFolder}\``, inGhFolder: true });
+    const [, objects] = GIT_OBJECTS.exec(path) ?? [];
+    if (objects) {
+      const by = `${program} ${change}`,
+        last = objectWrites.at(-1);
+      if (last?.by === by && last.paths.length < KEEP) last.paths.push(path);
+      else objectWrites.push({ by, paths: [path] });
+      // Git sets the time on an object it already has. It carries on without, and keeps a copy of its own. Claude Code's git
+      // does it in the background when many files have changed (docs/findings.md, T410).
+      if (change !== "times") tell(`a write to \`${home(objects)}\``, isShut ? undefined : opens.folders);
+      // One that's said already, or never, still goes in the log.
+      return onNew?.();
     }
-  };
-  const started = performance.now();
-  const missed = (site: string) =>
-    !without?.sites.includes(site) &&
-    !(without?.startSites.includes(site) && performance.now() - started < STARTING_MS);
-  /** srt prints its network rules over several lines. */
-  let rules = false;
-  /** The lines still to come of the command srt says back. */
-  let command = 0;
-
-  const denied = ({ program, operation, what }: Report) => {
-    if (opens) return deniedInChat(program, operation, what);
-    if (operation.startsWith("file-write")) {
-      if (
-        what.startsWith("/") &&
-        !what.startsWith("/dev/") &&
-        !shut.some((s) => inside(what, s)) &&
-        !(build && NOT_MISSED.test(what)) &&
-        !without?.paths.some((p) => what.startsWith(p))
-      )
-        add(paths, what);
-    }
-    // What it was refused is named only by a path. A site is named by srt.
-    else if (build && operation === "network-outbound") {
-      const lookup = what.endsWith("/mDNSResponder");
-      if (what && !(lookup && without)) add(other, lookup ? "looking up a site's address" : `a connection to ${what}`);
-    } else if (build && operation === "network-bind") add(other, `a server on ${what}`);
-    else if (build && operation === "mach-register") add(other, `starting the system service ${what}`);
-    else if (operation === "network-bind") add(other, "a server of its own on localhost (`allowLocalPorts`)");
-    else if (!build && operation === "mach-lookup" && what.startsWith("com.apple.trustd"))
-      add(other, "macOS's certificate check (`allowSystemCertificateCheck`)");
-  };
-
-  const closeLog = log?.watch({
-    id,
-    mentions: [
-      "file-write",
-      "network-bind",
-      ...(opens ? ["network-outbound"] : ["com.apple.trustd"]),
-      ...(build ? ["network-outbound", "mach-register"] : []),
-    ],
-    command: logCommand,
-    onReport: denied,
-  });
-  if (closeLog) openLogs.add(closeLog);
-
-  /** A path as a build's own output would show it. */
-  const short = (path: string) => (build && inside(path, build) ? path.slice(build.length + 1) || "." : home(path));
-  const note = (agent: string) => {
-    const shutNote = githubClosed
-      ? [`The sandbox can't stop writes to GitHub here, so ${agent} can't open it: ${githubClosed}`]
-      : [];
-    // The chat has already said the rest.
-    if (opens) return shutNote.join(" ");
-    if (build) {
-      const what = [
-        ...(sites.size ? [`the ${sites.size > 1 ? "sites" : "site"} ${some([...sites])}`] : []),
-        ...(paths.size ? [`a write to ${some([...paths].map(short))}`] : []),
-        ...(other.size ? [some([...other])] : []),
-      ];
-      return [...shutNote, ...(what.length ? [refusedNote(what.join(", and "))] : hint ? [hint] : [])].join(" ");
-    }
-    const ghFolders = new Set([...paths].flatMap((path) => ghFolderOf(path) ?? [])),
-      otherPaths = [...paths].filter((path) => !ghFolderOf(path));
-    const all = [...new Set(otherPaths.map(folderOf))];
-    const folders = all.filter((f) => !all.some((g) => g !== f && inside(f, g))).map(home);
-    const what = [
-      ...(sites.size ? [`${some([...sites])} (\`allowedSites\`)`] : []),
-      ...(folders.length ? [`a write to ${some(folders)} (\`writableFolders\`)`] : []),
-      ...other,
-    ];
-    return [
-      ...shutNote,
-      ...(what.length
-        ? [
-            `The sandbox refused ${what.join(", and ")}. If ${agent} needs that, set the key in brackets in ${widenIn}, then /reload.`,
-          ]
-        : []),
-      ...(ghFolders.size ? [`The sandbox refused ${agent} a write to ${some([...ghFolders])}. ${RENEW_GH_LOGIN}`] : []),
-    ].join(" ");
+    if (isShut) return tell(`a write to \`${home(path)}\``);
+    // The folder is what the user would open, so files in one are said once. Every program shares these, so there it's the file.
+    const folder = SHARED.includes(dirname(path)) ? path : folderOf(path);
+    tell(`a write to \`${home(folder)}\``, opens.folders);
   };
   return {
-    line(line) {
-      if (command) {
-        command--;
-        return true;
+    onRefusal(refusal: Refusal) {
+      if ("path" in refusal && (NOT_MISSED.test(refusal.path) || NOT_MISSED_IN_CHAT.test(refusal.path))) return;
+      if (refusal.kind === "write") return tellWrite(refusal);
+      if (refusal.kind === "site") {
+        const isHere = refusal.shutBecause !== "unreadable" && LOOPBACK.test(refusal.host);
+        return isHere ? tellPort(refusal.port) : tellSite(refusal);
       }
-      if (rules) {
-        rules = line !== "}";
-        return true;
+      if (refusal.kind === "socket") {
+        const isNeverOpen = refusal.isShut || ORBIT_SOCKET.test(refusal.path);
+        return tell(`the socket \`${home(refusal.path)}\``, isNeverOpen ? undefined : opens.sockets);
       }
-      if (!line.startsWith(DEBUG)) return false;
-      rules = line === `${DEBUG}{`;
-      if (line.startsWith(`${DEBUG}Original command: `)) command = breaks;
-      const [, host, at] = BLOCKED.exec(line) ?? [];
-      if (opens) {
-        const [, hidden, on] = OPAQUE.exec(line) ?? [];
-        if (host && LOOPBACK.test(host)) port(at!);
-        else if (host && missed(host)) site(host, at!, shutSite?.(host, at!) ? undefined : opens.sites);
-        else if (hidden) site(hidden, on!);
-      } else if (host && missed(host) && !shutSite?.(host, at!)) add(sites, host);
-      return true;
+      // A service of the system's is no setting of the user's, and its tools work without.
+      if (refusal.kind !== "port" || refusal.port === undefined) return;
+      if (refusal.use === "connect") return tellPort(refusal.port);
+      // Go's programs, gh included, try port 0 as they start, to see what the network can do.
+      if (refusal.port !== 0) tell(`a server on port \`${refusal.port}\``);
     },
-    failed(output) {
-      if (log || !build || hint) return;
-      hint = buildNote("", output);
-      if (hint) onNew?.();
-    },
-    note,
     news() {
       const all = fresh;
       fresh = [];
@@ -432,17 +351,47 @@ export function watchRefusals({
       objectWrites = [];
       return all;
     },
-    async settled(agent) {
-      if (log) await Bun.sleep(log.lateMs);
-      return note(agent);
+  };
+}
+
+/** Watches what a started sandbox refuses, and puts it in words for the user. */
+export function watchRefusals(box: Box, watched: Watched): Refusals {
+  const { build, opens, without, githubClosed, onNew } = watched;
+  const started = performance.now();
+  const isMissed = (host: string) => {
+    const isStarting = performance.now() - started < STARTING_MS;
+    return !without?.sites.includes(host) && !(isStarting && without?.startSites.includes(host));
+  };
+  const ghFolderOf = ghFolderFinder();
+  const chat = opens && collectForChat(opens, watched, isMissed, ghFolderOf);
+  const collected = collect(watched, isMissed);
+  box.onRefusal(chat ? chat.onRefusal : collected.onRefusal);
+  /** What a build's failed tools hint at. */
+  let hint = "";
+  const note = (agent: string): string => {
+    const shutNote = githubClosed
+      ? [`The sandbox can't stop writes to GitHub here, so ${agent} can't open it: ${githubClosed}`]
+      : [];
+    // The chat has already said the rest.
+    if (chat) return shutNote.join(" ");
+    if (!build) return [...shutNote, ...collected.forAddedAgent(agent, ghFolderOf)].join(" ");
+    const what = collected.forBuild(build);
+    const said = what ? refusedNote(what) : hint;
+    return [...shutNote, ...(said ? [said] : [])].join(" ");
+  };
+  return {
+    line: (line) => box.takeLine(line),
+    failed(output) {
+      if (!build || hint || !box.isOnlySign(output)) return;
+      hint = buildNote("", output);
+      if (hint) onNew?.();
     },
-    // Orbit quitting before then stops it too.
-    stop() {
-      if (!log || !closeLog) return;
-      setTimeout(() => {
-        openLogs.delete(closeLog);
-        closeLog();
-      }, 2 * log.lateMs).unref();
+    note,
+    news: () => chat?.news() ?? [],
+    objectWrites: () => chat?.objectWrites() ?? [],
+    async settled(agent) {
+      await box.settled();
+      return note(agent);
     },
   };
 }

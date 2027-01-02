@@ -1175,7 +1175,7 @@ test("doctor says whether the sandbox is on when any role can use it, and a miss
     {
       ok: "warn",
       detail:
-        "off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks",
+        "off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so the system isn't stopping their writes",
       fix: "Run `bun install` in Orbit's folder. Then run `orbit sandbox setup`.",
     },
   ]);

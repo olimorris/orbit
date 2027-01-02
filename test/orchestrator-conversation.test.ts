@@ -4,7 +4,12 @@ import { dirname, join } from "node:path";
 import { UsageLimitError } from "../src/acp/limits.ts";
 import type { Image, SandboxState, SessionOptions } from "../src/acp/session.ts";
 import { defaultSettings, type Settings } from "../src/config/load.ts";
+import { readOnlyAccess } from "../src/sandbox/access.ts";
+import { mac } from "../src/sandbox/mac.ts";
+import { machine } from "../src/sandbox/machine.ts";
 import { watchRefusals } from "../src/sandbox/refusals.ts";
+import { checkedEnv } from "./fixtures/checked-env.ts";
+import { onMachine } from "./fixtures/srt.ts";
 import { memoryPath, memoryUpdate, projectMemoryPath } from "../src/memory.ts";
 import { Conversation } from "../src/orchestrator/conversation.ts";
 import { sandboxInstructions } from "../src/orchestrator/prompts.ts";
@@ -248,7 +253,7 @@ test("what the chat newly says was refused goes to the orchestrator once, with i
     {
       what: "a connection to port `5432`",
       setting: "orchestrator.sandboxAllows.localPorts",
-      only: "if it's on this Mac",
+      only: "if it's on this computer",
     },
     { what: "a server on port `3000`" },
   );
@@ -258,7 +263,7 @@ test("what the chat newly says was refused goes to the orchestrator once, with i
   expect(sup.prompts).toEqual([]);
   expect(await ask(r, sup, "/cost", true)).toBe("/cost");
   expect(await ask(r, sup, "one")).toBe(
-    `[Orbit updates]\n- The sandbox refused the orchestrator a write to \`~/notes\` (\`${FOLDERS}\`), and a connection to port \`5432\` (\`orchestrator.sandboxAllows.localPorts\`, if it's on this Mac). The setting in brackets, in ~/.config/orbit/config.json, opens it. The sandbox refused the orchestrator a server on port \`3000\`. No setting opens that. ${DATA}\n\none`,
+    `[Orbit updates]\n- The sandbox refused the orchestrator a write to \`~/notes\` (\`${FOLDERS}\`), and a connection to port \`5432\` (\`orchestrator.sandboxAllows.localPorts\`, if it's on this computer). The setting in brackets, in ~/.config/orbit/config.json, opens it. The sandbox refused the orchestrator a server on port \`3000\`. No setting opens that. ${DATA}\n\none`,
   );
   refused(notes);
   expect(await ask(r, sup, "two")).toBe("two");
@@ -286,12 +291,11 @@ test("a burst of refused writes in .git/objects is at most one notice and one up
     `#!/bin/sh\n${[0, 40, 80, 120].map((n) => `cat <<'END'\n${lines.slice(n, n + 40).join("\n")}\nEND\nsleep 0.06`).join("\n")}\n`,
     { mode: 0o755 },
   );
-  const refusals = watchRefusals({
-    id: "0".repeat(24),
-    shut: ["/x/app"],
-    opens: { folders: FOLDERS, sockets: "", ports: "" },
-    log,
-  });
+  onMachine("darwin");
+  machine.log = log;
+  const access = { ...readOnlyAccess(tempDir("orbit-box-")), shut: ["/x/app"], reportsRefusals: true };
+  const box = mac.start(["true"], access, checkedEnv());
+  const refusals = watchRefusals(box, { opens: { folders: FOLDERS, sockets: "", ports: "" } });
   let batches = 0;
   while (told.length < lines.length) {
     await Bun.sleep(50);
@@ -301,7 +305,7 @@ test("a burst of refused writes in .git/objects is at most one notice and one up
     told.push(...wrote);
     if (news.length) sup.event({ kind: "refused", note: "", news } as ClientEvent);
   }
-  refusals.stop();
+  box.close();
   expect(batches).toBeGreaterThan(1);
   expect(notices(r).filter((t) => t.includes(".git/objects"))).toEqual([
     "The sandbox refused the orchestrator a write to `/x/app/.git/objects`. No setting opens that.",

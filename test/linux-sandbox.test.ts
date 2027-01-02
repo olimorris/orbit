@@ -24,12 +24,18 @@ import { claudeGuard } from "../src/agents/claude.ts";
 import { withMounts } from "../src/sandbox/linux/linux.mjs";
 import type { SandboxNeeds } from "../src/agents/guard.ts";
 import { isOwned } from "../src/guard/owned.ts";
-import { isPlaceholder, MOST_MOUNTS, openOwned, ownedPathFix } from "../src/sandbox/linux/placeholders.ts";
-import { buildNote, seenRefused, watchRefusals } from "../src/sandbox/refusals.ts";
+import { readOnlyAccess } from "../src/sandbox/access.ts";
+import { linux } from "../src/sandbox/linux/linux.ts";
+import { isPlaceholder, MOST_MOUNTS, openOwned } from "../src/sandbox/linux/placeholders.ts";
+import { machine } from "../src/sandbox/machine.ts";
+import { notOwned } from "../src/sandbox/ownership.ts";
+import { buildNote, seenRefused, watchRefusals, type Opens } from "../src/sandbox/refusals.ts";
 import { sandboxed } from "../src/sandbox/sandbox.ts";
+import { checkedRuntimes } from "../src/sandbox/srt.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import * as git from "../src/tasks/git.ts";
 import { parseOwnedPaths } from "../src/tasks/results/spec.ts";
+import { checkedEnv } from "./fixtures/checked-env.ts";
 import { onMachine, realSrt } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { tempDir } from "./temp.ts";
@@ -255,22 +261,20 @@ async function realRun(
     "linux.mjs": `${process.platform === "linux" ? "" : unnamed}
       Object.defineProperty(process, "platform", { value: "linux" });\n`,
   });
-  const node = Bun.which("node") ?? process.execPath,
-    loads = [join(dir, "linux.mjs"), join(import.meta.dir, "../src/sandbox/linux/linux.mjs")];
-  const cli = realpathSync(realSrt("dist/cli.js"));
-  const box = sandboxed(
-    { command: [node, ...loads.flatMap((f) => ["--import", pathToFileURL(f).href]), cli], folders: [] },
-    ["true"],
-    {
-      needs,
-      cwd: s.cwd,
-      build: { owned, tmp: s.tmp },
-      lock: {},
-      mcp: [{ name: "orbit", url: `http://127.0.0.1:${port}/x` }],
-    },
-  );
+  const env = { ...process.env },
+    node = Bun.which("node") ?? process.execPath;
+  checkedRuntimes.set(env, { node, cli: realpathSync(realSrt("dist/cli.js")), folders: [] });
+  const box = sandboxed(["true"], env, {
+    needs,
+    cwd: s.cwd,
+    build: { owned, tmp: s.tmp },
+    lock: {},
+    mcp: [{ name: "orbit", url: `http://127.0.0.1:${port}/x` }],
+  });
   onTestFinished(box.remove);
-  const p = Bun.spawn(box.command, {
+  // Node loads the stand-in first, so srt and what Orbit adds to it take this for Linux.
+  const standIn = ["--import", pathToFileURL(join(dir, "linux.mjs")).href];
+  const p = Bun.spawn([box.command[0]!, ...standIn, ...box.command.slice(1)], {
     cwd: s.cwd,
     env: {
       ...process.env,
@@ -605,9 +609,11 @@ test("a path the worker couldn't write is traced to what the task should own, or
   symlinkSync(tmpdir(), join(dir, "out"));
   const owned = ["docs/api", "src/*.ts", "lib/**", "top.lock", "packages/*/src/**", ".vscode/x.json"];
   const open = openOwned(dir, owned);
-  const own = (path: string, mounted = true) =>
-    /own `(.*)`\.$/i.exec(ownedPathFix(dir, path, owned, mounted)?.advice ?? "")?.[1];
-  const found = (paths: string[], mounted = true) => paths.map((p) => [p, own(p, mounted)]);
+  const own = (path: string, isInside = true) => {
+    const problem = notOwned(dir, path, owned) ?? (isInside ? linux.explain(dir, path, owned) : undefined);
+    return /own `(.*)`\.$/i.exec(problem?.advice ?? "")?.[1];
+  };
+  const found = (paths: string[], isInside = true) => paths.map((p) => [p, own(p, isInside)]);
 
   // An empty file where a folder was meant, and what would be in it.
   expect(found(["docs/api", "docs/api/", "docs/api/v1/index.md", join(dir, "docs/api/x.md")])).toEqual([
@@ -782,8 +788,14 @@ test("on Linux a worker's failed tool says the sandbox may be why, a site is sti
   onMachine("linux");
   const ran = join(temp("orbit-log-ran-"), "ran");
   let news = 0;
-  const watch = (more: object) =>
-    watchRefusals({ id: "x".repeat(24), log: `touch '${ran}'`, onNew: () => news++, ...more });
+  const readsLog = join(temp("orbit-log-"), "log");
+  writeFileSync(readsLog, `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+  machine.log = readsLog;
+  const watch = (more: { build: string } | { opens: Opens }) => {
+    const box = linux.start(["true"], { ...readOnlyAccess(temp("orbit-box-")), reportsRefusals: true }, checkedEnv());
+    onTestFinished(box.close);
+    return watchRefusals(box, { onNew: () => news++, ...more });
+  };
   const worker = watch({ build: "/w" });
   worker.failed("TypeError: x is not a function");
   expect(worker.note("Claude")).toBe("");
@@ -798,6 +810,6 @@ test("on Linux a worker's failed tool says the sandbox may be why, a site is sti
   });
   chat.failed("Read-only file system");
   chat.line("[SandboxDebug] Connection blocked to localhost:9");
-  expect(chat.news()).toEqual([{ what: "a connection to port `9`", setting: "p", only: "if it's on this machine" }]);
+  expect(chat.news()).toEqual([{ what: "a connection to port `9`", setting: "p", only: "if it's on this computer" }]);
   expect(existsSync(ran)).toBe(false);
 });

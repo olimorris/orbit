@@ -2,7 +2,7 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { machine } from "../src/sandbox/system.ts";
+import { machine } from "../src/sandbox/machine.ts";
 import { RESTART_EXIT } from "../src/reload.ts";
 import { describeBox, withoutPrivateText } from "./fixtures/left-boxes.ts";
 import { onMachine } from "./fixtures/srt.ts";

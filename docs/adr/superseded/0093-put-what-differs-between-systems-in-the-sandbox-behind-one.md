@@ -2,6 +2,7 @@
 date: 2027-01-01
 topics: ["agents", "permissions"]
 paths: ["src/sandbox/**"]
+superseded_by: [95]
 ---
 
 # Put what differs between systems in the sandbox behind one interface
@@ -22,7 +23,7 @@ The sandbox runs on macOS and Linux, and the two differ in about a dozen ways: h
 
 **`orbit sandbox setup` and `undo` stay out of it.** They ask for the platform themselves, because it decides which steps they have.
 
-[0084](0084-run-agents-and-checks-inside-the-sandbox-on-linux.md) stands. This changes where its code is, and nothing it decides.
+[0084](../0084-run-agents-and-checks-inside-the-sandbox-on-linux.md) stands. This changes where its code is, and nothing it decides.
 
 ## Alternatives rejected
 

@@ -8,7 +8,8 @@ import { testGlobs } from "../src/config/autonomy.ts";
 // @ts-expect-error A node preload in plain JavaScript, with no types.
 import { withFolders } from "../src/sandbox/new-folders.mjs";
 import { isOwned } from "../src/guard/owned.ts";
-import { ALWAYS_SHUT, cantOpen, ownedPolicy } from "../src/sandbox/owned-policy.ts";
+import { cantOpen, ownedPolicy } from "../src/sandbox/owned-policy.ts";
+import { ALWAYS_SHUT } from "../src/sandbox/srt.ts";
 
 // Small letters, because `opens` makes each path small as macOS does.
 const cwd = "/code/app/.orbit/state/worktrees/t1";

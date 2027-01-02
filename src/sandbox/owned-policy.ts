@@ -1,13 +1,11 @@
 import { join } from "node:path";
+import { ALWAYS_SHUT, type Exactly } from "./srt.ts";
 
 /**
  * Says a task's owned paths in the sandbox's own words. `srt` reads some patterns differently from `isOwned` (owned.ts), so
  * none is passed on as written. What this gives never opens a file that `isOwned` refuses, apart from one whose name
  * differs only in case. Where the two can't be made equal it opens less, and the agent's edit is refused.
  */
-
-/** One path, whatever it's called. srt reads a plain string with a `*` or a `[` in it as a pattern. */
-export type Exactly = { path: string; literal: true };
 
 export type OwnedPolicy = {
   /** What srt's allowWrite takes. */
@@ -18,27 +16,6 @@ export type OwnedPolicy = {
 
 /** More patterns than this from one with braces isn't opened. macOS refuses a policy that's too long. */
 const MOST_BRANCHES = 64;
-
-/**
- * Names srt never lets a command write in the folder it starts in, or in any folder below. They set up programs that run
- * later, outside the sandbox. `.git` is Orbit's own: a worktree's is a file that says where its repo is.
- */
-export const ALWAYS_SHUT = [
-  ".gitconfig",
-  ".gitmodules",
-  ".bashrc",
-  ".bash_profile",
-  ".zshrc",
-  ".zprofile",
-  ".profile",
-  ".ripgreprc",
-  ".mcp.json",
-  ".vscode",
-  ".idea",
-  ".claude/commands",
-  ".claude/agents",
-  ".git",
-];
 
 const isGlob = (p: string) => p.includes("*");
 const inRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -246,4 +223,11 @@ export function cantOpen(owned: string[]): string[] {
     const path = `/${p.toLowerCase()}/`;
     return shut.some((n) => path.includes(n));
   });
+}
+
+/** Says which owned paths the sandbox can't open, as the sentence `gaps` gives. None when it can open them all. */
+export function neverOpened(owned: string[] = []): string[] {
+  const paths = cantOpen(owned);
+  if (!paths.length) return [];
+  return [`The sandbox never opens ${paths.join(", ")}, so the worker can't write there, though the task owns it.`];
 }

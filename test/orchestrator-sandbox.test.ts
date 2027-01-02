@@ -19,10 +19,11 @@ import { AGENTS } from "../src/agents/registry.ts";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type AgentEvent, type SandboxState, type SessionOptions } from "../src/acp/session.ts";
 import type { SandboxAllows } from "../src/config/sandbox-settings.ts";
-import * as sandbox from "../src/sandbox/sandbox.ts";
-import { policyFor, type Policy } from "../src/sandbox/sandbox.ts";
+import * as systems from "../src/sandbox/systems.ts";
+import type { Policy } from "../src/sandbox/srt.ts";
 import { refusedForOrchestrator, refusedInChat, type Refused } from "../src/sandbox/refusals.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
+import { policyFor } from "./fixtures/policy.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 
@@ -120,7 +121,6 @@ const policyOf = (repo: string, allows: SandboxAllows, resume?: string) =>
     cwd: repo,
     resume,
     orchestrator: allows,
-    tmp: "/t/tmp",
     port: 4567,
     sites: "any",
     hideKeys: true,
@@ -229,7 +229,7 @@ test.each<Starts>([
 ])("one check picks the instructions of a session that runs $runs: $when", async (row) => {
   const { runs, opts, machine = ["darwin", "installed"], checks = 1 } = row;
   onMachine(...machine);
-  const check = spyOn(sandbox, "checkSandbox");
+  const check = spyOn(systems, "checkSandbox");
   onTestFinished(() => check.mockRestore());
   const r = await orchestrator(undefined, {
     ...opts,
@@ -491,7 +491,7 @@ test("what macOS and srt refused is told once each, with the setting that opens 
   const r = await orchestrator(repo, { env: { FAKE_SRT_SAYS: says } });
   await pollUntil(() => r.news().length >= 13);
   await Bun.sleep(150);
-  const only = "if it's on this Mac";
+  const only = "if it's on this computer";
   const expected: Refused[] = [
     { what: `a write to \`${at}/notes\``, setting: FOLDERS },
     { what: `the socket \`${at}/app.sock\``, setting: SOCKETS },
@@ -556,8 +556,8 @@ test("a burst of refused writes in one repo's .git/objects is one line, each pat
   ]);
   const lines = r.refusedLines().filter((l) => l.paths);
   expect(r.events.filter((e) => e.kind === "refused").length).toBeGreaterThan(1);
-  expect(lines.filter((l) => l.by === "git(7) file-write-create").flatMap((l) => l.paths!)).toEqual(burst.paths);
-  expect(lines.filter((l) => l.by === "git(8) file-write-unlink").flatMap((l) => l.paths!)).toEqual(second.paths);
+  expect(lines.filter((l) => l.by === "git(7) create").flatMap((l) => l.paths!)).toEqual(burst.paths);
+  expect(lines.filter((l) => l.by === "git(8) delete").flatMap((l) => l.paths!)).toEqual(second.paths);
 });
 
 test("git refused a new time on objects it already has isn't told, and each path is in the log", async () => {
@@ -593,12 +593,12 @@ test("the chat's line groups what one setting opens, and names none for what not
   expect(
     refusedInChat([
       write("~/a"),
-      { what: "a connection to port `5432`", setting: PORTS, only: "if it's on this Mac" },
+      { what: "a connection to port `5432`", setting: PORTS, only: "if it's on this computer" },
       write("~/b"),
       { what: "a write to `~/app/x`" },
     ]),
   ).toBe(
-    `The sandbox refused the orchestrator a write to \`~/a\` and a write to \`~/b\` (\`${FOLDERS}\`), and a connection to port \`5432\` (\`${PORTS}\`, if it's on this Mac). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart. The sandbox refused the orchestrator a write to \`~/app/x\`. No setting opens that.`,
+    `The sandbox refused the orchestrator a write to \`~/a\` and a write to \`~/b\` (\`${FOLDERS}\`), and a connection to port \`5432\` (\`${PORTS}\`, if it's on this computer). If it needs that, add it to the setting in brackets in ~/.config/orbit/config.json, then /restart. The sandbox refused the orchestrator a write to \`~/app/x\`. No setting opens that.`,
   );
   expect(refusedInChat([{ what: "a write to `~/app/x`" }])).toBe(
     "The sandbox refused the orchestrator a write to `~/app/x`. No setting opens that.",
@@ -637,15 +637,18 @@ test("gh's folders are known by the real path macOS reports, when they're links 
     JSON.stringify({ eventMessage: `Sandbox: gh(1) deny(1) file-write-create ${path}` }),
   );
   writeFileSync(log, `#!/bin/sh\ncat <<'END'\n${reported.join("\n")}\nEND\n`, { mode: 0o755 });
+  const source = (file: string) => JSON.stringify(new URL(`../src/sandbox/${file}`, import.meta.url).pathname);
   // The home folder is read once for each process, so this needs one of its own.
   const code = `
-    import { watchRefusals } from ${JSON.stringify(new URL("../src/sandbox/refusals.ts", import.meta.url).pathname)};
-    import { machine } from ${JSON.stringify(new URL("../src/sandbox/system.ts", import.meta.url).pathname)};
-    machine.platform = "darwin";
+    import { readOnlyAccess } from ${source("access.ts")};
+    import { mac } from ${source("mac.ts")};
+    import { machine } from ${source("machine.ts")};
+    import { watchRefusals } from ${source("refusals.ts")};
+    import { checkedEnv } from ${JSON.stringify(new URL("./fixtures/checked-env.ts", import.meta.url).pathname)};
+    machine.log = ${JSON.stringify(log)};
     const news = [];
-    const refusals = watchRefusals({
-      id: "a".repeat(24),
-      log: ${JSON.stringify(log)},
+    const access = { ...readOnlyAccess(process.cwd()), reportsRefusals: true };
+    const refusals = watchRefusals(mac.start(["true"], access, checkedEnv()), {
       opens: { folders: "folders", sockets: "", ports: "" },
       onNew: () => {
         news.push(...refusals.news());
@@ -656,7 +659,10 @@ test("gh's folders are known by the real path macOS reports, when they're links 
     });
     setTimeout(() => process.exit(1), 4000);
   `;
-  const child = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, HOME: home }, stderr: "inherit" });
+  const child = Bun.spawn([process.execPath, "-e", code], {
+    env: { ...process.env, HOME: home, TMPDIR: temp() },
+    stderr: "inherit",
+  });
   expect(JSON.parse(await new Response(child.stdout).text())).toEqual([
     { what: "a write to `~/.config/gh`", inGhFolder: true },
     { what: "a write to `~/.local/state/gh`", inGhFolder: true },

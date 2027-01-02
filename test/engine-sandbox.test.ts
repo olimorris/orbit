@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { defaultWorkflow } from "../src/config/workflow.ts";
 import { headlessEnv, type SessionOptions } from "../src/acp/session.ts";
 import * as sandbox from "../src/sandbox/sandbox.ts";
+import * as systems from "../src/sandbox/systems.ts";
 import { setUpEngine, until, tempRepo, fakeAgents, harness, offline, runsFile } from "./fixtures/engine.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { callTool } from "./fixtures/stage.ts";
@@ -112,6 +113,8 @@ test("a check that fails on the base with nothing refused does make a task to fi
   skipSandboxWaits();
   const r = await run("exit 1");
   await until(() => r.tasks.get("T2")?.mainFix === true);
+  // T2's own checks would otherwise still be running in the next tests.
+  await until(() => r.tasks.get("T2")?.status === "needs-you");
 });
 
 test("an owned path the sandbox can't open is said in the thread and to the worker, before it starts", async () => {
@@ -122,7 +125,7 @@ test("an owned path the sandbox can't open is said in the thread and to the work
   expect(r.told[0]).toContain(
     "The sandbox never opens .vscode/, pkg/.mcp.json, so the worker can't write there, though the task owns it. If this repo can't be built inside the sandbox, add it to `reposWithoutWorkerSandbox`",
   );
-  expect(r.prompts[0]).toContain("a sandbox that never opens .vscode/, pkg/.mcp.json");
+  expect(r.prompts[0]).toContain("The sandbox never opens .vscode/, pkg/.mcp.json");
   expect(r.prompts[0]).toContain("`reposWithoutWorkerSandbox`");
 });
 
@@ -131,7 +134,7 @@ test("whether a worker is inside is checked with the environment and sites its s
   skipSandboxWaits();
   const tmux = process.env.TMUX;
   process.env.TMUX = "/tmp/tmux-1/default";
-  const checks = spyOn(sandbox, "checkSandbox");
+  const checks = spyOn(systems, "checkSandbox");
   onTestFinished(() => {
     checks.mockRestore();
     if (tmux === undefined) delete process.env.TMUX;

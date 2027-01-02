@@ -15,8 +15,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ORBIT_ROOT } from "../src/agents/registry.ts";
-import { checkSandbox, sandboxed } from "../src/sandbox/sandbox.ts";
-import { machine } from "../src/sandbox/system.ts";
+import { machine } from "../src/sandbox/machine.ts";
+import { sandboxed } from "../src/sandbox/sandbox.ts";
+import { checkSandbox } from "../src/sandbox/systems.ts";
 import { saveShots } from "../src/tasks/results/shots.ts";
 
 // test/no-npm.ts takes the machine's own sandbox away from every test. This file is about that one.
@@ -51,7 +52,7 @@ async function repo() {
 /** Runs a shell script as a reviewer's process would run. */
 function inside(at: { cwd: string; shots?: string }, script: string) {
   if (!check.works) throw new Error(check.why);
-  const box = sandboxed(check.srt, ["/bin/sh", "-c", script], {
+  const box = sandboxed(["/bin/sh", "-c", script], process.env, {
     needs: { sites: [] },
     cwd: at.cwd,
     shots: at.shots,

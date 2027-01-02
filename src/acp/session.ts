@@ -1109,7 +1109,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
       opts.onEvent({ kind: "refused", note });
     }, 50);
   };
-  /** An error's message with what the sandbox refused, once macOS has had time to report it. */
+  /** An error's message with what the sandbox refused, once the system has had time to report it. */
   const withRefusals = async (message: string) => {
     const note = await box?.refusals?.settled(agent.label);
     return note ? `${message} ${note}` : message;
@@ -1151,7 +1151,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     if (decision.works) {
       const isWorker = opts.role === "implement";
       const { githubClosed } = decision;
-      box = sandboxed(decision.srt, command, {
+      box = sandboxed(command, env, {
         needs: guard.sandbox!,
         cwd: opts.cwd,
         resume: opts.resume,
@@ -1181,7 +1181,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
   }
   const inside = box ? IN_SANDBOX : "";
   const instructions =
-    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, skillText, box?.workerNote]
+    [opts.instructionsBySandbox?.[runs ?? "none"] ?? opts.instructions, skillText, box?.agentNote]
       .filter(Boolean)
       .join("\n\n") || undefined;
   running.add(proc);
@@ -1757,7 +1757,7 @@ async function launch(kind: AgentKind, opts: SessionOptions): Promise<AgentSessi
     ...(resumeFailed ? { resumeFailed } : {}),
     sandbox: runs,
     async prompt(text, pasted, how) {
-      if (!closed && !turn && box?.moved?.()) await startAgain();
+      if (!closed && !turn && box?.isStale()) await startAgain();
       if (next) return next.prompt(text, pasted, how);
       if (closed)
         throw new Error(
@@ -1938,7 +1938,7 @@ export async function probeAgent(
     // Nothing else would hold it, so it never starts.
     if (!decision.works && guard.onlySandbox) throw new GuardError(cantHold(agent.label, decision));
     if (decision.works)
-      box = sandboxed(decision.srt, full, {
+      box = sandboxed(full, env, {
         needs: guard.sandbox!,
         cwd,
         sites: decision.sites,

@@ -4,12 +4,13 @@
 import { existsSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { sandboxed } from "../../src/sandbox/sandbox.ts";
-import { machine } from "../../src/sandbox/system.ts";
+import { checkedEnv } from "./checked-env.ts";
+import { machine } from "../../src/sandbox/machine.ts";
 
 // Nothing watches macOS's log.
-Object.assign(machine, { platform: "none", log: "/usr/bin/true" });
+Object.assign(machine, { platform: "darwin", log: "/usr/bin/true" });
 
-const box = sandboxed({ command: ["srt"], folders: [] }, ["x"], {
+const box = sandboxed(["x"], checkedEnv(), {
   needs: { sites: [] },
   cwd: process.cwd(),
   lock: {},
