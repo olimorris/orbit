@@ -18,6 +18,7 @@ The lists on this page go in either `config.json`. The two files' lists merge by
 - **Where they live:** `~/.claude/skills` or the repo's `.claude/skills`. If you set `CLAUDE_CONFIG_DIR`, the first is `$CLAUDE_CONFIG_DIR/skills`. A worker runs in its own worktree, so commit and push a skill that's in the repo.
 - **`roles`** are `orchestrator`, `spec`, `report` (research and design), `worker` and `reviewer`. With no `roles`, every stage agent gets the skill.
 - **The orchestrator** has all your skills until an entry names `orchestrator`. Then it gets only the entries that do.
+- **Orbit's own design skill** is always in the orchestrator's instructions, on every agent. The `skills` setting doesn't change that.
 - **[Helpers](chat.md#helpers)** get only the skills named for them in the chat.
 - **One stage:** a skill in a stage's [`instructions.skills`](lifecycles.md#instructions) is on for that stage, with no entry here.
 - **A skill that's in neither folder** stops the session starting, on every agent. The error names the skill. `orbit doctor` checks for this in its Skills line for each agent.

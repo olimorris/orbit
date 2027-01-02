@@ -422,8 +422,8 @@ test("each foundIssues value puts its own rule into the orchestrator's prompt", 
   const { options } = await orchestratorOf({});
   expect(options.instructions).toContain(rules.roadmap);
   // A plan question is short, whichever rule asks it.
-  expect(options.instructions).toContain("keep the `question` text to a line or two");
-  expect(options.instructions).toContain("Background, terms and reasoning go in your reply");
+  expect(options.instructions).toContain("keep `question` to a line or two");
+  expect(options.instructions).toContain("Put background and reasoning in your chat reply");
 });
 
 test("each reviewNits value puts its own rule into the orchestrator's prompt", async () => {

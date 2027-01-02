@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { addTaskLine, changeRoadmapItems, replaceTaskItem, syncRoadmap, taskLine } from "../roadmap.ts";
+import { builtInSkill } from "../built-in-skills.ts";
 import { listDocs, readDoc, searchDocs } from "../docs.ts";
 import { isKind, Knowledge, KINDS } from "../knowledge.ts";
 import { log, logError } from "../log.ts";
@@ -839,12 +840,6 @@ function tools(engine: Engine, store: TaskStore, roadmap: string, home: string, 
 const SKILL = "saving-knowledge";
 const READ_SKILL = `Before you first save in a session, read ${SKILL} with knowledge_read: it says what goes where.`;
 
-/** The skill's body without its frontmatter, read from Orbit's install and never from the user's repo. */
-async function readSkill(): Promise<string> {
-  const text = await Bun.file(new URL(`../../prompts/skills/${SKILL}/SKILL.md`, import.meta.url)).text();
-  return text.replace(/^---\n[\s\S]*?\n---\n+/, "");
-}
-
 /** What every agent gets: read and search what's known about the repo, and add to it. */
 function knowledgeTools(repo: string): Tool[] {
   const knowledge = new Knowledge(repo);
@@ -883,7 +878,7 @@ function knowledgeTools(repo: string): Tool[] {
           const all = await knowledge.list();
           return all.length ? all.map((e) => `${e.name} (${e.kind}): ${e.title}`).join("\n") : "No notes yet.";
         }
-        if (args.name === SKILL) return readSkill();
+        if (args.name === SKILL) return builtInSkill(SKILL);
         return (
           (await knowledge.read(args.name as string)) ??
           `There's no note ${args.name}. Call knowledge_search or knowledge_read with no name to see what exists.`
