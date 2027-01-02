@@ -194,7 +194,7 @@ export async function checkAgent(kind: AgentKind, input: Input): Promise<Capabil
     if (needs.model && models && !models.includes(needs.model))
       problems.push(`It doesn't offer the model ${needs.model}. Its models: ${models.join(", ")}.`);
     if (needs.effort) {
-      const efforts = effortOption(a, offered)?.values;
+      const efforts = effortOption(offered)?.values;
       if (!efforts) problems.push("It offers no effort option.");
       else if (!efforts.includes(needs.effort))
         problems.push(`It doesn't offer the effort ${needs.effort}. Its efforts: ${efforts.join(", ")}.`);

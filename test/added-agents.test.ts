@@ -275,10 +275,8 @@ test("each key opens what it says and nothing else", () => {
 
 // Running one
 
-const fake = (v: 1 | 2) => [
-  "bun",
-  new URL(v === 1 ? "./fixtures/fake-agent-v1.ts" : "./fixtures/fake-agent.ts", import.meta.url).pathname,
-];
+const fakeAgy = ["bun", new URL("./fixtures/fake-agent-v1.ts", import.meta.url).pathname];
+const fakeAdapter = ["bun", new URL("./fixtures/fake-agent.ts", import.meta.url).pathname];
 const added = (command: string[], more: Partial<AddedAgent> = {}): AddedAgent => ({
   name: "my-agent",
   command,
@@ -318,49 +316,47 @@ const failure = (p: Promise<unknown>) =>
     (e: Error) => e,
   );
 
-for (const v of [1, 2] as const) {
-  test(`an agent on ACP v${v} starts from its definition alone, with a model and an effort it offers`, async () => {
-    onMachine("darwin", "installed");
-    const { session, ask } = await review(added(fake(v)), {
-      model: v === 1 ? "large" : "fake-large",
-      effort: "high",
-      env: { FAKE_MODELS: "small,large", FAKE_EFFORTS: "low,high", FAKE_EFFORT_ID: "reasoning_effort" },
-    });
-    expect(JSON.parse(await ask("config"))).toEqual([
-      { configId: "model", value: v === 1 ? "large" : "fake-large" },
-      { configId: v === 1 ? "effort" : "reasoning_effort", value: "high" },
-    ]);
-    await session.setOption!("effort", "low");
-    expect(effortOption(spec2(), session.options)?.current).toBe("low");
-    session.close();
-    useAddedAgents([added(fake(v))]);
-    expect((await probeAgent("my-agent", temp())).mcp).toEqual({ http: true, stdio: true });
+test("an added agent starts from its definition alone, with a model and an effort it offers", async () => {
+  onMachine("darwin", "installed");
+  const { session, ask } = await review(added(fakeAgy), {
+    model: "large",
+    effort: "high",
+    env: { FAKE_MODELS: "small,large", FAKE_EFFORTS: "low,high" },
   });
-}
+  expect(JSON.parse(await ask("config"))).toEqual([
+    { configId: "model", value: "large" },
+    { configId: "effort", value: "high" },
+  ]);
+  await session.setOption!("effort", "low");
+  expect(effortOption(session.options)?.current).toBe("low");
+  session.close();
+  useAddedAgents([added(fakeAgy)]);
+  expect((await probeAgent("my-agent", temp(), undefined, undefined, 50)).mcp).toEqual({ http: true, stdio: true });
+});
+
 test("an added agent gets a named skill's text in its prompt, and one that can't be found stops it", async () => {
   onMachine("darwin", "installed");
   const cwd = temp();
   write(join(cwd, ".claude/skills/audit/SKILL.md"), "AUDIT-TEXT");
   // Nothing in the definition says how it gets its skills.
-  expect(addedSpec(added(fake(1))).skillDelivery).toBeUndefined();
-  const { ask } = await review(added(fake(1)), { cwd, instructions: "RULES", skills: ["audit"] });
+  expect(addedSpec(added(fakeAgy)).skillDelivery).toBeUndefined();
+  const { ask } = await review(added(fakeAgy), { cwd, instructions: "RULES", skills: ["audit"] });
   const said = await ask("hi");
   expect(said).toContain('<skill name="audit"');
   expect(said.split("AUDIT-TEXT")).toHaveLength(2);
-  expect((await failure(review(added(fake(1)), { cwd, skills: ["nope"] }))).message).toContain(
+  expect((await failure(review(added(fakeAgy), { cwd, skills: ["nope"] }))).message).toContain(
     'The skill "nope" can\'t be found',
   );
 });
 
-const spec2 = () => ({ effortId: undefined });
-
-test("the effort option is the registry's, else the one that says what it is", () => {
-  const options = [{ id: "effort" }, { id: "x", category: "thought_level" }];
-  expect(effortOption(spec("claude"), options)?.id).toBe("effort");
-  expect(effortOption(spec("codex"), options)).toBeUndefined();
-  expect(effortOption({}, options)?.id).toBe("x");
-  expect(effortOption({}, [{ configId: "reasoning_effort" }])?.configId).toBe("reasoning_effort");
-  expect(effortOption({}, [{ id: "model" }])).toBeUndefined();
+test("the effort option is the one whose category says so, else one with an ID agents use for it", () => {
+  const byCategory = { id: "x", category: "thought_level" };
+  for (const id of ["effort", "reasoning_effort", "thought_level"]) {
+    expect(effortOption([{ id: "model" }, { id }])?.id).toBe(id);
+    expect(effortOption([{ id }, byCategory])).toBe(byCategory);
+  }
+  expect(effortOption([{ id: "model" }])).toBeUndefined();
+  expect(effortOption(undefined)).toBeUndefined();
 });
 
 const says = (reply: object) => [
@@ -370,14 +366,14 @@ const says = (reply: object) => [
 ];
 for (const [what, command, opts, whys] of [
   [
-    "answers in a version Orbit doesn't speak",
-    says({ result: { protocolVersion: 3 } }),
+    "speaks only ACP v2",
+    says({ result: { protocolVersion: 2 } }),
     {},
-    ["my-agent answered with ACP version 3. Orbit speaks versions 1 and 2."],
+    ["my-agent answered with ACP version 2. Orbit speaks only version 1."],
   ],
   ["answers with an error", says({ error: { code: 1, message: "log in first" } }), {}, ["log in first"]],
   ["dies", ["sh", "-c", "echo no key >&2; exit 1"], {}, ["The agent's connection closed.", "no key"]],
-  ["never answers", ["cat"], { startTimeoutMs: 300 }, ["didn't start within"]],
+  ["never answers", ["sleep", "30"], { startTimeoutMs: 300 }, ["didn't start within"]],
 ] as [string, string[], Partial<SessionOptions>, string[]][]) {
   test(`an agent that ${what} fails its start with why`, async () => {
     onMachine("darwin", "installed");
@@ -446,7 +442,7 @@ test("doctor says an added agent won't start in a repo listed in reposWithoutSan
   const { home, repo } = setup();
   await initRepo(repo);
   write(join(repo, ".orbit/workflow.yaml"), reviewer("my-agent"));
-  write(join(home, ".config/orbit/config.json"), { addedAgents: [added(fake(1))], reposWithoutSandbox: [repo] });
+  write(join(home, ".config/orbit/config.json"), { addedAgents: [added(fakeAgy)], reposWithoutSandbox: [repo] });
   const probed: string[] = [];
   const all = await doctor(
     repo,
@@ -468,7 +464,7 @@ test("doctor says an added agent won't start in a repo listed in reposWithoutSan
 
 test("it can only review, as a guard that covers only a reviewer says", async () => {
   onMachine("darwin", "installed");
-  const a = added(fake(1));
+  const a = added(fakeAgy);
   useAddedAgents([a]);
   for (const role of ["implement", "orchestrator", "helper"] as const)
     expect(guardRefusal("my-agent", role)).toContain("my-agent can only review. Only the sandbox holds it");
@@ -504,7 +500,7 @@ test("a definition in a session's options never changes an agent Orbit knows, an
 
 test("what it asks permission for is allowed under any title, so its hand-in gets through, but no forbidden command is", async () => {
   onMachine("darwin", "installed");
-  const { ask } = await review(added(fake(1)));
+  const { ask } = await review(added(fakeAgy));
   const allows = async (call: object) =>
     JSON.parse((await ask(`perm:${JSON.stringify(call)}`)).replace("outcome:", "")).optionId === "allow";
   expect(await allows({ title: "Some tool (orbit-submit-verdict)", kind: "other" })).toBe(true);
@@ -520,9 +516,9 @@ test("what it asks permission for is allowed under any title, so its hand-in get
     expect([call, await allows(call)]).toEqual([call, false]);
 });
 
-test("on v2 too, when the request for permission names only the ID of a call it has described", async () => {
+test("a forbidden command is refused when the request for permission names only the ID of a call it has described", async () => {
   onMachine("darwin", "installed");
-  const { ask: byId } = await review(added(fake(2)));
+  const { ask: byId } = await review(added(fakeAdapter));
   const outcome = (call: object) => byId(`ask-by-id:${JSON.stringify(call)}`);
   expect(await outcome({ title: "Shell", kind: "execute", rawInput: { command: "ls" } })).toContain("allow");
   expect(await outcome({ title: "Shell", kind: "execute", rawInput: { command: "gh pr merge 1" } })).toContain(
@@ -532,7 +528,7 @@ test("on v2 too, when the request for permission names only the ID of a call it 
 
 test("an agent with a lock of its own is still held read-only when it asks permission", async () => {
   onMachine("darwin", "installed");
-  const { ask: other } = await review(added([]), { agent: "antigravity", added: undefined, command: fake(1) });
+  const { ask: other } = await review(added([]), { agent: "antigravity", added: undefined, command: fakeAgy });
   expect(await other(`perm:${JSON.stringify({ title: "Edit a.ts", kind: "edit" })}`)).toContain("reject");
 });
 
@@ -540,7 +536,7 @@ for (const name of ["my-agent", "9.agent"]) {
   test(`the usage limit of one called ${name} is read back as one`, async () => {
     onMachine("darwin", "installed");
     skipSandboxWaits();
-    const { session } = await review({ name, command: fake(1) });
+    const { session } = await review({ name, command: fakeAgy });
     expect(limitOf(await failure(session.prompt("fail:Quota exceeded. Check your plan.")))).toBe(
       "Quota exceeded. Check your plan.",
     );
@@ -573,7 +569,7 @@ test("a site srt refused and a folder macOS did are named with their keys, in an
       "Sandbox: node(12) deny(1) file-write-create /tmp/claude/x",
     ],
   });
-  const { events, session } = await review(added(fake(1)), { env: { FAKE_SRT_SAYS: SITE } });
+  const { events, session } = await review(added(fakeAgy), { env: { FAKE_SRT_SAYS: SITE } });
   const note =
     "The sandbox refused api.example.com (`allowedSites`), and a write to " +
     data +
@@ -666,7 +662,7 @@ async function lines(mine: AddedAgent[], opts: { used?: boolean; probe?: Paramet
 
 test("doctor starts an added agent in the sandbox when a role uses it", async () => {
   onMachine("darwin", "installed");
-  const all = await lines([added(fake(1))], { used: true });
+  const all = await lines([added(fakeAgy)], { used: true });
   expect(all.find((c) => c.label === "my-agent")).toMatchObject({
     ok: true,
     detail: "starts in the sandbox and opens an ACP session",
@@ -685,15 +681,15 @@ test("doctor has no line for an added agent no role uses, and doesn't start it",
     probed.push(kind);
     return [];
   };
-  const all = await lines([added(fake(1))], { probe });
+  const all = await lines([added(fakeAgy)], { probe });
   expect(all.filter((c) => c.label.includes("my-agent"))).toEqual([]);
   expect(probed).toContain("claude");
   expect(probed).not.toContain("my-agent");
 });
 
 const stops = [
-  { on: () => onMachine("darwin"), a: added(fake(1)), detail: "srt's files are missing", fix: "Run `bun install`" },
-  { on: () => onMachine("none"), a: added(fake(1)), detail: "hasn't been tested on this system", fix: "another agent" },
+  { on: () => onMachine("darwin"), a: added(fakeAgy), detail: "srt's files are missing", fix: "Run `bun install`" },
+  { on: () => onMachine("none"), a: added(fakeAgy), detail: "hasn't been tested on this system", fix: "another agent" },
   {
     on: () => onMachine("darwin", "installed"),
     a: added(["orbit-no-such-program"]),
@@ -740,7 +736,7 @@ test("doctor names what the sandbox refused when the agent's own error runs over
 
 test("doctor names what the sandbox refused an agent that starts anyway, and never fails for it", async () => {
   onMachine("darwin", "installed", { reported: ["Sandbox: a(1) deny(1) file-write-create /opt/x-agent/log"] });
-  expect((await lines([added(fake(2))], { used: true })).find((c) => c.label === "my-agent")).toMatchObject({
+  expect((await lines([added(fakeAdapter)], { used: true })).find((c) => c.label === "my-agent")).toMatchObject({
     ok: "warn",
     fix: expect.stringContaining("`writableFolders`"),
   });
@@ -748,7 +744,7 @@ test("doctor names what the sandbox refused an agent that starts anyway, and nev
 
 test("doctor fails a role an added agent can't have", async () => {
   onMachine("darwin", "installed");
-  const { home, repo } = setup({ mine: { addedAgents: [added(fake(1))] } });
+  const { home, repo } = setup({ mine: { addedAgents: [added(fakeAgy)] } });
   await initRepo(repo);
   write(join(repo, ".orbit/workflow.yaml"), "stages:\n  build:\n    implement:\n      agent: my-agent\n");
   const all = await doctor(repo, undefined, async (k) => (k === "my-agent" ? probeAgent(k, repo) : []), offline, home);

@@ -297,7 +297,7 @@ test("the check on a rewritten call fails closed, and leaves other tools alone",
   symlinkSync(real, link);
   const answer = (toolCall: object, more: { owned?: string[] }) =>
     (
-      decidePermission({ subject: { type: "tool_call", toolCall }, options }, false, {
+      decidePermission({ toolCall, options }, false, {
         role: "agent",
         cwd: link,
         ...more,
@@ -331,11 +331,12 @@ test("the check lets a worker use git in its own scratch repo, as the hook does"
   const before = process.env.TMPDIR;
   const ask = (command: string) =>
     (
-      decidePermission(
-        { subject: { type: "tool_call", toolCall: { name: "Bash", rawInput: { command } } }, options },
-        false,
-        { role: "agent", cwd: "/repo/wt", owned: ["src"], tmp },
-      ).outcome as { optionId: string }
+      decidePermission({ toolCall: { name: "Bash", rawInput: { command } }, options }, false, {
+        role: "agent",
+        cwd: "/repo/wt",
+        owned: ["src"],
+        tmp,
+      }).outcome as { optionId: string }
     ).optionId;
   expect(ask(`git -C ${join(tmp, "t")} commit -m x`)).toBe("yes");
   expect(ask("git commit -m x")).toBe("no");

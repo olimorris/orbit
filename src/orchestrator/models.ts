@@ -1,4 +1,4 @@
-import { agentKinds, agentLabel, effortOption, isAgent, spec, type AgentKind } from "../agents/registry.ts";
+import { agentKinds, agentLabel, effortOption, isAgent, type AgentKind } from "../agents/registry.ts";
 import { keepsAgentMcp, probeAgent, type OfferedOption, type Probed } from "../acp/session.ts";
 import type { Settings } from "../config/load.ts";
 import { log, logError } from "../log.ts";
@@ -43,7 +43,7 @@ function groupOf(kind: AgentKind, options: OfferedOption[]): Partial<PickGroup> 
     }));
   const models = named(modelOptionOf(options));
   if (!models.length) return { state: "unavailable", reason: `${agentLabel(kind)} offers no models to pick.` };
-  const effort = effortOption(spec(kind), options);
+  const effort = effortOption(options);
   return { state: "ready", models, efforts: named(effort), effort: effort?.current };
 }
 
@@ -73,7 +73,7 @@ export function modelCommands(o: Options) {
     const kind = settings.agent as AgentKind;
     const live = conversation.session?.options;
     const modelOption = live && modelOptionOf(live);
-    const effort = isAgent(kind) ? effortOption(spec(kind), live) : undefined;
+    const effort = isAgent(kind) ? effortOption(live) : undefined;
     return {
       agent: kind as string,
       model: modelOption?.current ?? settings.model,

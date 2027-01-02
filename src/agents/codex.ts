@@ -25,10 +25,7 @@ export const codex = {
   label: "Codex",
   command: ["codex-acp"],
   package: "@agentclientprotocol/codex-acp",
-  protocol: 2,
   guard: codexGuard,
-  effortId: "reasoning_effort",
-  echoesPrompt: false,
   keepsMcp: true,
   // codex-acp turns off only skills it doesn't support, and keeps every other one (docs/findings.md, T137).
   skillDelivery: "textInPrompt",

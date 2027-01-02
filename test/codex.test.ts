@@ -13,7 +13,7 @@ const options = [
   { kind: "reject_once", optionId: "no" },
 ];
 const pick = (kind: string, readOnly: boolean, opts = options) =>
-  decidePermission({ subject: { type: "tool_call", toolCall: { kind } }, options: opts }, readOnly).outcome;
+  decidePermission({ toolCall: { kind }, options: opts }, readOnly).outcome;
 
 test("a read-only session is denied every edit and command, and allowed reads", () => {
   for (const kind of ["edit", "delete", "move", "execute", "other"])
@@ -24,10 +24,7 @@ test("a read-only session is denied every edit and command, and allowed reads", 
 
 test("a read-only session may call Orbit's own tools, named exactly, even as an execute call", () => {
   const ask = (title: string, kind = "execute") =>
-    decidePermission(
-      { title: "Run MCP tool?", subject: { type: "tool_call", toolCall: { kind, title } as never }, options },
-      true,
-    ).outcome;
+    decidePermission({ toolCall: { kind, title: "Run MCP tool?" }, earlierTitle: title, options }, true).outcome;
   // Codex sends the generic title above and marks the call execute. The call's own title names the tool.
   expect(ask("orbit: submit_design")).toEqual({ outcome: "selected", optionId: "yes" });
   expect(ask("mcp__orbit__submit_verdict", "other")).toEqual({ outcome: "selected", optionId: "yes" });
@@ -35,7 +32,8 @@ test("a read-only session may call Orbit's own tools, named exactly, even as an 
   expect(ask("echo orbit: submit_design")).toEqual({ outcome: "selected", optionId: "no" });
   expect(ask("github: create_issue")).toEqual({ outcome: "selected", optionId: "no" });
   expect(
-    decidePermission({ subject: { type: "command", command: "orbit: submit_design" }, options }, true).outcome,
+    decidePermission({ toolCall: { kind: "execute", rawInput: { command: "orbit: submit_design" } }, options }, true)
+      .outcome,
   ).toEqual({ outcome: "selected", optionId: "no" });
 });
 

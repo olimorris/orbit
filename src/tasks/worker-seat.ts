@@ -1,5 +1,5 @@
 // What a build stage's worker runs, and whether it keeps its open session: the user's pick, the stage's escalate agent and a reload.
-import { effortOption, spec, type AgentKind } from "../agents/registry.ts";
+import { effortOption, type AgentKind } from "../agents/registry.ts";
 import { liveModelName, type AgentSession } from "../acp/session.ts";
 import type { Stage as LifecycleStage } from "../config/lifecycle.ts";
 import type { AgentRef } from "../config/workflow.ts";
@@ -323,7 +323,7 @@ async function setLive(
       await set("model", ref.model!);
       changed = true;
     }
-    const option = effortOption(spec(ref.agent), session.options);
+    const option = effortOption(session.options);
     if (changed && session.options?.length && !option) return { ok: true, ref: { agent: ref.agent, model: ref.model } };
     if (ref.effort && ref.effort !== (option?.current ?? now.effort)) await set("effort", ref.effort);
     return { ok: true, ref };

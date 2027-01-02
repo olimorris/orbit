@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync } from "node:fs";
-// A tiny ACP v1 agent for session tests: initialize answers protocolVersion 1 with agentInfo and agentCapabilities, and it
-// rejects a v2 initialize (info, capabilities). session/prompt answers only when the turn ends, with the stop reason and
-// usage, and there's no state_update. It refuses the v2 shapes a v1 agent wouldn't know. The prompt text picks what it does.
+// A tiny ACP v1 agent for session tests, like `agy acp`: it advertises no system prompt or session/resume unless a test asks,
+// and its tokens come only as usage on a prompt's reply. fake-agent.ts is like the packaged adapters. It refuses the shapes an
+// ACP v2 client would send. The prompt text picks what it does.
 const env = process.env;
 const list = (v: string | undefined) => (v ?? "").split(",").filter(Boolean);
 const send = (m: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");

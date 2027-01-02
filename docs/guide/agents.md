@@ -307,7 +307,7 @@ Like Antigravity, it gets [skills as text](skills-and-tools.md#skills-on-other-a
 
 Only `name` and `command` are required. Leave both switches off until the agent fails without them.
 
-To set an environment variable, start `command` with `env`, as above. Orbit finds the ACP version and the effort setting by itself.
+To set an environment variable, start `command` with `env`, as above. The agent must speak ACP version 1. Orbit finds its effort setting by itself.
 
 ### Find its sites and folders
 

@@ -1,7 +1,7 @@
 export {};
-// A tiny ACP v2 agent for session tests. It speaks newline-delimited JSON-RPC on stdio the way the real adapters do:
-// session/prompt answers at once with a messageId, and the turn's progress comes as state_update (running, then idle
-// with the stop reason). Each model call's tokens come in a token_usage update. The prompt text picks what it does.
+// A tiny ACP v1 agent for session tests, like the packaged adapters: it advertises a system prompt and session/resume, and
+// sends each model call's tokens in a token_usage update when the client asks for them. fake-agent-v1.ts is like `agy`.
+// It speaks newline-delimited JSON-RPC on stdio. session/prompt answers when its turn ends. The prompt text picks what it does.
 const send = (m: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
 const update = (sessionId: string, u: object) => send({ method: "session/update", params: { sessionId, update: u } });
 /** The model calls of an ordinary turn. As ACP has it, inputTokens includes the cached tokens and outputTokens the thinking. */
@@ -10,169 +10,127 @@ const usage = [
   { inputTokens: 61, outputTokens: 2, totalTokens: 63, cachedReadTokens: 55, cachedWriteTokens: 0, thoughtTokens: 0 },
 ];
 const noSystemPrompt = process.env.FAKE_NO_SYSTEM_PROMPT === "1";
-// FAKE_IMAGES=1 advertises capabilities.session.prompt.image. The "blocks" prompt says the content blocks the last prompt held.
+// FAKE_IMAGES=1 advertises promptCapabilities.image. The "blocks" prompt says the content blocks the last prompt held.
 const takesImages = process.env.FAKE_IMAGES === "1";
 const refuseSystemPrompt = process.env.FAKE_REFUSE_SYSTEM_PROMPT === "1";
-// FAKE_MCP lists the MCP transports capabilities.session.mcp advertises (both by default, none when empty).
-const mcpTransports = (process.env.FAKE_MCP ?? "http,stdio").split(",").filter(Boolean);
+// FAKE_NO_HTTP=1 takes no HTTP MCP servers.
+const takesHttp = process.env.FAKE_NO_HTTP !== "1";
 // FAKE_HANG_INIT=1 never answers initialize. FAKE_DIE_INIT=<text> writes it to stderr and exits instead of answering.
 const hangInit = process.env.FAKE_HANG_INIT === "1";
 const dieInit = process.env.FAKE_DIE_INIT;
-// FAKE_NO_SESSION=1 advertises no session capabilities, so the agent can't resume. FAKE_RESUME_FAIL=<text> answers session/resume with that error.
-const noSession = process.env.FAKE_NO_SESSION === "1";
+// FAKE_NO_RESUME=1 doesn't advertise session/resume. FAKE_LOAD=1 advertises session/load, which replays a history before it
+// answers. FAKE_RESUME_FAIL=<text> answers either with that error.
+const noResume = process.env.FAKE_NO_RESUME === "1";
+const canLoad = process.env.FAKE_LOAD === "1";
 const resumeFail = process.env.FAKE_RESUME_FAIL;
 let nextId = 1000;
-let nextMessage = 1;
+/** Whether the client asked for token_usage. */
+let countsTokens = false;
+/** The method that opened the session, and its params. The "params" prompt says them. */
+let opened: string | undefined;
 let sessionParams: unknown;
 let lastBlocks: unknown;
-// FAKE_MODES lists the values of the "mode" option (none at all when empty), FAKE_EFFORT_ID names an effort option and FAKE_EFFORTS its values.
+// FAKE_MODES lists the values of the "mode" option (none at all when empty), FAKE_EFFORT_ID names an effort option, FAKE_EFFORT_CATEGORY its category and FAKE_EFFORTS its values.
 const modes = (process.env.FAKE_MODES ?? "auto").split(",").filter(Boolean);
-const effortId = process.env.FAKE_EFFORT_ID;
+const effortOptionId = process.env.FAKE_EFFORT_ID;
 const efforts = (process.env.FAKE_EFFORTS ?? "low,medium,high").split(",").filter(Boolean);
 const current: Record<string, string> = {
   model: "fake-small",
   mode: modes[0] ?? "",
-  ...(effortId ? { [effortId]: efforts[0]! } : {}),
+  ...(effortOptionId ? { [effortOptionId]: efforts[0]! } : {}),
 };
 /** Every session/set_config_option that was accepted, in order. The "config" prompt says them. */
 const setCalls: { configId: string; value: string }[] = [];
-const select = (configId: string, name: string, category: string | undefined, values: string[]) => ({
-  configId,
+const select = (id: string, name: string, category: string | undefined, values: string[]) => ({
+  id,
   name,
   ...(category ? { category } : {}),
   type: "select",
-  currentValue: current[configId],
+  currentValue: current[id],
   options: values.map((value) => ({ value, name: value })),
 });
 const configOptions = () => [
   select("model", "Model", "model", ["fake-small", "fake-large"]),
   ...(modes.length ? [select("mode", "Mode", "mode", modes)] : []),
-  ...(effortId ? [select(effortId, "Effort", undefined, efforts)] : []),
+  ...(effortOptionId ? [select(effortOptionId, "Effort", process.env.FAKE_EFFORT_CATEGORY, efforts)] : []),
 ];
 const valid: Record<string, string[]> = {
   model: ["fake-small", "fake-large"],
   mode: modes,
-  ...(effortId ? { [effortId]: efforts } : {}),
+  ...(effortOptionId ? { [effortOptionId]: efforts } : {}),
 };
 
 const commands = (names: string) =>
   names
     .split(",")
     .filter(Boolean)
-    .map((name) => ({ type: "command", name, description: "does " + name }));
+    .map((name) => ({ name, description: "does " + name }));
 
-const running = (id: string) => update(id, { sessionUpdate: "state_update", state: "running", background: [] });
 const spend = (id: string, calls: object[]) => {
+  if (!countsTokens) return;
   for (const u of calls) update(id, { sessionUpdate: "token_usage", model: "fake-small", usage: u });
 };
-const idle = (
-  id: string,
-  { usage: calls = [], ...end }: { usage?: object[]; [k: string]: unknown } = { stopReason: "end_turn", usage },
+/** Answers the session's prompt, which ends its turn: with an error, or with the stop reason. */
+const end = (
+  sessionId: string,
+  {
+    stopReason = "end_turn",
+    calls = [],
+    error,
+    ...reply
+  }: { stopReason?: string; calls?: object[]; error?: object; [k: string]: unknown } = { calls: usage },
 ) => {
-  spend(id, calls);
-  update(id, { sessionUpdate: "state_update", state: "idle", background: [], ...end });
+  spend(sessionId, calls);
+  const id = prompts.get(sessionId);
+  prompts.delete(sessionId);
+  send({ id, ...(error ? { error } : { result: { stopReason, ...reply } }) });
 };
 const say = (id: string, text: string, messageId = "a1") =>
   update(id, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
 
-/** What a prompt does after the agent has accepted it: the echo, the response, then the turn. */
-async function prompt(rpcId: number, sessionId: string, text: string) {
-  const messageId = "m" + nextMessage++;
-  // An idle that carries an error, with no update before it and no echo of the prompt.
-  if (text === "error-bare") {
-    send({ id: rpcId, result: { messageId } });
-    return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "no good" } });
-  }
-  // An idle left over from an earlier turn arrives first. The prompt's own message, and its real turn, come later.
-  if (text === "stale") {
-    send({ id: rpcId, result: { messageId } });
-    running(sessionId);
-    idle(sessionId, { stopReason: "end_turn" });
-    return setTimeout(() => {
-      update(sessionId, { sessionUpdate: "user_message", messageId, content: [{ type: "text", text }] });
-      running(sessionId);
-      say(sessionId, "real");
-      idle(sessionId);
-    }, 300);
-  }
-  if (text === "fail") return send({ id: rpcId, error: { code: -32000, message: "boom" } });
-  update(sessionId, { sessionUpdate: "user_message", messageId, content: [{ type: "text", text }] });
-  // An idle that arrives before the response to the prompt that started the turn.
-  if (text === "early") {
-    running(sessionId);
-    say(sessionId, "early");
-    idle(sessionId);
-    return send({ id: rpcId, result: { messageId } });
-  }
-  send({ id: rpcId, result: { messageId } });
-  running(sessionId);
+/** Asks permission for this tool call. The answer is said as text, and ends the turn. */
+function ask(sessionId: string, toolCall: object) {
+  const id = nextId++;
+  permissions.set(id, sessionId);
+  send({
+    id,
+    method: "session/request_permission",
+    params: {
+      sessionId,
+      toolCall: { toolCallId: "p1", ...toolCall },
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    },
+  });
+}
+
+async function prompt(sessionId: string, text: string) {
+  if (text === "fail") return end(sessionId, { error: { code: -32000, message: "boom" } });
   if (text.startsWith("perm:")) {
     const kind = text.slice(5);
-    const pid = nextId++;
-    permissions.set(pid, sessionId);
-    update(sessionId, { sessionUpdate: "state_update", state: "requires_action", background: [] });
-    return send({
-      id: pid,
-      method: "session/request_permission",
-      params: {
-        sessionId,
-        title: "Do " + kind,
-        subject:
-          kind === "command"
-            ? { type: "command", command: "git merge x", cwd: process.cwd() }
-            : { type: "tool_call", toolCall: { toolCallId: "p1", title: "Do " + kind, kind } },
-        options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" },
-          { optionId: "reject", name: "Reject", kind: "reject_once" },
-        ],
-      },
-    });
+    if (kind === "command")
+      return ask(sessionId, { title: "git merge x", kind: "execute", rawInput: { command: "git merge x" } });
+    return ask(sessionId, { title: "Do " + kind, kind });
   }
   // "ask-by-id:<json>" reports a tool call, then asks for permission naming only its ID.
   if (text.startsWith("ask-by-id:")) {
-    const pid = nextId++;
-    permissions.set(pid, sessionId);
     update(sessionId, {
-      sessionUpdate: "tool_call_update",
+      sessionUpdate: "tool_call",
       toolCallId: "p1",
       status: "pending",
       ...JSON.parse(text.slice(10)),
     });
-    return send({
-      id: pid,
-      method: "session/request_permission",
-      params: {
-        sessionId,
-        title: "Use a tool",
-        subject: { type: "tool_call", toolCall: { toolCallId: "p1" } },
-        options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" },
-          { optionId: "reject", name: "Reject", kind: "reject_once" },
-        ],
-      },
-    });
+    return ask(sessionId, {});
+  }
+  // "ask-generic:<json>" does too, under a title that doesn't name the tool, as Codex asks for an MCP tool.
+  if (text.startsWith("ask-generic:")) {
+    update(sessionId, { sessionUpdate: "tool_call", toolCallId: "p1", ...JSON.parse(text.slice(12)) });
+    return ask(sessionId, { title: "Run MCP tool?", kind: "execute" });
   }
   // "ask:<json>" asks for permission for this tool call, as Claude does with the input a plugin's hook has rewritten.
-  if (text.startsWith("ask:")) {
-    const pid = nextId++;
-    permissions.set(pid, sessionId);
-    return send({
-      id: pid,
-      method: "session/request_permission",
-      params: {
-        sessionId,
-        title: "Use a tool",
-        subject: {
-          type: "tool_call",
-          toolCall: { toolCallId: "p1", title: "Use a tool", ...JSON.parse(text.slice(4)) },
-        },
-        options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" },
-          { optionId: "reject", name: "Reject", kind: "reject_once" },
-        ],
-      },
-    });
-  }
+  if (text.startsWith("ask:")) return ask(sessionId, { title: "Use a tool", ...JSON.parse(text.slice(4)) });
   // "call:<tool>:<json arguments>" calls a tool on the first MCP server the session was given, over HTTP, and says the result. "tools" says the names it lists.
   if (text.startsWith("call:") || text === "tools") {
     // Like the Claude adapter, it also takes servers from the request's _meta options.
@@ -198,7 +156,7 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
       const r = await rpc("tools/call", { name, arguments: JSON.parse(json!) });
       say(sessionId, "result:" + JSON.stringify(r.result ?? r.error));
     }
-    return idle(sessionId);
+    return end(sessionId);
   }
   if (text === "hang") return;
   // "crash" writes to stderr and exits. "chatty" keeps sending text for a while, then ends. "stop:<reason>" ends the turn with that stop reason.
@@ -212,39 +170,35 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
       say(sessionId, ".");
       if (++n === 12) {
         clearInterval(t);
-        idle(sessionId);
+        end(sessionId);
       }
     }, 50);
     return;
   }
-  if (text.startsWith("stop:")) return idle(sessionId, { stopReason: text.slice(5) });
+  if (text.startsWith("stop:")) return end(sessionId, { stopReason: text.slice(5) });
   if (text === "quota")
-    return idle(sessionId, {
-      stopReason: "error",
+    return end(sessionId, {
       error: { code: -32000, message: "Quota exceeded. Check your plan and billing details." },
     });
   if (text.startsWith("reply:")) {
     say(sessionId, text.slice(6));
-    return idle(sessionId);
+    return end(sessionId);
   }
   // "then:<text>" says the text as a second message. "then-error:<text>" does too, then stops with an error that doesn't say why.
   if (text.startsWith("then")) {
     say(sessionId, "I'll start with the tests.");
     say(sessionId, text.slice(text.indexOf(":") + 1), "a2");
-    return idle(
+    return end(
       sessionId,
-      text.startsWith("then-error:")
-        ? { stopReason: "error", error: { code: -32603, message: "Internal error" } }
-        : undefined,
+      text.startsWith("then-error:") ? { error: { code: -32603, message: "Internal error" } } : undefined,
     );
   }
-  if (text === "fail-idle")
-    return idle(sessionId, { stopReason: "error", error: { code: -32000, message: "model overloaded" } });
-  if (text === "ok" || text === "no-usage" || text === "no-reason") {
+  if (text === "overloaded") return end(sessionId, { error: { code: -32000, message: "model overloaded" } });
+  if (text === "ok" || text === "no-usage") {
     say(sessionId, "hello ");
     say(sessionId, "world");
     update(sessionId, {
-      sessionUpdate: "tool_call_update",
+      sessionUpdate: "tool_call",
       toolCallId: "t1",
       title: "Read a.ts",
       kind: "read",
@@ -252,42 +206,38 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
     });
     update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" });
     update(sessionId, {
-      sessionUpdate: "tool_call_update",
+      sessionUpdate: "tool_call",
       toolCallId: "t2",
       title: "Edit b.ts",
       status: "failed",
       rawOutput: { error: "denied" },
     });
     update(sessionId, { sessionUpdate: "usage_update", used: 1234, size: 200000 });
-    update(sessionId, { sessionUpdate: "plan_update", plan: { type: "items", planId: "p", entries: [] } });
-    return idle(
-      sessionId,
-      text === "ok" ? { stopReason: "end_turn", usage } : text === "no-reason" ? { usage } : { stopReason: "end_turn" },
-    );
+    update(sessionId, { sessionUpdate: "plan", entries: [] });
+    return end(sessionId, text === "ok" ? { calls: usage } : {});
   }
   // "offer:a,b" replaces the session's slash commands.
   if (text.startsWith("offer:")) {
     update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: commands(text.slice(6)) });
-    return idle(sessionId);
+    return end(sessionId);
   }
-  if (text === "sparse")
-    return idle(sessionId, { stopReason: "end_turn", usage: [{ inputTokens: 4, outputTokens: 2, totalTokens: 6 }] });
+  if (text === "sparse") return end(sessionId, { calls: [{ inputTokens: 4, outputTokens: 2, totalTokens: 6 }] });
+  // The counts of one turn twice: in updates, and on the reply as agents sent them before token_usage.
+  if (text === "both-usage")
+    return end(sessionId, {
+      calls: usage,
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 122, cachedReadTokens: 100, cachedWriteTokens: 7 },
+    });
   // A model call that ends after the turn did, such as a background task's.
   if (text === "late-usage") {
-    idle(sessionId);
+    end(sessionId);
     return setTimeout(() => spend(sessionId, [usage[0]!]), 20);
-  }
-  // A turn that ends, then a second idle that only repeats the snapshot.
-  if (text === "repeat") {
-    say(sessionId, "first");
-    idle(sessionId);
-    return setTimeout(() => idle(sessionId), 20);
   }
   if (text === "slow") {
     say(sessionId, "slow ");
     return setTimeout(() => {
       say(sessionId, "done");
-      idle(sessionId);
+      end(sessionId);
     }, 300);
   }
   if (text === "blocks") say(sessionId, JSON.stringify(lastBlocks));
@@ -296,6 +246,7 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
     say(
       sessionId,
       JSON.stringify({
+        opened,
         session: sessionParams,
         model: current.model,
         env: {
@@ -306,11 +257,21 @@ async function prompt(rpcId: number, sessionId: string, text: string) {
       }),
     );
   else say(sessionId, "echo:" + text);
-  idle(sessionId);
+  end(sessionId);
 }
 
 const permissions = new Map<number, string>();
 const prompts = new Map<string, number>();
+
+/** An earlier turn's history, as session/load sends it. */
+function replay(id: string) {
+  update(id, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } });
+  say(id, "old answer");
+  update(id, { sessionUpdate: "tool_call", toolCallId: "old", title: "Old call", kind: "read", status: "pending" });
+  update(id, { sessionUpdate: "tool_call_update", toolCallId: "old", status: "completed" });
+  update(id, { sessionUpdate: "usage_update", used: 999, size: 200000 });
+  spend(id, usage);
+}
 
 async function handle(m: any) {
   if (m.method === undefined) {
@@ -319,7 +280,7 @@ async function handle(m: any) {
     if (sessionId) {
       permissions.delete(m.id);
       say(sessionId, "outcome:" + JSON.stringify(m.result?.outcome));
-      idle(sessionId);
+      end(sessionId);
     }
     return;
   }
@@ -329,20 +290,24 @@ async function handle(m: any) {
       process.stderr.write(dieInit + "\n");
       process.exit(1);
     }
+    const { protocolVersion, clientInfo, clientCapabilities } = m.params;
+    if (protocolVersion !== 1 || !clientInfo)
+      return send({ id: m.id, error: { code: -32602, message: "expected a v1 initialize" } });
+    countsTokens = !!clientCapabilities?.session?.tokenUsage;
     return send({
       id: m.id,
       result: {
-        protocolVersion: 2,
-        info: { name: "fake-agent", version: "0" },
-        capabilities: noSession
-          ? {}
-          : {
-              session: {
-                mcp: Object.fromEntries(mcpTransports.map((t) => [t, {}])),
-                prompt: takesImages ? { image: {} } : {},
-                ...(noSystemPrompt ? {} : { systemPrompt: {} }),
-              },
-            },
+        protocolVersion: 1,
+        agentInfo: { name: "fake-agent", version: "0" },
+        agentCapabilities: {
+          loadSession: canLoad,
+          promptCapabilities: { image: takesImages },
+          mcpCapabilities: { http: takesHttp },
+          sessionCapabilities: {
+            ...(noResume ? {} : { resume: {} }),
+            ...(noSystemPrompt ? {} : { systemPrompt: {} }),
+          },
+        },
         authMethods: [],
       },
     });
@@ -350,20 +315,22 @@ async function handle(m: any) {
   if (m.method === "session/new") {
     if (m.params.systemPrompt && refuseSystemPrompt)
       return send({ id: m.id, error: { code: -32602, message: "systemPrompt isn't supported" } });
+    opened = m.method;
     sessionParams = m.params;
-    // FAKE_COMMANDS lists the slash commands the session/new reply carries.
-    return send({
-      id: m.id,
-      result: {
-        sessionId: "s1",
-        configOptions: configOptions(),
-        ...(process.env.FAKE_COMMANDS ? { availableCommands: commands(process.env.FAKE_COMMANDS) } : {}),
-      },
-    });
+    send({ id: m.id, result: { sessionId: "s1", configOptions: configOptions() } });
+    // FAKE_COMMANDS lists the slash commands it offers, which come after the reply.
+    if (process.env.FAKE_COMMANDS)
+      update("s1", {
+        sessionUpdate: "available_commands_update",
+        availableCommands: commands(process.env.FAKE_COMMANDS),
+      });
+    return;
   }
-  if (m.method === "session/resume") {
+  if (m.method === "session/resume" || m.method === "session/load") {
     if (resumeFail) return send({ id: m.id, error: { code: -32602, message: resumeFail } });
+    opened = m.method;
     sessionParams = m.params;
+    if (m.method === "session/load") replay(m.params.sessionId);
     return send({ id: m.id, result: { configOptions: configOptions() } });
   }
   if (m.method === "session/set_config_option") {
@@ -375,14 +342,14 @@ async function handle(m: any) {
     return send({ id: m.id, result: { configOptions: configOptions() } });
   }
   if (m.method === "session/cancel") {
-    if (prompts.has(m.params.sessionId)) idle(m.params.sessionId, { stopReason: "cancelled" });
+    if (prompts.has(m.params.sessionId)) end(m.params.sessionId, { stopReason: "cancelled" });
     return;
   }
   if (m.method === "session/prompt") {
     const text = m.params.prompt.map((p: any) => p.text ?? "").join("");
     if (text !== "blocks") lastBlocks = m.params.prompt;
     prompts.set(m.params.sessionId, m.id);
-    return prompt(m.id, m.params.sessionId, text);
+    return prompt(m.params.sessionId, text);
   }
   if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: "no such method" } });
 }

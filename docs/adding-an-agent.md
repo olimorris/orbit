@@ -26,12 +26,9 @@ An entry has:
 - `label`: the name in messages.
 - `command`: starts the ACP server, such as `["gemini", "--acp"]`.
 - `package`: the npm adapter, when there is one. Leave it out for a command on PATH.
-- `protocol`: `1` or `2`, the ACP version Orbit runs it on. Without it, Orbit asks the agent.
 - `guard`: its guard description, from the same file. See [The guard](#the-guard).
-- `effortId`: the config option that sets effort. Without it, Orbit looks for one in what the agent offers.
-- `echoesPrompt`: it sends each prompt's message back.
 - `keepsMcp`: it can keep its own MCP servers in a session Orbit starts.
-- `meta`: its adapter reads the system prompt and settings from `_meta`, as Claude's does.
+- `meta`: its adapter reads Claude Code's options, such as settings and tools, from `_meta`, as Claude's does.
 - `skillDelivery`: how a session gets the skills it's given. You decide this one ([ADR 0092](adr/0092-give-named-skills-as-text-to-agents-that-cant-load-a-list.md)):
   - `loadedByAgent`: the agent takes a list of names, loads those skills itself and hides the rest. Orbit sends the list as Claude's adapter reads it, in `_meta`, so it needs `meta`. Set it only once a live session has shown that an unlisted skill is hidden.
   - `textInPrompt`: Orbit puts each skill's `SKILL.md` in the prompt. The agent may still see skills of its own, and may not be able to open a skill's other files.
@@ -112,20 +109,23 @@ The guard's `login` says whether the agent is logged in, and how to fix it when 
 
 With a `package`, add it to `package.json` with a minimum version and no upper limit, such as `bun add "<package>@>=1.2.3"`. Use the version you tested. Don't use an exact version or a caret, because then a new install can miss the newest one (ADR 0065). The bundled copy is the last resort. Orbit looks up the package's `latest` version on npm, installs a newer one in `~/.config/orbit/adapters/`, and uses it once it has opened an ACP session. Each session runs the highest version among the copy on PATH, Orbit's own and the bundled one (ADR 0064). The adapter must print its version for `--version`, or a PATH copy behind a shim never runs. Doctor says which copy runs. It fails when that's the bundled one and it's older than the minimum. Without a `package`, the command comes from PATH and doctor reports `--version`. It has no minimum unless the guard sets `oldestVersion`.
 
-## ACP v1
+## What it needs from ACP
 
-`protocol: 1` runs the agent through the SDK's v1 client. The rest of Orbit gets the same events as from a v2 one. It needs a guard like any other agent. Gemini speaks v1 and can run no role, because it has no verified guard.
+Orbit speaks only ACP v1 ([ADR 0095](adr/0095-run-every-session-on-acp-v1.md)). An agent that answers `initialize` with another version doesn't start.
 
-What Orbit reads from its `initialize` reply:
+What Orbit reads from the `initialize` reply's `agentCapabilities`:
 
 - `promptCapabilities.image`: takes images.
-- `mcpCapabilities.http`: takes MCP servers over HTTP. Orbit's own tools need it. Every v1 agent takes stdio ones.
+- `mcpCapabilities.http`: takes MCP servers over HTTP. Orbit's own tools need it. Every agent takes stdio ones.
 - `sessionCapabilities.systemPrompt`: takes instructions as a system prompt. Without it, they go in front of the first prompt.
-- `sessionCapabilities.resume`: can resume a session. Without it, a restart starts a fresh one. `session/load` isn't used.
+- `sessionCapabilities.resume`: can resume a session with `session/resume`.
+- `loadSession`: can resume one with `session/load`, which Orbit uses only without `session/resume`. With neither, a restart starts a fresh session.
 
-Model, effort and mode must be config options. v1's older `modes` aren't used, so an agent whose guard needs a mode, and that has only those, fails to start.
+Model, effort and mode must be config options. ACP's older `modes` aren't used, so an agent whose guard needs a mode, and that has only those, fails to start. The model is the option with the ID or category `model`, and the mode the one with `mode`. Effort is the option in the category `thought_level`, or else the one with the ID `effort`, `reasoning_effort` or `thought_level`.
 
-Test it with `test/fixtures/fake-agent-v1.ts`.
+Budgets need the agent's token counts. Orbit asks for a `token_usage` update for each model call, and also reads `usage` on a prompt's reply. Check in a live log that each turn has one `tokens` line, and that it isn't a running total.
+
+Test it with one of two fake agents in `test/fixtures/`. `fake-agent.ts` is like the packaged adapters: it takes a system prompt, resumes and sends `token_usage`. `fake-agent-v1.ts` is like `agy`: it has none of those unless a test asks, and sends `usage` on its reply.
 
 ## Live headless test
 

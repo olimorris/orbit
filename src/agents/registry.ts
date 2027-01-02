@@ -1,6 +1,6 @@
 /**
  * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
- * is, and what it needs, from here (ADRs 0014 and 0015). To add an agent, write its entry and guard in one file in
+ * is, and what it needs, from here (ADRs 0014 and 0095). To add an agent, write its entry and guard in one file in
  * src/agents/, then import the entry and add it to AGENTS. That file may import only types from here, because this one
  * imports it (ADR 0091).
  * An agent the user added in their personal config is here too, in the same shape, once the config is read (ADR 0072).
@@ -29,15 +29,9 @@ export type AgentSpec = {
   package?: string;
   /** What keeps it in bounds, and the roles that covers. */
   guard: Guard;
-  /** The ACP protocol version the agent speaks. A v1 agent is started with `initialize` at protocolVersion 1 (agentInfo, clientInfo). None: Orbit asks the agent. */
-  protocol?: 1 | 2;
-  /** The config option ID that sets how hard the agent thinks. None: Orbit looks for it in what the agent offers (effortOption). */
-  effortId?: string;
-  /** Whether the agent echoes a prompt's user message back, so a turn can be tied to its prompt. */
-  echoesPrompt: boolean;
   /** Whether it can keep its own MCP servers in a session Orbit starts. */
   keepsMcp: boolean;
-  /** Whether the adapter reads its system prompt, plugins and settings from the new-session request's _meta, as claude-agent-acp does. */
+  /** Whether the adapter reads its plugins, skills and settings from the new-session request's _meta, as claude-agent-acp does. */
   meta?: boolean;
   /**
    * How a session gets the skills it's given. "loadedByAgent": the adapter takes the list in _meta, so it needs `meta`, and the
@@ -77,7 +71,6 @@ export function addedSpec(a: AddedAgent): AgentSpec {
     label: a.name,
     command: [program.startsWith("~/") ? inFull(program, homedir()) : program, ...args],
     guard: addedGuard(a),
-    echoesPrompt: false,
     keepsMcp: false,
     limitInReply: true,
     toolCallWaitMs: 50_000,
@@ -110,18 +103,16 @@ export function spec(kind: AgentKind): AgentSpec {
 /** What to call an agent, one since taken out of the config included. */
 export const agentLabel = (kind: AgentKind) => find(kind)?.label ?? kind;
 
-/** The option that sets how hard an agent thinks, among those it offers: the registry's ID, else the one that says that's what it is. */
-export function effortOption<T extends { id?: string; configId?: string; category?: string | null }>(
-  { effortId }: Pick<AgentSpec, "effortId">,
+/** The option that sets how hard an agent thinks, among those it offers: the one whose category says so, else one with an ID that agents use for it. */
+export function effortOption<T extends { id: string; category?: string | null }>(
   options: readonly T[] | undefined,
 ): T | undefined {
-  const by = (id: string) => options?.find((o) => (o.configId ?? o.id) === id);
-  if (effortId) return by(effortId);
+  const byId = (id: string) => options?.find((o) => o.id === id);
   return (
     options?.find((o) => o.category === "thought_level") ??
-    by("effort") ??
-    by("reasoning_effort") ??
-    by("thought_level")
+    byId("effort") ??
+    byId("reasoning_effort") ??
+    byId("thought_level")
   );
 }
 

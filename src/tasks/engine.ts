@@ -3126,7 +3126,7 @@ export class Engine {
     const ref = row.seat.runs();
     const options = this.sessionOf(id, row)?.options;
     const model = modelOption(options)?.current ?? ref.model;
-    const effort = (isAgent(ref.agent) ? effortOption(spec(ref.agent), options)?.current : undefined) ?? ref.effort;
+    const effort = (isAgent(ref.agent) ? effortOption(options)?.current : undefined) ?? ref.effort;
     return { agent: ref.agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
   }
 
