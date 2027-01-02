@@ -102,8 +102,24 @@ test("a helper's title is cut before its track, whatever characters it has", asy
   for (const at of [1, 3]) {
     expect(f[at]).toMatch(/^ {2}\S.*… +●───$/);
     expect(Bun.stringWidth(f[at]!)).toBe(30);
-    expect(f[at + 1]).toMatch(/^ {2}1m1\ds$/);
+    expect(f[at + 1]).toBe("  1m");
   }
+});
+
+test("a helper's time is in whole minutes, rounded down, and in hours and minutes from an hour", async () => {
+  const t = await list(30);
+  const shown = async (seconds: number) => {
+    t.setHelpers([helper("a", "Audit", seconds)]);
+    return (await t.frame())[2]!.trim();
+  };
+  expect(await shown(0)).toBe("<1m");
+  expect(await shown(50)).toBe("<1m");
+  expect(await shown(60)).toBe("1m");
+  expect(await shown(3 * 60 + 59)).toBe("3m");
+  expect(await shown(11 * 60 + 24)).toBe("11m");
+  expect(await shown(59 * 60 + 50)).toBe("59m");
+  expect(await shown(3600)).toBe("1h00m");
+  expect(await shown(3900)).toBe("1h05m");
 });
 
 const steps = ["●───", "─●──", "──●─", "───●", "───●", "──●─", "─●──", "●───"].map((track, i) => ({
