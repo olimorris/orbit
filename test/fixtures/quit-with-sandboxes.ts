@@ -4,8 +4,10 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "no
 import { dirname, join } from "node:path";
 // Its handlers for "exit" and for SIGTERM are what's tested.
 import "../../src/acp/session.ts";
-import { sandboxed, tryShippedSrt } from "../../src/sandbox/sandbox.ts";
-import { machine } from "../../src/sandbox/system.ts";
+import { machine } from "../../src/sandbox/machine.ts";
+import { sandboxed } from "../../src/sandbox/sandbox.ts";
+import { sandboxSystem } from "../../src/sandbox/systems.ts";
+import { checkedEnv } from "./checked-env.ts";
 
 const [how, folders] = process.argv.slice(2);
 Object.assign(machine, JSON.parse(process.env.TEST_MACHINE!));
@@ -13,7 +15,7 @@ Object.assign(machine, JSON.parse(process.env.TEST_MACHINE!));
 /** Makes the folder of a session that hasn't ended. */
 function makeSessionFolder() {
   const session = { needs: { sites: [] }, cwd: process.cwd(), lock: {} };
-  return dirname(sandboxed({ command: ["srt"], folders: [] }, ["x"], session).tmp);
+  return dirname(sandboxed(["x"], checkedEnv(), session).tmp);
 }
 
 /** Makes and deletes files in a folder until it's gone, as srt does with its sockets. It stops by itself after 10 seconds. */
@@ -30,7 +32,7 @@ const until = async (done: () => boolean) => {
 };
 
 if (folders === "check") {
-  void tryShippedSrt();
+  void sandboxSystem().check([], process.env);
   await until(() => existsSync(process.env.SRT_PID!));
 } else if (folders === "written") {
   // Deleting one can work at the first try by luck. Five hardly ever do.

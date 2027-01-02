@@ -16,11 +16,12 @@ import { join } from "node:path";
 import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent } from "../src/acp/session.ts";
 import { attached } from "../src/sandbox/linux/apparmor.ts";
-import { linuxReady, PROFILE, sandboxSetup, sandboxUndo, thisSystem, type System } from "../src/commands/sandbox.ts";
+import { PROFILE, sandboxSetup, sandboxUndo, thisSystem, type System } from "../src/commands/sandbox.ts";
 import { forbiddenCommand } from "../src/guard/commands.ts";
-import { tryShippedSrt, type SandboxCheck } from "../src/sandbox/sandbox.ts";
+import type { Health } from "../src/sandbox/interface.ts";
+import { sandboxSystem } from "../src/sandbox/systems.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
-import { onMachine } from "./fixtures/srt.ts";
+import { addLinuxPrograms, onMachine } from "./fixtures/srt.ts";
 
 const temp = (name: string) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), name)));
@@ -33,12 +34,12 @@ const PROGRAM: Record<string, string> = {
   ripgrep: "/usr/bin/rg",
 };
 const HELPER = "/opt/orbit/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp";
-const refused: SandboxCheck = {
+const refused: Health = {
   works: false,
   reason: "failed",
   why: "srt didn't run a write it should allow: the system refused it a user namespace",
 };
-const ok: SandboxCheck = { works: true, srt: { command: ["srt"], folders: [] } };
+const ok: Health = { works: true };
 
 /** A pretend Ubuntu 24.04. Its sudo does what each real command would, to a temp folder and a list of packages. */
 function ubuntu(
@@ -47,7 +48,7 @@ function ubuntu(
     answer?: string | null;
     apt?: boolean;
     fails?: string;
-    check?: () => Promise<SandboxCheck>;
+    check?: () => Promise<Health>;
     needs?: Record<string, string[]>;
     swap?: string;
   } = {},
@@ -344,10 +345,8 @@ test("a sandbox that still doesn't work exits 1 and says why, and what no change
   const m = ubuntu({ check: async () => refused });
   expect(await sandboxSetup(m.sys)).toBe(1);
   expect(m.text()).toContain("The sandbox doesn't work on this machine: srt didn't run a write it should allow");
-  onMachine("linux", "installed");
-  const node = ubuntu({
-    check: async () => ({ works: false, reason: "node", why: "Node.js isn't on PATH, and srt runs on it" }),
-  });
+  onMachine("linux", "installed", { node: null });
+  const node = ubuntu({ check: () => sandboxSystem().check([], process.env) });
   expect(await sandboxSetup(node.sys)).toBe(1);
   expect([node.ran, node.asked]).toEqual([[], []]);
   expect(node.text()).toContain("https://nodejs.org");
@@ -638,7 +637,7 @@ test("nothing in Orbit starts setup or undo", () => {
 });
 
 test("advice to change the kernel's setting is never passed on, and no source or guide gives it", async () => {
-  onMachine("linux", "installed");
+  addLinuxPrograms(onMachine("linux", "installed").bin);
   const { spawn } = Bun;
   for (const said of [
     "bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces. On e.g. debian this can be enabled with 'sysctl kernel.unprivileged_userns_clone=1'.",
@@ -647,9 +646,10 @@ test("advice to change the kernel's setting is never passed on, and no source or
     const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], o: any) =>
       spawn(cmd.includes("--settings") ? ["sh", "-c", 'echo "$0" >&2; exit 1', said] : cmd, o)) as any);
     try {
-      expect(await tryShippedSrt()).toEqual({
+      expect(await sandboxSystem().check([], process.env)).toEqual({
         works: false,
         reason: "failed",
+        fix: expect.any(String),
         why: "srt didn't run a write it should allow: the system refused it a user namespace",
       });
     } finally {
@@ -665,7 +665,7 @@ test("advice to change the kernel's setting is never passed on, and no source or
 });
 
 test("no session on Linux starts inside where the sandbox doesn't work, and one does where it works", async () => {
-  onMachine("linux", "installed");
+  addLinuxPrograms(onMachine("linux", "installed").bin);
   const dir = temp("orbit-linux-"),
     file = join(dir, "log.jsonl"),
     kept = join(dir, "policy.json");

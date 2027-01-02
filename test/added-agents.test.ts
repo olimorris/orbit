@@ -33,8 +33,8 @@ import * as off from "../src/config/sandbox-settings.ts";
 import { checkConfig, loadAddedAgents, loadWorkflow } from "../src/config/load.ts";
 import { addedGuard } from "../src/agents/added.ts";
 import { linkedFrom } from "../src/paths.ts";
-import { policyFor } from "../src/sandbox/sandbox.ts";
 import { guardRefusal } from "../src/tasks/engine.ts";
+import { policyFor } from "./fixtures/policy.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 import { initRepo, offline } from "./repo.ts";
@@ -240,7 +240,7 @@ test("a folder it may write never opens the repo, its worktrees, .orbit or Orbit
   for (const folder of ["~", dirname(repo), repo, "/"]) {
     const needs = addedGuard({ ...good, writableFolders: [folder] }).sandbox!;
     for (const at of [cwd, repo]) {
-      const { allowWrite, denyWrite } = policyFor({ needs, cwd: at, tmp: "/t/tmp" }).filesystem;
+      const { allowWrite, denyWrite } = policyFor({ needs, cwd: at }).filesystem;
       expect(allowWrite).toContain(folder === "~" ? realpathSync(homedir()) : folder);
       const shut = (path: string) =>
         denyWrite.map((d) => (typeof d === "string" ? d : d.path)).some((d) => path === d || path.startsWith(d + "/"));
@@ -257,14 +257,15 @@ test("a folder it may write never opens the repo, its worktrees, .orbit or Orbit
     }
   }
   // With no folder of its own there's nothing to shut again.
-  expect(
-    policyFor({ needs: addedGuard({ name: "a", command: ["a"] }).sandbox!, cwd, tmp: "/t/tmp" }).filesystem,
-  ).toMatchObject({ allowWrite: ["/t/tmp"], denyWrite: { length: 4 } });
+  expect(policyFor({ needs: addedGuard({ name: "a", command: ["a"] }).sandbox!, cwd }).filesystem).toMatchObject({
+    allowWrite: ["/t/tmp"],
+    denyWrite: { length: 4 },
+  });
 });
 
 test("each key opens what it says and nothing else", () => {
   const policy = (a: Partial<AddedAgent>) =>
-    policyFor({ needs: addedGuard({ name: "a", command: ["a"], ...a }).sandbox!, cwd: temp(), tmp: "/t/tmp" });
+    policyFor({ needs: addedGuard({ name: "a", command: ["a"], ...a }).sandbox!, cwd: temp() });
   expect(Object.keys(policy({})).sort()).toEqual(["filesystem", "network"]);
   expect(policy({}).network).toEqual({ allowedDomains: [], deniedDomains: [], allowLocalPorts: [] });
   expect(policy({ allowedSites: ["a.com"] }).network.allowedDomains).toEqual(["a.com"]);
@@ -732,12 +733,7 @@ test("doctor names what the sandbox refused when the agent's own error runs over
   useAddedAgents([added(["x"])]);
   const refused = "The sandbox refused api.example.com (`allowedSites`).";
   const fix = (message: string) =>
-    heldLine(
-      "my-agent",
-      true,
-      { works: true, srt: { command: ["srt"], folders: [] } },
-      Object.assign(new Error(message), { refused }),
-    ).fix;
+    heldLine("my-agent", true, { works: true }, Object.assign(new Error(message), { refused })).fix;
   expect(fix(`Login failed.\nTry again. ${refused}\nstderr: x`)).toBe(`Login failed. ${refused}`);
   expect(fix(`Login failed. ${refused}\nstderr: x`)).toBe(`Login failed. ${refused}`);
 });

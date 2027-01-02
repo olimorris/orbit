@@ -12,8 +12,10 @@ import { killAgents, probeAgent, startAgent, type AgentEvent, type SessionOption
 import { addedGuard } from "../src/agents/added.ts";
 import { reachesGitHub } from "../src/sandbox/github.ts";
 import { isQuery, onlyReads } from "../src/sandbox/github-query.mjs";
-import { checkSandbox, policyFor, REGISTRIES } from "../src/sandbox/sandbox.ts";
-import { sandboxSystem } from "../src/sandbox/system.ts";
+import { REGISTRIES } from "../src/sandbox/access.ts";
+import { sandboxed } from "../src/sandbox/sandbox.ts";
+import { checkSandbox } from "../src/sandbox/systems.ts";
+import { policyFor } from "./fixtures/policy.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
@@ -30,7 +32,12 @@ const temp = () => {
 };
 const REFUSED = "Orbit lets this session read GitHub, not change it";
 const networkFor = (sites: string[] | "any", githubClosed = false) =>
-  policyFor({ needs: { sites: ["model.example"] }, sites, githubClosed, cwd: "/code/app", tmp: "/t/tmp" }).network;
+  policyFor({
+    needs: { sites: ["model.example"] },
+    sites,
+    ...(githubClosed ? { githubClosed: "x" } : {}),
+    cwd: "/code/app",
+  }).network;
 const open = networkFor("any");
 const refusal = (url: string, init: RequestInit = {}, network = open) =>
   refusalOfRequest(
@@ -249,17 +256,17 @@ test("a session gets the block when it can reach GitHub, by any site or by name,
   }
   // An added agent's own sites count the same.
   const needs = addedGuard({ name: "a", command: ["a"], allowedSites: ["api.github.com"] }).sandbox!;
-  expect(policyFor({ needs, cwd: "/code/app", tmp: "/t/tmp" }).network).toMatchObject({
+  expect(policyFor({ needs, cwd: "/code/app" }).network).toMatchObject({
     allowedDomains: ["api.github.com"],
     denyWrite: open.denyWrite,
   });
   // A worker's too. With no such site, it has the registries and no rule.
-  const build = sandboxSystem().openBuild({ cwd: "/code/app", owned: ["src/**"], tmp: "/t/tmp", isCheck: false });
-  expect(policyFor({ needs, build, cwd: "/code/app", tmp: "/t/tmp" }).network).toMatchObject({
+  const build = { owned: ["src/**"] };
+  expect(policyFor({ needs, build, cwd: "/code/app" }).network).toMatchObject({
     allowedDomains: ["api.github.com", ...REGISTRIES],
     denyWrite: open.denyWrite,
   });
-  expect(policyFor({ needs: { sites: ["model.example"] }, build, cwd: "/code/app", tmp: "/t/tmp" }).network).toEqual({
+  expect(policyFor({ needs: { sites: ["model.example"] }, build, cwd: "/code/app" }).network).toEqual({
     allowedDomains: ["model.example", ...REGISTRIES],
     deniedDomains: [],
     allowLocalPorts: [],
@@ -268,8 +275,8 @@ test("a session gets the block when it can reach GitHub, by any site or by name,
   });
   // srt takes each policy as it's written, and would refuse to start on one it didn't.
   for (const policy of [
-    policyFor({ needs, cwd: "/code/app", tmp: "/t/tmp", hideKeys: true }),
-    policyFor({ needs, githubClosed: true, cwd: "/code/app", tmp: "/t/tmp" }),
+    policyFor({ needs, cwd: "/code/app", hideKeys: true }),
+    policyFor({ needs, githubClosed: "x", cwd: "/code/app" }),
   ])
     expect(SandboxRuntimeConfigSchema.safeParse(policy).error).toBeUndefined();
 });
@@ -281,9 +288,15 @@ for (const [sites, files] of [
 ] as const) {
   test(`the check passes when each kind of write is refused, with the files a session that reaches ${sites} loads`, async () => {
     onMachine("darwin", "installed");
-    const check = await checkSandbox({ ...process.env }, undefined, sites as string[] | "any");
-    if (!check.works) throw new Error(check.why);
-    expect([sites, check.githubClosed, check.srt.folders.length - 1]).toEqual([sites, undefined, files]);
+    const env = { ...process.env },
+      reached = sites as string[] | "any";
+    expect(await checkSandbox(env, undefined, reached)).toEqual({ works: true });
+    const box = sandboxed(["x"], env, { needs: { sites: [] }, sites: reached, cwd: temp(), lock: {} });
+    onTestFinished(box.remove);
+    // The session can never write what Orbit loads into srt.
+    const { filesystem } = JSON.parse(readFileSync(box.command[box.command.indexOf("--settings") + 1]!, "utf8"));
+    const held = filesystem.denyWrite.filter((rule: { path?: string }) => rule.path?.endsWith(".mjs"));
+    expect([sites, held.length]).toEqual([sites, files]);
   });
 }
 

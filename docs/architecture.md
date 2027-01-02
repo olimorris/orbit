@@ -293,25 +293,38 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 - **Several at once.** `decideSandboxes` tries `srt` once for all it's asked, and not at all when the user took every one of them out. Doctor uses it, so its line makes one check for all its roles.
 - **The environment.** A session is decided with exactly what its agent starts with. Doctor, the runtime and the engine can't know that before the start, so they use `headlessEnv()`, which it's built on. A check is decided with `process.env`, because it starts from that.
 
-`src/sandbox/sandbox.ts` has what every system shares:
+**How a session starts inside:**
 
-1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` finds it through `modulesDir` in `registry.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
-2. **The check.** `checkSandbox` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. Only `decide.ts` calls it, and never for an agent whose guard has no `sandbox` data.
-3. **The policy.** `policyFor` builds it from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. For the orchestrator that's also the port of [the servers outside](#the-users-own-mcp-servers). For a task's reviewer it also opens the folder of [its screenshots](#screenshots), to read only. It holds the `node_modules` that `srt` is in and the policy's own file against every write. A session in a task's worktree is saved, and so are a spec agent's and the orchestrator's, which work in the repo itself. A helper's isn't, because it's never resumed.
-4. **The start.** `sandboxed` writes the policy to a new temp folder, and starts the agent's command with `node`, `srt`'s `cli.js` and `--settings` in front. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits. The orchestrator also gets its own cache folder there, as `XDG_CACHE_HOME`, so `gh` can save a CI log before it prints it. `makeCacheFolder` links each entry of the user's real cache folder into it, except `gh` (`docs/findings.md`, T444).
-5. **The log.** The `session_start` line has `sandbox: { on: true }`, or `on: false` and why. So does each check's `run` line.
+1. **Where `srt` comes from.** It's a dependency at one exact version. `shippedSrt` in `src/sandbox/srt.ts` finds it through `modulesDir` in `registry.ts`, as the bundled adapters are, so a clone and an npm install both work. It checks the version, and never looks on PATH. `findNode` takes `node` from PATH and asks it for its version and its real path.
+2. **The check.** `checkSrt` runs that copy twice: a write to a pretend worktree must be refused, and one to a temp folder must land. For a session that can reach GitHub it runs a third time, and three writes to GitHub must each be refused. Only `decide.ts` calls `checkSandbox`, and never for an agent whose guard has no `sandbox` data.
+3. **The proof.** A check that passes keeps the `node` and `srt` it ran in `checkedRuntimes`, under the environment object it was given. `start` runs exactly those, and throws when there are none. So a caller gives the decision and the start the same object.
+4. **What it may do.** `accessOf` in `src/sandbox/access.ts` builds the `Access` from the guard's `sandbox` data, the worktree, the lock's own `sandbox` paths and the port in the session's `orbit` MCP link. For the orchestrator that's also the port of [the servers outside](#the-users-own-mcp-servers). For a task's reviewer it also opens the folder of [its screenshots](#screenshots), to read only. A session in a task's worktree is saved, and so are a spec agent's and the orchestrator's, which work in the repo itself. A helper's isn't, because it's never resumed.
+5. **The policy.** `basePolicy` in `srt.ts` turns that into what `srt` reads, and each system adds its own part. It holds the `node_modules` that `srt` is in and the policy's own file against every write.
+6. **The start.** `startSrt` writes the policy to a new temp folder, and puts `node`, `srt`'s `cli.js` and `--settings` in front of the agent's command. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits (`src/sandbox/folders.ts`). `sandboxed` in `src/sandbox/sandbox.ts` adds the environment of a build. It also gives the orchestrator its own cache folder there, as `XDG_CACHE_HOME`, so `gh` can save a CI log before it prints it. `makeCacheFolder` links each entry of the user's real cache folder into it, except `gh` (`docs/findings.md`, T444).
+7. **The log.** The `session_start` line has `sandbox: { on: true }`, or `on: false` and why. So does each check's `run` line.
 
-**One interface for macOS and Linux** ([ADR 0093](adr/0093-put-what-differs-between-systems-in-the-sandbox-behind-one.md)). `SandboxSystem` in `src/sandbox/system.ts` lists everything that differs: how a build's paths open, the policy's own fields, the files loaded into `srt`, the log of refusals, the placeholders, and the words of messages and fixes. `src/sandbox/mac.ts` and `src/sandbox/linux/linux.ts` each fill it in.
+**Each system fills in one contract** ([ADR 0097](adr/0097-each-system-fills-in-a-six-method-sandbox-contract-and.md)). `SandboxSystem` in `src/sandbox/interface.ts` has six methods. `src/sandbox/mac.ts` and `src/sandbox/linux/linux.ts` each fill them in.
 
-- **`sandboxSystem()` picks one** from `machine.platform`, at each call. The shared files, `git.ts`, the engine and `capability.ts` ask what it returns, and never which system it is.
-- **An untested system** is refused by `checkSandbox`, before it looks at the user's settings. Shared code that still runs there gets the Mac's side.
-- **To add a system,** write its file and add it to `SYSTEMS`. The typecheck names the parts that are missing.
+| Method | What it answers | Who asks |
+| --- | --- | --- |
+| `check` | Does the sandbox work here, and what fixes it? | `checkSandbox`, and the setup command |
+| `start` | Puts a command in a sandbox, and gives a `Box` | `sandboxed` |
+| `gaps` | What can't this system do of what was asked? | The engine before a worker starts, and `sandboxLine` |
+| `looksRefused` | Did a program print this because it was refused? | `buildNote` |
+| `leftovers` | Which untracked files did the sandbox make? | `git.ts` |
+| `explain` | Why couldn't a worker inside write a path its task owns? | The engine |
+
+- **`Access` says what one process may do,** and nothing about how. `accessOf` works it out. A `Refusal` says what was refused: a write, a socket, a port, a site or a service of the system.
+- **A `Box`** is one started sandbox. It has the command and environment to run, and what the agent must be told. It also reports refusals, and cleans up when it's closed.
+- **`sandboxSystem()`** in `src/sandbox/systems.ts` picks the system from `machine.platform`, at each call. Callers use what it returns, and never ask which system it is.
+- **An untested system** has an object of its own, `untested.ts`. Its `check` says so, whatever the user's settings say. Its `start` throws, and the rest return nothing.
+- **To add a system,** write its file and add one line to `SYSTEMS` in `systems.ts`. It needn't use `srt`.
 
 **What the orchestrator adds.** `launch()` gives `sandboxed` the user's `orchestrator.sandboxAllows`, for this role only. `startRuntime` reads it once and it travels as `SessionOptions.sandboxAllows`. The session outlives a reload, so a change counts from the next one.
 
 - **`.orbit/`** can be read, all of it.
 - **Its session.** The guard's `writes` opens the transcript and the folder beside it, where Claude Code saves a result too big for the context. A new session holds those of every chat already there. A resume opens its own alone, and holds the others too when a folder the user opened covers them.
-- **What the user opened.** `opened` in `sandbox.ts` works out each real path. `offLimits` is shut again inside an opened folder. `srt` can't shut a socket inside an opened path, so `opened` drops a folder, Orbit's own socket under any name, and the supervisor's.
+- **What the user opened.** `opened` in `access.ts` works out each real path. `offLimits` is shut again inside an opened folder. `srt` can't shut a socket inside an opened path, so `opened` drops a folder, Orbit's own socket under any name, and the supervisor's.
 - **A resume that fails.** The policy opens the old session's files alone. So `launch()` stops the process, starts another with no `resume`, and keeps `resumeFailed`.
 - **What it was refused.** `watchRefusals` runs with `opens`, the settings' names. Each new refusal goes out as `news` on a `refused` event, and `Conversation` puts it in the chat unless a notice there has said it. `worksWithout` in the guard has what the agent tries by itself. What git, npm, Python and Go try is in `refusals.ts`.
   - **Writes in a repo's `.git/objects` are one refusal,** named by that folder, because git gives each object a file. Git setting a new time on an object isn't told at all, since it carries on without. `objectWrites()` hands `session.ts` every path for the log, with the program that tried.
@@ -325,7 +338,7 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 
 **What a build adds.** A worker's session and a check have the same `Build`: the paths the task may write, and its temp folder.
 
-- **Owned paths.** `ownedPolicy` in `src/sandbox/owned-policy.ts` turns them into `srt`'s patterns, because `srt` reads some patterns differently from `isOwned`. It never opens a file that `isOwned` refuses, apart from one whose name differs only in case. A test compares the two with `srt`'s own pattern reader. `cantOpen` names the owned paths that `srt` never opens, and `findShut` in the engine says them before the worker starts.
+- **Owned paths.** `ownedPolicy` in `src/sandbox/owned-policy.ts` turns them into `srt`'s patterns, because `srt` reads some patterns differently from `isOwned`. It never opens a file that `isOwned` refuses, apart from one whose name differs only in case. A test compares the two with `srt`'s own pattern reader. `cantOpen` names the owned paths that `srt` never opens. They're in what `gaps` gives, and `findSandboxGaps` in the engine says it before the worker starts.
 - **New folders, on a Mac.** `srt` can't say "a new folder may be made here, and no file". `src/sandbox/new-folders.mjs` is loaded into `srt`'s process with `--import`, and adds that one rule to the policy. If `srt`'s output isn't what it expects, it changes nothing, and `mkdir` is refused.
 - **A check's command.** `sandboxedCheck` wraps it in `srt` with a policy of its own, with no agent's sites or saved sessions. `srt` exits 0 when its command dies from SIGTERM, so a shell inside gives the real result. The checks run in the reloadable part. The worker's session starts in the supervisor.
 - **What it was refused.** `refusals.ts` works as it does for an added agent, below. `buildNote` turns it into the message on `CheckRun.refused` or the session's `refused` event. The engine puts it in the thread, in the `run_checks` reply and in the fix round. When a check was refused something on the base commit, `HandIns` creates no main-fix task.
@@ -337,7 +350,7 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 - The worker's `report_blocked` had `stoppedBySandbox`, and its owned paths aren't the cause. The grant keeps that field, and `paths`, for a worker only.
 - The checks that failed were refused something that `seenRefused` can read back from their note. They come with the failed result from [`HandIns`](#a-tasks-workers-and-reviewers), or in the `ChecksStillFail` that stopped the task. Any other error carries none, so a worker that didn't start never asks. The spec stage's stop and a rebase at merge never ask either.
 
-**Owned paths come first** ([ADR 0086](adr/0086-check-a-workers-blocked-paths-before-asking-about-the.md)). `workerBlocked` in the engine gives each path in `paths` to `ownedPathFix` (`src/sandbox/linux/placeholders.ts`), with everything the worker's session may edit (`workerMayEdit`). It does this before the session closes, because the placeholders go then. `ownedPathFix` says what's wrong and what to own, or nothing when no owned path would help. When it has an answer for every path, the task stops as an ordinary block that names them, whether or not `stoppedBySandbox` was set. Otherwise `stoppedBySandbox` counts as before. The log has `blocked_paths`.
+**Owned paths come first** ([ADR 0086](adr/0086-check-a-workers-blocked-paths-before-asking-about-the.md)). `workerBlocked` in the engine gives each path in `paths` to `notOwned` (`src/sandbox/ownership.ts`) and to the system's `explain`, with everything the worker's session may edit (`workerMayEdit`). It does this before the session closes, because the placeholders go then. Each says what's wrong and what to own, or nothing when no owned path would help. `notOwned` answers the same on every system, inside or out. What `explain` gives counts only for a worker that's inside. When it has an answer for every path, the task stops as an ordinary block that names them, whether or not `stoppedBySandbox` was set. Otherwise `stoppedBySandbox` counts as before. The log has `blocked_paths`.
 
 **What the question says.** After the line on what a yes allows, a worker's claim gives its reason as its own word, then what the sandbox refused the checks or the worker, which may not be the cause. With no claim, it says what the failing checks were refused.
 
@@ -358,7 +371,7 @@ In `src/guard/commands.ts`, an agent's `orbit decide` is refused unless the word
 - The same file fixes a fault in `srt`'s proxy, which cut a page short when its site closed the connection after it.
 - `gh` needs `enableWeakerNetworkIsolation`, which is on only when any site is allowed.
 
-**GitHub** can be read and not changed ([ADR 0076](adr/0076-let-sandboxed-agents-read-github-but-not-change-it.md)). `src/sandbox/github.ts` has the sites, the rules and the check's writes. `policyFor` adds the rules when `reachesGitHub` says any site the session reaches is one of GitHub's.
+**GitHub** can be read and not changed ([ADR 0076](adr/0076-let-sandboxed-agents-read-github-but-not-change-it.md)). `src/sandbox/github.ts` has the sites, the rules and the check's writes. `basePolicy` adds the rules when `reachesGitHub` says any site the session reaches is one of GitHub's.
 
 ```mermaid
 flowchart LR
@@ -379,7 +392,7 @@ flowchart LR
 
 **Setting up Linux.** `orbit sandbox setup` and `undo` are in `src/commands/sandbox.ts` ([ADR 0071](adr/0071-set-up-the-linux-sandbox-with-one-command-the-user-runs.md)). They change the machine and no setting.
 
-- `checkSandbox` runs on Linux as it does on a Mac, so the next session or check goes inside once it passes.
+- The check runs on Linux as it does on a Mac, and names any package that's missing. The next session or check goes inside once it passes.
 - Everything they touch goes through one `System` object, so the tests need no Linux and no `sudo`. Each step has one command, which is both what's shown and what runs.
 - What `apt` would add comes from `apt-get -s`, which changes nothing. Undo asks it the same way, and keeps a package whose removal would take something else with it.
 - `attached` in `src/sandbox/linux/apparmor.ts` reads every file in `/etc/apparmor.d` for a profile that applies to `bwrap` or `srt`'s helper. Where it can't tell, it says there is one.
@@ -393,8 +406,8 @@ flowchart LR
 - **Ports.** The sandbox has its own `localhost`. `src/sandbox/linux/linux-relay.mjs` runs inside, around the session's command. It listens on each port in the policy and asks `srt`'s proxy for it. `linux.mjs` answers that, for those ports alone. This is how an agent reaches Orbit's tools.
 - **Owned paths.** `openOwned` in `src/sandbox/linux/placeholders.ts` lists the real paths a build may write, up to 700, and asks `isOwned` about each. `bwrap` takes 9,000 words, and each path takes nine. It makes an empty file for an owned path that isn't there, or a folder when the path ends in `/` or `/**` or the task owns something in it.
 - **Placeholders.** An empty file's modified time is the ID of the process that made it, so it can be told from a real one. The git helpers in `src/tasks/git.ts` leave them out, and they go when the session or check ends. The next one clears up after an Orbit that was killed.
-- **Files replaced from outside.** A rebase swaps a file for a new one, which the sandbox doesn't have. `Sandboxed.moved` sees it, and `session.ts` starts the agent again with a resume before its next prompt. The log has `files_moved`.
-- **Refusals.** Nothing reports a refused write. `refusals.failed` reads what a build's failed tools printed, and `buildNote` does the same for a check.
+- **Files replaced from outside.** A rebase swaps a file for a new one, which the sandbox doesn't have. `isStale` on the box sees it, and `session.ts` starts the agent again with a resume before its next prompt. The log has `files_moved`.
+- **Refusals.** Nothing reports a refused write. `refusals.failed` reads what a build's failed tools printed, because the box's `isOnlySign` says that's the only sign. `buildNote` does the same for a check.
 
 When the sandbox can't run, the session starts with its lock alone, and a check runs with no sandbox. When it can and the agent or check then fails, nothing starts it again outside.
 
@@ -402,10 +415,10 @@ When the sandbox can't run, the session starts with its lock alone, and a check 
 
 1. **The entry.** `readAddedAgents` in `src/config/added-agents.ts` checks each entry of `addedAgents`, from the personal file only. `loadAddedAgents` in `load.ts` gives the good ones to `registry.ts`, whose `spec` turns each into a registry entry. Its guard comes from `addedGuard` in `src/agents/added.ts`: `covers: "reviewer"` and `onlySandbox`.
 2. **To the supervisor.** It reads no config, so the runtime puts the entry in each session's options as `added` (`withDefinition`). That's why a change to one needs only `/reload`.
-3. **The sandbox.** `launch()` asks `decideSandbox` as above, and a repo in `reposWithoutSandbox` is outside. `onlySandbox` then makes that a `GuardError` and no process starts. `probeAgent` does the same, so doctor and the picker hold it too. `offLimits` in `sandbox.ts` denies the repo, its worktrees and git folder, `.orbit/` and `~/.config/orbit`, whatever folders the entry opens.
+3. **The sandbox.** `launch()` asks `decideSandbox` as above, and a repo in `reposWithoutSandbox` is outside. `onlySandbox` then makes that a `GuardError` and no process starts. `probeAgent` does the same, so doctor and the picker hold it too. `offLimits` in `access.ts` denies the repo, its worktrees and git folder, `.orbit/` and `~/.config/orbit`, whatever folders the entry opens.
 4. **The version.** With no `protocol`, `session.ts` sends `initialize` for v2 and runs the client for the version in the reply.
 5. **Permission requests.** Each is allowed, except a command the command guard refuses. The command is looked for in the input, the title and what the call said earlier.
-6. **What was refused.** `src/sandbox/refusals.ts` reads the sites from `srt`'s debug lines. `mac.ts` reads the writes from macOS's log. On Linux it has only the sites. Each session's command holds an ID, so one session's refusals never show in another's. They go in the error, and reach the engine as a `refused` event. The log has `sandbox_refused`.
+6. **What was refused.** `srt.ts` reads the sites from `srt`'s debug lines, and `mac.ts` reads the rest from macOS's log. On Linux there are only the sites. `src/sandbox/refusals.ts` puts each in words. Each session's command holds an ID, so one session's refusals never show in another's. They go in the error, and reach the engine as a `refused` event. The log has `sandbox_refused`.
 
 | Agent | What holds it | Covers |
 | --- | --- | --- |
@@ -659,7 +672,7 @@ The orchestrator's servers that start as a program and come from the personal co
 
 Two skills ship with Orbit, in `prompts/skills/`. `builtInSkill(name)` (`src/built-in-skills.ts`) returns either one's body without its frontmatter, read from Orbit's install and never from the user's repo.
 
-**`orchestrator` is always loaded** (ADR 0095). It's the design skill: how to plan interfaces before splitting work into tasks. `startRuntime` puts its body in the orchestrator's instructions, after Orbit's prompt and before the user's `orchestrator.instructions`. So every agent gets it with no tool call, and the `skills` setting doesn't change it. It's part of the fingerprint, so a kept session gets the `/new` notice when the skill changes.
+**`orchestrator` is always loaded** (ADR 0096). It's the design skill: how to plan interfaces before splitting work into tasks. `startRuntime` puts its body in the orchestrator's instructions, after Orbit's prompt and before the user's `orchestrator.instructions`. So every agent gets it with no tool call, and the `skills` setting doesn't change it. It's part of the fingerprint, so a kept session gets the `/new` notice when the skill changes.
 
 **`saving-knowledge` is read on demand**, through the knowledge tools (ADR 0044). It says where to save something: the repo's knowledge, project memory, global memory or nowhere. `knowledge_read` with the name `saving-knowledge` returns its body on all three paths. It isn't a note, so the list of notes and `knowledge_search` leave it out. The `knowledge_add` and `update_memory` descriptions and the prompts tell an agent to read it before it first saves in a session. Code doesn't check that it did. `orbit run` sessions have no knowledge tools, so they don't get it.
 
@@ -1044,7 +1057,12 @@ The lifecycle picker, the `/` list and an open question's picker don't take over
 | What every entry or guard can hold, and which agents Orbit runs | `AgentSpec` and `AGENTS` in `src/agents/registry.ts`, `Guard` in `src/agents/guard.ts` |
 | Which sessions and checks are sandboxed, and the sites they reach | `src/sandbox/decide.ts` |
 | The sandbox around an agent or a check | `src/sandbox/sandbox.ts` |
-| What the sandbox does differently on macOS and Linux, or adding a system | `src/sandbox/system.ts`, then `src/sandbox/mac.ts` or `src/sandbox/linux/linux.ts` |
+| What a sandboxed process may do | `src/sandbox/access.ts` |
+| What every system's sandbox must do, or adding a system | `src/sandbox/interface.ts`, then `src/sandbox/systems.ts` |
+| What the sandbox does on one system | `src/sandbox/mac.ts` or `src/sandbox/linux/linux.ts` |
+| `srt`'s policy format, its check and what it prints | `src/sandbox/srt.ts` |
+| What the chat and a thread say was refused | `src/sandbox/refusals.ts` |
+| Advice on a path the worker's task doesn't own | `src/sandbox/ownership.ts` |
 | Owned paths in the sandbox's terms | `src/sandbox/owned-policy.ts`, `src/sandbox/linux/placeholders.ts` on Linux |
 | What Orbit adds to `srt` on Linux | `src/sandbox/linux/linux.mjs`, `src/sandbox/linux/linux-relay.mjs` |
 | `orbit sandbox setup` and `undo` | `src/commands/sandbox.ts` |

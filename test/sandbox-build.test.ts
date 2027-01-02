@@ -17,7 +17,8 @@ import { sandboxLine } from "../src/acp/capability.ts";
 import { killAgents, startAgent, type SessionOptions } from "../src/acp/session.ts";
 import * as off from "../src/config/sandbox-settings.ts";
 import { TAKE_OUT } from "../src/sandbox/refusals.ts";
-import { checkLeavesOut, REGISTRIES } from "../src/sandbox/sandbox.ts";
+import { REGISTRIES } from "../src/sandbox/access.ts";
+import { checkLeavesOut } from "../src/sandbox/sandbox.ts";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
 import { runCheck, stopChecks, type CheckBuild } from "../src/tasks/git.ts";
 import { onMachine } from "./fixtures/srt.ts";
@@ -322,7 +323,7 @@ test("an ordinary failing check doesn't blame the sandbox, and a refusal macOS d
   const s = setUp();
   expect(await check(s, "echo '1 fail'; exit 1")).toEqual({ ok: false, output: "1 fail\n" });
   expect((await check(s, "echo '/bin/ps: Operation not permitted' >&2; exit 126")).refused).toBe(
-    `The sandbox may be why this failed: something it ran was refused by macOS. ${TAKE_OUT}`,
+    `The sandbox may be why this failed: something it ran was refused. ${TAKE_OUT}`,
   );
   // Tools write these on every run and work without them.
   onMachine("darwin", "installed", {
@@ -476,7 +477,6 @@ test("doctor's line covers workers and checks, and says when the setting has tak
       reviewers.map((agent) => ({ role: "reviewer" as const, agent })),
       !!out.reviews,
       "any",
-      undefined,
       { workers, off: !!out.builds },
     );
   const config = "in ~/.config/orbit/config.json";
@@ -502,7 +502,7 @@ test("doctor's line covers workers and checks, and says when the setting has tak
   expect(await line(["claude"])).toMatchObject({
     ok: "warn",
     detail:
-      "off · srt's files are missing. Claude's reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes",
+      "off · srt's files are missing. Claude's reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so the system isn't stopping their writes",
   });
   onMachine("none");
   expect(await line(["claude"])).toMatchObject({
@@ -517,7 +517,7 @@ test("when only opening every site is broken, doctor says the builders are still
   const { modules } = onMachine("darwin", "installed");
   rmSync(join(modules, "@anthropic-ai/sandbox-runtime/dist/sandbox/address.js"));
   const line = (off: boolean) =>
-    sandboxLine([{ role: "spec", agent: "claude" }], off, "any", undefined, { workers: ["claude"], off: false });
+    sandboxLine([{ role: "spec", agent: "claude" }], off, "any", { workers: ["claude"], off: false });
   expect(await line(false)).toMatchObject({
     ok: "warn",
     detail: expect.stringMatching(

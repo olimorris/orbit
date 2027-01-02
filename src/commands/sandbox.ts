@@ -1,21 +1,13 @@
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { sandboxFix } from "../acp/capability.ts";
-import { srtHelper, tryShippedSrt, type SandboxCheck } from "../sandbox/sandbox.ts";
-import { machine } from "../sandbox/system.ts";
+import type { Health } from "../sandbox/interface.ts";
 import { attached } from "../sandbox/linux/apparmor.ts";
+import { findProgram, missingPackages } from "../sandbox/linux/programs.ts";
+import { machine } from "../sandbox/machine.ts";
+import { srtHelper } from "../sandbox/srt.ts";
+import { sandboxSystem } from "../sandbox/systems.ts";
 
 /**
  * orbit sandbox setup and undo (ADR 0071): gets an Ubuntu machine ready for srt, and takes that back. Only a person at a
@@ -23,12 +15,6 @@ import { attached } from "../sandbox/linux/apparmor.ts";
  * and check starts inside (ADR 0084).
  */
 
-/** What srt looks for on PATH on Linux, and the package each is in. */
-const PROGRAMS = [
-  ["bwrap", "bubblewrap"],
-  ["socat", "socat"],
-  ["rg", "ripgrep"],
-] as const;
 /** The only bwrap a profile is written for. Only root can change it. */
 const BWRAP = "/usr/bin/bwrap";
 const RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
@@ -80,18 +66,9 @@ export type System = {
   read(command: string[]): Promise<{ ok: boolean; out: string }>;
   /** Runs a command with sudo, attached to the terminal, and gives its exit code. */
   sudo(command: string[]): Promise<number>;
-  check(): Promise<SandboxCheck>;
+  check(): Promise<Health>;
   ask(question: string): string | null;
   say(text: string): void;
-};
-
-const find = (program: string) => {
-  const at = Bun.which(program, { PATH: machine.path ?? process.env.PATH ?? "" });
-  try {
-    return at ? realpathSync(at) : undefined;
-  } catch {
-    return undefined;
-  }
 };
 
 export const thisSystem = (): System => ({
@@ -109,7 +86,7 @@ export const thisSystem = (): System => ({
     }
   })(),
   helper: srtHelper(),
-  find,
+  find: (program) => findProgram(program),
   async read(command) {
     try {
       const p = Bun.spawn(command, {
@@ -131,7 +108,7 @@ export const thisSystem = (): System => ({
       return 127;
     }
   },
-  check: () => tryShippedSrt(),
+  check: () => sandboxSystem().check([], process.env),
   ask: (question) => prompt(question),
   say: (text) => console.log(text),
 });
@@ -139,21 +116,11 @@ export const thisSystem = (): System => ({
 const list = (items: string[]) =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "");
 const are = (items: string[]) => `${list(items)} ${items.length === 1 ? "is" : "are"}`;
-const missing = (at: (program: string) => string | undefined) =>
-  PROGRAMS.filter(([program]) => !at(program)).map(([, name]) => name);
 const shown = (command: string[]) =>
   ["sudo", ...command].map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", "'\\''")}'`)).join(" ");
 /** A command on a line of its own, indented, with a blank line on each side once it's printed. */
 const block = (sys: System, command: string) => `\n    ${sys.colour ? `\x1b[1m${command}\x1b[0m` : command}\n`;
 const yes = (answer: string | null) => answer?.trim().toLowerCase() === "yes";
-
-/** Whether this Linux machine could run srt, for doctor. It turns nothing on. */
-export async function linuxReady(): Promise<{ ready: true } | { ready: false; why: string }> {
-  const gone = missing(find);
-  if (gone.length) return { ready: false, why: `${are(gone)} missing` };
-  const check = await tryShippedSrt();
-  return check.works ? { ready: true } : { ready: false, why: check.why };
-}
 
 /** What setup added, so undo removes that and nothing else. Written before each step, so one that's cut short is in it. */
 type Added = { packages: string[]; profile?: { text: string; loaded: boolean } };
@@ -318,7 +285,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
     say(
       check.works
         ? "The sandbox works. Nothing is needed on a Mac."
-        : `The sandbox doesn't work: ${check.why}.\n${sandboxFix(check)}`,
+        : `The sandbox doesn't work: ${check.why}.\n${check.fix}`,
     );
     return check.works ? 0 : 1;
   }
@@ -327,7 +294,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
     return 1;
   }
 
-  const gone = missing(sys.find),
+  const gone = missingPackages(sys.find),
     before = await sys.check();
   if (before.works && !gone.length) {
     say(`The sandbox works on this machine. Nothing to change.\n${INSIDE}`);
@@ -336,7 +303,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
   // No change to the system helps with these, so none is made.
   if (!before.works && (before.reason === "missing" || before.reason === "node")) {
     say(
-      `The sandbox can't run: ${before.why}.\n${sandboxFix(before)}\nThen run \`orbit sandbox setup\` again. Nothing was changed.`,
+      `The sandbox can't run: ${before.why}.\n${before.fix}\nThen run \`orbit sandbox setup\` again. Nothing was changed.`,
     );
     return 1;
   }
@@ -411,7 +378,7 @@ export async function sandboxSetup(sys: System): Promise<number> {
         const now = await installed(sys, plan.adds);
         added.packages = [...new Set([...had, ...now])];
         saveAdded(sys, added);
-        const still = missing(sys.find);
+        const still = missingPackages(sys.find);
         if (code !== 0)
           return { ok: false, note: now.length ? `apt installed ${list(now)}.` : "apt installed nothing." };
         return still.length

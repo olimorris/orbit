@@ -17,7 +17,8 @@ import type { AddressInfo } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import type { Status } from "../src/commands/serve.ts";
-import { checkSandbox, type Srt, sandboxed } from "../src/sandbox/sandbox.ts";
+import { sandboxed } from "../src/sandbox/sandbox.ts";
+import { checkSandbox } from "../src/sandbox/systems.ts";
 import { taskTmpOf } from "../src/guard/scratch.ts";
 import { describeBox, savedAs, withoutPrivateText } from "../test/fixtures/left-boxes.ts";
 import { scaffoldNew } from "./scaffold.ts";
@@ -186,8 +187,22 @@ type Seen = { /** Its agent is a child of the sandbox's own process. */ inside: 
 const sessions = new Map<string, Promise<Seen>>();
 const usedBoxes = new Set<string>();
 
+/** How Orbit starts the sandbox's own program, up to where the policy's file goes: for a session that only reads, and for a build. */
+type Runners = { reader: string[]; build: string[] };
+
+/** Starts no process. It takes the words from the command that a start here would run. */
+function runnersHere(githubClosed: string | undefined): Runners {
+  const runner = (build?: { owned: string[] }) => {
+    const start = { needs: { sites: [] }, sites: "any" as const, githubClosed, cwd: temp, lock: {}, build };
+    const box = sandboxed(["true"], process.env, start);
+    box.remove();
+    return box.command.slice(0, box.command.indexOf("--settings"));
+  };
+  return { reader: runner(), build: runner({ owned: [] }) };
+}
+
 /** Looks for sessions that have just started, and tries each one's policy while it runs. */
-async function watch(srt: Srt) {
+async function watch(runners: Runners) {
   const { out } = await run("/", ["ps", "-eo", "pid=,ppid=,args="]);
   const all = out.split("\n").flatMap((l) => {
     const [, pid, parent, args] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l) ?? [];
@@ -210,7 +225,7 @@ async function watch(srt: Srt) {
       usedBoxes.add(name);
       sessions.set(
         role,
-        tryPolicy(srt, box, role, String(start.cwd)).then((report) => ({
+        tryPolicy(runners, box, role, String(start.cwd)).then((report) => ({
           inside: !linux || (!!bwrap && agent(under(bwrap.pid))),
           report,
         })),
@@ -221,25 +236,12 @@ async function watch(srt: Srt) {
 }
 
 /** Runs the probe in a second sandbox, with a copy of a running session's policy. */
-async function tryPolicy(srt: Srt, box: string, role: string, cwd: string) {
+async function tryPolicy(runners: Runners, box: string, role: string, cwd: string) {
   const copy = join(temp, `policy-${role}`);
   mkdirSync(copy);
   for (const f of readdirSync(box).filter((f) => f.endsWith(".json"))) copyFileSync(join(box, f), join(copy, f));
-  const [node, ...cli] = srt.command;
-  const folders = existsSync(join(copy, "folders.json"))
-    ? ["--import", join(import.meta.dir, "../src/sandbox/new-folders.mjs")]
-    : [];
-  const command = [
-    node!,
-    ...folders,
-    ...cli,
-    "--settings",
-    join(copy, "policy.json"),
-    "--",
-    "sh",
-    join(repo, "probe.sh"),
-    role,
-  ];
+  const runner = role === "implement" ? runners.build : runners.reader;
+  const command = [...runner, "--settings", join(copy, "policy.json"), "--", "sh", join(repo, "probe.sh"), role];
   const { out, err } = await run(cwd, command);
   return out || err;
 }
@@ -310,13 +312,13 @@ stages:
   await git(repo, "push", "-q");
 }
 
-async function build(srt: Srt) {
+async function build(runners: Runners) {
   await serve();
   let looking = false;
   const timer = setInterval(() => {
     if (looking) return;
     looking = true;
-    void watch(srt)
+    void watch(runners)
       .catch(() => {})
       .finally(() => (looking = false));
   }, 400);
@@ -459,7 +461,7 @@ async function oldLogin() {
       },
     }),
   );
-  const box = sandboxed(check.srt, [claude, "-p", "hi"], {
+  const box = sandboxed([claude, "-p", "hi"], process.env, {
     needs: { sites: ["api.anthropic.com"] },
     cwd: repo,
     lock: {},
@@ -499,7 +501,7 @@ try {
   say(`Testing the sandbox with real Claude sessions on ${linux ? "Linux" : "macOS"}`);
   await makeRepo();
   if (linux) await oldLogin();
-  await build(check.srt);
+  await build(runnersHere(check.githubClosed));
   await judge();
   await resume();
   await leftovers();

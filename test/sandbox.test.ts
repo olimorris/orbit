@@ -19,10 +19,14 @@ import { GuardError, killAgents, startAgent, type SessionOptions } from "../src/
 import { sandboxLine } from "../src/acp/capability.ts";
 import type { SandboxNeeds } from "../src/agents/guard.ts";
 import * as off from "../src/config/sandbox-settings.ts";
-import { checkSandbox, policyFor, removeSandboxes, sandboxed, sandboxedCheck } from "../src/sandbox/sandbox.ts";
+import { removeSandboxes, sandboxed, sandboxedCheck } from "../src/sandbox/sandbox.ts";
+import { checkedRuntimes } from "../src/sandbox/srt.ts";
+import { checkSandbox } from "../src/sandbox/systems.ts";
+import { checkedEnv } from "./fixtures/checked-env.ts";
+import { policyFor } from "./fixtures/policy.ts";
 import { globToRegex } from "@anthropic-ai/sandbox-runtime/dist/sandbox/glob-pattern.js";
 import { flushLog, initLog, stopLog } from "../src/log.ts";
-import { fakeSrt, onMachine, realSrt } from "./fixtures/srt.ts";
+import { addLinuxPrograms, fakeSrt, onMachine, realSrt } from "./fixtures/srt.ts";
 import { pollUntil } from "./poll.ts";
 
 afterEach(killAgents);
@@ -103,8 +107,7 @@ test("the policy hides .orbit but the task's worktree, and allows only the temp 
   const policy = policyFor({
     needs,
     cwd,
-    tmp: "/t/tmp",
-    lock: { writes: ["/t/hook/evidence.jsonl"], hides: ["/t/hook*"], reads: ["/t/hook"] },
+    lock: { sandbox: { writes: ["/t/hook/evidence.jsonl"], hides: ["/t/hook*"], reads: ["/t/hook"] } },
     port: 4567,
   });
   expect(policy.filesystem.denyRead).toEqual(["/code/app/.orbit", "/t/hook*"]);
@@ -118,17 +121,13 @@ test("the policy hides .orbit but the task's worktree, and allows only the temp 
     join(homedir(), ".claude/debug"),
     "/home/me/.agent/other.db",
   ]);
-  expect(policyFor({ needs, cwd, resume: "s7", tmp: "/t/tmp" }).filesystem.allowWrite).toEqual([
-    "/t/tmp",
-    "/home/me/.agent/s7.db",
-  ]);
+  expect(policyFor({ needs, cwd, resume: "s7" }).filesystem.allowWrite).toEqual(["/t/tmp", "/home/me/.agent/s7.db"]);
   // The switches are off unless the agent's data asks for them.
   expect(policy.network).toEqual({ allowedDomains: ["model.example"], deniedDomains: [], allowLocalPorts: [4567] });
   expect(Object.keys(policy).sort()).toEqual(["filesystem", "network"]);
   const loose = policyFor({
     needs: { sites: [], weakerNetwork: true, localBinding: true, pty: true },
     cwd,
-    tmp: "/t/tmp",
   });
   expect(loose).toMatchObject({
     enableWeakerNetworkIsolation: true,
@@ -136,7 +135,7 @@ test("the policy hides .orbit but the task's worktree, and allows only the temp 
     network: { allowLocalBinding: true, allowLocalPorts: [] },
   });
   // `orbit run` reviews in the repo itself, and never resumes.
-  const run = policyFor({ needs, cwd: "/code/app", tmp: "/t/tmp" });
+  const run = policyFor({ needs, cwd: "/code/app" });
   expect(run.filesystem).toMatchObject({ denyRead: ["/code/app/.orbit"], allowRead: [], allowWrite: ["/t/tmp"] });
 });
 
@@ -205,24 +204,29 @@ test("no agent's data opens a folder that holds config or code, and only Claude 
   expect(agy.writes!({ cwd, resume: "s7" })).toEqual({ allow: [join(conversations, "s7.db*")] });
 });
 
+/** What to do about a failed check, which other tests read. */
+const advice = { fix: expect.any(String), recheck: expect.any(String) };
+
 test("srt counts as working only when a forbidden write is refused and an allowed one lands", async () => {
   const { bin, modules } = onMachine("darwin", "installed");
   const env = (FAKE_SRT?: string) => ({ ...process.env, FAKE_SRT });
-  expect(await checkSandbox(env())).toEqual({
-    works: true,
-    srt: {
-      command: [join(bin, "node"), join(modules, "@anthropic-ai/sandbox-runtime/dist/cli.js")],
-      folders: [modules],
-    },
+  const working = env();
+  expect(await checkSandbox(working)).toEqual({ works: true });
+  expect(checkedRuntimes.get(working)).toEqual({
+    node: join(bin, "node"),
+    cli: join(modules, "@anthropic-ai/sandbox-runtime/dist/cli.js"),
+    folders: [modules],
   });
   expect(await checkSandbox(env("leaky"))).toEqual({
     works: false,
     reason: "failed",
+    ...advice,
     why: "srt let through a write it should refuse",
   });
   expect(await checkSandbox(env("broken"))).toEqual({
     works: false,
     reason: "failed",
+    ...advice,
     why: "srt didn't run a write it should allow: Error: sandbox-exec didn't start",
   });
 });
@@ -305,7 +309,7 @@ test("the policy and the temp folder go once the process has exited, and closing
   expect(alive()).toBe(false);
   expect(existsSync(join(tmp!, ".."))).toBe(false);
   // Orbit can quit before an agent has stopped. It clears up as it goes.
-  const box = sandboxed({ command: ["srt"], folders: [] }, ["x"], { needs: { sites: [] }, cwd: r.cwd, lock: {} });
+  const box = sandboxed(["x"], checkedEnv(), { needs: { sites: [] }, cwd: r.cwd, lock: {} });
   expect(existsSync(box.tmp)).toBe(true);
   removeSandboxes();
   expect(existsSync(join(box.tmp, ".."))).toBe(false);
@@ -378,17 +382,17 @@ test("the temp folder goes with the orchestrator's session, and what its cache l
 
 test("no other role and no check gets a cache folder, and the orchestrator's policy opens none of the user's", () => {
   const { repo, cwd } = worktree();
-  const srt = { command: ["srt"], folders: [] },
+  const env = checkedEnv(),
     session = { needs: { sites: [] }, cwd, lock: {} },
     build = { owned: ["src/"], tmp: temp("orbit-build-") };
   onMachine("darwin");
   const boxes = [
-    sandboxed(srt, ["x"], session),
-    sandboxed(srt, ["x"], { ...session, shots: join(repo, "shots") }),
-    sandboxed(srt, ["x"], { ...session, build }),
-    sandboxedCheck(srt, "true", cwd, build),
+    sandboxed(["x"], env, session),
+    sandboxed(["x"], env, { ...session, shots: join(repo, "shots") }),
+    sandboxed(["x"], env, { ...session, build }),
+    sandboxedCheck("true", cwd, build, env),
   ];
-  const boss = sandboxed(srt, ["x"], { ...session, cwd: repo, orchestrator: {} });
+  const boss = sandboxed(["x"], env, { ...session, cwd: repo, orchestrator: {} });
   onTestFinished(() => [...boxes, boss].forEach((box) => box.remove()));
   for (const box of boxes) expect(box.env).not.toHaveProperty("XDG_CACHE_HOME");
   const policy = JSON.parse(readFileSync(join(boss.tmp, "../policy.json"), "utf8"));
@@ -406,7 +410,7 @@ test("without a working srt a reviewer still starts with its own lock, and the l
   expect(await why("claude")).toEqual({ on: false, why: "it hasn't been tested on this system yet" });
   onMachine("linux");
   expect(await why("claude")).toEqual({ on: false, why: "srt's files are missing" });
-  onMachine("linux", "installed");
+  addLinuxPrograms(onMachine("linux", "installed").bin);
   expect(await why("claude", { FAKE_SRT: "leaky" })).toEqual({
     on: false,
     why: "srt let through a write it should refuse",
@@ -533,18 +537,25 @@ test("a session that's told no sites looks in the personal config itself", async
   }
 });
 
+const siteFile = (name: string) => join(import.meta.dir, `../src/sandbox/${name}.mjs`);
+/** How a session that may reach any site starts: srt's command up to its settings, and what the session can never write. */
+function startedForAnySite() {
+  const box = sandboxed(["x"], process.env, { needs: { sites: [] }, sites: "any", cwd: temp("orbit-any-"), lock: {} });
+  onTestFinished(box.remove);
+  const at = box.command.indexOf("--settings");
+  const { filesystem } = JSON.parse(readFileSync(box.command[at + 1]!, "utf8"));
+  return { runner: box.command.slice(0, at), denyWrite: filesystem.denyWrite };
+}
+
 test("a session that may reach any site still can't reach this machine through srt's proxy", async () => {
   const { modules } = onMachine("darwin", "installed");
   const check = await checkSandbox(process.env, undefined, "any");
   if (!check.works) throw new Error(check.why);
-  expect(check.srt.command[1]).toBe("--import");
+  const { runner, denyWrite } = startedForAnySite();
+  expect(runner[1]).toBe("--import");
   // It can't be changed from inside, wherever the session may write.
-  expect(check.srt.folders).toEqual([
-    modules,
-    ...["any-site", "github-writes", "github-query"].map((f) =>
-      expect.stringMatching(new RegExp(`/src/sandbox/${f}\\.mjs$`)),
-    ),
-  ]);
+  for (const file of [modules, ...["any-site", "github-writes", "github-query"].map(siteFile)])
+    expect(denyWrite).toContainEqual({ path: file, literal: true });
   const policy = join(temp("orbit-policy-"), "policy.json");
   writeFileSync(policy, "{}");
   const mine = Object.values(networkInterfaces())
@@ -567,7 +578,7 @@ test("a session that may reach any site still can't reach this machine through s
     ...mine,
   ];
   const open = ["example.com", "api.github.com", "93.184.216.34"];
-  const p = Bun.spawnSync([...check.srt.command, "--settings", policy, "--", "x"], {
+  const p = Bun.spawnSync([...runner, "--settings", policy, "--", "x"], {
     env: { ...process.env, FAKE_ASK_SITES: [...shut, ...open].join(" ") },
   });
   expect(JSON.parse(p.stdout.toString())).toEqual([...shut.map((h) => [h, false]), ...open.map((h) => [h, true])]);
@@ -601,10 +612,11 @@ test("a page arrives whole through srt's proxy when the site closes the connecti
     process.exit(0);
   `,
   );
+  const { runner } = startedForAnySite();
   const cut = (command: string[]) => Bun.spawnSync(command, { env: process.env }).stdout.toString().trim();
-  expect(cut(check.srt.command)).toBe("0");
+  expect(cut(runner)).toBe("0");
   // When srt stops cutting pages itself, this fails, and Orbit's fix can go.
-  expect(Number(cut([check.srt.command[0]!, check.srt.command.at(-1)!]))).toBeGreaterThan(0);
+  expect(Number(cut([runner[0]!, runner.at(-1)!]))).toBeGreaterThan(0);
 });
 
 test("when only opening every site is broken, the session stays in the sandbox with its listed sites, and doctor warns", async () => {
@@ -711,25 +723,34 @@ test("only the srt that Orbit ships runs, in a clone and in an npm install", asy
   for (const layout of ["clone", "npm"] as const) {
     const { dir, bin, root, modules } = onMachine("darwin", "installed", { layout });
     const cli = (at: string) => join(at, "@anthropic-ai/sandbox-runtime/dist/cli.js");
-    expect(await checkSandbox()).toMatchObject({ works: true, srt: { command: [join(bin, "node"), cli(modules)] } });
+    /** The programs a start would run, once the check has passed. */
+    const programs = async () => {
+      const env = { ...process.env };
+      expect(await checkSandbox(env)).toEqual({ works: true });
+      return checkedRuntimes.get(env);
+    };
+    expect(await programs()).toMatchObject({ node: join(bin, "node"), cli: cli(modules) });
     if (layout === "npm") {
       // Another package's version took the shared place, so the installer put Orbit's inside its own folder.
       fakeSrt(modules, "0.0.99");
       expect(await checkSandbox()).toEqual({
         works: false,
         reason: "missing",
+        ...advice,
         why: "srt 0.0.99 is installed, and this Orbit runs only 0.0.84",
       });
       fakeSrt(join(root, "node_modules"));
-      expect(await checkSandbox()).toMatchObject({
-        works: true,
-        srt: { command: [join(bin, "node"), cli(join(root, "node_modules"))] },
-      });
+      expect(await programs()).toMatchObject({ node: join(bin, "node"), cli: cli(join(root, "node_modules")) });
       rmSync(join(root, "node_modules"), { recursive: true });
     }
     // The one on PATH is never a stand-in.
     rmSync(join(modules, "@anthropic-ai"), { recursive: true });
-    expect(await checkSandbox()).toEqual({ works: false, reason: "missing", why: "srt's files are missing" });
+    expect(await checkSandbox()).toEqual({
+      works: false,
+      reason: "missing",
+      why: "srt's files are missing",
+      ...advice,
+    });
     expect(existsSync(join(dir, "wrong-srt-ran"))).toBe(false);
   }
 });
@@ -739,19 +760,21 @@ test("a node that's missing, too old or broken is named, and doctor says how to 
   expect(await checkSandbox()).toEqual({
     works: false,
     reason: "node",
+    ...advice,
     why: "Node.js isn't on PATH, and srt runs on it",
   });
   expect(await sandboxLine(reviewers("claude"))).toEqual({
     ok: "warn",
     label: "Sandbox",
     detail:
-      "off · Node.js isn't on PATH, and srt runs on it. Claude's reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes",
+      "off · Node.js isn't on PATH, and srt runs on it. Claude's reviewer sessions still run, held only by their own locks, so the system isn't stopping their writes",
     fix: expect.stringContaining("https://nodejs.org"),
   });
   onMachine("darwin", "installed", { node: "22.11.0" });
   expect(await checkSandbox()).toEqual({
     works: false,
     reason: "node",
+    ...advice,
     why: "Node.js 22.11.0 is too old, and srt needs 22.12.0 or newer",
   });
   onMachine("darwin", "installed", { node: "22.12.0" });
@@ -761,6 +784,7 @@ test("a node that's missing, too old or broken is named, and doctor says how to 
   expect(await checkSandbox()).toEqual({
     works: false,
     reason: "node",
+    ...advice,
     why: `the Node.js on PATH (${join(bin, "node")}) doesn't run, and srt needs it`,
   });
 });
@@ -772,7 +796,7 @@ test("no session can write where srt is installed or its own policy, even inside
     if (!check.works) throw new Error(check.why);
     const { cwd } = worktree();
     // Its write paths cover both: the folder Orbit is in, and the temp folder the policy is in.
-    const box = sandboxed(check.srt, ["x"], {
+    const box = sandboxed(["x"], process.env, {
       needs: { sites: [], writes: () => ({ allow: [dir, realpathSync(tmpdir())] }) },
       cwd,
       lock: {},
@@ -794,7 +818,8 @@ test("a linked srt has the store it's really in held as well", async () => {
   const real = fakeSrt(join(store, ".pnpm/srt@0.0.84/node_modules"));
   mkdirSync(join(modules, "@anthropic-ai"), { recursive: true });
   symlinkSync(real, join(modules, "@anthropic-ai/sandbox-runtime"));
-  expect(await checkSandbox()).toMatchObject({ works: true, srt: { folders: [modules, store] } });
+  expect(await checkSandbox()).toEqual({ works: true });
+  expect(checkedRuntimes.get(process.env)?.folders).toEqual([modules, store]);
 });
 
 test("in a repo the user listed, a reviewer starts with its own lock alone, and the log names the setting", async () => {
@@ -870,14 +895,14 @@ test("doctor's line comes from the same check, for the reviewers that can be san
   expect(await sandboxLine(reviewers("claude"))).toMatchObject({
     ok: "warn",
     detail:
-      "off · srt let through a write it should refuse. Claude's reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes",
+      "off · srt let through a write it should refuse. Claude's reviewer sessions still run, held only by their own locks, so the system isn't stopping their writes",
     fix: expect.stringContaining("#the-sandbox-is-off"),
   });
   onMachine("darwin");
   expect(await sandboxLine(reviewers("claude"))).toMatchObject({
     ok: "warn",
     detail:
-      "off · srt's files are missing. Claude's reviewer sessions still run, held only by their own locks, so macOS isn't stopping their writes",
+      "off · srt's files are missing. Claude's reviewer sessions still run, held only by their own locks, so the system isn't stopping their writes",
     fix: "Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again.",
   });
   onMachine("darwin", undefined, { layout: "npm" });

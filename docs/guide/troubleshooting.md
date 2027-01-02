@@ -98,7 +98,7 @@ Orbit doesn't do this for the task's own failures, such as failed checks, a merg
 
 ## The sandbox is off
 
-> Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
+> Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so the system isn't stopping their writes. Reinstall Orbit: `bun install -g --force @olimorris/orbit`. Run `orbit sandbox setup` to check again.
 
 **Why.** The [sandbox](agents.md#sandbox) can't run on this machine. `srt` is the program that makes it. Claude and Antigravity carry on with their own guard, checks run as they would in your terminal, and [an agent you added](#an-added-agent-and-the-sandbox) doesn't start. So a script in the repo that an agent or a check sets off could change your files. The chat says this once each time Orbit starts, and `orbit doctor` says it too.
 
@@ -142,7 +142,7 @@ If you need the tool, the orchestrator can offer the change. It says what was bl
 
 You can still make the change by hand. If you trust the tool, add what the message names to the setting in brackets, then run `/restart`. [The guide has an example](agents.md#open-more-for-the-orchestrators-tools), and says what a script could then do.
 
-- **A port, "if it's on this Mac":** macOS doesn't say which machine the connection was for. The setting opens ports on your own machine only.
+- **A port, "if it's on this computer":** macOS doesn't say which machine the connection was for. The setting opens ports on your own machine only.
 - **"No setting opens that":** the sandbox never opens it to the orchestrator, such as a file in the repo or Orbit's own config. For a change to the repo, ask for a task.
 - **You already listed it:** check for a warning about the entry, and run `/restart`. `/reload` alone doesn't reach the orchestrator. A socket entry that is a folder, or Orbit's own socket, is dropped with no warning.
 - **On Linux, a tool says `Read-only file system` or `Operation not permitted` and the chat says nothing:** Linux reports no refused write. If the tool needs a folder, add it to `writableFolders`, unless the tool is `gh`: [renew its login](#a-gh-login-that-has-run-out) instead. A Unix socket [can't be opened there](agents.md#what-doesnt-work-on-linux).

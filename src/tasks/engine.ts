@@ -50,11 +50,12 @@ import {
 import { taskLifecycle, type AgentRef, type Workflow } from "../config/workflow.ts";
 import { agentsRule, contributingRule } from "../contributing.ts";
 import { isOwned } from "../guard/owned.ts";
-import { cantOpen } from "../sandbox/owned-policy.ts";
-import { ownedPathFix, type OwnedPathFix } from "../sandbox/linux/placeholders.ts";
+import { readOnlyAccess } from "../sandbox/access.ts";
+import type { PathProblem } from "../sandbox/interface.ts";
+import { notOwned } from "../sandbox/ownership.ts";
 import { seenRefused, TAKE_OUT } from "../sandbox/refusals.ts";
 import { decideSandbox } from "../sandbox/decide.ts";
-import { sandboxSystem } from "../sandbox/system.ts";
+import { sandboxSystem } from "../sandbox/systems.ts";
 import type { Stage } from "../tui/theme.ts";
 import { Flakes } from "./results/flakes.ts";
 import * as git from "./git.ts";
@@ -420,7 +421,7 @@ const stageBlocked = (who: string, w: Seat, { reason, stoppedBySandbox }: Blocke
     stoppedBySandbox ? { reason, seen: seenRefused(w.refused) } : undefined,
   );
 /** The error for a worker whose owned paths are why it can't go on. It leaves out what the sandbox refused, which isn't the cause. */
-function blockedByOwnedPaths(reason: string, fixes: OwnedPathFix[]) {
+function blockedByOwnedPaths(reason: string, fixes: PathProblem[]) {
   const lines = fixes.map(({ path, problem, advice }) => `- \`${path}\`: ${problem} ${advice}`);
   return new StageBlocked(
     `The worker can't go on: the task's owned paths need a change.\n${lines.join("\n")}\n\nThe worker's reason: ${trim(reason, 1000)}`,
@@ -3987,14 +3988,14 @@ export class Engine {
   /** What the worker's prompt says about its owned paths, and the paths it may also edit. */
   private ownLine(task: Task): string {
     const wide = this.workflow.owned.alsoEditable;
-    const shut = this.shut.get(task.id);
+    const gaps = this.sandboxGaps.get(task.id);
     return (
       `You own: ${this.ownedNow(task).join(", ")}` +
       (wide.length
         ? `\nYou may also edit ${wide.join(", ")}. Orbit adds the files you change there to your owned paths.`
         : "") +
-      (shut
-        ? `\nYou run inside a sandbox that never opens ${shut.join(", ")}, so you can't write there, though you own it. If the task needs that, call report_blocked with stoppedBySandbox true: the user can take this repo out of the sandbox with \`reposWithoutWorkerSandbox\`.`
+      (gaps
+        ? `\nYou're the worker, and you run inside a sandbox. ${gaps} If the task needs that, call report_blocked with stoppedBySandbox true: the user can take this repo out of the sandbox with \`reposWithoutWorkerSandbox\`.`
         : "") +
       (task.leftSandbox && this.workersOutside ? `\n${LEFT_SANDBOX}` : "")
     );
@@ -4017,36 +4018,41 @@ export class Engine {
     const named = [...new Set(got.paths)];
     const agent = this.workers.current(task.id)?.agent;
     if (!named.length || !agent) return stageBlocked("worker", w, got);
-    const mounted = sandboxSystem().mountsPaths && (await this.sandboxesWorker(agent));
+    const worktree = task.worktree!;
     const editable = await this.workerMayEdit(task);
-    const fixes = named
-      .map((path) => ownedPathFix(task.worktree!, path, editable, mounted))
+    const problems = named.map((path) => ({
+      notOwned: notOwned(worktree, path, editable),
+      inSandbox: sandboxSystem().explain(worktree, path, editable),
+    }));
+    const needsSandbox = problems.some((problem) => !problem.notOwned && problem.inSandbox);
+    const isInside = needsSandbox && (await this.sandboxesWorker(agent));
+    const fixes = problems
+      .map((problem) => problem.notOwned ?? (isInside ? problem.inSandbox : undefined))
       .filter((fix) => fix !== undefined);
     log("engine", "blocked_paths", { named, fixes }, task.id);
     return fixes.length === named.length ? blockedByOwnedPaths(got.reason, fixes) : stageBlocked("worker", w, got);
   }
 
-  /** The owned paths each task's worker can't write, because its sandbox never opens them. */
-  private shut = new Map<string, string[]>();
+  /** What each task's worker can't do of what the task allows, because of its sandbox. */
+  private sandboxGaps = new Map<string, string>();
 
-  /** Finds the owned paths this worker's sandbox won't open, and says them in the thread before it starts. A resumed one has been told. */
-  private async findShut(task: Task, agent: AgentKind) {
-    this.shut.delete(task.id);
-    const paths = cantOpen(this.ownedNow(task));
-    if (!paths.length || !(await this.sandboxesWorker(agent))) return;
-    this.shut.set(task.id, paths);
-    if (!this.resumable.get(task.id)?.has("worker"))
-      this.threadLine(
-        task,
-        `The sandbox never opens ${paths.join(", ")}, so the worker can't write there, though the task owns it. ${TAKE_OUT}`,
-      );
+  /** Finds what this worker's sandbox can't do of what the task allows, and says it in the thread before it starts. A resumed one has been told. */
+  private async findSandboxGaps(task: Task, agent: AgentKind) {
+    this.sandboxGaps.delete(task.id);
+    const build = { owned: this.ownedNow(task), isCheck: false };
+    const gaps = sandboxSystem()
+      .gaps({ ...readOnlyAccess(task.worktree!), build })
+      .join(" ");
+    if (!gaps || !(await this.sandboxesWorker(agent))) return;
+    this.sandboxGaps.set(task.id, gaps);
+    if (!this.resumable.get(task.id)?.has("worker")) this.threadLine(task, `${gaps} ${TAKE_OUT}`);
   }
 
   /** Starts a build stage's worker, for its seat. */
   private async startWorker(task: Task, stage: BuildStage, ref: AgentRef, extra: string[]): Promise<Worker> {
     // The edit guard also lets through what an earlier rebase resolved outside the owned paths.
     const also = [...new Set([...extra, ...(await this.rebases.resolvedOutside(task))])];
-    await this.findShut(task, ref.agent);
+    await this.findSandboxGaps(task, ref.agent);
     this.checkRuns.forgetCalls(task.id);
     const { session, grant } = await this.openSession(task, stage.name, "implement", "worker", {
       cwd: task.worktree!,

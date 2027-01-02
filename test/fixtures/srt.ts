@@ -2,9 +2,11 @@ import { onTestFinished, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Env } from "../../src/sandbox/interface.ts";
+import { machine } from "../../src/sandbox/machine.ts";
 import * as refusals from "../../src/sandbox/refusals.ts";
-import * as sandbox from "../../src/sandbox/sandbox.ts";
-import { machine } from "../../src/sandbox/system.ts";
+import { checkedRuntimes } from "../../src/sandbox/srt.ts";
+import * as systems from "../../src/sandbox/systems.ts";
 
 const SRT = "@anthropic-ai/sandbox-runtime",
   VERSION = "0.0.84";
@@ -47,6 +49,11 @@ function script(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `#!/bin/sh\n${text}\n`);
   chmodSync(path, 0o755);
+}
+
+/** Puts what srt needs on Linux on a test machine's PATH. They do nothing. */
+export function addLinuxPrograms(bin: string) {
+  for (const program of ["bwrap", "socat", "rg"]) script(join(bin, program), "exit 0");
 }
 
 /**
@@ -114,17 +121,21 @@ export function onMachine(
  * fake srt's files after a session or check. refuses: onMachine's log reports something, so a note waits only for that.
  */
 export function skipSandboxWaits(refuses = false) {
-  const { checkSandbox } = sandbox,
+  const { checkSandbox } = systems,
     { watchRefusals } = refusals;
-  const tried = new Map<string, ReturnType<typeof checkSandbox>>();
-  const probe = spyOn(sandbox, "checkSandbox").mockImplementation((env = process.env, off, sites) => {
+  const tried = new Map<string, { env: Env; health: ReturnType<typeof checkSandbox> }>();
+  const probe = spyOn(systems, "checkSandbox").mockImplementation(async (env = process.env, off, sites) => {
     if (off || machine.platform === "none") return checkSandbox(env, off, sites);
     const key = JSON.stringify([machine.root, machine.path, machine.platform, sites, env.FAKE_SRT]);
-    if (!tried.has(key)) tried.set(key, checkSandbox(env, off, sites));
-    return tried.get(key)!;
+    const first = tried.get(key) ?? { env, health: checkSandbox(env, off, sites) };
+    tried.set(key, first);
+    const health = await first.health;
+    const runtime = checkedRuntimes.get(first.env);
+    if (runtime) checkedRuntimes.set(env, runtime);
+    return health;
   });
-  const watch = spyOn(refusals, "watchRefusals").mockImplementation((o) => {
-    const real = watchRefusals(o);
+  const watch = spyOn(refusals, "watchRefusals").mockImplementation((box, watched) => {
+    const real = watchRefusals(box, watched);
     return {
       ...real,
       settled: async (agent) => {

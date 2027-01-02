@@ -1,7 +1,9 @@
 import type { AgentSpec } from "../agents/registry.ts";
 import { allowedSitesNow, listedNow, offBy, type SandboxList } from "../config/sandbox-settings.ts";
+import { reachOf, repoOf } from "./access.ts";
 import { reachesGitHub } from "./github.ts";
-import { checkSandbox, reachOf, repoOf, type SandboxCheck } from "./sandbox.ts";
+import type { Env, Health } from "./interface.ts";
+import { checkSandbox } from "./systems.ts";
 
 /**
  * Decides whether a session, a probe or a check is sandboxed, which sites it reaches, and why not when it isn't (ADR 0094).
@@ -75,19 +77,19 @@ type GivenSettings = { allowedSites?: string[] | "any" } & (
 export type SandboxQuestion = Start & GivenSettings;
 
 /** Why something starts outside the sandbox. role: it's never sandboxed. agent: its agent has no sandbox settings. The rest are checkSandbox's. */
-export type OutsideReason = Extract<SandboxCheck, { works: false }>["reason"] | "role" | "agent";
+export type OutsideReason = Extract<Health, { works: false }>["reason"] | "role" | "agent";
 
 export type SandboxDecision =
-  | (Extract<SandboxCheck, { works: true }> & {
+  | (Extract<Health, { works: true }> & {
       /** Every site it reaches, its agent's own included. The policy of a worker or a check adds the package registries. */
       sites: string[] | "any";
       /** It should reach any site, and has its agent's own alone because of githubClosed. */
       onlyOwnSites?: true;
     })
-  | Extract<SandboxCheck, { works: false }>
-  | { works: false; reason: "role" | "agent"; why: string };
+  | Extract<Health, { works: false }>
+  | { works: false; reason: "role" | "agent"; why: string; fix?: undefined; recheck?: undefined };
 
-/** What the rules and settings say before srt is tried. */
+/** What the rules and settings say before the sandbox is tried. */
 type Plan =
   { never: SandboxDecision } | { never?: undefined; offBecause?: string; ownSites: string[]; sites: string[] | "any" };
 
@@ -127,24 +129,21 @@ function allSites(sites: (string[] | "any")[]): string[] | "any" {
   return lists.length < sites.length ? "any" : [...new Set(lists.flat())];
 }
 
-/** What a check of srt means for one plan. The check may have covered others, and only what reaches GitHub loses it. */
-function decisionFrom(check: SandboxCheck, { sites, ownSites }: Extract<Plan, { never?: undefined }>): SandboxDecision {
+/** What a check of the sandbox means for one plan. The check may have covered others, and only what reaches GitHub loses it. */
+function decisionFrom(check: Health, { sites, ownSites }: Extract<Plan, { never?: undefined }>): SandboxDecision {
   if (!check.works) return check;
-  const { srt, githubClosed } = check;
-  if (!githubClosed || !reachesGitHub(sites)) return { works: true, srt, sites };
-  if (sites === "any") return { works: true, srt, githubClosed, sites: ownSites, onlyOwnSites: true };
-  return { works: true, srt, githubClosed, sites };
+  const { githubClosed } = check;
+  if (!githubClosed || !reachesGitHub(sites)) return { works: true, sites };
+  if (sites === "any") return { works: true, githubClosed, sites: ownSites, onlyOwnSites: true };
+  return { works: true, githubClosed, sites };
 }
 
 /**
- * Decides several at once, in the order asked, with one try of srt between them and none when nothing would be inside. It's for
- * saying where they run: srt is tried for all their sites together, so start a session from decideSandbox.
- * env: what they start with.
+ * Decides several at once, in the order asked, with one try of the sandbox between them and none when nothing would be inside. It's for
+ * saying where they run: it's tried for all their sites together, so start a session from decideSandbox.
+ * env: what they start with. A start needs this same object, because a system keeps what it checked for it.
  */
-export async function decideSandboxes(
-  asked: SandboxQuestion[],
-  env: Record<string, string | undefined>,
-): Promise<SandboxDecision[]> {
+export async function decideSandboxes(asked: SandboxQuestion[], env: Env): Promise<SandboxDecision[]> {
   const plans = asked.map(planOf);
   const toTry = plans.filter((plan) => !plan.never).filter((plan) => !plan.offBecause);
   const tried = toTry.length
@@ -160,10 +159,7 @@ export async function decideSandboxes(
 }
 
 /** Decides one session, probe or check. env: what it starts with. */
-export async function decideSandbox(
-  asked: SandboxQuestion,
-  env: Record<string, string | undefined>,
-): Promise<SandboxDecision> {
+export async function decideSandbox(asked: SandboxQuestion, env: Env): Promise<SandboxDecision> {
   const [decision] = await decideSandboxes([asked], env);
   return decision!;
 }

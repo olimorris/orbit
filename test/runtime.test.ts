@@ -27,6 +27,7 @@ import {
 import { fakeGh, loginStatus } from "./fixtures/gh.ts";
 import { skipOriginCheck } from "./fixtures/origin.ts";
 import * as sandbox from "../src/sandbox/sandbox.ts";
+import * as systems from "../src/sandbox/systems.ts";
 import { onMachine } from "./fixtures/srt.ts";
 import { tempDir } from "./temp.ts";
 
@@ -2332,7 +2333,7 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   onMachine("darwin");
   const first = await start(dir, undefined, orchestrator);
   expect(await warned(first)).toEqual([
-    "Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so macOS isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again.",
+    "Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so the system isn't stopping their writes. Run `bun install` in Orbit's folder. Run `orbit sandbox setup` to check again.",
   ]);
   await first.reload();
   first.stop();
@@ -2362,7 +2363,7 @@ test("the chat warns once at launch when the sandbox can't run, and not after a 
   const [linux, ...more] = await warned(await start(await repo(), undefined, orchestrator));
   expect(more).toEqual([]);
   expect(linux).toStartWith(
-    "Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks. Run `bun install`",
+    "Sandbox off · srt's files are missing. Claude's orchestrator, spec, helper and reviewer sessions, Claude workers and checks still run, the agents held only by their own locks, so the system isn't stopping their writes. Run `bun install`",
   );
   expect(linux).toMatch(/orbit sandbox setup/);
   expect(linux).not.toContain("macOS");
@@ -2449,7 +2450,7 @@ test("under a supervisor that can't pick, the orchestrator is told it's in the s
   // Both the prompt and the chat's warning check with what a headless session starts from, and never the user's terminal.
   const tmux = process.env.TMUX;
   process.env.TMUX = "/tmp/tmux-1/default";
-  const checks = spyOn(sandbox, "checkSandbox");
+  const checks = spyOn(systems, "checkSandbox");
   onTestFinished(() => {
     checks.mockRestore();
     if (tmux === undefined) delete process.env.TMUX;

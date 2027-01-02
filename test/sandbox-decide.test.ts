@@ -16,6 +16,7 @@ import {
   type SandboxQuestion,
 } from "../src/sandbox/decide.ts";
 import * as sandbox from "../src/sandbox/sandbox.ts";
+import * as systems from "../src/sandbox/systems.ts";
 import { onMachine, skipSandboxWaits } from "./fixtures/srt.ts";
 import { initRepo, offline } from "./repo.ts";
 import { tempDir } from "./temp.ts";
@@ -40,7 +41,7 @@ function personalConfig(listedIn: settings.SandboxList[], allowedSites: string[]
 
 /** Counts what tries srt, and what each was given. */
 function watchChecks() {
-  const checks = spyOn(sandbox, "checkSandbox");
+  const checks = spyOn(systems, "checkSandbox");
   onTestFinished(() => checks.mockRestore());
   return checks;
 }
@@ -55,7 +56,11 @@ type Row = {
   outside?: { reason: string; why: string };
 };
 const both: settings.SandboxList[] = ["reposWithoutSandbox", "reposWithoutWorkerSandbox"];
-const off = (list: settings.SandboxList) => ({ reason: "off", why: inList(list) });
+const off = (list: settings.SandboxList) => ({
+  reason: "off",
+  why: inList(list),
+  fix: "Take the repo off that list, or use another agent here.",
+});
 const LOOK_UP = ["orchestrator", "spec", "research", "design", "report", "helper"];
 
 const rows: Row[] = [
@@ -122,7 +127,7 @@ test.each(rows.map((row) => [rowName(row), row] as const))("%s", async (_name, r
   personalConfig(row.listedIn ?? [], row.allowed ?? "any");
   const decision = await decideSandbox(question(row), process.env);
   if (row.outside) expect(decision).toEqual({ works: false, ...row.outside } as typeof decision);
-  else expect(decision).toEqual({ works: true, srt: expect.anything(), sites: row.sites! });
+  else expect(decision).toEqual({ works: true, sites: row.sites! });
 });
 
 test("settings a caller passes win over the personal config", async () => {
@@ -243,7 +248,7 @@ test("doctor checks the sites in the config it was given, not those in the real 
 test("on an untested system, doctor gives a listed repo the session's reason", async () => {
   onMachine("none", "installed");
   const line = (offBothLists: boolean) =>
-    sandboxLine([{ role: "spec", agent: "claude" }], offBothLists, "any", undefined, {
+    sandboxLine([{ role: "spec", agent: "claude" }], offBothLists, "any", {
       workers: ["claude"],
       off: offBothLists,
     });
