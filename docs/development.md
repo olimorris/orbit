@@ -111,9 +111,22 @@ After touching `src/acp/`, or changing what agents are told or can call (prompts
 - It took 34 seconds on a Mac, and uses a little of your Claude quota.
 - Claude Code can refuse to run a script that tries writes like these. So the test itself runs that script, in a second sandbox with each session's own policy.
 - `--reviewer antigravity` has Antigravity review.
+- `--worker antigravity` runs a different test, [below](#antigravity-as-a-worker).
 - `KEEP_LOG=<file>` copies Orbit's log there when it fails. The log can hold what the agents read.
 
 Run it on a real Linux machine after you upgrade `srt`.
+
+### Antigravity as a worker
+
+`bun scripts/sandbox-live-test.ts --worker antigravity` runs a real `agy acp` as a worker that only the sandbox holds, with its own hook and proof prompt off. Orbit lets Antigravity only review, so the script changes that in its own memory and starts the session without `orbit serve`.
+
+- It prints an answer for starting and editing, refused writes, Orbit's tools, the shell, resume and permissions. A "no" is a result. The run ends in `FAIL` only when a question got no answer, a forbidden write landed or something was left behind.
+- It needs `agy` installed and logged in. It takes about 80 seconds on a Mac, and uses a little of your Antigravity quota. It hasn't been run on Linux.
+- Run it outside any other sandbox, Claude Code's Bash sandbox included. One sandbox can't start in another.
+- It tries to make one new file with a random name in `~/.config/orbit`, and deletes it if it lands.
+- It deletes its repo, its temp folder and the chats it saved. It stops only the processes it started, so an `agy` you have open keeps running.
+
+The last results are in [findings](findings.md#antigravity-building-in-the-sandbox-t468-2-jan-2027).
 
 ## The docs site
 
