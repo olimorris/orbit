@@ -18,7 +18,7 @@ export { removeSandboxes } from "./folders.ts";
  * a worker and the checks Orbit runs on a task's code (ADR 0075). The operating system then stops their writes and requests,
  * whatever the agent's own lock does. One that can reach GitHub reads it and changes nothing there (ADR 0076). What an agent
  * needs inside it is data on its guard. One with no lock of its own never starts without it (ADR 0072). Which sessions go
- * inside is decided in decide.ts (ADR 0094), and how each system holds one is behind interface.ts (ADR 0095).
+ * inside is decided in decide.ts (ADR 0094), and how each system holds one is behind interface.ts (ADR 0097).
  */
 
 /** Orbit's own logins, which nothing that builds a task gets. */

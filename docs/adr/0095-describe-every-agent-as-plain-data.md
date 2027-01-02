@@ -36,7 +36,7 @@ A shipped agent is a registry entry and a guard, and both can hold functions. An
 
 **Nothing only Claude uses is in the contract.** It has no skills, plugins or edit hook, no placeholders for Orbit to fill in, and no field that turns off an agent's own MCP servers.
 
-**No field or shipped entry names an operating system, or a path that only one has.** What differs between systems stays in the sandbox's code ([0093](0093-put-what-differs-between-systems-in-the-sandbox-behind-one.md)).
+**No field or shipped entry names an operating system, or a path that only one has.** What differs between systems stays in the sandbox's code ([0093](superseded/0093-put-what-differs-between-systems-in-the-sandbox-behind-one.md)).
 
 **Each shipped agent has one file in `src/agents/entries/`,** and a line in `index.ts` there.
 

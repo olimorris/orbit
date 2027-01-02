@@ -303,7 +303,7 @@ The picture is drawn in [images/sandbox.svg](images/sandbox.svg): open it as it 
 6. **The start.** `startSrt` writes the policy to a new temp folder, and puts `node`, `srt`'s `cli.js` and `--settings` in front of the agent's command. The agent's `TMPDIR` is a folder beside the policy. Both go once the process has exited, or when Orbit quits (`src/sandbox/folders.ts`). `sandboxed` in `src/sandbox/sandbox.ts` adds the environment of a build. It also gives the orchestrator its own cache folder there, as `XDG_CACHE_HOME`, so `gh` can save a CI log before it prints it. `makeCacheFolder` links each entry of the user's real cache folder into it, except `gh` (`docs/findings.md`, T444).
 7. **The log.** The `session_start` line has `sandbox: { on: true }`, or `on: false` and why. So does each check's `run` line.
 
-**Each system fills in one contract** ([ADR 0095](adr/0095-each-system-fills-in-a-six-method-sandbox-contract-and.md)). `SandboxSystem` in `src/sandbox/interface.ts` has six methods. `src/sandbox/mac.ts` and `src/sandbox/linux/linux.ts` each fill them in.
+**Each system fills in one contract** ([ADR 0097](adr/0097-each-system-fills-in-a-six-method-sandbox-contract-and.md)). `SandboxSystem` in `src/sandbox/interface.ts` has six methods. `src/sandbox/mac.ts` and `src/sandbox/linux/linux.ts` each fill them in.
 
 | Method | What it answers | Who asks |
 | --- | --- | --- |
@@ -672,7 +672,7 @@ The orchestrator's servers that start as a program and come from the personal co
 
 Two skills ship with Orbit, in `prompts/skills/`. `builtInSkill(name)` (`src/built-in-skills.ts`) returns either one's body without its frontmatter, read from Orbit's install and never from the user's repo.
 
-**`orchestrator` is always loaded** (ADR 0095). It's the design skill: how to plan interfaces before splitting work into tasks. `startRuntime` puts its body in the orchestrator's instructions, after Orbit's prompt and before the user's `orchestrator.instructions`. So every agent gets it with no tool call, and the `skills` setting doesn't change it. It's part of the fingerprint, so a kept session gets the `/new` notice when the skill changes.
+**`orchestrator` is always loaded** (ADR 0096). It's the design skill: how to plan interfaces before splitting work into tasks. `startRuntime` puts its body in the orchestrator's instructions, after Orbit's prompt and before the user's `orchestrator.instructions`. So every agent gets it with no tool call, and the `skills` setting doesn't change it. It's part of the fingerprint, so a kept session gets the `/new` notice when the skill changes.
 
 **`saving-knowledge` is read on demand**, through the knowledge tools (ADR 0044). It says where to save something: the repo's knowledge, project memory, global memory or nowhere. `knowledge_read` with the name `saving-knowledge` returns its body on all three paths. It isn't a note, so the list of notes and `knowledge_search` leave it out. The `knowledge_add` and `update_memory` descriptions and the prompts tell an agent to read it before it first saves in a session. Code doesn't check that it did. `orbit run` sessions have no knowledge tools, so they don't get it.
 

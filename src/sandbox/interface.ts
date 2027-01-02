@@ -1,7 +1,7 @@
 import type { Lock, SandboxNeeds } from "../agents/guard.ts";
 
 /**
- * The sandbox contract (ADR 0095). Shared code says what a process may do, and each system decides how to hold it to that.
+ * The sandbox contract (ADR 0097). Shared code says what a process may do, and each system decides how to hold it to that.
  * A system is one object that fills in `SandboxSystem`, and is listed in systems.ts.
  */
 export interface SandboxSystem {

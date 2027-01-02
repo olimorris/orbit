@@ -2,7 +2,7 @@
 date: 2027-01-01
 topics: ["agents", "permissions"]
 paths: ["src/sandbox/**"]
-superseded_by: [95]
+superseded_by: [97]
 ---
 
 # Put what differs between systems in the sandbox behind one interface
