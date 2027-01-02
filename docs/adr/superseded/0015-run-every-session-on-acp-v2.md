@@ -3,7 +3,7 @@ date: 2026-12-06
 topics: ["agents"]
 paths: ["src/acp/**", "src/commands/doctor.ts"]
 amends: [1]
-superseded_by: [95]
+superseded_by: [98]
 amended_by: [19, 35, 39]
 ---
 # Run every session on ACP v2

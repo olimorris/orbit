@@ -111,7 +111,7 @@ With a `package`, add it to `package.json` with a minimum version and no upper l
 
 ## What it needs from ACP
 
-Orbit speaks only ACP v1 ([ADR 0095](adr/0095-run-every-session-on-acp-v1.md)). An agent that answers `initialize` with another version doesn't start.
+Orbit speaks only ACP v1 ([ADR 0098](adr/0098-run-every-session-on-acp-v1.md)). An agent that answers `initialize` with another version doesn't start.
 
 What Orbit reads from the `initialize` reply's `agentCapabilities`:
 

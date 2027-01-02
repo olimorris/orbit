@@ -8,7 +8,7 @@ amended_by: [15, 17, 33]
 
 ## Status
 
-Every session runs on ACP v1: see [0095](0095-run-every-session-on-acp-v1.md). Sessions keep the user's rules and skills, not their plugins or MCP servers: see [0017](0017-start-agents-lean.md).
+Every session runs on ACP v1: see [0098](0098-run-every-session-on-acp-v1.md). Sessions keep the user's rules and skills, not their plugins or MCP servers: see [0017](0017-start-agents-lean.md).
 
 ## Context
 

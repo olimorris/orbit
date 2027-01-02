@@ -3,7 +3,7 @@ date: 2026-12-29
 topics: ["agents", "permissions", "config"]
 paths: ["src/config/added-agents.ts", "src/agents/**", "src/guard/**", "src/sandbox/**", "src/agents/registry.ts", "src/acp/session.ts", "src/commands/doctor.ts"]
 amends: [67, 39, 69, 70]
-amended_by: [95]
+amended_by: [98]
 ---
 
 # Let any ACP agent review inside the sandbox
@@ -17,7 +17,7 @@ Changes part of three decisions, and does what a fourth asks for. The rest of ea
 - [0070](0070-ship-the-sandbox-with-orbit-on-by-default.md): it says an agent with no lock never starts without the sandbox, and that no such agent exists yet. These are the first.
 - [0039](superseded/0039-run-sessions-on-acp-v2-or-v1.md): an agent with no `protocol` is asked for its version. The registry's agents keep theirs.
 
-Partly changed by [0095](0095-run-every-session-on-acp-v1.md): every agent runs on ACP v1, so the part of "Orbit asks the agent for what it can" that asks for v2 no longer holds. The effort option is still found in what the session offers.
+Partly changed by [0098](0098-run-every-session-on-acp-v1.md): every agent runs on ACP v1, so the part of "Orbit asks the agent for what it can" that asks for v2 no longer holds. The effort option is still found in what the session offers.
 
 ## Context
 

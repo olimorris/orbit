@@ -1,6 +1,6 @@
 /**
  * Every agent Orbit runs, in one place. Nothing else names an agent: session.ts, doctor and the config read what an agent
- * is, and what it needs, from here (ADRs 0014 and 0095). To add an agent, write its entry and guard in one file in
+ * is, and what it needs, from here (ADRs 0014 and 0098). To add an agent, write its entry and guard in one file in
  * src/agents/, then import the entry and add it to AGENTS. That file may import only types from here, because this one
  * imports it (ADR 0091).
  * An agent the user added in their personal config is here too, in the same shape, once the config is read (ADR 0072).

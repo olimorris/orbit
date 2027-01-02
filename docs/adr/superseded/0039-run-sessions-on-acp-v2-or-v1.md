@@ -3,7 +3,7 @@ date: 2026-12-23
 topics: ["agents"]
 paths: ["src/agents/registry.ts", "src/acp/session.ts"]
 amends: [12, 15]
-superseded_by: [95]
+superseded_by: [98]
 amended_by: [72]
 ---
 # Run sessions on ACP v2 or v1

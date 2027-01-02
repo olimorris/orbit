@@ -15,7 +15,7 @@ Don't read it whole. List the headings with `grep -n '^#' docs/findings.md`, or 
 
 ## Turns, config options and permission requests
 
-Every session runs on ACP v1 (ADR 0095). Claude and Codex ran on v2 until T471. What was seen only on v2 says so. For Claude and Antigravity on v1, see "Every session on ACP v1 (T471)". **Codex is untested on v1.**
+Every session runs on ACP v1 (ADR 0098). Claude and Codex ran on v2 until T471. What was seen only on v2 says so. For Claude and Antigravity on v1, see "Every session on ACP v1 (T471)". **Codex is untested on v1.**
 
 - **A turn is one `session/prompt` request.** It ends when the agent replies with a `stopReason`, or with an error.
 - Token counts are a draft part of ACP. The SDK's stable import drops them without a word, so `session.ts` imports `@agentclientprotocol/sdk/unstable`. See "Token counts since SDK 2.16 (T363)".

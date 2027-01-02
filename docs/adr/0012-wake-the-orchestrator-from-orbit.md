@@ -3,7 +3,7 @@ date: 2026-12-06
 topics: ["orchestrator"]
 paths: ["src/runtime.ts", "src/mcp/server.ts", "prompts/orchestrator.md", "src/orchestrator/**"]
 supersedes: [4]
-amended_by: [16, 19, 39, 55, 95]
+amended_by: [16, 19, 39, 55, 98]
 ---
 # Wake the orchestrator from Orbit
 
@@ -13,7 +13,7 @@ Where a wake-up is answered is superseded by [0016](0016-answer-wake-ups-in-the-
 
 When a task wakes the orchestrator is changed by [0055](0055-wake-the-orchestrator-when-the-run-goes-idle.md): a task that ends wakes it only when the run goes idle.
 
-"Every session runs on ACP v2" is superseded by [0095](0095-run-every-session-on-acp-v1.md): every session runs on v1, and a turn ends with its prompt's reply.
+"Every session runs on ACP v2" is superseded by [0098](0098-run-every-session-on-acp-v1.md): every session runs on v1, and a turn ends with its prompt's reply.
 
 ## Context
 
