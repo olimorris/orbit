@@ -469,11 +469,14 @@ export function HelperTrack(props: { id: string }) {
   );
 }
 
-/** How long a helper has run, kept up to date by the timer its track holds. */
+/** How long a helper has run in whole minutes, kept up to date by the timer its track holds. */
 export function helperTime(helper: () => { at: number }): () => string {
   return createMemo(() => {
     helperTick();
-    return onStep(Date.now() - helper().at);
+    const ms = Date.now() - helper().at;
+    const minutes = Math.floor(ms / 60_000);
+    // Seconds that keep changing are a distraction. From an hour, onStep shows none.
+    return minutes < 1 ? "<1m" : minutes < 60 ? minutes + "m" : onStep(ms);
   });
 }
 

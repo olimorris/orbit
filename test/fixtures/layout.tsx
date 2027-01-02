@@ -670,13 +670,13 @@ export function viewsAt(widths: number[]) {
           // The running helpers are in the rail, or where there's none, a line each at the end. A long title is cut, never the track or the time.
           if (width < 126) {
             expect(f).toMatch(/^ {3}[─●]{4} Test suite audit · 1h05m *$/m);
-            expect(f).toMatch(/^ {3}[─●]{4} Architecture review of Rework [^│\n]*… · 3m1\ds *$/m);
-            expect(f).toMatch(/^ {3}[─●]{4} Why Orbit starts slowly · 1m1\ds *$/m);
+            expect(f).toMatch(/^ {3}[─●]{4} Architecture review of Rework [^│\n]*… · 3m *$/m);
+            expect(f).toMatch(/^ {3}[─●]{4} Why Orbit starts slowly · 1m *$/m);
           } else {
             expect(f).not.toMatch(/^ {3}[─●]{4} /m);
             expect(f).toMatch(/│ {3}Test suite audit +[─●]{4} *\n[^\n]*│ {3}1h05m *\n/);
-            expect(f).toMatch(/│ {3}Architecture review of[^│\n]*… +[─●]{4} *\n[^\n]*│ {3}3m1\ds *\n/);
-            expect(f).toMatch(/│ {3}Why Orbit starts slowly +[─●]{4} *\n[^\n]*│ {3}1m1\ds *\n/);
+            expect(f).toMatch(/│ {3}Architecture review of[^│\n]*… +[─●]{4} *\n[^\n]*│ {3}3m *\n/);
+            expect(f).toMatch(/│ {3}Why Orbit starts slowly +[─●]{4} *\n[^\n]*│ {3}1m *\n/);
           }
         }
         if (name === "chat expanded") {

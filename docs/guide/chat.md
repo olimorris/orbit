@@ -76,7 +76,7 @@ Start a line with `!` to run it in the repo root. The chat shows the last 20 lin
 
 Ask for something that takes a lot of reading and changes no code, such as "review the architecture" or "find out why the tests are slow". The orchestrator starts a helper for it, and you carry on chatting.
 
-While it works, the task list has it under Helpers, with how long it has run and a moving dot. With the list hidden, or in a narrow terminal, the chat ends with a line such as `─●── Architecture review · 3m12s` instead. When it's done, the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
+While it works, the task list has it under Helpers, with how long it has run and a moving dot. With the list hidden, or in a narrow terminal, the chat ends with a line such as `─●── Architecture review · 3m` instead. When it's done, the orchestrator tells you what it found. The full findings are a markdown file in `.orbit/state/helpers/`.
 
 - A helper reads your checkout, uncommitted changes included. It can't edit files, commit or start other helpers.
 - Where the sandbox works, a Claude helper runs in [the sandbox](agents.md#sandbox). It can open web pages and GitHub issues, but nothing in `.orbit/`, so it can't read Orbit's log.
