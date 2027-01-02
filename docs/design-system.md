@@ -203,10 +203,12 @@ The chat is in sections by turn. `YOU` (spec colour) holds your messages and the
 
 **The worker's reply** in a thread (hands-on, after your message to it) is its own item under a `Worker` heading in the build colour, its words drawn as the orchestrator's are. Your message to it is under `You`. Quiet keeps it, as it keeps `you` and orchestrator items, with an ask open too.
 
-**Queued messages** are yours, sent while the orchestrator is busy or a restart waits. They wait between the chat and the input's rule, in `dim`, indented as the chat's text is, with no label or key. The area takes at most 4 rows: the last 3 drawn lines, under one `↑ N more lines` when lines are hidden. N counts wrapped lines at the current width. A blank line sits between messages. The rows come from the chat, and the `/` list gives up as many of its own. An open plan question that was in view stays in view. The area shows on the Chat tab only. When a turn starts, its message leaves the area and is an ordinary `YOU` message at the end of the chat.
+**Queued messages** are yours, sent while the orchestrator is busy or a restart waits. They wait between the chat and the input's rule, in `dim`, indented as the chat's text is, with no key. Above them is a blank row, then one heading, however many wait: `QUEUED` as the `YOU` heading is drawn (bold, its colour and column), then ` · sends when the orchestrator is free` in `dim`. Where the whole heading doesn't fit, only `QUEUED` shows. It never wraps. The area takes at most 6 rows: the blank row, the heading and the last 3 drawn lines, under one `↑ N more lines` when lines are hidden. N counts wrapped lines at the current width. A blank line sits between messages. The rows come from the chat, and the `/` list gives up as many of its own. An open plan question that was in view stays in view. The area shows on the Chat tab only. When a turn starts, its message leaves the area and is an ordinary `YOU` message at the end of the chat.
 
 ```
    I'm reading how list builds its rows now
+
+ QUEUED · sends when the orchestrator is free
    ↑ 2 more lines
    And use a semicolon as the separator
 

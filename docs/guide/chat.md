@@ -8,7 +8,7 @@ The chat has a section for each turn:
 - `ORCHESTRATOR` holds its replies.
 - `ORBIT` holds notices and a line for each answer you gave.
 
-A message you send while the orchestrator is replying waits in grey above the input. Send more and they join it. It goes in the chat, as one message, when the orchestrator starts on it. It waits through `/reload` and `/restart`, but quitting drops it.
+A message you send while the orchestrator is replying waits in grey above the input, under a `QUEUED` heading. Send more and they join it. It goes in the chat, as one message, when the orchestrator starts on it. It waits through `/reload` and `/restart`, but quitting drops it.
 
 While `/restart` waits for running turns, everything you send in the chat waits in grey, `/setup` and answers to a plan question too. An answer still closes its question at once. The orchestrator gets it all once Orbit is back, or straight after `/restart cancel`.
 
