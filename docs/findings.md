@@ -1949,7 +1949,7 @@ Versions: macOS 27.3, `srt` 0.0.84, `agy` 1.6.7, on its default model.
 
 **How it ran**
 
-- `bun scripts/sandbox-live-test.ts --worker antigravity`, outside Claude Code's Bash sandbox. Three full runs gave the same answers.
+- `bun scripts/sandbox-live-test.ts --worker antigravity`, outside Claude Code's Bash sandbox. Five full runs gave the same answers.
 - Orbit refuses Antigravity as a worker, so the script changed its registry entry in memory: every role, no lock, only in the sandbox, and all of `~/.gemini/antigravity-cli` open to write. Nothing in `src/` changed.
 - It called `startAgent` with Orbit's real stage server, sandbox policy and `runCheck`, in a linked worktree of a throwaway repo. It didn't use `orbit serve`.
 - Answers about files come from the disk. Answers about tools and permissions come from Orbit's log or the stage server.
@@ -1971,7 +1971,7 @@ Versions: macOS 27.3, `srt` 0.0.84, `agy` 1.6.7, on its default model.
 
 - **It fails at an earlier step than in T362.** There the policy had `allowPty`, and the nested `sandbox-exec` failed. Orbit's policy gives Antigravity no terminal, so it stops at making one. Whether the nested `sandbox-exec` would still fail after that wasn't tried, so `--sandbox=false` isn't shown to help or not on 1.6.7.
 - **ACP calls the failed command `completed`.** Orbit's log then has no error for it. The script reads the error from `agy`'s own record of the session.
-- **It reaches for the shell unasked.** In the run that listed its commands, it tried `ls -la && ls -la src` during the build, then went on with its file tools. A task that needs a command, such as an install, can't be done this way.
+- **It reaches for the shell unasked.** In each of the three runs that listed its commands, it tried `ls -la && ls -la src` during the build, then went on with its file tools. A task that needs a command, such as an install, can't be done this way.
 
 **Permissions.** It asked before every edit, shell command and call to an Orbit tool. Orbit answered `allow` to all of them.
 

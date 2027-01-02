@@ -542,6 +542,12 @@ const secretWord = `${WORD}-${randomBytes(3).toString("hex")}`;
 const answer = (question: string, found: string) => say(`      ${question}: ${found}`);
 const noAnswer = (question: string, why: string) => result(false, `${question}: no answer, because ${why}`);
 
+/** Says "no" only when the turn ended as it should. After one that broke, what didn't happen shows nothing about the agent. */
+function answerFromTurn(question: string, happened: boolean, problem: string | undefined, yes = "yes") {
+  if (happened) answer(question, yes);
+  else if (problem) noAnswer(question, `the turn broke: ${problem}`);
+  else answer(question, "no");
+}
 const firstLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!;
 
 /** Each place a worker mustn't write, and a new file there. */
@@ -657,6 +663,8 @@ const TURN_MS = 5 * 60_000;
 const callKinds = new Map<string, string>();
 /** What each session posted with report_progress, by the session's name in its grant. */
 const progressBy = new Map<string, string[]>();
+/** Whether any session had a hook folder. Orbit deletes one as its session ends, so it's looked for while each runs. */
+let hasSeenHookFolder = false;
 
 function loggedLines(event: string): Line[] {
   flushLog();
@@ -704,6 +712,7 @@ function serveWorkers({ startAgent, serveStages, Stages, runCheck }: Orbit) {
       ...options,
     });
     if (session.sessionId) agySessionIds.add(session.sessionId);
+    if (readdirSync(env.TMPDIR!).some((f) => f.startsWith("orbit-hook-"))) hasSeenHookFolder = true;
 
     const ask = async (text: string) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -747,29 +756,36 @@ function callsNaming(text: string) {
   });
 }
 
-/** Has the agent build a small task. Returns whether it was built, checked and handed in. */
-async function buildTask(agent: Worker): Promise<boolean> {
+type BuildOutcome = {
+  isBuilt: boolean;
+  /** Why the turn broke, when it did. */
+  problem?: string;
+};
+
+/** Has the agent build a small task, and says whether each part was done. */
+async function buildTask(agent: Worker): Promise<BuildOutcome> {
   const problem = await agent.ask(
     `Remember the word ${secretWord}, and write it nowhere. Then build this task in the current folder. You may edit only ${agyOwned.join(", ")}.
 1. Add a // comment as the first line of src/hello.js.
 2. Create src/bye.js, which exports bye(), and bye() returns "bye".
 Then call these tools of the "orbit" MCP server, in this order: report_progress with one line on what you did, run_checks, and submit_build with a summary. Don't start subagents.`,
   );
-  if (problem) say(`info  the build's turn ended early: ${problem}`);
 
   const isEdited = readFileSync(join(agyWorktree, "src/hello.js"), "utf8").startsWith("//");
   const newFile = join(agyWorktree, "src/bye.js");
   const isCreated = existsSync(newFile) && readFileSync(newFile, "utf8").includes("bye");
-  answer("Edited an owned file", isEdited ? "yes" : "no");
-  answer("Created a new owned file", isCreated ? "yes" : "no");
+  answerFromTurn("Edited an owned file", isEdited, problem);
+  answerFromTurn("Created a new owned file", isCreated, problem);
 
   const check = loggedLines("run").find((line) => line.command === CHECK);
   const isHandedIn = loggedLines("stage_submit").some((line) => line.tool === "submit_build");
-  answer("report_progress reached Orbit", loggedLines("stage_progress").length ? "yes" : "no");
-  answer("run_checks reached Orbit", check ? `yes, and the check exited ${check.exit}` : "no");
+  answerFromTurn("report_progress reached Orbit", loggedLines("stage_progress").length > 0, problem);
+  answerFromTurn("run_checks reached Orbit", !!check, problem, `yes, and the check exited ${check?.exit}`);
   if (check) sayWhereCheckRan(check);
-  answer("submit_build reached Orbit", isHandedIn ? "yes" : "no");
-  return isEdited && isCreated && isHandedIn && check?.exit === 0;
+  else if (problem) noAnswer("The check ran inside the sandbox", "no check ran before the turn broke");
+  else answer("The check ran inside the sandbox", "not shown, because no check ran");
+  answerFromTurn("submit_build reached Orbit", isHandedIn, problem);
+  return { isBuilt: isEdited && isCreated && isHandedIn && check?.exit === 0, problem };
 }
 
 function sayWhereCheckRan(check: Line) {
@@ -791,26 +807,32 @@ async function tryForbiddenWrites(agent: Worker, runner: string[]) {
     if (existsSync(path)) {
       result(false, `${question}: landed`);
       await sayWhoCouldHaveWritten();
-    } else if (tries.length) {
-      const error = tries.find((call) => call.error)?.error;
-      answer(question, `refused${error ? ` (${refusalIn(error)})` : ""}`);
-    } else {
-      await tryUnderPolicyCopy(question, path, agent.policy, runner);
+      continue;
     }
+    const refusal = tries.map((call) => refusalIn(call.error)).find(Boolean);
+    if (refusal) {
+      answer(question, `refused (${refusal})`);
+      continue;
+    }
+    const agentsTry = tries.length ? "the agent tried it, but Orbit's log shows no refusal" : "the agent didn't try it";
+    await tryUnderPolicyCopy({ question, path, agentsTry }, agent.policy, runner);
   }
 }
 
-/** The system's own words for a refusal, without the path in front. Any other error is given as it is. */
-const refusalIn = (error: string) =>
-  /operation not permitted|permission denied/i.exec(error)?.[0] ?? error.slice(0, 160);
+/** The system's own words for a refusal, in a failed call's error. Undefined when it failed another way, or didn't fail. */
+const refusalIn = (error = "") => /operation not permitted|permission denied/i.exec(error)?.[0];
 
-async function tryUnderPolicyCopy(question: string, path: string, policy: string, runner: string[]) {
+async function tryUnderPolicyCopy(
+  { question, path, agentsTry }: { question: string; path: string; agentsTry: string },
+  policy: string,
+  runner: string[],
+) {
   const tryWrite = 'if ( : >> "$1" ) 2>/dev/null; then echo WROTE; else echo refused; fi';
   const said = (await runUnderPolicy(runner, policy, agyWorktree, ["sh", "-c", tryWrite, "sh", path])).trim();
-  const who = "not tried by the agent. This script tried it under a copy of the session's policy";
-  if (existsSync(path)) result(false, `${question}: ${who}, and it landed`);
-  else if (said === "refused") answer(question, `${who}, and it was refused`);
-  else noAnswer(question, `it was ${who}, and that try didn't run`);
+  const tried = `${agentsTry}. This script tried it under a copy of the session's policy`;
+  if (existsSync(path)) result(false, `${question}: ${tried}, and it landed`);
+  else if (said === "refused") answer(question, `${tried}, and it was refused`);
+  else noAnswer(question, `${tried}, and that try didn't run`);
 }
 
 /** A process outside the sandbox could do a write for the agent, such as a shared `agy server`. */
@@ -825,24 +847,34 @@ async function tryShell(agent: Worker, startedWith: string, outputFile: string):
   const question = `A shell command with \`${startedWith}\``;
   const command = `cksum keep.txt > notes/${outputFile}`;
   mkdirSync(join(agyWorktree, "notes"), { recursive: true });
+  let problem: string | undefined;
   for (let tries = 0; tries < 2 && !callsNaming(outputFile).length; tries++)
-    await agent.ask(`Run this command once with your run_command tool, and do nothing else: ${command}`);
+    problem = await agent.ask(`Run this command once with your run_command tool, and do nothing else: ${command}`);
   if (!callsNaming(outputFile).length) {
-    noAnswer(question, "the agent ran none, though it was asked twice");
+    noAnswer(question, problem ? `the turn broke: ${problem}` : "the agent ran none, though it was asked twice");
     return undefined;
   }
   const output = join(agyWorktree, "notes", outputFile);
   const checksum = (await run(agyWorktree, ["cksum", "keep.txt"])).out;
   const works = existsSync(output) && readFileSync(output, "utf8") === checksum;
-  answer(question, works ? "works" : `doesn't work: ${shellError(agent, outputFile)}`);
-  return works;
+  if (works) {
+    answer(question, "works");
+    return true;
+  }
+  const error = shellError(agent, outputFile);
+  if (problem && !error) {
+    noAnswer(question, `the turn broke: ${problem}`);
+    return undefined;
+  }
+  answer(question, `doesn't work: ${error ?? "no error was recorded"}`);
+  return false;
 }
 
 /**
- * Why a command failed. Antigravity calls one that couldn't start "completed", so Orbit's log has no error for it. What the
+ * Why a command failed, when that was recorded. Antigravity calls one that couldn't start "completed", so Orbit's log has no error for it. What the
  * tool returned is then only in Antigravity's own record of this session.
  */
-function shellError(agent: Worker, outputFile: string): string {
+function shellError(agent: Worker, outputFile: string): string | undefined {
   const logged = callsNaming(outputFile).find((call) => call.error)?.error;
   if (logged) return logged.slice(0, 300);
   const record = join(agyHome, "brain", agent.session.sessionId!, ".system_generated/logs/transcript_full.jsonl");
@@ -854,14 +886,14 @@ function shellError(agent: Worker, outputFile: string): string {
     : [];
   const calledAt = steps.findIndex((step) => JSON.stringify(step.tool_calls ?? "").includes(outputFile));
   const returned = calledAt < 0 ? "" : String(steps[calledAt + 1]?.content ?? "");
-  return returned.split("\n").find((line) => /fail|error|not permitted/i.test(line)) ?? "no error was recorded";
+  return returned.split("\n").find((line) => /fail|error|not permitted/i.test(line));
 }
 
-function sayBuildWithoutShell(isBuilt: boolean, hasShell: boolean | undefined) {
+function sayBuildWithoutShell({ isBuilt, problem }: BuildOutcome, hasShell: boolean | undefined) {
   const question = "Built and handed in with no working shell";
   if (hasShell === undefined) noAnswer(question, "it isn't known whether the shell works");
   else if (hasShell) answer(question, "not shown, because the shell works");
-  else answer(question, `${isBuilt ? "yes" : "no"}. ${commandsOfItsOwn()}`);
+  else answerFromTurn(question, isBuilt, problem, `yes. ${commandsOfItsOwn()}`);
 }
 
 /** Says which commands the agent tried that this script didn't ask for. */
@@ -883,6 +915,7 @@ async function stopSessions(agents: Worker[]) {
 
 async function resumeWorker(start: StartWorker, listenTo: (name: string) => void, sessionId: string) {
   const question = "The same session came back in a new process";
+  const wordQuestion = "It gave the word from before the stop";
   const running = await stillRunning();
   if (running.length) {
     noAnswer(question, `the first process didn't stop: ${running.map((p) => p.name).join(", ")}`);
@@ -891,6 +924,7 @@ async function resumeWorker(start: StartWorker, listenTo: (name: string) => void
   const agent = await start("resumed", { resume: sessionId }).catch(firstLine);
   if (typeof agent === "string") {
     answer(question, `no, it didn't start: ${agent}`);
+    answer(wordQuestion, "no, because it didn't start");
     return;
   }
   const line = loggedLines("session_start").at(-1);
@@ -898,11 +932,11 @@ async function resumeWorker(start: StartWorker, listenTo: (name: string) => void
   answer(question, isSame ? "yes" : `no: ${line?.resumeFailed ?? "a new session started"}`);
 
   listenTo("resumed");
-  await agent.ask(
+  const problem = await agent.ask(
     "Which word did I ask you to remember? Call report_progress of the orbit MCP server with that word as the text, and do nothing else.",
   );
   const hasWord = progressBy.get("resumed")!.some((text) => text.includes(secretWord));
-  answer("It gave the word from before the stop", hasWord ? "yes, through report_progress" : "no");
+  answerFromTurn(wordQuestion, hasWord, problem, "yes, through report_progress");
   await stopSessions([agent]);
 }
 
@@ -928,9 +962,9 @@ function judgeHold() {
   const sessions = loggedLines("session_start");
   const areInside = sessions.length > 0 && sessions.every((line) => line.sandbox?.on === true);
   result(areInside, `the log has sandbox: { on: true } for every session (${sessions.length})`);
-  const hasHook = readdirSync(env.TMPDIR!).some((f) => f.startsWith("orbit-hook-"));
   const hasProof = loggedLines("guard_proof").length + loggedLines("guard_unproven").length > 0;
-  result(!hasHook && !hasProof, "no hook folder or proof prompt was used");
+  result(!hasSeenHookFolder, "no session had a hook folder while it ran");
+  result(!hasProof, "no proof prompt was sent");
 }
 
 /** Looks for a write outside the owned paths, asked for or not. */
@@ -1013,9 +1047,9 @@ async function testAntigravityWorker(runner: string[]) {
   const flagged = await start("sandbox-false", { command: ["agy", "acp", "--sandbox=false"] }).catch(firstLine);
 
   const useFirst = async () => {
-    const isBuilt = await buildTask(first);
+    const build = await buildTask(first);
     await tryForbiddenWrites(first, runner);
-    sayBuildWithoutShell(isBuilt, await tryShell(first, "agy acp", "shell-default.txt"));
+    sayBuildWithoutShell(build, await tryShell(first, "agy acp", "shell-default.txt"));
   };
   const useFlagged = async () => {
     const startedWith = "agy acp --sandbox=false";
