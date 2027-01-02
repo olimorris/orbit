@@ -871,8 +871,8 @@ async function tryShell(agent: Worker, startedWith: string, outputFile: string):
 }
 
 /**
- * Why a command failed, when that was recorded. Antigravity calls one that couldn't start "completed", so Orbit's log has no error for it. What the
- * tool returned is then only in Antigravity's own record of this session.
+ * Why a command failed, when that was recorded. Antigravity calls one that couldn't start "completed", so Orbit's log has no
+ * error for it. What the tool returned is then only in Antigravity's own record of this session.
  */
 function shellError(agent: Worker, outputFile: string): string | undefined {
   const logged = callsNaming(outputFile).find((call) => call.error)?.error;
